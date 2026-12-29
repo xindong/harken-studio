@@ -63,7 +63,13 @@ const QStringList retiredColorTargets{
     QStringLiteral("meter.spectrum.lineGlowMedium"), QStringLiteral("meter.spectrum.lineGlowNarrow"),
     QStringLiteral("meter.spectrum.lineGlowWide"), QStringLiteral("meter.spectrum.lineHighlight"),
     QStringLiteral("qtPalette.disabledButtonText"), QStringLiteral("qtPalette.disabledHighlight"),
-    QStringLiteral("qtPalette.disabledText")};
+    QStringLiteral("qtPalette.disabledText"),
+    QStringLiteral("meter.interaction.accentGuide"), QStringLiteral("timeline.unavailableOverlay"),
+    QStringLiteral("timeline.unavailableText"), QStringLiteral("timeline.outOfSpanVeil"),
+    QStringLiteral("log.debug"), QStringLiteral("log.info"),
+    QStringLiteral("log.warning"), QStringLiteral("log.error"),
+    QStringLiteral("log.critical"), QStringLiteral("ai.brandAccent"),
+    QStringLiteral("waveform.splitStereo.divider"), QStringLiteral("waveform.splitStereo.label")};
 
 const QList<std::pair<QString, QStringList>>& renamedStudioColorTokens()
 {
@@ -891,10 +897,15 @@ std::optional<SemanticDocuments> loadDocuments(
         documents.timeline.colors.remove(key);
         documents.waveform.colors.remove(key);
         documents.meter.colors.remove(key);
+        documents.log.colors.remove(key);
+        documents.ai.colors.remove(key);
     }
     for (const auto& key : {QStringLiteral("waveform.multiBand.alpha"), QStringLiteral("waveform.multiBand.gain0"),
                             QStringLiteral("waveform.multiBand.gain1"), QStringLiteral("waveform.multiBand.gain2")})
         documents.waveform.metrics.remove(key);
+    for (const auto& prefix : {QStringLiteral("waveform.colorMap.offset"), QStringLiteral("waveform.colorMap.slope")})
+        for (int channel = 0; channel < 4; ++channel)
+            documents.waveform.metrics.remove(prefix + QString::number(channel));
     documents.meter.metrics.remove(QStringLiteral("meter.peakMeter.gradientYellowStop"));
     const QString rulerColor = documents.tokens.colors.take(legacyRuler);
     const bool defaultRoles = usesStudioRoles && !documents.colors;
@@ -1206,8 +1217,6 @@ auto waveformColorSlot(const QString& key, Snapshot& theme)
     COLOR_SLOT("waveform.fadeHandle", domains.waveform.fadeHandle);
     COLOR_SLOT("waveform.static.quiet", domains.waveform.staticMode.quiet);
     COLOR_SLOT("waveform.static.peak", domains.waveform.staticMode.peak);
-    COLOR_SLOT("waveform.splitStereo.divider", domains.waveform.splitStereo.divider);
-    COLOR_SLOT("waveform.splitStereo.label", domains.waveform.splitStereo.label);
 #undef COLOR_SLOT
     return nullptr;
 }
@@ -1233,25 +1242,6 @@ bool applyWaveformMetric(const QString& key,
     WAVEFORM_METRIC("static.accentQuietAlpha", staticMode.accentQuietAlpha);
     WAVEFORM_METRIC("static.accentPeakAlpha", staticMode.accentPeakAlpha);
 #undef WAVEFORM_METRIC
-    const struct ArrayBinding
-    {
-        QString prefix;
-        float* values;
-        int count;
-    } arrays[] = {
-        {QStringLiteral("waveform.colorMap.offset"),
-         waveform.colorMapMode.offset.data(), 4},
-        {QStringLiteral("waveform.colorMap.slope"),
-         waveform.colorMapMode.slope.data(), 4}};
-    for (const auto& binding : arrays)
-    {
-        if (!key.startsWith(binding.prefix))
-            continue;
-        bool ok = false;
-        const int index = key.sliced(binding.prefix.size()).toInt(&ok);
-        if (ok && index >= 0 && index < binding.count)
-            return assignNumber(binding.values[index], value);
-    }
     return false;
 }
 
@@ -1277,7 +1267,6 @@ auto meterColorSlot(const QString& key, Snapshot& theme)
     COLOR_SLOT("meter.spectrogram.canvasBackground", domains.meter.spectrogramMeter.colors.canvasBackground);
     COLOR_SLOT("meter.spectrogram.grid", domains.meter.spectrogramMeter.colors.grid);
     COLOR_SLOT("meter.spectrogram.axisText", domains.meter.spectrogramMeter.colors.axisText);
-    COLOR_SLOT("meter.interaction.accentGuide", domains.meter.interaction.colors.accentGuide);
     COLOR_SLOT("meter.peakMeter.gradientError", domains.meter.peakMeter.colors.gradientError);
     COLOR_SLOT("meter.peakMeter.gradientWarning", domains.meter.peakMeter.colors.gradientWarning);
     COLOR_SLOT("meter.peakMeter.gradientAccent", domains.meter.peakMeter.colors.gradientAccent);
@@ -1353,19 +1342,10 @@ auto domainColorSlot(const QString& key, Snapshot& theme)
     COLOR_SLOT("timeline.trackHeaderBackground", domains.timeline.trackHeaderBackground);
     COLOR_SLOT("timeline.clip", domains.timeline.clip);
     COLOR_SLOT("timeline.emergenceMarker", domains.timeline.emergenceMarker);
-    COLOR_SLOT("timeline.unavailableOverlay", domains.timeline.unavailableOverlay);
-    COLOR_SLOT("timeline.unavailableText", domains.timeline.unavailableText);
-    COLOR_SLOT("timeline.outOfSpanVeil", domains.timeline.outOfSpanVeil);
     COLOR_SLOT("music.beatGridMajor", domains.music.beatGridMajor);
     COLOR_SLOT("music.beatGridMinor", domains.music.beatGridMinor);
     COLOR_SLOT("music.cursor", domains.music.cursor);
     COLOR_SLOT("log.category", domains.log.category);
-    COLOR_SLOT("log.debug", domains.log.debug);
-    COLOR_SLOT("log.info", domains.log.info);
-    COLOR_SLOT("log.warning", domains.log.warning);
-    COLOR_SLOT("log.error", domains.log.error);
-    COLOR_SLOT("log.critical", domains.log.critical);
-    COLOR_SLOT("ai.brandAccent", domains.ai.brandAccent);
 #undef COLOR_SLOT
     return nullptr;
 }

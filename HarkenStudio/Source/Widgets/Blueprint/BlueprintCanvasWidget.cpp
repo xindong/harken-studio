@@ -2759,7 +2759,7 @@ void BlueprintCanvasWidget::paintLocationPing_(QPainter* painter)
     QColor edge = accent;
     edge.setAlphaF(edge.alphaF() * fade);
     QColor fill = accent;
-    fill.setAlphaF(fill.alphaF() * 0.22 * pop * fade);
+    fill.setAlphaF(fill.alphaF() * LocationPingAnimation::kFillOpacity * pop * fade);
     painter->save();
     painter->resetTransform();
     painter->setClipRect(available, Qt::IntersectClip);

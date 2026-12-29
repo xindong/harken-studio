@@ -19,6 +19,8 @@ struct WaveformPeakData;
 
 namespace harken::studio::Blueprint {
 
+inline constexpr qreal kUnrelatedOpacity = 0.35;
+
 enum class PortState : uint8_t { None, Ok, Bad };
 
 struct PortLook

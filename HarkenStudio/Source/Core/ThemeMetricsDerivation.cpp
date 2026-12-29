@@ -270,7 +270,6 @@ void deriveMeterMetrics(MeterStyle& meter, const ThemeMetrics& m, const Scale& s
 
     auto& interaction = meter.interaction.metrics;
     interaction.crosshairLineWidth = line;
-    interaction.accentGuideLineWidth = line;
     interaction.horizontalPadding = m.spacingLarge;
     interaction.lineHeight = s.len(22.0);
     interaction.extraHeight = s.len(6.0);
@@ -337,9 +336,6 @@ void deriveMeterMetrics(MeterStyle& meter, const ThemeMetrics& m, const Scale& s
 void deriveWaveformMetrics(WaveformStyle& waveform, const ThemeMetrics& m, const Scale& s)
 {
     waveform.amplitudeScale = 0.9;
-    waveform.splitStereo.dividerWidth = m.borderWidth;
-    waveform.splitStereo.labelRightInset = s.px(18);
-    waveform.splitStereo.labelBaselineOffset = m.spacingMedium;
     waveform.dbScale.gridWidth = m.borderWidth;
     waveform.dbScale.amplitudeScale = 0.9;
     waveform.dbScale.labelLeftInset = m.spacingCompact;

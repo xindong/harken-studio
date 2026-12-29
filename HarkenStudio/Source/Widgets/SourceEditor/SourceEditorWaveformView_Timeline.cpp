@@ -393,13 +393,11 @@ void SourceEditorWaveformView::paintTimeline(QPainter& painter)
         };
         const int left = edge(previewSource_.trimStartFrame);
         const int right = edge(previewSource_.trimEndFrame.value_or(totalFrames()));
-        QColor muted = waveStyle.canvasBackground;
-        muted.setAlphaF(muted.alphaF() * 175 / 255.0);
+        const QColor muted = trimmedRangeFill(waveStyle.canvasBackground);
         painter.fillRect(QRect(plot.left(), plot.top(), left - plot.left(), plot.height()), muted);
         painter.fillRect(QRect(right, plot.top(), plot.right() - right + 1, plot.height()), muted);
-        QColor selection = waveStyle.trimHandle;
-        selection.setAlphaF(selection.alphaF() * 35 / 255.0);
-        painter.fillRect(QRect(left, plot.top(), std::max(0, right - left), timeAxisMetrics().handleBandHeight), selection);
+        painter.fillRect(QRect(left, plot.top(), std::max(0, right - left), timeAxisMetrics().handleBandHeight),
+                         selectedRangeFill(waveStyle));
         for (Handle handle : {Handle::TrimStart, Handle::TrimEnd}) {
             const int x = handlePosition(static_cast<int>(handle));
             if (x < 0)

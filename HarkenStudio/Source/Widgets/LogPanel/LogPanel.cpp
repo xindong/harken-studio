@@ -20,22 +20,40 @@
 #include <QTextStream>
 #include <QThread>
 
+#include <array>
+
 namespace harken::studio {
 
-static QColor logLevelColor(LogEntry::Level level)
+namespace {
+
+enum LogTone { TextTone, WarningTone, ErrorTone, CategoryTone };
+constexpr int kLogToneProperty = QTextFormat::UserProperty;
+
+std::array<QColor, 4> logToneColors(const ThemeSnapshot& theme)
 {
-    const auto theme = ThemeManager::instance().snapshot();
-    const auto& logColors = theme->domains.log;
+    const auto& colors = theme.ui.colors;
+    return {colors.textPrimary, colors.warning, colors.error, theme.domains.log.category};
+}
+
+LogTone toneForLevel(LogEntry::Level level)
+{
     switch (level)
     {
-        case LogEntry::Trace:    return logColors.debug;
-        case LogEntry::Debug:    return logColors.debug;
-        case LogEntry::Info:     return logColors.info;
-        case LogEntry::Warning:  return logColors.warning;
-        case LogEntry::Error:    return logColors.error;
-        case LogEntry::Critical: return logColors.critical;
-        default:       return logColors.info;
+        case LogEntry::Warning:  return WarningTone;
+        case LogEntry::Error:
+        case LogEntry::Critical: return ErrorTone;
+        default:                 return TextTone;
     }
+}
+
+QTextCharFormat formatForTone(LogTone tone)
+{
+    QTextCharFormat format;
+    format.setProperty(kLogToneProperty, static_cast<int>(tone));
+    format.setForeground(logToneColors(*ThemeManager::instance().snapshot())[tone]);
+    return format;
+}
+
 }
 
 LogTextEdit::LogTextEdit(QWidget* parent)
@@ -52,24 +70,26 @@ LogTextEdit::LogTextEdit(QWidget* parent)
     });
     auto& manager = ThemeManager::instance();
     connect(&manager, &ThemeManager::appearanceChanged, this,
-            [this, previous = manager.snapshot()->domains.log.category](const ThemeSnapshotPtr& theme) mutable {
-        const QColor color = theme->domains.log.category;
-        if (previous == color) return;
-        previous = color;
-        QTextCharFormat category;
-        category.setForeground(color);
+            [this, previous = logToneColors(*manager.snapshot())](const ThemeSnapshotPtr& theme) mutable {
+        const auto colors = logToneColors(*theme);
+        if (previous == colors) return;
         QTextCursor cursor(document());
         cursor.beginEditBlock();
         for (auto block = document()->begin(); block.isValid(); block = block.next()) {
             const auto formats = block.textFormats();
             for (const auto& range : formats) {
-                if (!range.format.boolProperty(QTextFormat::UserProperty)) continue;
+                if (!range.format.hasProperty(kLogToneProperty)) continue;
+                const int tone = range.format.intProperty(kLogToneProperty);
+                if (previous[tone] == colors[tone]) continue;
+                QTextCharFormat recolored;
+                recolored.setForeground(colors[tone]);
                 cursor.setPosition(block.position() + range.start);
                 cursor.setPosition(cursor.position() + range.length, QTextCursor::KeepAnchor);
-                cursor.mergeCharFormat(category);
+                cursor.mergeCharFormat(recolored);
             }
         }
         cursor.endEditBlock();
+        previous = colors;
     });
     setFont(FontManager::instance().getFont(FontRole::Mono));
 }
@@ -80,17 +100,14 @@ void LogTextEdit::appendEntry(const LogEntry& entry)
     cursor.movePosition(QTextCursor::End);
     
     cursor.insertText(QString("[%1] ").arg(entry.timestamp.toString("hh:mm:ss.zzz")),
-                      formatForLevel(LogEntry::Debug));
+                      formatForTone(TextTone));
     
-    cursor.insertText(QString("[%1] ").arg(LogEntry::levelToString(entry.level), -5),
-                      formatForLevel(entry.level));
+    const QTextCharFormat levelFormat = formatForTone(toneForLevel(entry.level));
+    cursor.insertText(QString("[%1] ").arg(LogEntry::levelToString(entry.level), -5), levelFormat);
     
-    QTextCharFormat catFormat;
-    catFormat.setProperty(QTextFormat::UserProperty, true);
-    catFormat.setForeground(ThemeManager::instance().snapshot()->domains.log.category);
-    cursor.insertText(QString("[%1] ").arg(entry.category, -8), catFormat);
+    cursor.insertText(QString("[%1] ").arg(entry.category, -8), formatForTone(CategoryTone));
     
-    cursor.insertText(entry.message + "\n", formatForLevel(entry.level));
+    cursor.insertText(entry.message + "\n", levelFormat);
     
     if (autoScroll_)
     {
@@ -113,13 +130,6 @@ void LogTextEdit::contextMenuEvent(QContextMenuEvent* event)
     
     menu->exec(event->globalPos());
     delete menu;
-}
-
-QTextCharFormat LogTextEdit::formatForLevel(LogEntry::Level level) const
-{
-    QTextCharFormat format;
-    format.setForeground(logLevelColor(level));
-    return format;
 }
 
 

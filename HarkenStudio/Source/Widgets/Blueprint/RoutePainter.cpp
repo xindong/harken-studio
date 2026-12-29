@@ -96,7 +96,7 @@ private:
         }
         painter_.setBrush(Qt::NoBrush);
         for (const auto& [strength, line] : paths) {
-            painter_.setOpacity(strength & Lit ? 1.0 : kRouteDimmed);
+            painter_.setOpacity(strength & Lit ? 1.0 : Blueprint::kUnrelatedOpacity);
             painter_.setPen(linePen(line.first, strength));
             painter_.drawPath(line.second);
         }
@@ -125,19 +125,19 @@ private:
         const bool alive = std::any_of(first, last, [&](const auto& row) { return lit(row.entry); });
         QRectF body = card.rect;
         body.setWidth(first->rect.width());
-        painter_.setOpacity(alive ? 1.0 : kRouteDimmed);
+        painter_.setOpacity(alive ? 1.0 : Blueprint::kUnrelatedOpacity);
         Blueprint::paintNodeShadow(painter_, *theme_, body);
         painter_.fillRect(QRectF(body.topRight(), card.rect.bottomRight()), theme_->domains.blueprint.nodeShellBackground);
         painter_.fillRect(body, theme_->domains.nodeGraphNode.bodyNormal);
         painter_.fillRect(first->rect, theme_->domains.nodeGraphNode.headerBackground);
         for (auto row = first; row != last; ++row) {
             if (!row->rect.adjusted(0, 0, card.rect.width(), 0).intersects(exposed_)) continue;
-            painter_.setOpacity(lit(row->entry) ? 1.0 : kRouteDimmed);
+            painter_.setOpacity(lit(row->entry) ? 1.0 : Blueprint::kUnrelatedOpacity);
             if (view_.selected[row->entry] && row != first)
                 painter_.fillRect(row->rect, theme_->ui.colors.selectedBackground);
             paintTitle(row->entry, view_.playing[row->entry] && row != first);
         }
-        painter_.setOpacity(alive ? 1.0 : kRouteDimmed);
+        painter_.setOpacity(alive ? 1.0 : Blueprint::kUnrelatedOpacity);
         paintFrame(body, view_.playing[first->entry]);
         painter_.setOpacity(1.0);
         if (view_.selected[first->entry]) paintRing(body);
@@ -148,7 +148,7 @@ private:
     void paintBus(const RouteLayout::Bus& bus)
     {
         const QRectF body = routeBusBody(view_, bus);
-        painter_.setOpacity(lit(bus.entry) ? 1.0 : kRouteDimmed);
+        painter_.setOpacity(lit(bus.entry) ? 1.0 : Blueprint::kUnrelatedOpacity);
         Blueprint::paintNodeShadow(painter_, *theme_, body);
         painter_.fillRect(bus.rect, theme_->domains.blueprint.nodeShellBackground);
         painter_.fillRect(body, theme_->domains.nodeGraphNode.bodyNormal);
@@ -231,7 +231,7 @@ private:
         }
         painter_.save();
         painter_.setOpacity(pulled || aimed ? 1.0 : offered && !look.hovered ? kOffered
-            : (strength ? *strength & Lit : lit(port.entry)) ? 1.0 : kRouteDimmed);
+            : (strength ? *strength & Lit : lit(port.entry)) ? 1.0 : Blueprint::kUnrelatedOpacity);
         painter_.translate(position);
         Blueprint::paintPort(painter_, *theme_, look);
         painter_.restore();

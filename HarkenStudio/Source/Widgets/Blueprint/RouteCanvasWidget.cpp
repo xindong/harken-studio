@@ -1,6 +1,7 @@
 #include "RouteCanvasWidget.h"
 
 #include "BlueprintFeedback.h"
+#include "BlueprintPainting.h"
 #include "NodeContentSource.h"
 #include "RoutePainter.h"
 #include "SignalPathPlayback.h"
@@ -401,7 +402,7 @@ void RouteCanvasWidget::refreshSelection()
             if (const auto shown = view_.listing.shownAs[entry]; shown && lit[entry]) lit[*shown] = true;
     }
     for (const auto& [object, fields] : busFields_)
-        fields->setOpacity(view_.relation && !view_.relation->entries[*model.find(object)] ? kRouteDimmed : 1.0);
+        fields->setOpacity(view_.relation && !view_.relation->entries[*model.find(object)] ? Blueprint::kUnrelatedOpacity : 1.0);
     viewport()->update();
 }
 
