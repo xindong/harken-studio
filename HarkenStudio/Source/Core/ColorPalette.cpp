@@ -173,6 +173,7 @@ static ColorPalette createDarkPalette(const ThemeSnapshot& base)
         {"local.timeline.clip.background", "#2A7FD4"},
         {"local.timeline.marker.entry", "#C9AF45"},
         {"local.timeline.marker.exit", "#F0524F"},
+        {"local.timeline.offset", "#FFBE40"},
         {"local.blueprint.node.header.background", "#24262A"},
         {"local.blueprint.node.body.background", "#15171A"},
         {"local.blueprint.node.shell.background", "#17191D"},
@@ -216,7 +217,6 @@ void copyThemeColors(ThemeSnapshot& target, const ThemeSnapshot& source)
     target.thirdParty.qtAds.chromeBackground = source.thirdParty.qtAds.chromeBackground;
     target.thirdParty.qtAds.activeTabAccent = source.thirdParty.qtAds.activeTabAccent;
     target.thirdParty.qtAds.activeTabAccentOpacity = source.thirdParty.qtAds.activeTabAccentOpacity;
-    target.thirdParty.qtAds.dropOverlayOpacity = source.thirdParty.qtAds.dropOverlayOpacity;
 
     auto& waveform = target.domains.waveform;
     const auto& sourceWaveform = source.domains.waveform;
@@ -225,12 +225,8 @@ void copyThemeColors(ThemeSnapshot& target, const ThemeSnapshot& source)
     waveform.border = sourceWaveform.border;
     waveform.grid = sourceWaveform.grid;
     waveform.trimHandle = sourceWaveform.trimHandle;
-    waveform.loopHandle = sourceWaveform.loopHandle;
     waveform.fadeHandle = sourceWaveform.fadeHandle;
     waveform.staticMode = sourceWaveform.staticMode;
-    waveform.colorMapMode = sourceWaveform.colorMapMode;
-    waveform.splitStereo.divider = sourceWaveform.splitStereo.divider;
-    waveform.splitStereo.label = sourceWaveform.splitStereo.label;
     waveform.dbScale.grid = sourceWaveform.dbScale.grid;
     waveform.dbScale.label = sourceWaveform.dbScale.label;
 
@@ -257,7 +253,6 @@ void copyThemeColors(ThemeSnapshot& target, const ThemeSnapshot& source)
     target.domains.music = source.domains.music;
     target.domains.log = source.domains.log;
     target.inheritedColorSources = source.inheritedColorSources;
-    target.domains.ai = source.domains.ai;
 }
 
 }

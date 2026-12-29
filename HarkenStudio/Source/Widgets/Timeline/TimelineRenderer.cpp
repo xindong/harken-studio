@@ -70,13 +70,9 @@ void drawViewport(QPainter& painter,
     for (const TimelineLaneRect& lane : data.laneRects) {
         background -= lane.rect;
         QColor fill = style.timeline.trackBackground;
-        if (lane.selected)
-            fill = themeStateColor(fill, style.textPrimary, ThemeStateLayer::Hover);
         if (lane.highlighted)
             fill = themeStateColor(fill, style.textPrimary, ThemeStateLayer::Emphasis);
         painter.fillRect(lane.rect, fill);
-        if (lane.selected)
-            painter.fillRect(lane.rect, withOpacity(style.accent.isValid() ? style.accent : fill, 28 / 255.0));
         if (lane.accent.isValid())
             painter.fillRect(QRect(lane.rect.left(), lane.rect.top(),
                                    3, lane.rect.height()),
@@ -106,38 +102,6 @@ void drawGrid(QPainter& painter,
     for (const auto& tick : data.amplitudeTicks)
         painter.drawLine(data.viewport.left(), tick.y, data.viewport.right(), tick.y);
     painter.restore();
-}
-
-void drawSemanticBands(QPainter& painter,
-                       const TimelineStyleView& style,
-                       const TimelineRenderData& data)
-{
-    const auto& timeline = style.timeline;
-    const QColor veil = timeline.outOfSpanVeil;
-    const QColor veilLabel = style.placeholderText.isValid()
-        ? style.placeholderText
-        : timeline.unavailableText;
-    for (const TimelineSemanticBand& band : data.semanticBands) {
-        switch (band.kind) {
-        case TimelineSemanticBandKind::Nominal:
-            painter.fillRect(band.rect, withOpacity(timeline.entry, 24 / 255.0));
-            break;
-        case TimelineSemanticBandKind::Pickup:
-        case TimelineSemanticBandKind::Tail:
-            painter.fillRect(band.rect, veil);
-            break;
-        case TimelineSemanticBandKind::Unavailable:
-            painter.fillRect(band.rect,
-                             QBrush(timeline.unavailableOverlay, Qt::BDiagPattern));
-            break;
-        }
-        if (band.label.isEmpty() || band.rect.width() < 40)
-            continue;
-        painter.setPen(veilLabel);
-        painter.setFont(FontManager::instance().getFont(FontRole::Caption));
-        painter.drawText(band.rect.adjusted(0, 1, 0, 0),
-                         Qt::AlignHCenter | Qt::AlignTop, band.label);
-    }
 }
 
 void drawWaveform(QPainter& painter,
@@ -212,10 +176,7 @@ void drawEmergence(QPainter& painter,
         painter.drawLine(body.left() + 2, body.top() + 2,
                          body.right() - 2, body.top() + 2);
     }
-    painter.setPen(QPen(withOpacity(style.timeline.emergenceMarker, 70 / 255.0), 6));
-    painter.drawLine(x, body.top(), x, body.bottom());
-    painter.setPen(QPen(style.timeline.emergenceMarker, 2));
-    painter.drawLine(x, body.top(), x, body.bottom());
+    TimelineRenderer::drawVerticalLine(painter, style.timeline.emergenceMarker, x, body);
 }
 
 void drawClipItem(QPainter& painter,
@@ -229,10 +190,6 @@ void drawClipItem(QPainter& painter,
         return;
     painter.save();
     painter.setClipRect(item.rect, Qt::IntersectClip);
-    if (item.residual)
-        painter.setOpacity(0.35);
-    else if (item.muted)
-        painter.setOpacity(0.3);
     painter.fillRect(item.rect, clipFill(item, style));
     drawWaveform(painter, item, style);
     drawEmergence(painter, item, style, titleHeight);
@@ -467,7 +424,6 @@ void TimelineRenderer::render(QPainter& painter,
             drawViewport(painter, style, data);
             drawGrid(painter, style, data);
         }
-        drawSemanticBands(painter, style, data);
         if (!data.frameless)
             for (const TimelineLaneRect& lane : data.laneRects)
                 painter.fillRect(lane.rect.left(), lane.rect.bottom() + 1 - style.metrics.borderWidth,
@@ -488,8 +444,6 @@ void TimelineRenderer::render(QPainter& painter,
             data.viewport.width(), border, style.canvasBorder);
     }
     drawMarkers(painter, style, data);
-    if (data.nominalBar.visible)
-        painter.fillRect(data.nominalBar.rect, style.timeline.entry);
     if (data.editCursor.visible)
         drawCursorLine(painter, data.editCursor.highlighted
             ? themeStateColor(style.music.cursor, style.textPrimary, ThemeStateLayer::Highlight)

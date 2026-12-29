@@ -30,7 +30,7 @@ Preferences → Appearance 中的内置主题 Harken 提供 Dark（默认）和 
 | Foreground · Secondary | `#9BA1A7` | `#506174` | 说明、列头、占位提示、刻度、单位与日志类别 |
 | Foreground · Title / Opposite | `#F7F8F9` / `#060809` | `#202B38` / `#FFFFFF` | 分节与分组标题 / 激活底色上的文字和图标 |
 | Background · Workspace / Panel | `#030405` / `#111316` | `#BCC7D3` / `#EEF2F6` | Dock 之间的背板 / 面板和对话框主体 |
-| Background · Dock / Raised | `#1B1D21` / `#212326` | `#DCE4EC` / `#FAFCFE` | Dock 标题与页签 / 菜单、下拉列表和读数浮窗 |
+| Background · Dock / Raised | `#1B1D21` / `#212326` | `#DCE4EC` / `#FAFCFE` | Dock 标题与页签 / 菜单、下拉列表、读数浮窗和 Assistant 用户消息气泡 |
 | Background · Container.Content / Fields | `#0D0F12` / `#121315` | `#FFFFFF` / `#FFFFFF` | 分类页、树、列表 / 围框内的表单与属性区 |
 | Background · Container.Canvas | `#08090A` | `#FFFFFF` | 时间线、波形、曲线、仪表的绘图区 |
 | Background · Border.Panel / Zone | `#000000` / `#282A2D` | `#BCC7D3` / `#BCC7D3` | 面板外框 / 面板内分区与分隔线 |
@@ -41,7 +41,7 @@ Preferences → Appearance 中的内置主题 Harken 提供 Dark（默认）和 
 | Overlay · Hover / Disabled | `#1BF2F4F5` / `#9C111316` | `#14202B38` / `#B4EEF2F6` | 悬停和禁用遮罩，透明度控制下层颜色的可见程度 |
 | State · Activated / Marked | `#33B6E5` / `#124A5C` | `#007B8B` / `#CEE2E8` | 当前焦点与激活控件 / 自定义设置、快捷键和 Match 命中项 |
 | State · Playing / Stop | `#3DBA4E` / `#F0524F` | `#217A45` / `#C53642` | 播放头、正在播放的蓝图节点及连线 / 停止控件 |
-| State · Success / Warning / Error | `#3DBA4E` / `#F0A030` / `#F0524F` | `#217A45` / `#A76400` / `#C53642` | 任务结果、无效引用与连接有效性 |
+| State · Success / Warning / Error | `#3DBA4E` / `#F0A030` / `#F0524F` | `#217A45` / `#A76400` / `#C53642` | 任务结果、无效引用、连接有效性与警告、错误日志 |
 
 ## 局部配色与共享关系
 
@@ -49,8 +49,8 @@ Preferences → Appearance 中的内置主题 Harken 提供 Dark（默认）和 
 |---|---|---|
 | Toolbar | 播放源、远程、采集和复位各有颜色 | Play / Stop 跟随 Playing / Stop，锁定试听跟随 Activated。Light 的工具栏底色和控件跟随全局面板与按钮，Dark 使用独立颜色 |
 | Blueprint | 节点标题、主体、端口、连线、网格、阴影 | 画布跟随 Canvas，端口底色与符号跟随 Activated / Opposite。选中节点用渐变描边，播放状态单独着色 |
-| Timeline | 轨道头、轨道正文、片段、Entry 与 Exit | Light 的轨道头和正文跟随 Fields / Canvas，Dark 独立。空轨道区使用 Canvas，游标跟随 Playing |
-| Waveform | Quiet / Peak 按振幅着色，Trim 控制裁剪手柄 | File Viewer、音源编辑器和蓝图共用波形颜色。淡入淡出使用 Curve 的 Fade |
+| Timeline | 轨道头、轨道正文、片段、Entry 与 Exit、Offset（片段内延迟发声的位置） | Light 的轨道头和正文跟随 Fields / Canvas，Dark 独立。空轨道区使用 Canvas，游标跟随 Playing |
+| Waveform | Quiet / Peak 按振幅着色，Trim 控制裁剪手柄和循环区 | File Viewer、音源编辑器和蓝图共用波形颜色。淡入淡出使用 Curve 的 Fade |
 | Curve | Volume、Pitch、Fade | Fade 同时控制音源淡变和 Transition 的曲线。播放头跟随 Playing，变量绑定曲线按 Series 的七色循环 |
 | Meter | Peak、Spectrum、Spectrogram 的渐变与保持线 | Peak 和 Loudness 共用正常、警告、过载色。网格和十字线分别跟随 Grid 和 Crosshair |
 

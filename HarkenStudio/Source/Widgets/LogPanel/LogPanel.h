@@ -33,7 +33,6 @@ protected:
 
 private:
     bool autoScroll_ = true;
-    QTextCharFormat formatForLevel(LogEntry::Level level) const;
 };
 
 class LogPanel : public QWidget

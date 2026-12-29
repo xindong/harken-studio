@@ -1751,7 +1751,8 @@ harken--studio--ObjectRefWidget[inputInvalid="true"][dimmed="false"]:enabled {
 #AssistantPanel QLabel#aiMessageContent,
 #AssistantPanel QLabel#aiUserMessageContent { color: @textPrimary@; }
 #AssistantPanel QFrame#userBubbleFrame {
-    background-color: @aiBrandAccentSoft@;
+    background-color: @popupBackground@;
+    border: @borderWidth@px solid @borderZone@;
     border-radius: @radiusLarge@px;
 }
 #AssistantPanel QFrame#aiMessageSeparator {
@@ -1999,24 +2000,16 @@ QPushButton#statusLogButton {
     border: none;
     padding: 0;
     text-align: left;
-    color: @logInfo@;
-}
-
-QPushButton#statusLogButton[logLevel="TRACE"],
-QPushButton#statusLogButton[logLevel="DEBUG"] {
-    color: @logDebug@;
+    color: @textPrimary@;
 }
 
 QPushButton#statusLogButton[logLevel="WARN"] {
-    color: @logWarning@;
+    color: @warning@;
 }
 
-QPushButton#statusLogButton[logLevel="ERROR"] {
-    color: @logError@;
-}
-
+QPushButton#statusLogButton[logLevel="ERROR"],
 QPushButton#statusLogButton[logLevel="CRIT"] {
-    color: @logCritical@;
+    color: @error@;
 }
 
 QSizeGrip {

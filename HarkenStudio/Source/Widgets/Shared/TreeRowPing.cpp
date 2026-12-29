@@ -63,7 +63,7 @@ protected:
         p.setRenderHint(QPainter::Antialiasing);
         const QColor accent = ThemeManager::instance().colors().activated;
         QColor fill = accent;
-        fill.setAlphaF(fill.alphaF() * 0.22 * fade * pop);
+        fill.setAlphaF(fill.alphaF() * LocationPingAnimation::kFillOpacity * fade * pop);
         QColor edge = accent;
         edge.setAlphaF(edge.alphaF() * fade);
         const auto& metrics = ThemeManager::instance().metrics();
