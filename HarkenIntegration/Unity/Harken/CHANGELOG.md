@@ -15,6 +15,11 @@ and this package adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - `HarkenEditorCatalog.RefreshPlatformDirectory(root, platformName, basePlatform, language)` refreshes a directory by platform name. The released `RefreshPlatform` overload still takes a platform ID as its second argument. Code written against the unreleased four-argument, name-based overload should call `RefreshPlatformDirectory` to keep its platform and language selection.
+- `HarkenEditorCatalog.GetSourceWaveforms` lists only the waveforms that Studio exports with **Export Wave Buffer**. For a Pack exported without them it returns an empty list and `VN_CAPABILITY_UNAVAILABLE`. Selecting, previewing and playing Actions does not need them.
+
+### Deprecated
+
+- `HarkenEditorCatalog.GetDuration`, `GetActionPreview`, `GetActionWaveform` and `GetWaveform`, and `HarkenEditorPreview.Scope.GetPlayingWaveform`. Use `GetSourceWaveforms`; for a reference length, `Source.SourceDurationSeconds` is the trimmed length of each source file. With Packs exported by the matching Studio, the deprecated methods still answer for Actions that play a Sound directly, but no longer for Random Containers.
 
 ### Removed
 
