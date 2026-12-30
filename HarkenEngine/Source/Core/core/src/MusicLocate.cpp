@@ -63,7 +63,7 @@ I64 AudibleStart(const Layout& layout, std::size_t root, I64 begin, I64 end,
     auto earliest = end;
     for (auto k = root; k < layout.nodes.size() && begin < earliest; ++k) {
         const auto& leaf = layout.nodes[k];
-        if (leaf.ref.kind != Kind::Sound || leaf.omitted) continue;
+        if (!leaf.sound || leaf.omitted) continue;
         auto low = std::max(begin, leaf.start.frame);
         auto high = std::min(earliest, leaf.tail.frame);
         auto trim = [&](const GainWindow& g) {
@@ -593,9 +593,9 @@ bool ShuffleQueue(const Container& config) noexcept {
 }
 
 void ProjectLottery(Cursor& cursor, SelectionState state) {
-    // Resetting selection memory starts a new permutation at the next
-    // seam. It does not extend the number of slots left in this pass.
-    if (cursor.lottery.draws && !state.draws) cursor.excluded.clear();
+    // A shared selector can already have draws in the new interval.
+    // Reset only the exclusions, never the number of remaining slots.
+    if (cursor.lottery.resetInterval != state.resetInterval) cursor.excluded.clear();
     cursor.lottery = std::move(state);
 }
 
@@ -1269,9 +1269,6 @@ VnResult PrepareExit(const ReadContext& read, const Identity& id, const Selectio
             // The skipped permutation locates the current row. Beyond that
             // audible row, use the same selection history as playback.
             cursor.scan.reset();
-            // The occupied path is about to publish this draw. A reset
-            // before the next seam must also release its pass exclusion.
-            if (!cursor.recorded && ShuffleQueue(config)) Record(config, cursor.row, cursor.lottery);
             AdvanceRow(cursor, config, *row);
         }
         if (cursor.terminal) {
@@ -2335,8 +2332,12 @@ VnResult ExtendQueue(const ReadContext& read, const SelectionHistory& history, T
             if (config->order == Order::Random || config->resumeFromLast) {
                 const auto start = ChoiceFrame(layout, w.next.frame);
                 root.projectedAt = start;
-                const auto at = Ticket(plan.origin.identity, start, plan.nextInstance);
-                ProjectLottery(*w.queue, Project(plan.origin.identity, current.node, history, at, &plan));
+                // Repeats belong to the interval that selected their row. The
+                // next Shuffle draw projects fresh history after the last repeat.
+                if (!ShuffleQueue(*config) || !w.queue->recorded) {
+                    const auto at = Ticket(plan.origin.identity, start, plan.nextInstance);
+                    ProjectLottery(*w.queue, Project(plan.origin.identity, current.node, history, at, &plan));
+                }
                 if (onset != forever) {
                     const auto first = SelectionWindowStart(plan, history, w.queue->lottery.key, start);
                     root.floor = std::max(root.floor, Limit(first));

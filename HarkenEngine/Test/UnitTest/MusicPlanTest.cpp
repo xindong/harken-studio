@@ -5741,6 +5741,64 @@ TEST(MusicSelection, QueueSkippedRandomReplaysTheUncommittedDraw) {
     }
 }
 
+TEST(MusicSelection, SharedShuffleDropsOldExclusionsEvenWhenAnotherRootDrawsAfterReset) {
+    enum Reset { Immediate, Scheduled, Applied };
+    for (auto reset : {Immediate, Scheduled, Applied})
+    for (U32 repeats : {1u, 4u}) {
+        SCOPED_TRACE(reset);
+        SCOPED_TRACE(repeats);
+        Score s;
+        const auto root = s.Group(Mode::Queue, {s.Sound(1), s.Sound(1), s.Sound(1)});
+        auto& config = s.containers.front();
+        config.order = Order::Random;
+        config.discipline = harken::RandomDisciplineV1::Rotation;
+        config.memoryScope = harken::MemoryScopeV1::Global;
+        for (auto& row : s.rows) row.repeat.total = repeats;
+        SelectionHistory history;
+        TreePlan running;
+        auto request = Firing(s, root, 1);
+        // Cover both a planned handoff and a cursor suspended inside a repeat.
+        request.service.through = repeats == 1 ? At(3) : At(.25);
+        ASSERT_EQ(VN_OK, LocateAt(s.Read(), request, history, running));
+        ASSERT_EQ(VN_OK, ReserveSelections(running, history));
+        StartedThrough(running, 1, history);
+        ASSERT_EQ(1u, history.committed.size());
+        const auto key = history.committed.front().key;
+        const auto first = history.committed.front().lastRow;
+        const SelectionReset command{key, At(.25), 2, 0};
+        if (reset == Immediate) ASSERT_EQ(VN_OK, ResetSelection(key, history));
+        else ASSERT_EQ(VN_OK, ReserveSelectionReset(command, history));
+
+        // Find a new permutation in which the old row is due again.
+        TreePlan other;
+        for (U64 serial = 3; serial < 35; ++serial) {
+            auto next = Firing(s, root, serial, 77);
+            next.service = {At(.5), At(.75)};
+            next.hardEnd = At(.75);
+            ASSERT_EQ(VN_OK, LocateAt(s.Read(), next, history, other));
+            ASSERT_EQ(1u, other.selections.size());
+            const auto& order = other.selections.front().proposed.remaining;
+            ASSERT_EQ(2u, order.size());
+            if (order.front() == first) break;
+        }
+        const auto& order = other.selections.front().proposed.remaining;
+        ASSERT_EQ(first, order.front());
+        ASSERT_EQ(VN_OK, ReserveSelections(other, history));
+        if (reset == Applied) ASSERT_EQ(VN_OK, ApplySelectionReset(command, history));
+        if (reset != Scheduled) StartedThrough(other, At(.75), history);
+
+        const Service service{At(.75), At(3 * repeats)};
+        if (SelectionNeedsRefresh(running, history, service.through))
+            ASSERT_EQ(VN_OK, RefreshSelections(s.Read(), running, service, history, running));
+        ASSERT_EQ(VN_OK, Advance(s.Read(), running, service, history, running));
+        ASSERT_EQ(3u, running.selections.size());
+        EXPECT_EQ(first, running.selections[0].row);
+        EXPECT_EQ(order[0], running.selections[1].row);
+        EXPECT_EQ(order[1], running.selections[2].row);
+        EXPECT_EQ(VN_OK, ReserveSelections(running, history));
+    }
+}
+
 TEST(MusicSelection, ResetWhilePlayingRetainsTheSoundButRebuildsFutureRandomChoices) {
     for (const auto discipline : {harken::RandomDisciplineV1::Draw, harken::RandomDisciplineV1::Rotation}) {
         Score s;

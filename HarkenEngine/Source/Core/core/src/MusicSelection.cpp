@@ -37,8 +37,8 @@ auto AppliedAt(const SelectionRevision& stamp) noexcept {
     return std::tuple{stamp.appliedFrame, stamp.appliedSequence, stamp.appliedOrdinal};
 }
 
-const SelectionReset* PreviousReset(const SelectionHistory& h, const SelectionKey& key,
-                                    const SelectionTicket& t) noexcept {
+const SelectionHistory::PendingReset* PreviousReset(const SelectionHistory& h, const SelectionKey& key,
+                                                    const SelectionTicket& t) noexcept {
     const auto prior = std::find_if(h.pendingResets.rbegin(), h.pendingResets.rend(), [&](const auto& r) {
         return r.key == key && OrderAt(r) < OrderAt(t);
     });
@@ -272,6 +272,7 @@ SelectionState Project(const Identity& id, const ResolvedNode& node, const Selec
     SelectionState state;
     state.key = key;
     if (const auto* prior = PriorSelection(history, key, at, plan)) state = *prior;
+    else if (const auto* reset = PreviousReset(history, key, at)) state.resetInterval = reset->interval;
     if (!state.draws) state.cursor = config.initialCursor;
     return state;
 }
@@ -521,6 +522,7 @@ VnResult ResetSelection(const SelectionKey& oldKey, SelectionHistory& history) n
     const auto version = state->version;
     *state = {};
     state->version = version + 1;
+    state->resetInterval = stamp->value;
     state->key = key;
     std::erase_if(history.pending, [&](const auto& t) { return t.proposed.key == key; });
     return VN_OK;
@@ -543,7 +545,7 @@ VnResult ReserveSelectionReset(const SelectionReset& requested, SelectionHistory
     }
     const auto pos = std::upper_bound(pending.begin(), pending.end(), reset,
         [](const auto& a, const auto& b) { return OrderAt(a) < OrderAt(b); });
-    pending.insert(pos, reset);
+    pending.insert(pos, SelectionHistory::PendingReset{reset, stamp->value + 1});
     ++stamp->value;
     InvalidateAfter(reset, history);
     return VN_OK;
@@ -561,8 +563,9 @@ VnResult ApplySelectionReset(const SelectionReset& requested, SelectionHistory& 
             return t.proposed.key == reset.key && OrderAt(t) < OrderAt(reset);
         })) return VN_BACKPRESSURE;
     auto state = StateFor(history.committed, reset.key);
-    if (state == history.committed.end()) history.committed.push_back({reset.key});
-    else *state = SelectionState{reset.key};
+    SelectionState fresh{.key = reset.key, .resetInterval = it->interval};
+    if (state == history.committed.end()) history.committed.push_back(std::move(fresh));
+    else *state = std::move(fresh);
     std::tie(stamp->appliedFrame, stamp->appliedSequence, stamp->appliedOrdinal) = OrderAt(reset);
     pending.erase(it);
     return VN_OK;
