@@ -841,7 +841,7 @@ VnResult PrepareMusicTree(ContainerPreparationContext& context,
     auto* action = context.actionQueueInitialization.plan;
     if (!action) return VN_BAD_PACK;
     const auto& history = action->musicHistory ? *action->musicHistory : session.history;
-    const bool inherit = clock.generation > 1 && (clock.position || clock.fromEntry);
+    const bool inherit = clock.generation > 1;
     if ((inherit || action->startPosition) && context.root.kind != harken::PlayableKindV1::Container) {
         // Do not open media from the skipped prefix just to measure the timeline.
         const auto rc = mu::TimelineBounds(node, inputs.Reader().mixRate, tree->contentStart, tree->contentEnd);
@@ -860,11 +860,8 @@ VnResult PrepareMusicTree(ContainerPreparationContext& context,
     }
     if (inherit || action->startPosition) {
         request.mode = mu::StartMode::Position;
-        request.position = inherit ? (clock.fromEntry ? clock.position : tree->contentStart + clock.position)
-                                   : *action->startPosition;
-        if ((!inherit || clock.fromEntry) &&
-            (request.position < tree->contentStart || request.position >= tree->contentEnd))
-            return VN_INVALID_ARG;
+        request.position = inherit ? std::max(clock.position, tree->contentStart) : *action->startPosition;
+        if (request.position < tree->contentStart || request.position >= tree->contentEnd) return VN_INVALID_ARG;
         if (const auto rc = mu::LocateAt(inputs.Reader(), request, history, planned); rc != VN_OK) return rc;
     }
     if (clock.frozenAt != mu::forever) {
@@ -3544,7 +3541,7 @@ bool MusicTreeFinished(harken::EnginePlayableServiceRow& row, std::uint64_t fram
 }
 
 VnResult PrepareMusicSeek(harken::Engine& engine, Tree& old, harken::MusicSeekRoot& root,
-    mu::SelectionHistory& history, mu::I64 position, bool fromEntry, U64 at, bool& waiting) {
+    mu::SelectionHistory& history, mu::I64 position, U64 at, bool& waiting) {
     auto* row = engine.ResolvePlayableService(old.service);
     if (!row || !row->scheduleAggregate || !row->scheduleAggregate->musicTree ||
         row->scheduleAggregate->musicTree->tree.get() != &old || old.cancelled || old.failed ||
@@ -3566,9 +3563,7 @@ VnResult PrepareMusicSeek(harken::Engine& engine, Tree& old, harken::MusicSeekRo
     tree.through = PreparationThrough(engine, at);
     tree.nextOrdinal = old.nextOrdinal;
     if (old.plan.origin.identity.transport == mu::forever) return VN_INVALID_ARG;
-    // V1 offsets use the same pickup origin as Query on the active tree.
-    // Only entry-relative V2 seeks need the replacement score's bounds.
-    if (!fromEntry || tree.root.handle->self.kind == harken::PlayableKindV1::Container) {
+    if (tree.root.handle->self.kind == harken::PlayableKindV1::Container) {
         tree.contentStart = old.contentStart;
         tree.contentEnd = old.contentEnd;
     } else {
@@ -3576,13 +3571,14 @@ VnResult PrepareMusicSeek(harken::Engine& engine, Tree& old, harken::MusicSeekRo
                                            tree.contentStart, tree.contentEnd);
         if (rc != VN_OK) return rc;
     }
-    if (fromEntry && (position < tree.contentStart || position >= tree.contentEnd)) return VN_INVALID_ARG;
+    position = std::max(position, tree.contentStart);
+    if (position >= tree.contentEnd) return VN_INVALID_ARG;
     tree.plan.origin = old.plan.origin;
     auto& origin = tree.plan.origin;
     ++origin.identity.transport;
     origin.identity.mixOffset = 0;
     origin.mode = mu::StartMode::Position;
-    origin.position = fromEntry ? position : tree.contentStart + position;
+    origin.position = position;
     // Allow a control pass one layout step per frame of publication lead.
     // A long random queue can yield without imposing any depth or time limit.
     const U64 work = static_cast<U64>(engine.config.blockFrames) *

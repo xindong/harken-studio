@@ -209,9 +209,11 @@ protected:
     }
 
     // Without a sound device only the peak of each block can be read, and playback may start anywhere in a block.
-    // With a `position` the audition moves there as soon as it plays, and it has to be silent until then.
+    // With a `position` the audition moves there as soon as it plays, and it has to be silent until then. An Action can
+    // also move by that much, which is `relative`.
     void expectAuditionPlays(const ProjectItem& item, const std::vector<Change>& changes, const std::vector<double>& expected,
-                             std::optional<double> position = std::nullopt, std::optional<double> start = std::nullopt)
+                             std::optional<double> position = std::nullopt, std::optional<double> start = std::nullopt,
+                             bool relative = false)
     {
         SCOPED_TRACE("auditioning " + item.name().toStdString());
         auto& engine = AudioEngine::instance();
@@ -263,7 +265,7 @@ protected:
             while (!seek && waiting.elapsed() < 5000) {
                 service();
                 const auto handle = audition.getAudition(playing).playbackHandle;
-                seek = (item.type == Type::Action ? engine.seekAction(handle, {}, *position * 1000, false)
+                seek = (item.type == Type::Action ? engine.seekAction(handle, {}, *position * 1000, relative)
                                                   : engine.seekPreviewPlayable(handle, *position * 1000)).operationId;
             }
             ASSERT_NE(0u, seek);
@@ -533,6 +535,17 @@ TEST_F(MusicPackTest, AnAuditionReachesThePickupAndTheTail)
         expectAuditionPlays(*scene, {}, expected, std::nullopt, position);
     }
     expectAuditionPlays(*solo, {}, mix({{solo, -0.75, 0, 2.25}}, 3), std::nullopt, -0.25);
+}
+
+// The timeline begins 1.5 seconds before the Entry Point, half a second before the first sound.
+TEST_F(MusicPackTest, AStepBackEndsAtTheStartOfTheTimeline)
+{
+    auto* scene = create(nullptr, "Scene", Type::Segment);
+    auto* score = create(scene, "Score", Type::Track);
+    place(score, create(score, "Rest", Type::Container), -nanoseconds(1.5), nanoseconds(0.5));
+    auto* theme = sound(score, "Theme", 3);
+    place(score, theme, -nanoseconds(1), nanoseconds(3));
+    expectAuditionPlays(*play(scene), {}, mix({{theme, 0, 0, 3}}, 3), -60, std::nullopt, true);
 }
 
 TEST_F(MusicPackTest, ListsPassOverWhatHasNothingToPlay)

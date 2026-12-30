@@ -35,7 +35,7 @@ Blend 选择 Fixed 时，按起播时的变量值确定各子对象的增益，�
 
 - 嵌套按音乐树的实际路径、选择工作量、并发实例和声部预算核验。不要把旧表的默认 8 层作为 V22 的编辑限制。区分缺少功能 VN_CAPABILITY_UNAVAILABLE、容量不足 VN_PACK_RESIDENT_CAPACITY 和暂时无法提交 VN_BACKPRESSURE。
 - 兼容的试听修订保留已经排定的交接和正在播放的实例。后续交接读取新规则，新实例读取新内容。
-- Vn_ControlMusicAction 和 Unity 的 ActionFiring.ControlMusic 控制整组播放。暂停冻结逻辑时间，恢复后继续。Query 和 Seek 的 positionFrame 都从该音乐内容的起点计数，包含弱起。Vn_ControlMusicActionV2 和 ActionFiring.ControlMusicAtEntry 改从 Entry 计数，弱起为负。Vn_PostActionAtPosition 和 Actions.PostAtPosition 用同一坐标从指定位置开播，只接受一个立即执行的 Play，目标为 Segment、独立 Track 或 Sound，Sound 按源文件位置计算。Seek 使旧的待执行交接失效，按指定位置和变量重新定位。Stop 结束持续监听的 Match Live 和 Live By Region。
+- Vn_ControlMusicAction 和 Unity 的 ActionFiring.ControlMusic 控制整组播放。暂停冻结逻辑时间，恢复后继续。Query 和 Seek 的 positionFrame 都从 Entry 计数，弱起为负。Seek 到内容之前等于从头开始，到内容之后不受理。Vn_PostActionAtPosition 和 Actions.PostAtPosition 用同一坐标从指定位置开播，只接受一个立即执行的 Play，目标为 Segment、独立 Track 或 Sound，Sound 按源文件位置计算。Seek 使旧的待执行交接失效，按指定位置和变量重新定位。Stop 结束持续监听的 Match Live 和 Live By Region。
 
 ## 如何核对一次切换
 

@@ -238,25 +238,21 @@ TEST(MusicRevisionHost, LegacySeekPreservesQueriedPositionWhenPickupGrows) {
     ASSERT_NO_FATAL_FAILURE(host.Replace());
     ASSERT_NO_FATAL_FAILURE(host.Render(16));
 
-    VnMusicActionControlV1 legacy{sizeof(legacy), VN_MUSIC_ACTION_QUERY, host.firing, 0};
-    VnMusicActionStatusV1 prior{sizeof(prior)};
-    ASSERT_EQ(VN_OK, Vn_ControlMusicAction(&legacy, &prior));
-    ASSERT_LT(prior.positionFrame, rate / 2);
-    legacy.command = VN_MUSIC_ACTION_SEEK;
-    legacy.positionFrame = prior.positionFrame;
-    ASSERT_EQ(VN_OK, Vn_ControlMusicAction(&legacy, &prior));
+    VnMusicActionControlV1 query{sizeof(query), VN_MUSIC_ACTION_QUERY, host.firing, 0};
+    VnMusicActionStatusV1 status{sizeof(status)};
+    ASSERT_EQ(VN_OK, Vn_ControlMusicAction(&query, &status));
+    ASSERT_LT(status.positionFrame, 0);
+    VnMusicActionControlV1 seek{sizeof(seek), VN_MUSIC_ACTION_SEEK, host.firing, status.positionFrame};
+    ASSERT_EQ(VN_OK, Vn_ControlMusicAction(&seek, &status));
+    const auto cut = status.effectiveMixFrame;
     ASSERT_NO_FATAL_FAILURE(host.Render(24));
     // Entry has moved in the new source. The same musical position is now
     // in the second half of its pickup, not the newly added first half.
-    Sample(host, prior.effectiveMixFrame, .625f, 0);
-    VnMusicActionControlV2 seek{sizeof(seek), VN_MUSIC_ACTION_QUERY, host.firing, 0};
-    VnMusicActionStatusV2 status{sizeof(status)};
-    ASSERT_EQ(VN_OK, Vn_ControlMusicActionV2(&seek, &status));
-    const auto elapsed = host.pcm.size() - prior.effectiveMixFrame;
-    EXPECT_EQ(static_cast<std::int64_t>(legacy.positionFrame + elapsed) - rate / 2, status.positionFrame);
-    seek.command = VN_MUSIC_ACTION_SEEK;
+    Sample(host, cut, .625f, 0);
+    ASSERT_EQ(VN_OK, Vn_ControlMusicAction(&query, &status));
+    EXPECT_EQ(seek.positionFrame + static_cast<std::int64_t>(host.pcm.size() - cut), status.positionFrame);
     seek.positionFrame = -36000;
-    ASSERT_EQ(VN_OK, Vn_ControlMusicActionV2(&seek, &status));
+    ASSERT_EQ(VN_OK, Vn_ControlMusicAction(&seek, &status));
     ASSERT_NO_FATAL_FAILURE(host.Render(24));
     Sample(host, status.effectiveMixFrame, .25f, 0);
     ASSERT_NO_FATAL_FAILURE(host.Stop());
@@ -279,9 +275,9 @@ TEST(MusicRevisionHost, EntrySeekUsesBoundsOfReplacementScore) {
         std::fill(f.samples.begin() + rate, f.samples.begin() + 2 * rate, .625f);
         ASSERT_NO_FATAL_FAILURE(host.Replace());
         ASSERT_NO_FATAL_FAILURE(host.Render(16));
-        VnMusicActionControlV2 seek{sizeof(seek), VN_MUSIC_ACTION_SEEK, host.firing, rate * 3 / 2};
-        VnMusicActionStatusV2 status{sizeof(status)};
-        ASSERT_EQ(VN_OK, Vn_ControlMusicActionV2(&seek, &status));
+        VnMusicActionControlV1 seek{sizeof(seek), VN_MUSIC_ACTION_SEEK, host.firing, rate * 3 / 2};
+        VnMusicActionStatusV1 status{sizeof(status)};
+        ASSERT_EQ(VN_OK, Vn_ControlMusicAction(&seek, &status));
         ASSERT_NO_FATAL_FAILURE(host.Render(24));
         Sample(host, status.effectiveMixFrame, .625f, 0);
         ASSERT_NO_FATAL_FAILURE(host.Stop());

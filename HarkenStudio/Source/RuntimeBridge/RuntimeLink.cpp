@@ -294,32 +294,15 @@ bool hasAcceptedActionSeek()
 }
 
 VnResult controlMusic(VnActionFiringHandle firing, VnMusicActionCommand command,
-                      int64_t positionFrame, VnMusicActionStatusV2& status)
+                      int64_t positionFrame, VnMusicActionStatusV1& status)
 {
-    VnMusicActionControlV2 control{};
+    VnMusicActionControlV1 control{};
     control.structSize = sizeof(control);
     control.command = command;
     control.firing = firing;
     control.positionFrame = positionFrame;
     status = {};
     status.structSize = sizeof(status);
-    return Vn_ControlMusicActionV2(&control, &status);
-}
-
-// A step back ends at the start of the content, which is where the first version counts from.
-VnResult stepMusic(VnActionFiringHandle firing, double frames)
-{
-    VnMusicActionControlV1 control{};
-    control.structSize = sizeof(control);
-    control.firing = firing;
-    VnMusicActionStatusV1 status{};
-    status.structSize = sizeof(status);
-    const VnResult result = Vn_ControlMusicAction(&control, &status);
-    if (result != VN_OK)
-        return result;
-    control.command = VN_MUSIC_ACTION_SEEK;
-    control.positionFrame = static_cast<uint64_t>(std::llround(
-        std::max(0.0, static_cast<double>(status.positionFrame) + frames)));
     return Vn_ControlMusicAction(&control, &status);
 }
 
@@ -328,7 +311,7 @@ void serviceMusicSeek(RuntimeActionSeek& operation)
     ActionSeekInfo& info = operation.info;
     if (info.state != ActionSeekState::Accepted)
         return;
-    VnMusicActionStatusV2 status;
+    VnMusicActionStatusV1 status;
     const VnResult queryResult =
         controlMusic(operation.music, VN_MUSIC_ACTION_QUERY, 0, status);
     if (queryResult == VN_OK && status.state == VN_MUSIC_ACTION_SEEKING)
@@ -1957,15 +1940,16 @@ static ActionSeekStartResult startSeek(VnActionFiringHandle firing, double posit
         return result;
     }
     RuntimeActionSeek operation;
-    VnMusicActionStatusV2 music;
+    VnMusicActionStatusV1 music;
     VnResult nativeResult = controlMusic(firing, VN_MUSIC_ACTION_QUERY, 0, music);
     if (nativeResult == VN_OK)
     {
-        const double frames = positionMs * music.mixRate / 1000.0;
+        const double frame = positionMs * music.mixRate / 1000.0
+            + (relative ? static_cast<double>(music.positionFrame) : 0.0);
         operation.music = firing;
         operation.info.targetCount = music.rootCount;
-        nativeResult = relative ? stepMusic(firing, frames)
-            : controlMusic(firing, VN_MUSIC_ACTION_SEEK, std::llround(frames), music);
+        nativeResult = controlMusic(firing, VN_MUSIC_ACTION_SEEK,
+                                    std::llround(std::clamp(frame, -9.0e18, 9.0e18)), music);
     }
     else
     {
@@ -2003,7 +1987,7 @@ ActionSeekStartResult runtimeSeekPreview(uint64_t previewHandle, double position
 std::optional<int64_t> runtimePreviewPosition(uint64_t previewHandle)
 {
     VnActionFiringHandle firing = 0;
-    VnMusicActionStatusV2 status;
+    VnMusicActionStatusV1 status;
     if (!g_runtime.initialized
         || VnPreview_QueryPlayableFiring(static_cast<VnPreviewPlayableHandle>(previewHandle), &firing) != VN_PREVIEW_OK
         || controlMusic(firing, VN_MUSIC_ACTION_QUERY, 0, status) != VN_OK)

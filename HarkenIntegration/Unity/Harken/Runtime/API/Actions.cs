@@ -66,11 +66,12 @@ namespace Harken
         }
 
         /// <summary>
-        /// Controls all music roots of a live firing. Seek positions are absolute
-        /// output frames. Query again to observe completion or an asynchronous error.
+        /// Controls all music roots of a live firing. Positions are mix frames relative
+        /// to Entry, negative in the pickup. A seek before the content goes to its start.
+        /// Query again to observe completion or an asynchronous error.
         /// </summary>
         public VnResult ControlMusic(VnMusicActionCommand command,
-            out VnMusicActionStatusV1 status, ulong positionFrame = 0)
+            out VnMusicActionStatusV1 status, long positionFrame = 0)
         {
             VnMusicActionControlV1 desc = default;
             desc.structSize = MusicControlSize;
@@ -80,20 +81,6 @@ namespace Harken
             status = default;
             status.structSize = MusicStatusSize;
             return HarkenNative.Vn_ControlMusicAction(in desc, ref status);
-        }
-
-        /// <summary>Use mix frames relative to Entry. The pickup has negative positions.</summary>
-        public VnResult ControlMusicAtEntry(VnMusicActionCommand command,
-            out VnMusicActionStatusV2 status, long positionFrame = 0)
-        {
-            VnMusicActionControlV2 desc = default;
-            desc.structSize = (uint)Marshal.SizeOf<VnMusicActionControlV2>();
-            desc.command = (uint)command;
-            desc.firing = Handle;
-            desc.positionFrame = positionFrame;
-            status = default;
-            status.structSize = (uint)Marshal.SizeOf<VnMusicActionStatusV2>();
-            return HarkenNative.Vn_ControlMusicActionV2(in desc, ref status);
         }
 
         public VnResult Query(out VnActionFiringInfo info)

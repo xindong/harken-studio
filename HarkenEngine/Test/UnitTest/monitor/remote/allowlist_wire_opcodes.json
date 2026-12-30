@@ -463,10 +463,6 @@
     {
       "name": "Vn_PostActionAtPosition",
       "opcode": 200
-    },
-    {
-      "name": "Vn_ControlMusicActionV2",
-      "opcode": 201
     }
   ]
 }
