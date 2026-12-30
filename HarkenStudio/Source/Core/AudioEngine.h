@@ -49,7 +49,7 @@ public:
     explicit AudioEngine(QObject* parent = nullptr);
     ~AudioEngine() override;
 
-    bool initialize(int sampleRate = 0, int bufferSize = 0, int maxVoices = 64);
+    bool initialize(int sampleRate = 0, int bufferSize = 0, int maxVoices = 0);
     bool initialize(const harken::studio::bridge::EngineSessionConfig& config);
     void shutdown();
 
@@ -355,6 +355,7 @@ signals:
     void logMessage(int level, const QString& message);
     void meterDataReady(int meterId);
     void execErrorOccurred(int domain, QString errorType, QString message);
+    void voiceLimited(const QString& message);
 
 private slots:
     void onRuntimeServiceTimer();
@@ -377,6 +378,7 @@ private:
     void stopRuntimeSynchronization();
     void updateRuntimeServiceInterval();
     void consumeRuntimeNotifications();
+    void reportVoiceLimits();
     void refreshPlaybackPaths();
     void applyLivePropertyPreview();
     void resetLivePropertyPreview();

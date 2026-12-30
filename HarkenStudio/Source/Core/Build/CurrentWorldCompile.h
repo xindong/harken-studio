@@ -6,6 +6,7 @@
 
 #include "harken_current_world_compiler/CurrentWorldCompiler.h"
 #include "harken_project_schema/ProjectInput.h"
+#include "harken_studio_build/VoiceLimitTable.h"
 
 #include <map>
 #include <memory>
@@ -44,6 +45,7 @@ public:
     std::vector<harkencurrentworldcompiler::DuckingSendAuthoringV1> duckingSends;
     bool emitEmptySignalTables = false;
     std::vector<SoundSource> soundSources;
+    VoiceLimitTable voiceLimits;
     std::unordered_map<harken::studio::types::ObjectId, std::uint64_t> soundContentRevisions;
     std::shared_ptr<const bridge::CurrentWorldSoundPreparation> soundPreparation;
     std::uint64_t ownerBaseRevision = 0;

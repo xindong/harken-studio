@@ -5,6 +5,7 @@
 
 #include "harken_studio_build/WorldCodec.h"
 #include "harken_studio_build/BuildLimits.h"
+#include "harken_studio_build/VoiceLimitTable.h"
 #include "harken_studio_build/WorldValidation.h"
 #include "harken_studio_build/EffectEncoding.h"
 
@@ -963,6 +964,7 @@ bool CanonicalKindLegal(std::uint32_t entryKind, std::uint32_t packKind,
             (packKind == HK_PACK_KIND_CANONICAL_CONTENT && sharedResidentOwner);
     case HK_PACK_ENTRY_KIND_BINDING_DEFINITION:
     case HK_PACK_ENTRY_KIND_BINDING_ATTACHMENT:
+    case HK_PACK_ENTRY_KIND_VOICE_LIMITS:
         return PackIsCanonicalKind(packKind);
     case HK_PACK_ENTRY_KIND_CANONICAL_DEFINITION_PARTITION:
     case HK_PACK_ENTRY_KIND_PACK_REQUIREMENT_BLOCK:
@@ -1385,6 +1387,12 @@ harken::studio::build::PackResult ParsePackCanonicalImage(const std::uint8_t* by
             image.bindingAttachments.push_back(attachment);
             break;
         }
+        case HK_PACK_ENTRY_KIND_VOICE_LIMITS:
+            if (image.hasVoiceLimits || !IsNull(entry.id) || entry.relationOrdinal != 0 ||
+                !VoiceLimitsWellFormed({payload, static_cast<std::size_t>(entry.size)}, header.packKind))
+                return kPackInvalid;
+            image.hasVoiceLimits = true;
+            break;
         case HK_PACK_ENTRY_KIND_CONTAINER:
         case HK_PACK_ENTRY_KIND_VOICE_RECIPE:
             return harken::studio::build::kPackIncompatible;

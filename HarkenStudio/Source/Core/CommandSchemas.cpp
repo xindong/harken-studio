@@ -533,7 +533,7 @@ const QMap<QString, Contract>& contracts()
         }
 
         put({"init_engine"}, object({{"sample_rate", described(withDefault(integer(), 0), "Sample rate in Hz. Zero selects the engine/device default.")},
-            {"buffer_size", described(withDefault(integer(), 0), "Buffer size in frames. Zero selects the engine/device default.")}, {"max_voices", withDefault(integer(1), 64)},
+            {"buffer_size", described(withDefault(integer(), 0), "Buffer size in frames. Zero selects the engine/device default.")}, {"max_voices", described(withDefault(integer(0), 0), "Voices the engine reserves. Zero grows on demand. A nonzero value below the Global Max Voice Instances of the preview platform keeps previews from starting.")},
             {"device_mode", described(withDefault(choice({"real", "null", "null_realtime"}), "real"), "real uses an audio device; null runs the actual runtime silently without audio hardware and advances audio only when explicitly pumped; null_realtime also runs silently but advances audio in real time while output is started.")}}));
         put({"set_buffer_size"}, object({{"block_size", integer(1)}}, {"block_size"}));
         put({"post_action"}, object({{"name", text()}}, {"name"}));

@@ -1280,12 +1280,49 @@ void AudioEngine::consumeRuntimeNotifications()
     }
 }
 
+void AudioEngine::reportVoiceLimits()
+{
+    std::vector<bridge::VoiceLimitEvent> events;
+    const auto dropped = bridge::pollVoiceLimitEvents(events);
+    const auto* project = ProjectManager::instance().currentProject();
+    if (!project)
+        return;
+
+    using Scope = bridge::VoiceLimitEvent::Scope;
+    const auto describe = [&](harken::studio::types::ObjectId id) {
+        const auto* item = project->registry().item(authoringUuid(id));
+        return item ? project->itemPath(item) : objectIdString(id);
+    };
+    for (const auto& event : events) {
+        const auto outcome = event.stopped
+            ? tr("'%1' was stopped").arg(describe(event.soundId))
+            : tr("'%1' was not started").arg(describe(event.soundId));
+        if (event.scope == Scope::Platform) {
+            const auto* platform = ProjectPlatformSemantics::find(
+                project->platforms, authoringUuid(event.limitId));
+            emit voiceLimited(tr("Voice limit: %1 because platform '%2' reached Global Max Voice Instances (%3).")
+                .arg(outcome, platform ? platform->name : objectIdString(event.limitId),
+                     QString::number(event.maxInstances)));
+        } else if (event.scope == Scope::PerEmitter) {
+            emit voiceLimited(tr("Voice limit: %1 because '%2' reached Max Voice Instances (%3) on emitter %4.")
+                .arg(outcome, describe(event.limitId), QString::number(event.maxInstances),
+                     QString::number(event.emitter)));
+        } else {
+            emit voiceLimited(tr("Voice limit: %1 because '%2' reached Max Voice Instances (%3).")
+                .arg(outcome, describe(event.limitId), QString::number(event.maxInstances)));
+        }
+    }
+    if (dropped != 0)
+        emit voiceLimited(tr("Voice limit: %1 more records were not kept.").arg(dropped));
+}
+
 void AudioEngine::onMonitorTimer()
 {
     if (!session_)
         return;
 
     consumeRuntimeNotifications();
+    reportVoiceLimits();
     refreshPlaybackPaths();
 
     int count = session_->activeVoiceCount();

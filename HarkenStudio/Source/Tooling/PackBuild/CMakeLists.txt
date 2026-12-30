@@ -5,6 +5,7 @@ add_library(harken_studio_pack_build STATIC
     src/WorldCodec.cpp
     src/WorldArtifact.cpp
     src/PackImage.cpp
+    src/VoiceLimitTable.cpp
 )
 target_include_directories(harken_studio_pack_build PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/include

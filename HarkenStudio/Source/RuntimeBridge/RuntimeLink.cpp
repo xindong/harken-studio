@@ -35,6 +35,7 @@
 #include <tuple>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 namespace harken::studio {
@@ -155,6 +156,7 @@ struct RuntimeState {
     std::unordered_map<uint64_t, RuntimeActionSeek> actionSeeks;
     std::vector<uint64_t> endedPlaybackHandles;
     std::vector<EngineNotification> pendingNotifications;
+    uint64_t droppedVoiceLimitEvents = 0;
     uint64_t notificationGeneration = 0;
     QMutex notificationMutex;
     uint64_t nextPlaybackHandle = 1;
@@ -529,7 +531,7 @@ VnConfig makeConfig(const EngineSessionConfig& config)
     c.structSize = sizeof(VnConfig);
     c.sampleRate = positiveOrDefault(config.sampleRate, 48000);
     c.blockFrames = positiveOrDefault(config.bufferSize, 256);
-    c.maxVoices = positiveOrDefault(config.maxVoices, 64);
+    c.maxVoices = static_cast<uint32_t>(std::max(config.maxVoices, 0));
     c.maxActions = 65536;
     c.voiceSendSlots = 8;
     c.fxSlotsPerVoice = 8;
@@ -882,6 +884,7 @@ void runtimeTerm()
         ++g_runtime.notificationGeneration;
         g_runtime.pendingNotifications.clear();
     }
+    g_runtime.droppedVoiceLimitEvents = 0;
     g_runtime.voicePitchCentsByName.clear();
     g_runtime.voiceVolumeDbByName.clear();
     g_runtime.voiceSpatMixByName.clear();
@@ -1055,6 +1058,28 @@ void runtimeDrainStudioNotifications(std::vector<EngineNotification>& out)
     QMutexLocker lock(&g_runtime.notificationMutex);
     out = std::move(g_runtime.pendingNotifications);
     g_runtime.pendingNotifications.clear();
+}
+
+uint64_t runtimeDrainVoiceLimitEvents(std::vector<VoiceLimitEvent>& out)
+{
+    if (!g_runtime.initialized)
+        return 0;
+    std::array<VnVoiceLimitEventV1, 64> events;
+    uint32_t count = 0;
+    uint64_t dropped = g_runtime.droppedVoiceLimitEvents;
+    do {
+        count = 0;
+        if (Vn_DrainVoiceLimitEvents(events.data(), static_cast<uint32_t>(events.size()),
+                                     &count, &dropped) != VN_OK)
+            break;
+        for (uint32_t i = 0; i < count; ++i) {
+            const auto& event = events[i];
+            out.push_back({fromNative(event.soundId), fromNative(event.limitId), event.emitter,
+                event.maxInstances, static_cast<VoiceLimitEvent::Scope>(event.scope),
+                event.behavior == VN_VOICE_LIMIT_STOP_OLDEST});
+        }
+    } while (count == events.size());
+    return dropped - std::exchange(g_runtime.droppedVoiceLimitEvents, dropped);
 }
 
 void runtimePublishMeterPeaks()
@@ -2266,14 +2291,14 @@ RuntimeProjectGenerationPrepareStatus runtimePrepareProjectGeneration(
 }
 
 RuntimeProjectGenerationPrepareStatus runtimePrepareProjectGeneration(
-    const VnPreviewProjectDescV4& view, RuntimePreparedProject& out)
+    const VnPreviewProjectDescV5& view, RuntimePreparedProject& out)
 {
     if (out.Valid())
         return RuntimeProjectGenerationPrepareStatus::InvalidView;
     if (!runtimeIsActive())
         return RuntimeProjectGenerationPrepareStatus::RuntimeUnavailable;
     return static_cast<RuntimeProjectGenerationPrepareStatus>(
-        VnPreview_PrepareProjectV4(&view, &out.handle));
+        VnPreview_PrepareProjectV5(&view, &out.handle));
 }
 
 RuntimeProjectGenerationCommitStatus runtimeCommitPreparedProjectGeneration(

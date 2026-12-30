@@ -87,7 +87,7 @@ EngineResult registerPreviewMedia(harken::studio::types::ObjectId soundId, const
 struct EngineSessionConfig {
     int sampleRate = 0;   // 0 = keep engine default
     int bufferSize = 0;   // 0 = keep engine default
-    int maxVoices  = 64;
+    int maxVoices  = 0;   // 0 = grow on demand
     EngineDeviceMode deviceMode = EngineDeviceMode::Real;
 };
 

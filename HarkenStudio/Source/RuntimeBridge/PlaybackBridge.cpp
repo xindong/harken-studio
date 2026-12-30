@@ -811,6 +811,12 @@ void pollEngineNotifications(std::vector<EngineNotification>& out)
         out.push_back(std::move(item));
 }
 
+uint64_t pollVoiceLimitEvents(std::vector<VoiceLimitEvent>& out)
+{
+    out.clear();
+    return Detail::runtimeDrainVoiceLimitEvents(out);
+}
+
 bool findModulatorPreset(const QString& name, ModulatorPresetDesc& out)
 {
     Q_UNUSED(name);

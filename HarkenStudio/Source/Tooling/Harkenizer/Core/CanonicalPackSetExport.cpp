@@ -522,6 +522,7 @@ struct PackMeta
     PackResidentMedia residentMedia;
     bool retained = false;
     bool metadataUpdated = false;
+    bool voiceLimitsUpdated = false;
     bool skipped = false;
     bool failed = false;
     bool current = false;
@@ -1988,6 +1989,51 @@ bool harmonizePublicationCapacity(std::vector<PackMeta>* packs,
     return true;
 }
 
+bool isSoundMediaEntry(std::uint32_t kind)
+{
+    return kind == HK_PACK_ENTRY_KIND_SOUND_MEDIA_REFERENCE || kind == HK_PACK_ENTRY_KIND_MEDIA;
+}
+
+std::vector<std::uint8_t> voiceLimitPayload(const ProjectData& project, const ProjectPlatformId& platform,
+                                            std::uint32_t packKind,
+                                            const std::set<harken::studio::types::ObjectId>& sounds)
+{
+    harken::studio::build::VoiceLimitTable limits;
+    limits.platformId = runtimeObjectId(platform);
+    if (packKind == HK_PACK_KIND_INIT)
+        limits.globalLimit = static_cast<std::uint32_t>(project.globalMaxVoiceInstancesFor(platform));
+    for (const auto& id : sounds) {
+        const auto* sound = project.registry().item(authoringUuid(id));
+        limits.sounds.emplace(id, sound ? voiceLimitRules(*sound, platform)
+                                        : std::vector<harken::studio::build::VoiceLimitRule>{});
+    }
+    return harken::studio::build::EncodeVoiceLimits(limits);
+}
+
+// The Runtime requires every Pack of a platform to agree on the limits, so
+// retained Packs take the current ones as well.
+void applyVoiceLimits(const ProjectData& project, const ProjectPlatformId& platform,
+                      std::vector<PackMeta>* packs)
+{
+    for (auto& pack : *packs) {
+        auto& entries = pack.retained ? pack.previousEntries : pack.resourceEntries;
+        std::set<harken::studio::types::ObjectId> sounds;
+        for (const auto& entry : entries)
+            if (isSoundMediaEntry(entry.kind)) sounds.insert(entry.id);
+        bridge::PackBuildSession::CanonicalPackEntry limits;
+        limits.kind = HK_PACK_ENTRY_KIND_VOICE_LIMITS;
+        limits.vintage = HK_PACK_VOICE_LIMITS_VINTAGE;
+        limits.payload = voiceLimitPayload(project, platform, pack.packKind, sounds);
+        const auto existing = std::find_if(entries.begin(), entries.end(), [](const auto& entry) {
+            return entry.kind == HK_PACK_ENTRY_KIND_VOICE_LIMITS;
+        });
+        if (existing != entries.end() && existing->payload == limits.payload) continue;
+        if (existing != entries.end()) *existing = std::move(limits);
+        else entries.push_back(std::move(limits));
+        if (pack.retained) pack.metadataUpdated = pack.voiceLimitsUpdated = true;
+    }
+}
+
 bool readExistingPack(const QDir& output, const QString& path,
                       const QString& projectId, const QString& platformId,
                       PackMeta* pack, QString* error)
@@ -3430,6 +3476,7 @@ ProjectPackExporter::ExportResult ExportCanonicalPackSet(
     }
     if (!harmonizePublicationCapacity(&packs, request.options.packBuildState.get(), std::move(receivers), &compileError))
         return fail(compileError);
+    applyVoiceLimits(project, QUuid(request.options.platform), &packs);
     std::set<harken::studio::types::ObjectId> bindingIds;
     std::erase_if(lowering.programs, [&](const auto& program) {
         return !bindingIds.insert(program.bindingId).second;
@@ -3891,6 +3938,8 @@ ProjectPackExporter::ExportResult ExportCanonicalPackSet(
         result.outputs.append(output);
         if (request.options.packBuildState && !pack.resourceFingerprint.isEmpty())
             request.options.packBuildState->setResourceFingerprint(pack.fileName, pack.resourceFingerprint);
+        if (request.options.packBuildState && pack.voiceLimitsUpdated)
+            request.options.packBuildState->discardInputs(pack.fileName);
         pack.previousEntries.clear();
         pack.resourceEntries.clear();
         reportProgress(pack, 100, pack.skipped ? PackGenerationStage::Skipped : PackGenerationStage::Complete);
@@ -4267,10 +4316,17 @@ bool cleanPackExports(const QDir& root, const ProjectData& project,
     return true;
 }
 
+struct PublishedVoiceLimits
+{
+    std::set<harken::studio::types::ObjectId> sounds;
+    std::vector<std::uint8_t> payload;
+};
+
 bool readExistingPackPartition(const QString& fullPath, const QString& projectId,
                                harken::studio::build::CurrentWorldBodyImage* outBody,
                                harken::studio::build::WorldCapacitySummaryV1* outCapacity,
-                               harken::studio::build::CanonicalBusTriple* outBusTriple = nullptr)
+                               harken::studio::build::CanonicalBusTriple* outBusTriple = nullptr,
+                               PublishedVoiceLimits* outVoiceLimits = nullptr)
 {
     QFile file(fullPath);
     if (!file.open(QIODevice::ReadOnly)) return false;
@@ -4295,16 +4351,23 @@ bool readExistingPackPartition(const QString& fullPath, const QString& projectId
     const QByteArray rawDir = file.read(static_cast<qint64>(dirBytes));
     if (static_cast<std::uint64_t>(rawDir.size()) != dirBytes) return false;
     const auto* dirData = reinterpret_cast<const std::uint8_t*>(rawDir.constData());
+    bool found = false;
     for (std::uint32_t i = 0; i < header.entryCount; ++i) {
         const auto entry = harken::studio::build::ReadPackDirectoryEntry(dirData + static_cast<std::size_t>(i) * entryBytes);
-        if (entry.kind != HK_PACK_ENTRY_KIND_CANONICAL_DEFINITION_PARTITION) continue;
-        if (entry.size < harken::studio::build::kPackBytes<HkPackCanonicalPartitionHeader>
+        if (outVoiceLimits && isSoundMediaEntry(entry.kind)) outVoiceLimits->sounds.insert(entry.id);
+        const bool isPartition = entry.kind == HK_PACK_ENTRY_KIND_CANONICAL_DEFINITION_PARTITION;
+        if (!isPartition && !(outVoiceLimits && entry.kind == HK_PACK_ENTRY_KIND_VOICE_LIMITS)) continue;
+        if ((isPartition && entry.size < harken::studio::build::kPackBytes<HkPackCanonicalPartitionHeader>)
             || entry.offset > static_cast<std::uint64_t>(fileSize)
             || entry.size > static_cast<std::uint64_t>(fileSize) - entry.offset)
             return false;
         if (!file.seek(static_cast<qint64>(entry.offset))) return false;
         const QByteArray payload = file.read(static_cast<qint64>(entry.size));
         if (static_cast<std::uint64_t>(payload.size()) != entry.size) return false;
+        if (!isPartition) {
+            outVoiceLimits->payload.assign(payload.begin(), payload.end());
+            continue;
+        }
         harken::studio::build::PackCanonicalPartitionHeader partHeader;
         if (!harken::studio::build::ReadPackCanonicalPartitionHeader(
                 reinterpret_cast<const std::uint8_t*>(payload.constData()), payload.size(), &partHeader))
@@ -4316,9 +4379,9 @@ bool readExistingPackPartition(const QString& fullPath, const QString& projectId
             return false;
         *outCapacity = outBody->ProductionView()->capacity;
         if (outBusTriple) *outBusTriple = harken::studio::build::PartitionBusTriple(partHeader);
-        return true;
+        found = true;
     }
-    return false;
+    return found;
 }
 
 QString normalizeApprovalPath(const QString& path)
@@ -4814,6 +4877,7 @@ PackOutputPreflightResult PreflightPackOutputs(
                 std::unique_ptr<harken::studio::build::CurrentWorldBodyImage> body;
                 harken::studio::build::WorldCapacitySummaryV1 capacity;
                 harken::studio::build::CanonicalBusTriple busTriple{};
+                PublishedVoiceLimits voiceLimits;
             };
             std::vector<LoadedCandidate> loadedCandidates;
             loadedCandidates.reserve(capacityCandidates.size());
@@ -4824,7 +4888,8 @@ PackOutputPreflightResult PreflightPackOutputs(
                 loaded.retained = cand.retained;
                 loaded.body = std::make_unique<harken::studio::build::CurrentWorldBodyImage>();
                 loaded.readable = readExistingPackPartition(
-                    cand.fullPath, project.projectId, loaded.body.get(), &loaded.capacity, &loaded.busTriple);
+                    cand.fullPath, project.projectId, loaded.body.get(), &loaded.capacity, &loaded.busTriple,
+                    &loaded.voiceLimits);
                 if (loaded.readable)
                     mergeCapacity(&common, loaded.capacity);
             }
@@ -4971,7 +5036,10 @@ PackOutputPreflightResult PreflightPackOutputs(
                 const bool capacityGrows = mergeCapacity(&cap, common);
                 const bool busTripleChanged = !loaded.retained && hasCurrentBusTriple
                     && !harken::studio::build::CanonicalBusTripleEqual(loaded.busTriple, currentBusTriple);
-                if (capacityGrows || busTripleChanged)
+                const bool voiceLimitsChanged = loaded.retained && loaded.voiceLimits.payload
+                    != voiceLimitPayload(project, QUuid(platform), HK_PACK_KIND_CANONICAL_CONTENT,
+                                         loaded.voiceLimits.sounds);
+                if (capacityGrows || busTripleChanged || voiceLimitsChanged)
                     addWrite(loaded.fullPath);
             }
         }

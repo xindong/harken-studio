@@ -10,6 +10,7 @@
 #include "PlayablePropertyAuthoringV1.h"
 #include "SoundSourceSemantics.h"
 #include "Tooling/Harkenizer/Core/CanonicalRuntimeProjectAdapterPrivate.h"
+#include "Tooling/Harkenizer/Core/CurrentWorldProjectAdapter.h"
 #include "Tooling/Harkenizer/Core/PackBuildPlan.h"
 #include "Tooling/Harkenizer/Core/SoundSourceDerivative.h"
 
@@ -66,6 +67,15 @@ QJsonObject withoutMediaGroups(QJsonObject fields)
     return fields;
 }
 
+QString voiceLimitDigest(const build::VoiceLimitTable& limits)
+{
+    const auto bytes = build::EncodeVoiceLimits(limits);
+    return QString::fromLatin1(QCryptographicHash::hash(
+        QByteArrayView(bytes.data(), static_cast<qsizetype>(bytes.size())), QCryptographicHash::Sha256).toHex());
+}
+
+// Limits reach a Pack resolved for its platform, so they are tracked there
+// instead of through the authored objects.
 void removeVoiceLimits(QJsonObject& item)
 {
     const auto componentsKey = QStringLiteral("components");
@@ -167,6 +177,7 @@ void PackBuildState::select(const ProjectPackExporter::ExportOptions& options, c
     packMetadataMatches_.clear();
     current_.clear();
     resources_.clear();
+    discardedInputs_.clear();
     records_.clear();
     objectCount_ = mediaCount_ = residentMediaCount_ = actionCount_ = 0;
     inputsReady_ = false;
@@ -296,6 +307,7 @@ void PackBuildState::deriveInputs(const QSet<QString>* successfulPaths)
         if (successfulPaths && !successfulPaths->contains(path)) continue;
         if (!successfulPaths && options.cancelCheck && options.cancelCheck()) { reusable_ = false; return; }
         QJsonObject definitions, sources, references, embedded, external;
+        build::VoiceLimitTable voiceLimits;
         bool valid = true;
         bool hasSteps = false;
         QUuid objectGuid;
@@ -336,6 +348,8 @@ void PackBuildState::deriveInputs(const QSet<QString>* successfulPaths)
                         reference.insert(QStringLiteral("externalPath"), externalMediaPath(*ref));
                     sources.insert(sound + QLatin1Char('/') + entry.sourceEntryId.toString(QUuid::WithoutBraces), reference);
                     if (entries != &variant.closure.media) continue;
+                    if (const auto* item = project.registry().item(authoringUuid(entry.soundStableId)))
+                        voiceLimits.sounds.emplace(entry.soundStableId, voiceLimitRules(*item, platform->id));
                     if (ref->readMode == PackMediaReadMode::Resident) resident.emplace(ref->mediaId, ref->location);
                     auto packageReference = reference;
                     packageReference.remove(QStringLiteral("conversionKey"));
@@ -355,7 +369,8 @@ void PackBuildState::deriveInputs(const QSet<QString>* successfulPaths)
         QJsonObject identity{
             {QStringLiteral("common"), commonDigest}, {QStringLiteral("key"), key},
             {QStringLiteral("language"), unit.variant.language},
-            {QStringLiteral("definitions"), definitions}, {QStringLiteral("sources"), sources}};
+            {QStringLiteral("definitions"), definitions}, {QStringLiteral("sources"), sources},
+            {QStringLiteral("voiceLimits"), voiceLimitDigest(voiceLimits)}};
         const auto input = valid ? digest(identity) : QString();
         unitInputs.insert(path, input);
         identity.insert(QStringLiteral("common"), publicationCommon);
@@ -391,7 +406,8 @@ void PackBuildState::deriveInputs(const QSet<QString>* successfulPaths)
             {QStringLiteral("common"), commonDigest}, {QStringLiteral("globals"), globals},
             {QStringLiteral("units"), unitInputs}, {QStringLiteral("partial"), options.updateSelectedOnly},
             {QStringLiteral("language"), options.language},
-            {QStringLiteral("defaultLanguage"), project.defaultLanguage}};
+            {QStringLiteral("defaultLanguage"), project.defaultLanguage},
+            {QStringLiteral("globalMaxVoiceInstances"), project.globalMaxVoiceInstancesFor(platform->id)}};
         inputs_.insert(QStringLiteral("Init.bytes"), digest(initIdentity));
         initIdentity.insert(QStringLiteral("common"), publicationCommon);
         initIdentity.insert(QStringLiteral("units"), publicationUnits);
@@ -656,6 +672,11 @@ void PackBuildState::setResourceFingerprint(const QString& path, const QString& 
     resources_.insert(path, resourceFormatPrefix() + fingerprint);
 }
 
+void PackBuildState::discardInputs(const QString& path)
+{
+    discardedInputs_.insert(path);
+}
+
 void PackBuildState::save(const ExportResult& result, const std::vector<BuildRecord>& records)
 {
     if (!inputsReady_ && !result.canceled && !result.outputs.isEmpty()) {
@@ -710,6 +731,10 @@ void PackBuildState::save(const ExportResult& result, const std::vector<BuildRec
             if (!waveforms.contains(file)) waveforms.append(file);
         }
         if (!waveforms.isEmpty()) row.insert(QStringLiteral("waveforms"), waveforms);
+        if (discardedInputs_.contains(path)) {
+            row.remove(QStringLiteral("input"));
+            row.remove(QStringLiteral("publicationInput"));
+        }
         packs_.insert(path, row);
     }
     for (const auto& record : records) {

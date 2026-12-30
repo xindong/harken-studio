@@ -2482,24 +2482,6 @@ void verifyIncrementalPublication(const QString& directory)
     EXPECT_EQ(forced.builtPackCount, 3);
     EXPECT_EQ(forced.skippedPackCount, 0);
     EXPECT_NE(QFileInfo(live.filePath("Init.bytes")).lastModified(), timestamps.value(QStringLiteral("Init.bytes")));
-    QMap<QString, QByteArray> published;
-    for (const auto& name : publicationFiles(live.path())) published.insert(name, readFileBytes(live.filePath(name)));
-    const auto platformId = project.platforms.front().id;
-    project.globalMaxVoiceInstances.insert(platformId, 8);
-    for (auto* item : {project.layers().front().rootItem.get(),
-                       project.layers().front().rootItem->children().front().get()}) {
-        item->comp<harken::studio::VMixNode>()->voiceLimit.enabled = true;
-        item->comp<harken::studio::VMixNode>()->ignoreParentVoiceLimit = true;
-        item->platformOverrides.ensure(platformId)->voiceLimit = harken::studio::VoiceLimit{true, 2};
-    }
-    opts.forceReexport = false;
-    const auto limited = buildPersistedPackSet(project, outputRoot, opts);
-    ASSERT_TRUE(limited.success) << limited.error.toStdString();
-    EXPECT_EQ(limited.builtPackCount, 0);
-    opts.forceReexport = true;
-    ASSERT_TRUE(buildPersistedPackSet(project, outputRoot, opts).success);
-    for (auto it = published.cbegin(); it != published.cend(); ++it)
-        EXPECT_EQ(readFileBytes(live.filePath(it.key())), it.value()) << it.key().toStdString();
     registry.clear();
 }
 
@@ -2844,6 +2826,200 @@ TEST(ProjectPackExport, PartialPublicationUpdatesSharedSoundRoutesIndependently)
     EXPECT_EQ(readFileBytes(live.filePath("One.bytes")), one);
 }
 
+
+namespace {
+
+class ActivatedPackSet
+{
+public:
+    void activate(const QString& directory, const QStringList& contentPacks)
+    {
+        const auto packs = readPublication(directory);
+        std::vector<QByteArray> paths;
+        std::vector<VnCanonicalPackSetMemberV1> members;
+        for (const auto& name : QStringList{QStringLiteral("Init")} + contentPacks) {
+            paths.push_back(QDir(directory).filePath(name + QStringLiteral(".bytes")).toUtf8());
+            VnCanonicalPackSetMemberV1 member{};
+            member.structSize = sizeof(member);
+            member.packKind = members.empty() ? VN_CANONICAL_PACK_SET_MEMBER_INIT
+                                              : VN_CANONICAL_PACK_SET_MEMBER_CONTENT;
+            member.packStableId = findByName(packs, name).value("packStableId").toString().toULongLong();
+            members.push_back(member);
+        }
+        for (std::size_t i = 0; i < members.size(); ++i) members[i].utf8Path = paths[i].constData();
+        std::sort(members.begin() + 1, members.end(), [](const auto& left, const auto& right) {
+            return left.packStableId < right.packStableId;
+        });
+        VnConfig config{};
+        config.structSize = sizeof(config);
+        config.deviceMode = VN_DEVICE_NULL;
+        config.sampleRate = 48000;
+        config.blockFrames = 256;
+        ASSERT_EQ(VN_OK, Vn_Init(&config));
+        running_ = true;
+        std::vector<VnCanonicalPackSetMemberResultV1> rows(members.size());
+        for (auto& row : rows) row.structSize = sizeof(row);
+        VnCanonicalPackSetActivationDescV1 load{};
+        load.structSize = sizeof(load);
+        load.setRevision = 1;
+        load.memberCount = load.outputMemberCapacity = static_cast<uint32_t>(members.size());
+        load.memberStructSize = sizeof(members[0]);
+        load.outputMemberStructSize = sizeof(rows[0]);
+        load.members = members.data();
+        load.outputMembers = rows.data();
+        VnCanonicalPackSetActivationReportV1 report{};
+        report.structSize = sizeof(report);
+        ASSERT_EQ(VN_OK, Vn_ActivateCanonicalPackSetV1(&load, &report));
+        ASSERT_EQ(VN_OK, Vn_CreateEmitter(&emitter_));
+    }
+
+    std::vector<VnVoiceLimitEventV1> post(uint32_t action, int times)
+    {
+        for (int i = 0; i < times; ++i) {
+            VnPostActionDesc desc{};
+            desc.structSize = sizeof(desc);
+            desc.actionId = harkentest::ObjectId(kStableIdBias + action);
+            desc.emitter = emitter_;
+            VnActionFiringHandle firing{};
+            EXPECT_EQ(VN_OK, Vn_PostAction(&desc, &firing));
+        }
+        for (int i = 0; i < 4; ++i) {
+            EXPECT_EQ(VN_OK, Vn_Update());
+            VnPreview_PumpNullMixer(1);
+        }
+        EXPECT_EQ(VN_OK, Vn_Update());
+        std::vector<VnVoiceLimitEventV1> events(64);
+        uint32_t count = 0;
+        uint64_t dropped = 0;
+        EXPECT_EQ(VN_OK, Vn_DrainVoiceLimitEvents(events.data(), 64, &count, &dropped));
+        events.resize(count);
+        return events;
+    }
+
+    ~ActivatedPackSet() { if (running_) Vn_Term(); }
+
+private:
+    VnEmitterHandle emitter_{};
+    bool running_ = false;
+};
+
+struct VoiceLimitProject
+{
+    QTemporaryDir directory;
+    harken::studio::ProjectData project = HarkenTest::projectWithPlatforms({"Windows"});
+    harken::studio::ProjectPackExporter::ExportOptions options;
+    QString root;
+    QDir live;
+    QMap<QString, QByteArray> previous;
+
+    void setup()
+    {
+        ASSERT_TRUE(directory.isValid());
+        auto& registry = harken::studio::AssetRegistry::instance();
+        registry.clear();
+        registry.setProjectRoot(directory.path());
+        const auto tone = registerToneAsset(directory.path(), "tone.wav", 0.2f, 48000);
+        ASSERT_NO_FATAL_FAILURE(buildProject(project, directory.path(), tone, tone,
+            {{QStringLiteral("One"), 21, kSharedSoundObjectId}, {QStringLiteral("Two"), 22, kSoloSoundObjectId}}));
+        project.buildExportPackMetadata = true;
+        root = directory.filePath("exports");
+        live = QDir(QDir(root).filePath("Windows"));
+        options.platform = HarkenTest::platformIdString("Windows");
+    }
+
+    harken::studio::ProjectItem& layer() { return *project.layers().front().rootItem; }
+    harken::studio::ProjectItem& sound(int index) { return *layer().children().at(index); }
+    static harken::studio::VMixNode& mix(harken::studio::ProjectItem& item)
+    {
+        return *item.comp<harken::studio::VMixNode>();
+    }
+
+    QStringList exportChanges(const QString& only = {})
+    {
+        options.updateSelectedOnly = !only.isEmpty();
+        options.onlyPackPaths = only.isEmpty() ? decltype(options.onlyPackPaths){}
+                                               : decltype(options.onlyPackPaths){only};
+        const auto result = buildPersistedPackSet(project, root, options);
+        EXPECT_TRUE(result.success) << result.error.toStdString();
+        QStringList changed;
+        for (const auto& name : {QStringLiteral("Init"), QStringLiteral("One"), QStringLiteral("Two")}) {
+            const auto bytes = readFileBytes(live.filePath(name + QStringLiteral(".bytes")));
+            if (previous.value(name) != bytes) changed.append(name);
+            previous.insert(name, bytes);
+        }
+        return changed;
+    }
+
+    ~VoiceLimitProject() { harken::studio::AssetRegistry::instance().clear(); }
+};
+
+}
+
+TEST(ProjectPackExport, VoiceLimitEditsRewriteOnlyThePacksTheyReach)
+{
+    using harken::studio::VoiceLimit;
+    VoiceLimitProject context;
+    ASSERT_NO_FATAL_FAILURE(context.setup());
+    const QStringList everything{"Init", "One", "Two"};
+    ASSERT_EQ(context.exportChanges(), everything);
+    context.mix(context.sound(0)).voiceLimit = {true, 4};
+    EXPECT_EQ(context.exportChanges(), QStringList{"One"});
+    context.mix(context.layer()).voiceLimit = {true, 8};
+    EXPECT_EQ(context.exportChanges(), (QStringList{"One", "Two"}));
+    context.mix(context.sound(1)).ignoreParentVoiceLimit = true;
+    EXPECT_EQ(context.exportChanges(), QStringList{"Two"});
+    context.project.globalMaxVoiceInstances.insert(HarkenTest::platformId("Windows"), 32);
+    EXPECT_EQ(context.exportChanges(), QStringList{"Init"});
+    context.layer().platformOverrides.ensure(HarkenTest::platformId("Android"))->voiceLimit = VoiceLimit{true, 2};
+    context.project.globalMaxVoiceInstances.insert(HarkenTest::platformId("Android"), 16);
+    EXPECT_EQ(context.exportChanges(), QStringList{});
+    context.layer().platformOverrides.ensure(HarkenTest::platformId("Windows"))->voiceLimit = VoiceLimit{true, 2};
+    EXPECT_EQ(context.exportChanges(), QStringList{"One"});
+    context.options.forceReexport = true;
+    EXPECT_EQ(context.exportChanges(), QStringList{});
+}
+
+TEST(ProjectPackExport, ExportedVoiceLimitsApplyInTheRuntime)
+{
+    VoiceLimitProject context;
+    ASSERT_NO_FATAL_FAILURE(context.setup());
+    context.mix(context.layer()).voiceLimit = {true, 3};
+    context.mix(context.sound(0)).voiceLimit = {true, 1, harken::studio::VoiceLimitScope::PerEmitter,
+        harken::studio::VoiceLimitBehavior::StopOldest};
+    context.exportChanges();
+    ActivatedPackSet runtime;
+    ASSERT_NO_FATAL_FAILURE(runtime.activate(context.live.path(), {"One", "Two"}));
+
+    const auto stopped = runtime.post(21, 2);
+    ASSERT_EQ(stopped.size(), 1u);
+    EXPECT_EQ(harkentest::ToStudio(stopped[0].limitId), context.sound(0).runtimeId());
+    EXPECT_EQ(stopped[0].behavior, VN_VOICE_LIMIT_STOP_OLDEST);
+    EXPECT_EQ(stopped[0].scope, VN_VOICE_LIMIT_SCOPE_EMITTER);
+
+    const auto rejected = runtime.post(22, 3);
+    ASSERT_EQ(rejected.size(), 1u);
+    EXPECT_EQ(harkentest::ToStudio(rejected[0].limitId), context.layer().runtimeId());
+    EXPECT_EQ(harkentest::ToStudio(rejected[0].soundId), context.sound(1).runtimeId());
+    EXPECT_EQ(rejected[0].behavior, VN_VOICE_LIMIT_REJECT_NEW);
+}
+
+TEST(ProjectPackExport, PartialPublicationKeepsVoiceLimitsConsistent)
+{
+    VoiceLimitProject context;
+    ASSERT_NO_FATAL_FAILURE(context.setup());
+    context.exportChanges();
+    context.mix(context.layer()).voiceLimit = {true, 2};
+    EXPECT_EQ(context.exportChanges("One"), (QStringList{"One", "Two"}));
+    {
+        ActivatedPackSet runtime;
+        ASSERT_NO_FATAL_FAILURE(runtime.activate(context.live.path(), {"One", "Two"}));
+        EXPECT_TRUE(runtime.post(21, 1).empty());
+        EXPECT_EQ(runtime.post(22, 2).size(), 1u);
+    }
+    context.mix(context.layer()).voiceLimit = {};
+    EXPECT_EQ(context.exportChanges(), (QStringList{"One", "Two"}));
+    EXPECT_EQ(context.exportChanges(), QStringList{});
+}
 
 namespace {
 struct PackWriteAccessProject

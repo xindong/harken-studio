@@ -86,7 +86,7 @@ void registerSystemActions(ActionManager& mgr,
             harken::studio::bridge::EngineSessionConfig config;
             config.sampleRate = args["sample_rate"].toInt(0);
             config.bufferSize = args["buffer_size"].toInt(0);
-            config.maxVoices = args["max_voices"].toInt(64);
+            config.maxVoices = args["max_voices"].toInt(0);
             const QString deviceMode = args.value("device_mode").toString("real");
             if (deviceMode != "real" && deviceMode != "null" && deviceMode != "null_realtime")
                 return {false, {}, CommandError::kInvalidArguments, "device_mode must be real, null or null_realtime"};

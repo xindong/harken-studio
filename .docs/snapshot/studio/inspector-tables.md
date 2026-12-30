@@ -48,7 +48,7 @@ Send 与 Sidechain 音量范围为 −96 至 +24 dB。同一目标可分别配�
 
 ### Voice Limit
 
-位于 Performance，用于 Sound、Container、Layer、Track、Segment，限制同时发声的 Sound 数量。当前仅支持 Studio 编写与保存，尚未接入试听或 Pack。
+位于 Performance，用于 Sound、Container、Layer、Track、Segment，限制同时发声的 Sound 数量，在试听和导出的 Pack 中生效。
 
 | 字段 | 规则 |
 |---|---|

@@ -2,7 +2,7 @@
 
 一条 Action 可以触发多个 Sound。每个 Sound 到达实际起播帧时独立判断。源文件直接试听、未到点的排程和预读中的媒体都不占名额。
 
-当前 Studio 可以编辑限声设置，导出时尚未写入限声表，试听仍调用 `VnPreview_PrepareProjectV4`。这类无表包保持旧行为，平台不会自动套用 256 声上限。下文说明导出器写入限声表和接入 Preview V5 时需要提供的数据。普通 Sound 的动态调度可通过 `VnConfig` 单独启用。
+Studio 导出的每个包都写入限声表，试听通过 `VnPreview_PrepareProjectV5` 提交。早期导出的无表包保持旧行为，平台不会自动套用 256 声上限。下文说明限声表和 Preview V5 需要提供的数据。普通 Sound 的动态调度可通过 `VnConfig` 单独启用。
 
 ## 限声表的写入要求
 

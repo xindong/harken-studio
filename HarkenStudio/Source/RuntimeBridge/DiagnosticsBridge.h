@@ -381,6 +381,19 @@ constexpr uint8_t kExecErrorDomainUnclassified = 5;
 
 void pollEngineNotifications(std::vector<EngineNotification>& out);
 
+struct VoiceLimitEvent {
+    enum class Scope : uint8_t { Global, PerEmitter, Platform };
+    harken::studio::types::ObjectId soundId{};
+    harken::studio::types::ObjectId limitId{};   // limiting object, or platform for Scope::Platform
+    uint64_t emitter = 0;                        // 0 = default emitter
+    uint32_t maxInstances = 0;
+    Scope scope = Scope::Global;
+    bool stopped = false;                        // false = the new voice was rejected
+};
+
+// Returns how many events the Runtime could not keep since the previous poll.
+uint64_t pollVoiceLimitEvents(std::vector<VoiceLimitEvent>& out);
+
 
 } // namespace bridge
 } // namespace harken::studio
