@@ -1,4 +1,5 @@
 #include "UnitTest/StudioObjectIdTestSupport.h"
+#include "Support/AITestSupport.h"
 #include "AudioEngine.h"
 #include "CompileTargetProfileCatalog.h"
 #include "ActionManager.h"
@@ -1186,6 +1187,20 @@ TEST_F(AuditionLifecycleTest, ATimelineKeepsInStepWithTheAuditionOfItsObject)
     EXPECT_NEAR(playheadAfter(0.5), 2.5, 0.05);
     audition.stopAll(0);
     EXPECT_EQ(playheadAfter(0.1), -1000);
+}
+
+TEST_F(AuditionLifecycleTest, ATimelineOpenedDuringTheAuditionFollowsIt)
+{
+    using namespace harken::studio;
+    auto* segment = music("Battle", 1);
+    ProjectManager::syncProjectToRuntime(projects.currentProject());
+    ASSERT_TRUE(serviceUntilCurrentWorldReady(engine));
+    ASSERT_NE(audition.playItem(*segment), 0u);
+    pump(64);
+    TimelineEditorPanel panel;
+    new TimelineAudition(panel, audition);
+    panel.bindItem(segment);
+    EXPECT_TRUE(TestSupport::spinUntil([&] { return panel.playheadCoordinate().has_value(); }));
 }
 
 TEST_F(AuditionLifecycleTest, MissingAudioOnlyStopsTheMusicThatUsesIt)
