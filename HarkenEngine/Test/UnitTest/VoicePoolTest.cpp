@@ -6,6 +6,7 @@
 // multi-voice render run.
 #include "Common/ObjectIdTestSupport.h"
 #include "Common/TestUtil.h"
+#include "Common/VoiceLimitFixture.h"
 
 #include "Engine.h"
 #include "VoicePoolReleaseTestAccess.h"
@@ -22,6 +23,7 @@
 #include <bit>
 #include <chrono>
 #include <limits>
+#include <semaphore>
 #include <thread>
 #include <utility>
 
@@ -1251,6 +1253,94 @@ TEST(VoicePool, SourceExitDoesNotAttachToCancelledPreparedSlotReuse) {
     EXPECT_GT(*std::max_element(block, block + kBlockFrames * engine.config.mixChannelCount), 0.01f);
     EXPECT_EQ(0u, engine.voices.ActiveCount());
 }
+
+#if defined(HARKEN_TEST_VOICE_RELEASE_HOOK)
+TEST(VoicePool, PrivateReuseBetweenPressureReadsKeepsTheNewReservation) {
+    using Access = harken::detail::VoicePoolReleaseTestAccess;
+    using namespace std::chrono_literals;
+    auto config = harkentest::MakeNullConfig(1, kBlockFrames, kSampleRate);
+    config.renderWorkerCount = 0;
+    config.maxParkedVoices = 4;
+    config.audibilityParkEnabled = 1;
+    config.voiceStealPolicy = 2;
+    EngineSession session(config);
+    ASSERT_EQ(VN_OK, session.InitResult());
+    auto& engine = *session.Engine();
+    ASSERT_EQ(VN_OK, harkentest::limits::Activate(0, {{0, {}, .03125f}, {1, {}, .125f}, {2, {}, .25f}}));
+    const auto post = [](unsigned index, VnActionFiringHandle* handle) {
+        VnPostActionDesc desc{sizeof(desc)};
+        desc.actionId = harkentest::limits::Action(index);
+        return Vn_PostAction(&desc, handle);
+    };
+    VnActionFiringHandle a{}, b{}, c{};
+    ASSERT_EQ(VN_OK, post(0, &a));
+    const auto pump = [&] {
+        engine.nullBackend.Pump(1);
+        EXPECT_EQ(VN_OK, Vn_Update());
+        return engine.nullBackend.LastBlock()[0];
+    };
+    for (unsigned i = 0; i < 8; ++i) ASSERT_EQ(.03125f, pump());
+
+    struct Interleave {
+        std::counting_semaphore<2> observed{0}, advance{0};
+        std::thread callback;
+        VnVoiceHandle original{}, next{};
+        bool sawFree = false;
+        bool timedOut = false;
+    } gate;
+    Access::SetPressureReadHook(engine.voices, [](void* context, bool free) {
+        auto& g = *static_cast<Interleave*>(context);
+        g.sawFree = free;
+        g.observed.release();
+        if (!g.advance.try_acquire_for(5s)) g.timedOut = true;
+    }, &gate);
+    engine.timelineVoicePreparedContextForTest = &gate;
+    engine.timelineVoicePreparedHookForTest = [](harken::Engine& e,
+        const harken::EnginePreparedTimelineVoiceStart& start, void* context) {
+        auto& g = *static_cast<Interleave*>(context);
+        if (g.original) {
+            g.next = start.renderHandle;
+            return;
+        }
+        g.original = start.renderHandle;
+        e.forceImmediateLaneReservationFailureForTest = true;
+        g.callback = std::thread([&e] { e.nullBackend.Pump(1); });
+        EXPECT_TRUE(g.observed.try_acquire_for(5s));
+    };
+
+    // Audio has read B's hold. Roll back B and let it observe the gap.
+    EXPECT_EQ(VN_BACKPRESSURE, post(1, &b));
+    EXPECT_EQ(0u, b);
+    EXPECT_FALSE(engine.voices.IsAlive(gate.original));
+    gate.advance.release();
+    EXPECT_TRUE(gate.observed.try_acquire_for(5s));
+    // C can now publish the identical handle before the final hold read.
+    EXPECT_EQ(VN_OK, post(2, &c));
+    gate.advance.release();
+    if (gate.callback.joinable()) gate.callback.join();
+    Access::SetPressureReadHook(engine.voices, nullptr, nullptr);
+    engine.timelineVoicePreparedHookForTest = nullptr;
+    engine.timelineVoicePreparedContextForTest = nullptr;
+    ASSERT_TRUE(gate.sawFree);
+    ASSERT_FALSE(gate.timedOut);
+    ASSERT_NE(0u, gate.original);
+    ASSERT_EQ(gate.original, gate.next);
+    EXPECT_EQ(1u, engine.voices.ReservedVirtualCount());
+    EXPECT_EQ(.03125f, engine.nullBackend.LastBlock()[0]);
+    ASSERT_EQ(VN_OK, Vn_Update());
+    for (unsigned i = 0; i < 8; ++i) EXPECT_EQ(.25f, pump());
+    ASSERT_EQ(VN_OK, Vn_StopActionFiring(c, 0));
+    for (unsigned i = 0; i < 16; ++i) pump();
+    EXPECT_EQ(.03125f, pump());
+    EXPECT_EQ(0u, engine.voices.ReservedVirtualCount());
+    EXPECT_EQ(VN_OK, Vn_ReleaseActionFiring(c));
+    ASSERT_EQ(VN_OK, Vn_StopActionFiring(a, 0));
+    for (unsigned i = 0; i < 16; ++i) pump();
+    EXPECT_EQ(VN_OK, Vn_ReleaseActionFiring(a));
+    EXPECT_EQ(0u, engine.voices.ActiveCount());
+    EXPECT_EQ(0u, engine.sourceTerminals.OccupiedCount());
+}
+#endif
 
 TEST(VoicePool, PreparedCommitOriginalObserverRejectsSameHandleCancelReuseAndMaximum) {
     EngineSession session(VoicePoolConfig(1, kBlockFrames));

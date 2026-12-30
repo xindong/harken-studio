@@ -41,6 +41,119 @@
 
 namespace harken_api {
 
+// Simultaneous fixed starts can share a firing with other, independently
+// timed starts. Each boundary owns a separate set of installed arms.
+static void ServiceFixedSoundStart(PlaybackVisit& visit) noexcept {
+    using namespace harken;
+    auto& engine = visit.engine;
+    auto& row = visit.row;
+    const auto group = row.fixedSoundStart;
+    const auto sequence = visit.observedAudioSequence;
+    if (group->waitingSequence == sequence && group->failure == PlayableControlReason::None) {
+        visit.blockPublication();
+        return;
+    }
+    const auto frame = row.startFrame;
+    const auto page = frame / visit.blockFrames;
+    const auto reserve = std::max<std::uint64_t>(engine.timelinePool.PublishLeadQuanta(),
+                                                   engine.controlUpdateQuanta + 1u);
+    const bool writable = page > sequence && frame >= engine.timelinePool.PublishCutoffFrame();
+    bool waiting = false;
+    for (std::size_t i = 0; i < group->members.size() && group->failure == PlayableControlReason::None; ++i) {
+        const auto* member = engine.ResolvePlayableService(group->members[i]);
+        TimelineArmObservation arm{};
+        if (!member || member->fixedSoundStart != group || member->startFrame != frame ||
+            member->phase != EnginePlayableStartPhase::AwaitingArmAck || member->pendingCancellationIntent ||
+            !Engine::SameOriginalSingleArm(member->arm, group->arms[i]) ||
+            !engine.timelineArms.Observe(member->arm, &arm) ||
+            (arm.state != ArmState::PendingApply && arm.state != ArmState::Armed)) {
+            group->failure = PlayableControlReason::StartRefused;
+            break;
+        }
+        waiting |= !IsTimelyTimelineArmAck(arm.state, arm.armedCompletionSequence, sequence, page);
+        if (member->pendingFixedSoundPrebuffer) {
+            EngineTimelineVoiceInstallIdentity installed{};
+            const auto ready = engine.CaptureTimelineVoiceInstallIdentity(member->renderHandle, &installed) &&
+                Engine::SameOriginalSingleArm(installed.startArm, member->arm) && installed.streamed
+                ? engine.CapturedTimelineStreamStartStatus(installed) : VariableReadCutStatus::Failed;
+            waiting |= ready == VariableReadCutStatus::Waiting;
+            if (ready == VariableReadCutStatus::Failed) group->failure = PlayableControlReason::StartRefused;
+        }
+    }
+    if (group->failure == PlayableControlReason::None) {
+        if (!writable) {
+            group->failure = PlayableControlReason::Deadline;
+        } else if (!waiting) {
+            const auto result = engine.timelineArms.PublishFixedBatch(group->arms.data(), group->arms.size(), frame);
+            waiting = result == ArmPublishStatus::DeferredReservation;
+            if (result == ArmPublishStatus::Invalid) group->failure = PlayableControlReason::StartRefused;
+        }
+        if (waiting && group->failure == PlayableControlReason::None) {
+            if (page - sequence >= reserve) {
+                group->waitingSequence = sequence;
+                visit.blockPublication();
+                return;
+            }
+            group->failure = PlayableControlReason::Deadline;
+        }
+    }
+    for (const auto& reference : group->members) {
+        auto* member = engine.ResolvePlayableService(reference);
+        if (!member || member->fixedSoundStart != group ||
+            member->phase != EnginePlayableStartPhase::AwaitingArmAck) continue;
+        if (group->failure == PlayableControlReason::None) {
+            member->phase = EnginePlayableStartPhase::Filed;
+        } else {
+            if (!AbortTimelineArm(engine, member->arm)) {
+                visit.blockPublication();
+                continue;
+            }
+            member->phase = EnginePlayableStartPhase::Cancelling;
+            member->controlLifecycle = PlayableControlLifecycle::FailingSourceActive;
+            member->controlReason = group->failure;
+            member->pendingFutureCount = 0;
+        }
+        member->pendingFixedSoundPrebuffer = false;
+        member->fixedSoundStart.reset();
+    }
+    if (group->failure == PlayableControlReason::None) visit.requirePublication(frame);
+}
+
+// No timeline page has been filed yet. If control first runs after the
+// provisional start, move the entire unstarted interval together.
+static void PrepareDirectQueueAtPublication(PlaybackVisit& visit) noexcept {
+    auto& row = visit.row;
+    auto& engine = visit.engine;
+    if (!row.queueDeferredNeedsFullPreparation || row.queueContinuationPrepared ||
+        row.queueNaturalEnd || !row.queueSignalOnlyNoOverlap || !row.HasFeatureArrays() ||
+        row.variableControlInstance.Valid() ||
+        (row.controlLifecycle != harken::PlayableControlLifecycle::Preparing &&
+         row.controlLifecycle != harken::PlayableControlLifecycle::Active)) return;
+    auto& payload = row.QueuePayload();
+    auto& completion = payload.queueCurrentCompletion;
+    if (!harken::IsBoundKnownCompletionPredicate(completion) ||
+        visit.observedAudioSequence > UINT64_MAX / visit.blockFrames) return;
+    const auto now = visit.observedAudioSequence * visit.blockFrames;
+    if (now > completion.absoluteLogicalStartFrame) {
+        const auto delay = now - completion.absoluteLogicalStartFrame;
+        if (completion.absoluteLogicalCompleteFrame > UINT64_MAX - delay) return;
+        completion.absoluteLogicalStartFrame = row.startFrame = now;
+        completion.absoluteLogicalCompleteFrame += delay;
+        payload.queueCompletionFrame = completion.absoluteLogicalCompleteFrame;
+    }
+    if (payload.queueCompletionFrame >= engine.timelinePool.WindowEndFrame()) return;
+    harken::PlayableWorldViewV1 world{};
+    const harken::ContainerProgramViewV3* program = nullptr;
+    if (ResolveQueueProgram(engine, row, &world, &program) != QueueProgramResolveStatus::Ok ||
+        !program || program->transitionProgramIndex != UINT32_MAX) return;
+    const auto prepared = PrepareQueueContinuation(engine, world, *program, row);
+    if (prepared == QueueContinuationPrepareStatus::Prepared || prepared == QueueContinuationPrepareStatus::NaturalEnd) {
+        row.queueNaturalEnd = prepared == QueueContinuationPrepareStatus::NaturalEnd;
+        row.queueSignalOnlyNoOverlap = false;
+        row.queueDeferredNeedsFullPreparation = false;
+    }
+}
+
 RowStep ServicePlaybackPhase(PlaybackVisit& visit) noexcept {
     auto& engine = visit.engine;
     auto& row = visit.row;
@@ -55,6 +168,10 @@ RowStep ServicePlaybackPhase(PlaybackVisit& visit) noexcept {
         case harken::EnginePlayableStartPhase::PendingImmediateEntry:
             return RowStep::Next;
         case harken::EnginePlayableStartPhase::AwaitingArmAck: {
+            if (row.fixedSoundStart) {
+                ServiceFixedSoundStart(visit);
+                return RowStep::Next;
+            }
             harken::TimelineArmObservation arm{};
             if ((row.parentService.Valid() || row.queueMode) &&
                 ObservePlayableSourceLifecycle(engine, row, &arm)) {
@@ -75,8 +192,11 @@ RowStep ServicePlaybackPhase(PlaybackVisit& visit) noexcept {
                     engine, row, observedAudioSequence);
                 return RowStep::Next;
             }
+            const bool directQueue = row.queueMode && !row.parentService.Valid() &&
+                row.InvocationValid() && !row.Invocation().actionFiring;
+            // An installed Direct arm still needs its timeline page filed.
             if (arm.finalSourcePublished &&
-                ((row.queueMode && !row.variableControlInstance.Valid()) ||
+                ((!directQueue && row.queueMode && !row.variableControlInstance.Valid()) ||
                  (arm.startedBlockSequence != 0 && arm.startedBlockSequence <= observedAudioSequence))) {
                 row.phase = harken::EnginePlayableStartPhase::Filed;
                 return RowStep::Next;
@@ -108,9 +228,44 @@ RowStep ServicePlaybackPhase(PlaybackVisit& visit) noexcept {
                 }
                 return RowStep::Next;
             }
-            // A future arm cannot publish until the source is installed. Do not
-            // seal the pages needed by earlier relative starts while waiting.
-            if (!arm.armedCompletionSequence && row.InvocationValid() && row.Invocation().actionFiring != 0)
+            // Installation acknowledges the voice, not the first readable sample.
+            // A fixed Sound must either start on its authored page or retire its arm.
+            if (row.pendingFixedSoundPrebuffer && !arm.finalSourcePublished &&
+                (arm.state == harken::ArmState::PendingApply || arm.state == harken::ArmState::Armed)) {
+                harken::EngineTimelineVoiceInstallIdentity installed{};
+                const auto media = engine.CaptureTimelineVoiceInstallIdentity(row.renderHandle, &installed) &&
+                    harken::Engine::SameOriginalSingleArm(installed.startArm, row.arm) && installed.streamed
+                    ? engine.CapturedTimelineStreamStartStatus(installed) : harken::VariableReadCutStatus::Failed;
+                if (media != harken::VariableReadCutStatus::Applied) {
+                    const bool waiting = media == harken::VariableReadCutStatus::Waiting;
+                    const auto page = row.startFrame / blockFrames;
+                    const auto reserve = std::max<std::uint64_t>(engine.timelinePool.PublishLeadQuanta(),
+                                                                  engine.controlUpdateQuanta + 1u);
+                    if ((waiting && page > observedAudioSequence && page - observedAudioSequence >= reserve &&
+                         row.startFrame >= engine.timelinePool.PublishCutoffFrame()) ||
+                        !AbortTimelineArm(engine, row.arm)) {
+                        visit.blockPublication();
+                        return RowStep::Next;
+                    }
+                    row.phase = harken::EnginePlayableStartPhase::Cancelling;
+                    row.controlLifecycle = harken::PlayableControlLifecycle::FailingSourceActive;
+                    row.controlReason = waiting ? harken::PlayableControlReason::Deadline
+                                                : harken::PlayableControlReason::StartRefused;
+                    row.pendingFutureCount = 0;
+                    return RowStep::Next;
+                }
+                row.pendingFixedSoundPrebuffer = false;
+            }
+            if (directQueue && !arm.parentGroup.Valid() && !arm.startedBlockSequence)
+                PrepareDirectQueueAtPublication(visit);
+            const std::uint64_t startQuantum = row.startFrame / blockFrames;
+            const bool action = row.InvocationValid() && row.Invocation().actionFiring != 0;
+            // An installed ordinary arm can still be far in the future. Keep
+            // intervening pages writable for independent Actions. The planner
+            // adds one block to the request, so ask for the containing page.
+            if (action && IsOrdinaryContainerStart(row))
+                visit.requireRollingPublication(startQuantum * blockFrames);
+            else if (action && !arm.armedCompletionSequence)
                 visit.requireRollingPublication(row.startFrame);
             else
                 visit.requirePublication(row.startFrame);
@@ -123,7 +278,6 @@ RowStep ServicePlaybackPhase(PlaybackVisit& visit) noexcept {
             const auto* directChild = (ordinaryParent || DefersOrdinarySelection(sourceParent))
                 ? FindDirectScheduleAggregateChild(*sourceParent, row.ownerInstance, row.ownerEpoch) : nullptr;
             const bool ordinaryHandoff = directChild && (ordinaryParent || directChild->loopIteration != 0);
-            const std::uint64_t startQuantum = row.startFrame / blockFrames;
             // A nested Source may acknowledge through another service row.
             // Its original arm still proves publication before the cutoff.
             const bool publishedOnTime = arm.finalSourcePublished && arm.armedCompletionSequence != 0 &&
@@ -131,7 +285,8 @@ RowStep ServicePlaybackPhase(PlaybackVisit& visit) noexcept {
             const bool nestedStart = ordinaryParent && publishedOnTime &&
                 (observedAudioSequence <= startQuantum || arm.startedBlockSequence != 0);
             if (originalArm != nullptr && originalArm->finalSourcePublicationIssued &&
-                !arm.parentGroup.Valid() && (ordinaryHandoff || HasMusicScheduleAncestor(engine, row) || nestedStart)) {
+                !arm.parentGroup.Valid() && (ordinaryHandoff || HasMusicScheduleAncestor(engine, row) ||
+                    nestedStart || directQueue)) {
                 // The original Source command publishes this fixed arm during
                 // installation, before the audio consumer reaches its page.
                 row.phase = harken::EnginePlayableStartPhase::Filed;
@@ -607,6 +762,14 @@ RowStep ServicePlaybackPhase(PlaybackVisit& visit) noexcept {
                         harken::PlayableControlLifecycle::AudibleRetiring;
                 }
             }
+            if (!waitingForZeroWorkCompletion && row.queueMode && row.queueSignalOnlyNoOverlap &&
+                row.queueDeferredNeedsFullPreparation && arm.state == harken::ArmState::Started &&
+                arm.logicalCompletionSequence && arm.logicalCompletionSequence <= observedAudioSequence) {
+                harken::TimelineArmObservation released{};
+                if (RestoreDeferredQueueSourceObservation(engine, row, &released) &&
+                    released.logicalCompletionSequence == arm.logicalCompletionSequence)
+                    arm = released;
+            }
             if (arm.state == harken::ArmState::Tombstoned &&
                 !waitingForZeroWorkCompletion) {
                 if (row.controlLifecycle ==
@@ -722,8 +885,8 @@ RowStep ServicePlaybackPhase(PlaybackVisit& visit) noexcept {
                                 row.queueParentInstance.Valid();
                             row.queueSignalOnlyNoOverlap = false;
                             row.queueDeferredNeedsFullPreparation = false;
-                            row.queueFinalSourceTombstoned = true;
                             row.pendingFutureCount = 0;
+                            (void)StageFinalQueueOccurrence(visit);
                             return RowStep::Next;
                         }
                         if (step == harken::QueueSequenceStepStatus::
@@ -782,8 +945,7 @@ RowStep ServicePlaybackPhase(PlaybackVisit& visit) noexcept {
                         const auto* currentChild = FindQueueChild(*queueProgram, current.currentChildOrdinal);
                         const auto* nextChild = FindQueueChild(*queueProgram, next.currentChildOrdinal);
                         std::size_t sourceSlot = 0;
-                        const bool hasKnownSource = currentChild != nullptr &&
-                            currentChild->playable.kind == harken::PlayableKindV1::Sound &&
+                        const bool hasKnownSource = IsCurrentQueueSound(row, queueWorld, *queueProgram, currentChild) &&
                             row.QueuePayload().queueCurrentScheduleLeafCount <= 1u &&
                             harken::IsBoundKnownCompletionPredicate(row.QueuePayload().queueCurrentCompletion) &&
                             engine.ResolvePlayableMemberSlot(row.scheduleStorageBase, &sourceSlot) &&
@@ -792,11 +954,17 @@ RowStep ServicePlaybackPhase(PlaybackVisit& visit) noexcept {
                             harken::Engine::SameOriginalSingleArm(engine.ReadPlayableMember(sourceSlot).arm, row.arm);
                         if (hasKnownSource &&
                             !CaptureRetiredQueueSourceProof(engine, row, &retiredSource)) return RowStep::Next;
-                        const bool resumeKnownSound = hasKnownSource && !row.parentService.Valid() &&
+                        // Rebuild the writable suffix after a known Direct
+                        // boundary, just as for a wrapped Sound. The signal
+                        // path can publish only one successor at a time.
+                        const bool resumeKnownSound = hasKnownSource && !IsStandaloneDirectQueue(row, *queueProgram) &&
+                            !row.parentService.Valid() &&
                             !row.variableControlInstance.Valid() && nextChild != nullptr &&
                             nextChild->playable.kind == harken::PlayableKindV1::Sound;
+                        const bool lateDirect = hasKnownSource &&
+                            NeedsDirectQueueSignal(engine, row, queueWorld, *queueProgram, current, next, earliest);
                         const bool signalPath =
-                            resumeKnownSound || !row.queueDeferredNeedsFullPreparation;
+                            lateDirect || resumeKnownSound || !row.queueDeferredNeedsFullPreparation;
                         const auto resumeStatus =
                             !signalPath
                                 ? PrepareQueueContinuation(
@@ -831,8 +999,8 @@ RowStep ServicePlaybackPhase(PlaybackVisit& visit) noexcept {
                             row.queueNestedParentPending = false;
                             row.queueSignalOnlyNoOverlap = false;
                             row.queueDeferredNeedsFullPreparation = false;
-                            row.queueFinalSourceTombstoned = true;
                             row.pendingFutureCount = 0;
+                            (void)StageFinalQueueOccurrence(visit);
                             return RowStep::Next;
                         }
                         if (resumeStatus == QueueContinuationPrepareStatus::Deferred) return RowStep::Next;
@@ -847,6 +1015,9 @@ RowStep ServicePlaybackPhase(PlaybackVisit& visit) noexcept {
                         }
                         if (resumed) {
                             if (!signalPath && !row.frontierChildService.Valid()) row.queueSignalOnlyNoOverlap = false;
+                            if (lateDirect) PrepareDirectQueueAtPublication(visit);
+                            if (hasKnownSource && row.queueContinuationPrepared && IsStandaloneDirectQueue(row, *queueProgram))
+                                PrepareQueueLookahead(engine, row, queueWorld, *queueProgram);
                             if (signalPath || row.frontierChildService.Valid()) visit.requirePublication(row.startFrame);
                             return RowStep::Next;
                         }

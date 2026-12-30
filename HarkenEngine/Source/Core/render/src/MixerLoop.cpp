@@ -33,6 +33,12 @@ namespace harken {
 
 #if defined(HARKEN_TEST_PACK_RESOURCE_OBSERVATION)
 namespace detail {
+static void (*musicStartedHook)(void*) = nullptr;
+static void* musicStartedContext = nullptr;
+void SetMusicStartedHookForTest(void (*hook)(void*), void* context) noexcept {
+    musicStartedHook = hook;
+    musicStartedContext = context;
+}
 static void (*sourceAcknowledgedHook)(void*) = nullptr;
 static void* sourceAcknowledgedContext = nullptr;
 void SetSourceAcknowledgedHookForTest(void (*hook)(void*), void* context) noexcept {
@@ -209,7 +215,7 @@ bool MixerLoop::PrepareBusBacking(std::uint32_t count) noexcept {
 }
 
 bool MixerLoop::PrepareVoiceBacking(std::uint32_t count) noexcept {
-    if (count > m_voices.Capacity()) return false;
+    if (count > m_voices.BackingCapacity()) return false;
     if (!m_buses.HasAcceptedActivity() && !PrepareBusBacking(m_buses.BusCount())) return false;
     // A timed-out worker batch keeps its span; subsequent blocks use the second allowance.
     const auto highBytes = count == 0 ? 0u : m_arenaBytesPerSlot * count + alignof(float) - 1u;
@@ -255,7 +261,7 @@ std::uint64_t MixerLoop::RetainedSignalScratchBytes(std::uint32_t slots) const n
 }
 
 bool MixerLoop::PreparePreparedChannelBacking(std::uint32_t count) noexcept {
-    if (count > m_voices.Capacity()) return false;
+    if (count > m_voices.BackingCapacity()) return false;
     if (!m_buses.HasAcceptedActivity() && !PrepareBusBacking(m_buses.BusCount())) return false;
     // Source columns precede this callback and never shrink. Include high slots
     // when a low slot widens, with the complete future blend/send allowance.
@@ -1879,6 +1885,10 @@ void MixerLoop::RenderBlock(float* interleavedOut, std::uint32_t frames,
     std::uint64_t ticksVoices = ticksDrained;
     std::uint64_t ticksBuses = ticksDrained;
     if (planesOk) {
+        if (!m_renderDeferred) m_voices.BeginMusicAudio(static_cast<std::uint64_t>(blockIndex) * frames, frames);
+#if defined(HARKEN_TEST_PACK_RESOURCE_OBSERVATION)
+        if (!m_renderDeferred && detail::musicStartedHook) detail::musicStartedHook(detail::musicStartedContext);
+#endif
         const VoicePool::RenderAllResult voicesOutcome =
             m_voices.RenderAll(m_arena, m_buses.RenderView(m_busPlanes.data()), frames,
                                m_notifications, blockIndex,
@@ -2135,6 +2145,7 @@ void MixerLoop::RenderBlock(float* interleavedOut, std::uint32_t frames,
     m_sourceCursors.EndWrite(blockIndex, (blockIndex + 1u) * frames, m_commands.ConsumedCount());
     // Source cursor and progress publication are the final payload users.
     m_voices.EndAudioBlock();
+    m_voices.MusicAudio().EndQuantum();
     const std::uint64_t renderedSequence = blockIndex + 1;
     m_blocksRendered.store(renderedSequence, std::memory_order_release);
     if (notifyTimeline) {

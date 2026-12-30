@@ -30,6 +30,30 @@ const harken::PackComposition::PublishedOwner* FindPublishedOwner(
     return nullptr;
 }
 
+VnResult AccumulatePlayableStop(harken::Engine& engine, harken::EngineActionStopScratch& scratch,
+    std::uint32_t fadeMs, bool aggregate, std::uint32_t& commands, std::uint32_t& cancellations) {
+    const auto status = harken::BeginPlayableCancellation(
+        engine, scratch.row->rootInstance, fadeMs, harken::PlayableCancellationIntent::Stop,
+        true, &scratch.commandCount, true, &scratch.treeCancellationRequired, false, aggregate,
+        {}, nullptr, nullptr, scratch.row);
+    if (status == harken::PlayableControlStatus::Backpressure) return VN_BACKPRESSURE;
+    if (status != harken::PlayableControlStatus::Ok || commands > UINT32_MAX - scratch.commandCount)
+        return VN_DEVICE_ERROR;
+    commands += scratch.commandCount;
+    cancellations += scratch.treeCancellationRequired ? 1u : 0u;
+    return VN_OK;
+}
+
+bool CommitPlayableStop(harken::Engine& engine, const harken::EngineActionStopScratch& scratch,
+    std::uint32_t fadeMs, const harken::MonitorControlCause& cause, CapturedGroupStop* group) {
+    if (!scratch.treeCancellationRequired) return true;
+    auto* targets = group && group->slot != UINT32_MAX ? &group->targets : nullptr;
+    return harken::BeginPlayableCancellation(
+        engine, scratch.row->rootInstance, fadeMs, harken::PlayableCancellationIntent::Stop,
+        false, nullptr, true, nullptr, false, false, cause, nullptr, targets, scratch.row) ==
+        harken::PlayableControlStatus::Ok;
+}
+
 VnResult StopEmitterPlayablesCore(harken::Engine& engine, VnEmitterHandle emitter,
                                 std::uint32_t fadeMs, std::uint32_t directCommandCount,
                                 const harken::MonitorControlCause& cause, CapturedGroupStop& group) {
@@ -44,14 +68,8 @@ VnResult StopEmitterPlayablesCore(harken::Engine& engine, VnEmitterHandle emitte
         auto& scratch = engine.actionStopScratch[scratchCount++];
         scratch = {};
         scratch.row = &row;
-        const auto status = harken::BeginPlayableCancellation(
-            engine, row.rootInstance, fadeMs, harken::PlayableCancellationIntent::Stop,
-            true, &scratch.commandCount, true, &scratch.treeCancellationRequired, false, true);
-        if (status == harken::PlayableControlStatus::Backpressure) return VN_BACKPRESSURE;
-        if (status != harken::PlayableControlStatus::Ok ||
-            commandCount > UINT32_MAX - scratch.commandCount) return VN_DEVICE_ERROR;
-        commandCount += scratch.commandCount;
-        cancellationCount += scratch.treeCancellationRequired ? 1u : 0u;
+        const auto result = AccumulatePlayableStop(engine, scratch, fadeMs, true, commandCount, cancellationCount);
+        if (result != VN_OK) return result;
     }
     const auto prepared = group.Prepare(engine, emitter, directCommandCount, commandCount, fadeMs);
     if (prepared != VN_OK) return prepared;
@@ -65,11 +83,7 @@ VnResult StopEmitterPlayablesCore(harken::Engine& engine, VnEmitterHandle emitte
     // Preserve retirement observers and independent, not-yet-started Action steps.
     for (std::uint32_t index = 0; index < scratchCount; ++index) {
         auto& scratch = engine.actionStopScratch[index];
-        if (scratch.treeCancellationRequired &&
-            harken::BeginPlayableCancellation(engine, scratch.row->rootInstance, fadeMs,
-                harken::PlayableCancellationIntent::Stop, false, nullptr, true, nullptr, false, false, cause, nullptr,
-                group.slot == UINT32_MAX ? nullptr : &group.targets) !=
-                harken::PlayableControlStatus::Ok) {
+        if (!CommitPlayableStop(engine, scratch, fadeMs, cause, &group)) {
             engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
         }
     }
@@ -100,16 +114,8 @@ VnResult StopAllPlayablesCore(harken::Engine &engine, std::uint32_t fadeMs,
         scratch.retirementObserver = observer;
         scratch.treeObserver = scratch.retirementObserver.actionFiring != 0;
         if (!cancellation) continue;
-        const auto status = harken::BeginPlayableCancellation(
-            engine, row.rootInstance, fadeMs, harken::PlayableCancellationIntent::Stop, true,
-            &scratch.commandCount, true, &scratch.treeCancellationRequired, false, true);
-        if (status == harken::PlayableControlStatus::Backpressure)
-            return VN_BACKPRESSURE;
-        if (status != harken::PlayableControlStatus::Ok ||
-            commandCount > UINT32_MAX - scratch.commandCount)
-            return VN_DEVICE_ERROR;
-        commandCount += scratch.commandCount;
-        cancellationCount += scratch.treeCancellationRequired ? 1u : 0u;
+        const auto result = AccumulatePlayableStop(engine, scratch, fadeMs, true, commandCount, cancellationCount);
+        if (result != VN_OK) return result;
     }
     const auto prepared = group.Prepare(engine, 0, directCommandCount, commandCount, fadeMs);
     if (prepared != VN_OK) return prepared;
@@ -145,22 +151,10 @@ VnResult StopAllPlayablesCore(harken::Engine &engine, std::uint32_t fadeMs,
     }
     for (std::uint32_t index = 0; index < scratchCount; ++index) {
         auto &scratch = engine.actionStopScratch[index];
-        if (scratch.treeCancellationRequired &&
-            harken::BeginPlayableCancellation(engine, scratch.row->rootInstance, fadeMs,
-                                             harken::PlayableCancellationIntent::Stop, false,
-                                             nullptr, true, nullptr, false, false, cause, nullptr,
-                                             group.slot == UINT32_MAX ? nullptr : &group.targets) != harken::PlayableControlStatus::Ok)
+        if (!CommitPlayableStop(engine, scratch, fadeMs, cause, &group))
             invariantFailed = true;
     }
-    for (std::uint32_t slot = 0; slot < engine.actionFirings.Capacity(); ++slot) {
-        const auto firing = engine.actionFirings.ActiveRootAt(slot);
-        if (firing == 0)
-            continue;
-        if (!engine.actionFirings.MarkTreeStopping(firing,
-                                                   harken::ActionTerminalReason::StopRequested, cause) ||
-            !harken::CancelActionDeferredTree(engine, firing))
-            invariantFailed = true;
-    }
+    if (!harken::StopAllActionTrees(engine, cause)) invariantFailed = true;
     if (invariantFailed) {
         engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
         return VN_RUNTIME_RECREATE_REQUIRED;

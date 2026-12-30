@@ -8,6 +8,7 @@
 #include "../HarkenApiInternal.h"
 #include "../MonitorSeam.h"
 #include "../PlayableRuntime.h"
+#include "../PrivateVcPageCohortFaultForTest.h"
 #include "../TopologySlotPlan.h"
 #include "../action/ActionAdmissionPlan.h"
 #include "../action/ActionPublication.h"
@@ -15,6 +16,7 @@
 #include "../action/DeferredExecution.h"
 #include "../action/EntryOwnership.h"
 #include "../container/ContainerEntry.h"
+#include "../container/MusicPlanService.h"
 #include "../container/PendingVariableControl.h"
 #include "../container/QueueContinuation.h"
 #include "../container/QueuePlayback.h"
@@ -23,6 +25,7 @@
 #include "../container/VariableControlPlayback.h"
 #include "../control/Audibility.h"
 #include "../control/VoiceControl.h"
+#include "../schedule/TimelineWorker.h"
 #include "../playback/ChildHandoff.h"
 #include "../schedule/LeafPreparation.h"
 #include "../topology/TopologyPublication.h"
@@ -365,6 +368,32 @@ static void TransferAbortedQueueArrival(Engine& engine, EnginePlayableServiceRow
     row.QueueFiling().queueDecisionCommitted = false;
 }
 
+// A standalone Sound has one leaf. Rebuild this proof for each pass because
+// committing cancellation can change both the service and the ledger.
+static bool OwnsSingleSoundRender(Engine& engine, const EnginePlayableServiceRow& row,
+    bool& invalidOwnedSource) noexcept {
+    if (!row.IsStandaloneSound() || !row.renderHandle) return false;
+
+    const auto owner = engine.ledger.OwnerForRender(row.renderHandle);
+    if (!owner.live || owner.visibility != VoiceLedger::PublicVisibility::PlayableOwnedInternal ||
+        owner.parent.internalToken != row.rootInstance) return false;
+
+    const auto slot = engine.playableInstances.SourceRetirementSlot(row.rootInstance);
+    if (slot != UINT32_MAX) {
+        const auto* source = engine.sourceTerminals.At(slot);
+        return source != nullptr && source->occupied && source->leaf == row.rootInstance &&
+            source->render == row.renderHandle && source->controller == row.rootInstance &&
+            engine.ResolveSourceResourceOwner(source->resourceOwner) == &row;
+    }
+
+    // Without a limit table, resident Sounds can omit the source record
+    // even when streams require one. Conflicting records still take precedence.
+    if (engine.playableInstances.SourceRetirementEpoch(row.rootInstance) == 0) return false;
+    if (!engine.sourceTerminals.ConflictsWithUntrackedSource(row.renderHandle, row.identity.slot)) return true;
+    invalidOwnedSource = true;
+    return false;
+}
+
 PlayableControlStatus BeginPlayableCancellation(
     Engine& engine, PlayableInstanceHandle instance,
     std::uint32_t fadeMs, PlayableCancellationIntent intent,
@@ -376,7 +405,8 @@ PlayableControlStatus BeginPlayableCancellation(
     bool aggregatePreflight,
     const MonitorControlCause& requestCause,
     PreparedPlayableStopCommands* externalCommands,
-    std::vector<CapturedStopTarget>* groupTargets) noexcept {
+    std::vector<CapturedStopTarget>* groupTargets,
+    EnginePlayableServiceRow* knownRoot) noexcept {
     auto cause = requestCause;
     const auto requestedInstance = instance;
     assert(!aggregatePreflight || preflightOnly);
@@ -417,15 +447,20 @@ PlayableControlStatus BeginPlayableCancellation(
             [&](const auto& frozen) noexcept { return frozen.payload.stop.handle == command.payload.stop.handle; });
     };
     EnginePlayableServiceRow* row = nullptr;
-    for (EnginePlayableServiceRow& candidate : engine.playableServices) {
-        if (candidate.phase == EnginePlayableStartPhase::Free) continue;
-        // The public wrapper owns this root; its descendants share the invocation alias.
-        if (candidate.rootInstance == instance) {
-            row = &candidate;
-            break;
+    if (knownRoot && knownRoot->phase != EnginePlayableStartPhase::Free &&
+        knownRoot->rootInstance == instance && knownRoot->IsStandaloneSound()) {
+        row = knownRoot;
+    } else {
+        for (EnginePlayableServiceRow& candidate : engine.playableServices) {
+            if (candidate.phase == EnginePlayableStartPhase::Free) continue;
+            // The public wrapper owns this root; its descendants share the invocation alias.
+            if (candidate.rootInstance == instance) {
+                row = &candidate;
+                break;
+            }
+            if (row == nullptr && candidate.Invocation().variableControlOuterRootInstance == instance)
+                row = &candidate;
         }
-        if (row == nullptr && candidate.Invocation().variableControlOuterRootInstance == instance)
-            row = &candidate;
     }
     if (row == nullptr) {
         return PlayableControlStatus::InvalidHandle;
@@ -476,7 +511,7 @@ PlayableControlStatus BeginPlayableCancellation(
             for (const auto& member : engine.playableServices) {
                 if (member.phase == EnginePlayableStartPhase::Free ||
                     member.PendingImmediateCohortRoot() != attempt->root) continue;
-                if (!member.InvocationValid() || member.Invocation().actionFiring != attempt->root ||
+                if (!member.BelongsToImmediateCohort(attempt->root) ||
                     engine.ResolvePlayableService(EnginePlayableServiceReference{member.identity,
                         member.ownerInstance, member.ownerEpoch, member.invocationGeneration}) != &member)
                     return PlayableControlStatus::Backpressure;
@@ -725,13 +760,15 @@ PlayableControlStatus BeginPlayableCancellation(
                 const auto* source = engine.sourceTerminals.At(slot);
                 if (!source->occupied || source->render != render) continue;
                 const auto* resourceOwner = engine.ResolveSourceResourceOwner(source->resourceOwner);
-                if (resourceOwner == nullptr) {
+                // A live service from another controller cannot authorize this render.
+                if (resourceOwner == nullptr || resourceOwner->rootInstance != source->controller) {
                     for (const auto& candidate : engine.playableServices) {
                         if (candidate.phase != EnginePlayableStartPhase::Free && candidate.rootInstance == root &&
                             IsPlayableServiceDescendant(engine, candidate, *row)) invalidOwnedSource = true;
                     }
+                    return static_cast<const EnginePlayableServiceRow*>(nullptr);
                 }
-                return resourceOwner != nullptr && IsPlayableServiceDescendant(engine, *resourceOwner, *row)
+                return IsPlayableServiceDescendant(engine, *resourceOwner, *row)
                     ? resourceOwner : static_cast<const EnginePlayableServiceRow*>(nullptr);
             }
         }
@@ -745,6 +782,11 @@ PlayableControlStatus BeginPlayableCancellation(
         return static_cast<const EnginePlayableServiceRow*>(nullptr);
     };
     const auto forEachOwnedRender = [&](const auto& visit) {
+        if (OwnsSingleSoundRender(engine, *row, invalidOwnedSource)) {
+            visit(row->renderHandle, row, row->rootInstance);
+            return;
+        }
+        if (invalidOwnedSource) return;
         // Each pass has stable service ancestry and source occupancy. Cancellation
         // between passes can change both, so this proof is local to one visit.
         const EnginePlayableServiceRow* onlyDescendant = nullptr;
@@ -766,8 +808,18 @@ PlayableControlStatus BeginPlayableCancellation(
                     ? (onlyDescendant != nullptr && onlyDescendant->rootInstance == parent.internalToken
                         ? onlyDescendant : nullptr)
                     : serviceForOwnedRender(render, parent.internalToken);
-                visit(render, service);
+                visit(render, service, PlayableInstanceHandle{});
             });
+    };
+    const auto stopOwnedRender = [&](const CommandRecord& stop, PlayableInstanceHandle provenLeaf) {
+        if (!publishStop(stop)) {
+            engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
+        } else if (provenLeaf) {
+            engine.ledger.MarkTerminating(stop.payload.stop.handle, cause,
+                !MonitorSourceFinishedIndependently(engine, provenLeaf));
+        } else {
+            MarkObservedPlayableVoiceTerminating(engine, stop.payload.stop.handle, cause);
+        }
     };
     const auto bindingOwnedByComposite = [&engine](
         const CompletionMutationBinding& binding,
@@ -782,7 +834,7 @@ PlayableControlStatus BeginPlayableCancellation(
         return false;
     };
     forEachOwnedRender(
-        [&](VnVoiceHandle render, const EnginePlayableServiceRow* row) {
+        [&](VnVoiceHandle render, const EnginePlayableServiceRow* row, PlayableInstanceHandle) {
             if (row != nullptr &&
                 engine.voices.IsAlive(render)) {
                 const auto storageBases = StorageBasesForRow(engine, *row);
@@ -1072,15 +1124,15 @@ engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
         row->pendingControlCause = cause;
         row->pendingCancellationIntent = static_cast<std::uint8_t>(intent) + 1u;
         row->pendingCancellationFadeMs = fadeMs;
-        forEachOwnedRender([&](VnVoiceHandle render, const EnginePlayableServiceRow* actual) {
+        forEachOwnedRender([&](VnVoiceHandle render, const EnginePlayableServiceRow* actual,
+                               PlayableInstanceHandle provenLeaf) {
             const auto* voice = engine.voices.Resolve(render);
             if (actual == nullptr || voice == nullptr || voice->timelineGated || engine.ledger.IsTerminating(render)) return;
             CommandRecord stop{};
             stop.opcode = kOpcodeStop;
             stop.payload.stop.handle = render;
             stop.payload.stop.fadeMs = fadeMs;
-            if (publishStop(stop)) MarkObservedPlayableVoiceTerminating(engine, render, cause);
-            else engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
+            stopOwnedRender(stop, provenLeaf);
         });
         return acceptCancellation();
     }
@@ -1369,6 +1421,8 @@ engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
         row->controlReason = PlayableControlReason::StopRequested;
         row->controlLifecycle = PlayableControlLifecycle::Cancelling;
     }
+    const bool music = row->scheduleAggregate && row->scheduleAggregate->musicTree;
+    if (music) harken_api::StopMusicTree(engine, *row, fadeMs != 0);
     row->phase = EnginePlayableStartPhase::Cancelling;
     row->pendingFutureCount = 0;
     row->variableControlDiscreteSilent = false;
@@ -1455,7 +1509,8 @@ engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
                                   row, false, sliceReason);
     {
         forEachOwnedRender(
-            [&](VnVoiceHandle render, const EnginePlayableServiceRow* renderService) {
+            [&](VnVoiceHandle render, const EnginePlayableServiceRow* renderService,
+                PlayableInstanceHandle provenLeaf) {
                 if (renderService == nullptr ||
                     !engine.voices.IsAlive(render)) {
                     return;
@@ -1468,14 +1523,15 @@ engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
                 CommandRecord stop{};
                 stop.opcode = kOpcodeStop;
                 stop.payload.stop.handle = render;
-                const auto* voice = engine.voices.Resolve(render);
-                // A gated Queue successor has no audible tail to fade, but its
-                // voice still needs an audio-thread Stop before arm reclamation.
-                stop.payload.stop.fadeMs = voice != nullptr && voice->timelineGated ? 0 : fadeMs;
-                if (!engine.ledger.IsTerminating(render)) {
-                    if (publishStop(stop)) MarkObservedPlayableVoiceTerminating(engine, render, cause);
-                    else engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
+                // The music gate already disarmed unclaimed targets. A claimed
+                // Start can still be waiting for this block's voice cascade.
+                stop.payload.stop.fadeMs = fadeMs;
+                if (music) {
+                    if (fadeMs && !engine.voices.MusicAudio().TargetClaimed(render)) stop.payload.stop.fadeMs = 0;
+                } else if (const auto* voice = engine.voices.Resolve(render); voice && voice->timelineGated) {
+                    stop.payload.stop.fadeMs = 0;
                 }
+                if (!engine.ledger.IsTerminating(render)) stopOwnedRender(stop, provenLeaf);
             });
     }
     return acceptCancellation();
@@ -2036,7 +2092,8 @@ PlayableControlStatus StopCurrentPlayable(
 
 PlayableControlStatus QueryCurrentPlayable(
     PlayableInstanceHandle instance, PlayableControlState* out) noexcept {
-    Engine* engine = detail::ActiveEngine();
+    std::lock_guard lock(detail::TimelineControlMutex());
+    Engine* engine = detail::EngineForCurrentOperation();
     return engine == nullptr
                ? PlayableControlStatus::NotInitialized
                : QueryPlayable(*engine, instance, out);
@@ -2044,7 +2101,8 @@ PlayableControlStatus QueryCurrentPlayable(
 
 bool ObserveCurrentPlaybackPaths(
     void (*visitor)(const PlaybackPathObservation&, void*), void* context) noexcept {
-    const Engine* engine = detail::ActiveEngine();
+    std::lock_guard lock(detail::TimelineControlMutex());
+    const Engine* engine = detail::EngineForCurrentOperation();
     if (engine == nullptr || visitor == nullptr) return false;
     for (const auto& path : engine->playbackPaths) {
         if (path.pathRowCount == 0) continue;
@@ -2649,7 +2707,8 @@ void RecordPreviewStopPlayable(std::uint64_t handle,
 void RecordPreviewQueryPlayable(
     std::uint64_t handle, bool stateReadable, std::uint32_t structSize,
     std::int32_t result, const PlayableControlState* state) noexcept {
-    Engine* engine = detail::ActiveEngine();
+    std::lock_guard lock(detail::TimelineControlMutex());
+    Engine* engine = detail::EngineForCurrentOperation();
     if (engine != nullptr && engine->trace != nullptr &&
         harken::tracing::Active(engine->trace.get())) {
         harken::tracing::RecordPreviewQueryPlayable(engine->trace.get(),

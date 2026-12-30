@@ -50,6 +50,8 @@ void StartDrainForTests();
 void SetMonitorProcessBudgetForTests(std::uint64_t bytes);
 void FailDrainForTests(unsigned kind);
 bool DrainRunningForTests();
+// True once every published wake has been drained and the thread is idle.
+bool DrainSettledForTests();
 bool CaptureResourcesAllocatedForTests();
 void SetFailCaptureResourcesForTests(bool fail);
 void EnableInternalConsumersForTests(std::uint32_t mask);

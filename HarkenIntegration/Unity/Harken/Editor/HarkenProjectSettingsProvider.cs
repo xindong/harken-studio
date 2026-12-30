@@ -19,9 +19,9 @@ namespace Harken.Unity.Editor
             return new SettingsProvider("Project/Harken", SettingsScope.Project)
             {
                 label = "Harken",
-                keywords = new HashSet<string> { "Harken", "Project", "Communication", "Voices", "Packs" },
+                keywords = new HashSet<string> { "Harken", "Project", "Communication", "Packs" },
                 guiHandler = _ => EditorGUILayout.HelpBox(
-                    "Startup limits, the audio project, and GeneratedPacks are on the Project page. Remote sessions are on the Communication page.",
+                    "Configure the audio project and GeneratedPacks on the Project page. Remote sessions are on the Communication page.",
                     MessageType.Info)
             };
         }
@@ -41,7 +41,7 @@ namespace Harken.Unity.Editor
                 label = "Project",
                 keywords = new HashSet<string>
                 {
-                    "Harken", "Voices", "Packs", "Language", "Platform", "GeneratedPacks", "Audio"
+                    "Harken", "Packs", "Language", "Platform", "GeneratedPacks", "Audio"
                 },
                 activateHandler = (_, __) =>
                 {
@@ -117,9 +117,8 @@ namespace Harken.Unity.Editor
             else
                 DrawPlayerExports(project, packRoot);
             EditorGUILayout.Space();
-            EditorGUILayout.LabelField("Startup limits", EditorStyles.boldLabel);
+            EditorGUILayout.LabelField("Startup", EditorStyles.boldLabel);
             project.Update();
-            DrawCapacity(project, "maxVoices", "Max Voices");
             EditorGUILayout.PropertyField(project.FindProperty("language"), new GUIContent("Language"));
             EditorGUILayout.PropertyField(project.FindProperty("packPlatform"), new GUIContent("Platform Name"));
             EditorGUILayout.PropertyField(project.FindProperty("initPack"), new GUIContent("Init Pack"));
@@ -127,12 +126,6 @@ namespace Harken.Unity.Editor
             EditorGUILayout.HelpBox("Suppress Unity Audio stays off unless this page is enabled. A startup call can still override it.", MessageType.None);
             if (project.ApplyModifiedProperties())
                 AssetDatabase.SaveAssetIfDirty(project.targetObject);
-        }
-
-        private static void DrawCapacity(SerializedObject project, string property, string label)
-        {
-            SerializedProperty field = project.FindProperty(property);
-            EditorGUILayout.PropertyField(field, new GUIContent(label));
         }
 
         private static void DrawFolder(SerializedProperty property, string label)

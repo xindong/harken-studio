@@ -143,7 +143,8 @@ bool CaptureRecordedMemberTombstone(harken::Engine& engine, harken::DecisionToke
 
 bool DropTimelineArm(
     harken::Engine& engine, harken::TimelineArmToken token,
-    std::uint64_t observedAudioSequence) noexcept {
+    std::uint64_t observedAudioSequence,
+    const harken::EnginePlayableServiceRow* owner) noexcept {
     if (!token.Valid()) {
         return true;
     }
@@ -165,7 +166,11 @@ bool DropTimelineArm(
     }
     if (!engine.ReturnOriginalSingleSourcePreparationAfterPhysicalRelease(token)) return false;
     if (!engine.ReturnPendingVariableLeafSourceAfterPhysicalRelease(token)) return false;
-    if (!engine.ReturnScheduleCohortSourceAfterPhysicalRelease(token)) return false;
+    // A schedule cohort is installed on a child service. Only the exact
+    // standalone arm can rule out a cohort loan without a global lookup.
+    const bool standalone = owner && owner->IsStandaloneSound() && !owner->scheduleCohortSource &&
+        harken::OriginalSourceSubmissionRegistry::SameToken(owner->arm, token);
+    if (!standalone && !engine.ReturnScheduleCohortSourceAfterPhysicalRelease(token)) return false;
     harken::ArmState state = harken::ArmState::Free;
     if (!engine.timelineArms.State(token, &state)) {
         return true;
@@ -792,7 +797,19 @@ bool CancelDirectFrontierAttempt(harken::Engine& engine,
         if (!CancelPreparedDirectExposureOwner(&scratch.directExposureOwnerContext)) return false;
         for (std::uint32_t index = scratch.queueFutureAttemptCount; index-- > 0;)
             if (!CancelQueueFutureAttemptOwner(&scratch.storage.queueFutureOwners[index])) return false;
-        if (scratch.pendingScheduleChild != nullptr && scratch.row != nullptr && scratch.row->queueMode) {
+        // A root queue can be refused before the initial owner ledger is built,
+        // just like a schedule child. Roll back the actual factory reservations.
+        if (scratch.row != nullptr && scratch.row->queueMode) {
+            if (scratch.queueDecision.Valid() && scratch.queueDecisionOwnerContext.reservation == nullptr) {
+                scratch.queueDecisionOwnerContext.table = &engine.decisions;
+                scratch.queueDecisionOwnerContext.reservation = &scratch.queueDecision;
+            }
+            if (scratch.queueInstance.Valid() && scratch.queueInstanceOwnerContext.prepared == nullptr) {
+                scratch.queueInstanceOwnerContext = {&engine.queueInstances, &scratch.queueInstance,
+                    &scratch.queueInstanceCommitted, &engine.actionQueueInstanceOwnerCancelAttemptsForTest, false};
+                scratch.queueInstanceOwnerContext.engine = &engine;
+                scratch.queueInstanceOwnerContext.service = scratch.row;
+            }
             if (!scratch.actionResourceOwnerContext.scratch)
                 scratch.actionResourceOwnerContext = {&engine, &scratch, scratch.row};
             if (!CancelPreparedActionResourceOwner(&scratch.actionResourceOwnerContext) ||
@@ -1827,13 +1844,11 @@ bool CaptureFullyPrivateAbortVoices(harken::Engine& engine,
         const auto* service = engine.ResolveSourceResourceOwner(
             source->resourceOwner);
         if (service == nullptr ||
-            service->PendingImmediateCohortRoot() != attempt.root ||
+            !service->BelongsToImmediateCohort(attempt.root) ||
             service->invocationGeneration != attempt.initialInvocationGeneration ||
             service->rootInstance != source->controller ||
             service->ownerInstance != source->resourceOwner.instance ||
-            service->ownerEpoch != source->resourceOwner.epoch ||
-            !service->InvocationValid() ||
-            service->Invocation().actionFiring != attempt.root) continue;
+            service->ownerEpoch != source->resourceOwner.epoch) continue;
         harken::EngineTimelineVoiceInstallIdentity installation{};
         const auto owner = engine.ledger.OwnerForRender(source->render);
         harken::TimelineArmObservation arm{};
@@ -2074,10 +2089,9 @@ bool ProveUnboundInitialVariableQueueRecord(
         (owner.parent != 0 && !parent.live) || !expectedOwner.Valid() ||
         !(record.descriptor.entry.owner == expectedOwner) || !holder->InvocationValid() ||
         !IsPlayableServiceDescendant(engine, *holder, *producer.row) ||
-        holder->PendingImmediateCohortRoot() != attempt.root ||
+        !holder->BelongsToImmediateCohort(attempt.root) ||
         holder->invocation != producer.row->invocation ||
         holder->invocationGeneration != producer.row->invocationGeneration ||
-        holder->Invocation().actionFiring != attempt.root ||
         holder->queueFirstContinuationLane != continuation ||
         (canonical && (!holder->QueuePayload().canonicalInitialQueueDecision.Valid() ||
             !SameCanonicalDecision(holder->QueuePayload().canonicalInitialQueueDecision, record.memberDecision) ||
@@ -2643,9 +2657,8 @@ bool CaptureRegisteredPrivateVcAbortVoices(harken::Engine& engine,
             const auto* source = engine.sourceTerminals.At(sourceSlot);
             const auto* service = engine.ResolveSourceResourceOwner(source->resourceOwner);
             const auto owner = engine.ledger.OwnerForRender(render);
-            if (service == nullptr || (originalOwner != nullptr && service != originalOwner) || !service->InvocationValid() ||
-                service->PendingImmediateCohortRoot() != attempt.root ||
-                service->Invocation().actionFiring != attempt.root ||
+            if (service == nullptr || (originalOwner != nullptr && service != originalOwner) ||
+                !service->BelongsToImmediateCohort(attempt.root) ||
                 service->invocationGeneration != held.rootProducerInvocationGeneration ||
                 service->rootInstance != source->controller ||
                 service->ownerInstance != source->resourceOwner.instance ||

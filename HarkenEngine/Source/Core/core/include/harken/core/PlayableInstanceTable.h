@@ -475,6 +475,13 @@ public:
     bool CaptureMonitorFacts(PlayableInstanceHandle handle,
                              MonitorLifecycleFacts* out) const noexcept;
     bool NeedsStartedObservation(PlayableInstanceHandle handle) const noexcept;
+#if HARKEN_ENGINE_DEV
+    bool RootSoundPlaybackObserved(PlayableInstanceHandle handle) const noexcept {
+        const auto* entry = Find(handle);
+        return entry && entry->kind == PlayableKind::Sound && !entry->parent &&
+            !entry->firstChild && entry->monitorStartedObserved && entry->monitorFinishedObserved;
+    }
+#endif
     bool HasPendingStartedObservations() const noexcept { return m_pendingStartedObservationCount != 0; }
     bool HasPendingPlaybackEndObservations() const noexcept { return m_pendingPlaybackEndObservationCount != 0; }
     void ObserveStarted(PlayableInstanceHandle handle, std::uint64_t audioBlock,

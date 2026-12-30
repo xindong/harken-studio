@@ -617,7 +617,7 @@ RowStep ObservePlaybackMembers(PlaybackVisit& visit) noexcept {
                 row.HasFeatureArrays() && row.QueuePayload().initialQueueEntryAttemptGeneration != 0 &&
                 row.initialQueueEntryDecision.Valid() &&
                 row.PendingImmediateCohortRoot() != 0 && row.InvocationValid() &&
-                row.Invocation().actionFiring == row.PendingImmediateCohortRoot() &&
+                row.Invocation().actionFiring != 0 &&
                 engine.playablePartitions.Owns(row.partition, row.identity) &&
                 observation.startedBlockSequence == 0 &&
                 observation.state != harken::ArmState::Tombstoned) {
@@ -1126,7 +1126,10 @@ RowStep ObservePlaybackMembers(PlaybackVisit& visit) noexcept {
                 !discreteCleanup || !continuousCleanup) {
                 engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
             }
-            if (allTombstoned &&
+            // A nested controller needs its instance for the next lifecycle pass
+            // if an ordinary child is still retiring. ReleaseVariableControlStart
+            // returns it once the subtree has drained.
+            if (allTombstoned && !row.parentService.Valid() &&
                 !row.variableControlDiscreteDecision.Valid() &&
                 !row.variableControlContinuousDecision.Valid() &&
                 !row.VariablePayload().variableControlDiscreteRetargetDecision.Valid() &&

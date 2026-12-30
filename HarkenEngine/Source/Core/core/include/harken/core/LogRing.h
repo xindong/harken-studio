@@ -170,6 +170,9 @@ inline constexpr std::uint32_t kLogCodePackContentConflict = 32;
 inline constexpr std::uint32_t kLogCodeSelectionStorageRefused = 33;
 // Monitor worker failed; capture stops while audio playback continues.
 inline constexpr std::uint32_t kLogCodeMonitorDrainFailed = 35;
+// A stream missed its audible return window. arg0 is the source generation
+// and slot, arg1 is the allowed number of mixed frames.
+inline constexpr std::uint32_t kLogCodeStreamReturnTimeout = 36;
 
 // Binding pools named by kLogCodeBindingPoolExhausted's arg0. Log
 // vocabulary only, never wire or ABI state.

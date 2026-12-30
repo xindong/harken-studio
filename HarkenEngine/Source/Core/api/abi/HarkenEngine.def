@@ -23,6 +23,7 @@ EXPORTS
     Vn_ClearVoiceSend
     Vn_CommitVoiceStart
     Vn_ConnectBusSend
+    Vn_ControlMusicAction
     Vn_CreateBus
     Vn_CreateEmitter
     Vn_CreateEmitterEx
@@ -30,6 +31,7 @@ EXPORTS
     Vn_DestroyEmitter
     Vn_DetachBinding
     Vn_DisconnectBusSend
+    Vn_DrainVoiceLimitEvents
     Vn_GetRuntimeFaultInfo
     Vn_Init
     Vn_InitWithOutputPreparation

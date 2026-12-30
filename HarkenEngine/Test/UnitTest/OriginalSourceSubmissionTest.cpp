@@ -2253,6 +2253,7 @@ TEST(OriginalSourceSubmission, EngineOriginalSingleCurrentBeforeHeadOwnAndForeig
     ASSERT_NE(nullptr, issued);
     EXPECT_FALSE(JoinEngineOriginalCurrent(engine, episode, &issued));
     auto& holder = *issued;
+    EXPECT_EQ(1u, engine.originalSingleCurrentCount);
     ASSERT_TRUE(holder.bundle.HasOriginalPlayableRetention());
     EXPECT_EQ(episode.owner.singleDecision.slot, holder.originalCurrentSingleDecision.slot);
     EXPECT_EQ(episode.owner.singleDecision.generation, holder.originalCurrentSingleDecision.generation);
@@ -2293,6 +2294,7 @@ TEST(OriginalSourceSubmission, EngineOriginalSingleCurrentBeforeHeadOwnAndForeig
     EXPECT_TRUE(episode.originalChild.Valid());
     EXPECT_TRUE(episode.originalParent.Valid());
     EXPECT_FALSE(holder.ResetAfterNativeRetirement(engine));
+    EXPECT_EQ(1u, engine.originalSingleCurrentCount);
     const auto originalArranging = holder.originalArranging;
     SingleBundle forbidden;
     EXPECT_FALSE(engine.BorrowOriginalSingleCurrent(holder, &forbidden));
@@ -2312,6 +2314,7 @@ TEST(OriginalSourceSubmission, EngineOriginalSingleCurrentBeforeHeadOwnAndForeig
     harken::Engine::OriginalSingleCurrentHolder* nextIssued = nullptr;
     ASSERT_TRUE(JoinEngineOriginalCurrent(engine, next, &nextIssued));
     EXPECT_EQ(&holder, nextIssued);
+    EXPECT_EQ(1u, engine.originalSingleCurrentCount);
     EXPECT_NE(originalArranging, holder.originalArranging);
     EXPECT_EQ(next.arranging, holder.originalArranging);
     PlayableOriginal retainedNextChild;
@@ -2327,6 +2330,7 @@ TEST(OriginalSourceSubmission, EngineOriginalSingleCurrentBeforeHeadOwnAndForeig
     retainedNextChild.Release();
     ASSERT_NO_FATAL_FAILURE(ExpectUnpublishedEpisodeOriginalTail(engine, next));
     ASSERT_TRUE(holder.ResetAfterNativeRetirement(engine));
+    EXPECT_EQ(0u, engine.originalSingleCurrentCount);
     EXPECT_EQ(harken::Engine::OriginalSingleCurrentHolder::State::Empty, holder.state);
 }
 

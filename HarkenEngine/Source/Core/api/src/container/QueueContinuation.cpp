@@ -15,6 +15,7 @@
 #include "../action/EntryOwnership.h"
 #include "../action/PendingActions.h"
 #include "../container/RandomSequencePlayback.h"
+#include "../control/Audibility.h"
 #include "../playback/ChildHandoff.h"
 #include "../playback/CompletionRecords.h"
 #include "../playback/FrontierOwnership.h"
@@ -208,7 +209,7 @@ const harken::TransitionRuleViewV1* ResolveBasicTransitionRule(
          !harken::SupportsNativeMusicTransitionProgramV1(*transition, program))) return nullptr;
     const auto* rule = harken::ResolveTransitionRuleV1(*transition, source, target);
     return rule != nullptr && rule->sourceExit <= harken::TransitionSourceExitV1::NaturalEnd &&
-        rule->bridgePresent == 0 && rule->targetEntry == harken::TransitionTargetEntryV1::FromEntryMarker ? rule : nullptr;
+        rule->targetEntry == harken::TransitionTargetEntryV1::FromEntryMarker ? rule : nullptr;
 }
 
 const harken::TransitionRuleViewV1* ResolveBasicTransitionRule(
@@ -925,7 +926,7 @@ QueueContinuationPrepareStatus PrepareCompositeQueueContinuation(
     const std::uint32_t combinedCommandCount =
         targetCommandCount + sourceControlCount;
     if (row.queueDeferredNeedsFullPreparation && firstRequiredFrame > QueueEarliestContinuationFrame(engine) &&
-        (materialized.leafCount > engine.voices.AvailableSlotCount() ||
+        (materialized.leafCount > AvailableUnclaimedRenders(engine) ||
          materialized.leafCount > engine.ledger.AvailableEntryCount())) return QueueContinuationPrepareStatus::Deferred;
     const harken::PlayableStartStatus schedulePreflight =
         materialized.leafCount == 0
@@ -1608,8 +1609,12 @@ engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
 
 std::uint64_t QueueEarliestContinuationFrame(
     const harken::Engine& engine) noexcept {
+    return QueueEarliestContinuationFrame(engine, engine.mixer.BlocksRendered());
+}
+
+std::uint64_t QueueEarliestContinuationFrame(
+    const harken::Engine& engine, std::uint64_t sequence) noexcept {
     const std::uint32_t blockFrames = engine.config.blockFrames;
-    const std::uint64_t sequence = engine.mixer.BlocksRendered();
     const std::uint64_t nowFrame =
         blockFrames == 0 || sequence > UINT64_MAX / blockFrames
             ? UINT64_MAX
@@ -1978,6 +1983,60 @@ bool HasAuthoredQueueRoot(const harken::EnginePlayableServiceRow& row,
         row.ownerInstance == row.rootInstance;
 }
 
+bool IsStandaloneDirectQueue(const harken::EnginePlayableServiceRow& row,
+    const harken::ContainerProgramViewV3& program) noexcept {
+    return HasAuthoredQueueRoot(row, program) && !row.parentService.Valid() &&
+        !row.Invocation().actionFiring && program.transitionProgramIndex == UINT32_MAX;
+}
+
+static bool ResolveQueueSound(const harken::EnginePlayableServiceRow& row,
+    const harken::PlayableWorldViewV1& world, const harken::ContainerProgramViewV3& program,
+    const harken::ContainerChildProgramViewV2* child, harken::PlayableRefV1& terminal) noexcept {
+    if (!child) return false;
+    if (child->playable.kind == harken::PlayableKindV1::Sound) {
+        terminal = child->playable;
+        return true;
+    }
+    if (child->playable.kind != harken::PlayableKindV1::Container || !IsStandaloneDirectQueue(row, program))
+        return false;
+    const bool pack = !row.queueWorldUsesCurrentAuthority && row.Invocation().packLease.leaseToken != 0;
+    return (pack ? ResolveStaticQueueChildTerminal(row.Invocation().packPlaybackView, child->playable, &terminal)
+                 : ResolveStaticQueueChildTerminal(world, child->playable, &terminal)) &&
+        terminal.kind == harken::PlayableKindV1::Sound;
+}
+
+static bool CanReachQueueStart(harken::Engine& engine, std::uint64_t start) noexcept {
+    auto& pool = engine.timelinePool;
+    return harken::detail::ActionConsumerCanReachImmediateQuantum(
+        start / engine.config.blockFrames, pool.ConsumerFrontier().load(std::memory_order_acquire),
+        engine.mixer.BlocksRendered(), pool.PageCount(), engine.mixer.EffectiveCurrentSliceCapacity(),
+        pool.MaxCurrentSlicesPerQuantum(), pool.PreparedCurrentSliceRowCount());
+}
+
+bool NeedsDirectQueueSignal(harken::Engine& engine, const harken::EnginePlayableServiceRow& row,
+    const harken::PlayableWorldViewV1& world, const harken::ContainerProgramViewV3& program,
+    const harken::EffectiveQueueState& current, const harken::EffectiveQueueState& next,
+    std::uint64_t earliest) noexcept {
+    // Sparse control updates can leave every new conditional start beyond
+    // the consumer's reach. A real completion can advance the queue via
+    // the signal lane without depending on a faster future control tick.
+    if (!IsStandaloneDirectQueue(row, program) || CanReachQueueStart(engine, earliest)) return false;
+    harken::PlayableRefV1 terminal{};
+    if (!ResolveQueueSound(row, world, program, FindQueueChild(program, next.currentChildOrdinal), terminal))
+        return false;
+    // Same-cycle aliases still need the normal program projection.
+    return !CanShareQueueSound(program, current, next) || harken::QueueSuccessorRestartsCycle(current, next) ||
+        !SamePlayableRef(terminal, row.leaf);
+}
+
+bool IsCurrentQueueSound(const harken::EnginePlayableServiceRow& row,
+    const harken::PlayableWorldViewV1& world, const harken::ContainerProgramViewV3& program,
+    const harken::ContainerChildProgramViewV2* child) noexcept {
+    harken::PlayableRefV1 terminal{};
+    return ResolveQueueSound(row, world, program, child, terminal) &&
+        (child->playable.kind == harken::PlayableKindV1::Sound || SamePlayableRef(terminal, row.leaf));
+}
+
 QueueContinuationPrepareStatus PrepareQueueContinuationReady(
     harken::Engine& engine, const harken::PlayableWorldViewV1& world,
     const harken::ContainerProgramViewV3& program,
@@ -2044,9 +2103,12 @@ QueueContinuationPrepareStatus PrepareQueueContinuationReady(
         next = resolvedNext;
     }
     PreparedQueueProjection projection(engine);
+    // A retired Sound still proves which same-cycle aliases have already
+    // played. It cannot be installed again or shared across a cycle restart.
+    const bool projectAliases = !sourceAlreadyRetired || IsStandaloneDirectQueue(row, program);
     if (!projection.Resolve(world, packQueue ? &row.Invocation().packPlaybackView : nullptr,
             packQueue ? row.Invocation().packLease.compositeGeneration : world.generation,
-            row, program, row.QueueRandomSeed(), current, &next, !sourceAlreadyRetired)) return QueueContinuationPrepareStatus::Failed;
+            row, program, row.QueueRandomSeed(), current, &next, projectAliases)) return QueueContinuationPrepareStatus::Failed;
     harken::EffectiveQueueState afterNext{};
     harken::EffectiveQueueState resetAfterNext{};
     const harken::ContainerChildProgramViewV2* child = nullptr;
@@ -2275,7 +2337,7 @@ QueueContinuationPrepareStatus PrepareQueueContinuationReady(
         packQueue ? row.Invocation().packLease.compositeGeneration : world.generation;
     targetProgram.runtimeSemanticFingerprint =
         cut.leaf.expectedProgramSemanticFingerprint;
-    if (!sourceAlreadyRetired && CanShareQueueSound(program, projection.Previous(), next) &&
+    if (projectAliases && CanShareQueueSound(program, projection.Previous(), next) &&
         !materializedSchedule.hasZeroWorkCompletion &&
         scheduleStartOffset == 0 &&
         scheduleAuthoredDuration == UINT64_MAX &&
@@ -2284,6 +2346,10 @@ QueueContinuationPrepareStatus PrepareQueueContinuationReady(
         harken::SamePlayableProgramKey(
             row.QueuePayload().queueCurrentCompletion.program, targetProgram) &&
         !harken::QueueSuccessorRestartsCycle(current, next)) {
+        // A terminal alias has no onset of its own. Do not try to
+        // attach a conditional or a new voice to a retired Source.
+        if (sourceAlreadyRetired) return QueueContinuationPrepareStatus::NaturalEnd;
+        if (row.QueuePayload().queuePreparingFollowing) return QueueContinuationPrepareStatus::Deferred;
         return PrepareSameKeyQueueContinuation(
             engine, row, current, next, successorHasContinuation)
                 ? QueueContinuationPrepareStatus::Prepared
@@ -2299,7 +2365,9 @@ QueueContinuationPrepareStatus PrepareQueueContinuationReady(
         const auto media = voice.capturedMedia.Valid() ? voice.capturedMedia : engine.registry.Lookup(voice.soundId);
         const LegacyTimelineVoiceInstallProjection frozen(voice);
         std::uint64_t duration = 0;
-        if (selectedKind != harken::PlayableKindV1::Sound || frozen.Status() != VN_OK ||
+        const bool singleSound = selectedKind == harken::PlayableKindV1::Sound ||
+            (scheduledContainer && preparedTree.terminal.kind == harken::PlayableKindV1::Sound);
+        if (!singleSound || frozen.Status() != VN_OK ||
             harken::ResolveKnownCompletionDuration(CompletionFactsForVoice(engine, frozen.Input(), media), &duration) !=
                 harken::CompletionPredictability::KnownFinite)
             return QueueContinuationPrepareStatus::Deferred;
@@ -2315,10 +2383,24 @@ QueueContinuationPrepareStatus PrepareQueueContinuationReady(
         engine.queueContinuationFinalOnsetHookForTest(engine, row.rootInstance);
     const std::uint64_t plannedStartFrame =
         row.QueuePayload().queueCompletionFrame + scheduleStartOffset;
-    const std::uint64_t successorStartFrame = sourceAlreadyRetired
+    auto successorStartFrame = sourceAlreadyRetired
         ? std::max(QueueEarliestRetiredContinuationFrame(engine),
                    plannedStartFrame)
         : plannedStartFrame;
+    if (sourceAlreadyRetired && IsStandaloneDirectQueue(row, program)) {
+        // A projected transition can consume several queue versions and
+        // cannot use the single-step signal lane. The consumer can retire
+        // one extra page per block. Allow it to catch up before activation.
+        const auto frontier = engine.timelinePool.ConsumerFrontier().load(std::memory_order_acquire);
+        const auto now = engine.mixer.BlocksRendered();
+        const auto block = engine.config.blockFrames;
+        if (frontier < now) {
+            const auto debt = now - frontier;
+            if (now >= UINT64_MAX / block || debt >= UINT64_MAX / block - now)
+                return QueueContinuationPrepareStatus::Deferred;
+            successorStartFrame = std::max(successorStartFrame, (now + debt + 1) * block);
+        }
+    }
     const auto stopSlot = FindAuthoredStopOperation(engine, row.rootInstance);
     const auto stopAdmissionFrame = sourceAlreadyRetired
         ? std::max(QueueEarliestContinuationFrame(engine),
@@ -2333,12 +2415,7 @@ QueueContinuationPrepareStatus PrepareQueueContinuationReady(
     if (clipStatus == harken::NaturalClipStartStatus::Invalid) return QueueContinuationPrepareStatus::Failed;
     if (clipStatus == harken::NaturalClipStartStatus::Ended) return QueueContinuationPrepareStatus::NaturalEnd;
     if (sourceAlreadyRetired && (successorStartFrame >= engine.timelinePool.WindowEndFrame() ||
-        !harken::detail::ActionConsumerCanReachImmediateQuantum(
-            successorStartFrame / engine.config.blockFrames,
-            engine.timelinePool.ConsumerFrontier().load(std::memory_order_acquire),
-            engine.mixer.BlocksRendered(), engine.timelinePool.PageCount(),
-            engine.mixer.EffectiveCurrentSliceCapacity(), engine.timelinePool.MaxCurrentSlicesPerQuantum(),
-            engine.timelinePool.PreparedCurrentSliceRowCount()))) {
+        !CanReachQueueStart(engine, successorStartFrame))) {
         return QueueContinuationPrepareStatus::Deferred;
     }
     const std::uint32_t sourceFadeFrames =
@@ -2447,7 +2524,7 @@ QueueContinuationPrepareStatus PrepareQueueContinuationReady(
     const auto firstRequired = std::min(successorAnchorFrame, sourceControlRequired ? sourcePhaseFrame : successorStartFrame);
     if (row.queueDeferredNeedsFullPreparation &&
         firstRequired > QueueEarliestContinuationFrame(engine) &&
-        (!engine.voices.HasFreeSlot() || !engine.ledger.HasFreeEntry()))
+        (!HasUnclaimedRender(engine) || !engine.ledger.HasFreeEntry()))
         return QueueContinuationPrepareStatus::Deferred;
     if (!std::isfinite(voice.outputBusVolumeDb) ||
         !std::isfinite(voice.volumeDb) ||
@@ -2571,8 +2648,7 @@ QueueContinuationPrepareStatus PrepareQueueContinuationReady(
     row.QueueFiling().queueSuccessorSignalOnlyNoOverlap = successorHasContinuation &&
         installed.completionPredictability == harken::CompletionPredictability::SignalOnly;
     if (row.QueueFiling().queueSuccessorSignalOnlyNoOverlap) {
-        if (program.queueSplice != harken::QueueSpliceV1::Butt ||
-            program.transitionProgramIndex != UINT32_MAX) {
+        if (program.transitionProgramIndex != UINT32_MAX) {
             abortPrepared();
             return QueueContinuationPrepareStatus::Failed;
         }
@@ -2990,7 +3066,7 @@ engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
     row.QueueFiling().queueTransitionEndFrame = sourceControlRequired
         ? transitionEndFrame
         : targetFadeEndFrame;
-    if (program.queueSplice == harken::QueueSpliceV1::Butt && transitionRule == nullptr &&
+    if (transitionRule == nullptr &&
         !nestedVariableControlQueue && !row.queueParentInstance.Valid() &&
         !row.QueueFiling().queueSuccessorSignalOnlyNoOverlap && !materializedSchedule.hasZeroWorkCompletion &&
         harken::IsBoundKnownCompletionPredicate(row.QueuePayload().queueCurrentCompletion) &&
@@ -3016,7 +3092,7 @@ void PrepareQueueLookahead(harken::Engine& engine, harken::EnginePlayableService
     const harken::PlayableWorldViewV1& world, const harken::ContainerProgramViewV3& program) noexcept {
     if (!row.queueMode || row.QueuePayload().queuePreparingFollowing != nullptr || row.parentService.Valid() ||
         row.queueParentInstance.Valid() || row.variableControlInstance.Valid() ||
-        program.queueSplice != harken::QueueSpliceV1::Butt || program.transitionProgramIndex != UINT32_MAX ||
+        program.transitionProgramIndex != UINT32_MAX ||
         row.queueAbortRequested || row.phase == harken::EnginePlayableStartPhase::Cancelling ||
         row.QueuePayload().queueLookaheadRollbackOccurrence.generation != 0) return;
     if (row.queueInstance.slot < engine.originalQueueReplacementHolders.size()) {
@@ -3030,16 +3106,26 @@ void PrepareQueueLookahead(harken::Engine& engine, harken::EnginePlayableService
     // A selected Source must have its real anchor before followers freeze its completion.
     if (!RecordQueueChainFuture(engine, row)) return;
     auto* tail = row.QueueFiling().queueSuccessorProgramBank;
+    const bool direct = IsStandaloneDirectQueue(row, program);
+    // A Reset action needs a private replacement before invalidating
+    // the old choice. Only emitter-addressable queues in an action
+    // world can be targeted. Other Direct queues can refill on release.
+    const auto& key = row.QueueCheckpointKey();
+    const bool resettable = key.emitterSlot != UINT32_MAX && key.emitterGeneration != 0 &&
+        (row.Invocation().packLease.leaseToken != 0 ||
+         (key.world == engine.variables.CurrentWorldGeneration() && engine.variables.ActionProgramCount() != 0));
     while (tail->chain.following != nullptr) tail = tail->chain.following;
-    const auto limit = engine.voices.AvailableSlotCount();
+    const auto limit = AvailableUnclaimedRenders(engine);
     for (std::uint32_t count = 0; count < limit; ++count) {
         const auto& source = tail->chain;
-        if (engine.voices.AvailableSlotCount() <= 1u) break;
+        const auto available = AvailableUnclaimedRenders(engine);
+        if (available == 0) break;
         if (!source.recorded || !source.original.Valid() || !source.successorDecision.Valid() ||
             !harken::IsBoundKnownCompletionPredicate(source.completion) ||
             source.completion.absoluteLogicalCompleteFrame >= engine.timelinePool.WindowEndFrame()) break;
         harken::EffectiveQueueState reset{}, next{}, current = source.next;
         const harken::ContainerChildProgramViewV2* child = nullptr;
+        harken::PlayableRefV1 terminal{};
         harken::QueueSequenceStepStatus status{};
         if (!ResolveSharedQueueFrontier(engine, program, row.QueueRandomSeed(),
                 program.mode == harken::ContainerModeV1::RandomQueue, &current, &reset, &next, &child, &status) ||
@@ -3050,8 +3136,16 @@ void PrepareQueueLookahead(harken::Engine& engine, harken::EnginePlayableService
                         ? harken::PlayableExecutionAuthority::Pack(row.Invocation().packPlaybackView)
                         : harken::PlayableExecutionAuthority::Frozen(row.QueueWorld()),
                 program, next.currentChildOrdinal, &child) || child == nullptr ||
-            child->playable.kind != harken::PlayableKindV1::Sound ||
-            child->playable.stableId == source.leaf.stableId) break;
+            !ResolveQueueSound(row, world, program, child, terminal)) break;
+        // Direct lookahead resolves aliases by program and cycle in
+        // PrepareQueueContinuationReady, just like the first handoff.
+        if (!direct && terminal.stableId == source.leaf.stableId) break;
+        if (available == 1 && (!direct || resettable)) {
+            harken::EffectiveQueueState following{};
+            if (!row.HasFixedQueueStart() ||
+                ResolveQueueStep(engine, program, row.QueueRandomSeed(), next, &following) !=
+                    harken::QueueSequenceStepStatus::NaturalEnd) break;
+        }
         const auto previousResult = row.Invocation().actionTerminalResult;
         const auto previousReason = row.Invocation().actionTerminalReason;
         harken::EngineQueueProgramBank* following = nullptr;
@@ -3430,6 +3524,19 @@ QueueContinuationPrepareStatus PrepareQueueContinuation(
     return ready;
 }
 
+static bool IsPredictableQueueSource(const harken::Engine& engine,
+    const harken::EnginePlayableServiceRow& row) noexcept {
+    // A single voice can force a finite sound onto the signal path. A live
+    // pitch binding or stream still needs its independent child service.
+    const auto* voice = engine.ResolvePlayableServiceVoice(row);
+    const auto& lease = row.Invocation().packLease;
+    harken::KnownCompletionFactsV1 facts{};
+    std::uint64_t duration = 0;
+    return voice && ResolveLeafCompletionFacts(engine, *voice, row.leaf.stableId,
+        lease.leaseToken ? &lease : nullptr, facts) &&
+        harken::ResolveKnownCompletionDuration(facts, &duration) == harken::CompletionPredictability::KnownFinite;
+}
+
 QueueContinuationPrepareStatus StartSignalOnlyNoOverlapSuccessor(
     harken::Engine& engine, const harken::PlayableWorldViewV1& world,
     const harken::ContainerProgramViewV3& program,
@@ -3485,6 +3592,13 @@ QueueContinuationPrepareStatus StartSignalOnlyNoOverlapSuccessor(
     UnpublishedFrontierAttemptScope attemptScope{engine, scratch};
     if (!engine.containerPlayback.Capture(queueOwnerInstance, &scratch.continuationParentSnapshot))
         return QueueContinuationPrepareStatus::Failed;
+    // Normally the natural receipt has already settled the wrapper.
+    // Never overwrite a branch whose ownership is still unresolved.
+    const auto activeChild = scratch.continuationParentSnapshot.activeChild;
+    if (!boundary && IsStandaloneDirectQueue(row, program) && row.queueSignalOnlyNoOverlap &&
+        activeChild != 0 && engine.playableInstances.HasSourceRetirementHold(row.activeLeafInstance) &&
+        engine.playableInstances.Classify(activeChild).kind == harken::PlayableKind::Container)
+        return QueueContinuationPrepareStatus::Deferred;
     const bool packQueue = !row.queueWorldUsesCurrentAuthority && row.Invocation().packLease.leaseToken != 0;
     scratch.authorityOwnerContext.engine = &engine;
     scratch.authorityOwnerContext.worldGeneration = row.Invocation().worldGeneration;
@@ -3569,7 +3683,8 @@ QueueContinuationPrepareStatus StartSignalOnlyNoOverlapSuccessor(
     }
     const bool resumeKnown = harken::IsBoundKnownCompletionPredicate(row.QueuePayload().queueCurrentCompletion);
 
-    const bool probeKnownCurrent = resumeKnown && childKind == harken::PlayableKindV1::Sound &&
+    const bool probeKnownCurrent = resumeKnown && (childKind == harken::PlayableKindV1::Sound ||
+        (staticContainerSound && IsStandaloneDirectQueue(row, program))) &&
         afterNextStatus == harken::QueueSequenceStepStatus::Successor;
     const harken::TransitionRuleViewV1* transitionRule = nullptr;
     if (program.transitionProgramIndex != UINT32_MAX) {
@@ -3580,9 +3695,9 @@ QueueContinuationPrepareStatus StartSignalOnlyNoOverlapSuccessor(
             : ResolveBasicTransitionRule(world, program, currentChild->playable, child->playable);
         if (transitionRule == nullptr) return QueueContinuationPrepareStatus::Failed;
     }
-    if (!resumeKnown && (program.queueSplice != harken::QueueSpliceV1::Butt ||
-        (transitionRule != nullptr && (transitionRule->sourceFade.active != 0 ||
-         transitionRule->sourceExit > harken::TransitionSourceExitV1::NaturalEnd))))
+    if (!resumeKnown && transitionRule != nullptr &&
+        (transitionRule->sourceFade.active != 0 ||
+         transitionRule->sourceExit > harken::TransitionSourceExitV1::NaturalEnd))
         return QueueContinuationPrepareStatus::Failed;
     const bool targetFadeActive = transitionRule != nullptr && transitionRule->targetFade.active != 0;
     const auto targetEventCount = 1u + static_cast<std::uint32_t>(targetFadeActive);
@@ -3682,6 +3797,10 @@ QueueContinuationPrepareStatus StartSignalOnlyNoOverlapSuccessor(
         path.ordinals = selectedPath;
         path.containers = nextContainers;
         path.selectionCount = selectedCount;
+        // A signal-driven retry keeps the same Source owner as a scheduled
+        // handoff, even if its static child finishes before the next Update.
+        path.queueOwnsSource = staticContainerSound && IsStandaloneDirectQueue(row, program) &&
+            (resumeKnown || IsPredictableQueueSource(engine, row));
         const bool expanded = packQueue
             ? PrepareFrontierContainerPath(engine, scratch, row, authority, row.Invocation().packPlaybackView,
                 child->playable, queueOwnerInstance, queueOwnerEpoch,
@@ -3700,10 +3819,12 @@ QueueContinuationPrepareStatus StartSignalOnlyNoOverlapSuccessor(
         ObservePreparedContent(engine, scratch.playableTreeExecutor, successorVoiceInstance, packQueue
             ? MonitorContentFor(row.Invocation().packPlaybackView, path.terminal)
             : MonitorContentFor(world, path.terminal));
-        childService = engine.ResolvePlayableService(path.resourceService);
-        firstChildService = engine.ResolvePlayableService(path.rootService);
-        if (childService == nullptr || firstChildService == nullptr) return QueueContinuationPrepareStatus::Failed;
-        childService->activeLeafInstance = successorVoiceInstance;
+        if (!path.queueOwnsSource) {
+            childService = engine.ResolvePlayableService(path.resourceService);
+            firstChildService = engine.ResolvePlayableService(path.rootService);
+            if (!childService || !firstChildService) return QueueContinuationPrepareStatus::Failed;
+            childService->activeLeafInstance = successorVoiceInstance;
+        }
         nextPath = path.path;
         selectedPath = path.ordinals;
         nextContainers = path.containers;
@@ -3809,9 +3930,7 @@ QueueContinuationPrepareStatus StartSignalOnlyNoOverlapSuccessor(
     if (!RegisterFrontierPreparedOwner(scratch, &scratch.voiceStarts.Owners()[0],
             ValidatePreparedTimelineVoiceOwner, CommitPreparedTimelineVoiceOwner,
             CancelPreparedTimelineVoiceOwner)) return QueueContinuationPrepareStatus::Failed;
-    if (probeKnownCurrent && !prepareKnownCurrent &&
-        (program.queueSplice != harken::QueueSpliceV1::Butt ||
-         program.transitionProgramIndex != UINT32_MAX))
+    if (probeKnownCurrent && !prepareKnownCurrent && program.transitionProgramIndex != UINT32_MAX)
         return QueueContinuationPrepareStatus::Failed;
     harken::KnownCompletionPredicateV1 completion{};
     if (prepareKnownCurrent) {
@@ -3897,7 +4016,7 @@ QueueContinuationPrepareStatus StartSignalOnlyNoOverlapSuccessor(
         !engine.PreparePlayableMemberBinding(resource, 0, programBank.members[0]))
         return QueueContinuationPrepareStatus::Failed;
     const auto invocationView = engine.playableInstances.Classify(row.rootInstance);
-    const auto voiceParentEpoch = childService != nullptr
+    const auto voiceParentEpoch = staticContainerSound
         ? scratch.playableTreeExecutor.PreparedInstanceEpoch(scratch.playableTreeExecutor.InstanceReservationCount() - 2u)
         : queueOwnerEpoch;
     const harken::FrontierOwnerIdentity owner{successorVoiceInstance, successorView.scheduleEpoch,

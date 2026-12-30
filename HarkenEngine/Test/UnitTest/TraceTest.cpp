@@ -387,6 +387,43 @@ TEST(TraceV4, VariableWorldProbeCallsAndOutcomesUsePinnedRecords) {
     EXPECT_EQ(1u, emitterSetCalls);
 }
 
+TEST(Trace, MusicQueryPreservesTraceOriginAndSeekKeepsWidePosition) {
+    EngineSession session(MakeNullConfig());
+    ASSERT_EQ(VN_OK, session.InitResult());
+    const auto path = TracePath("music_call_203.vtrc");
+    VnMusicActionControlV1 desc{sizeof(desc), VN_MUSIC_ACTION_QUERY, 1, 0};
+    VnMusicActionStatusV1 status{};
+    status.structSize = sizeof(status);
+    ASSERT_EQ(VN_STALE_HANDLE, Vn_ControlMusicAction(&desc, &status));
+    ASSERT_EQ(VN_OK, Vn_TraceStart(path.c_str()));
+    ASSERT_EQ(VN_STALE_HANDLE, Vn_ControlMusicAction(&desc, &status));
+    desc.command = VN_MUSIC_ACTION_SEEK;
+    desc.positionFrame = (1ULL << 32) + 16000;
+    ASSERT_EQ(VN_STALE_HANDLE, Vn_ControlMusicAction(&desc, &status));
+    ASSERT_EQ(VN_OK, Vn_TraceStop());
+
+    unsigned calls = 0;
+    for (const auto& record : ReadJournalRecords(path)) {
+        if (PayloadCallId(record) != 203) continue;
+        ASSERT_EQ(32u, record.payload.size());
+        const auto* data = record.payload.data();
+        std::uint32_t version, command, result;
+        std::uint64_t firing, position;
+        std::memcpy(&version, data + 4, 4);
+        std::memcpy(&firing, data + 8, 8);
+        std::memcpy(&command, data + 16, 4);
+        std::memcpy(&position, data + 20, 8);
+        std::memcpy(&result, data + 28, 4);
+        EXPECT_EQ(1u, version);
+        EXPECT_EQ(desc.firing, firing);
+        EXPECT_EQ(calls ? VN_MUSIC_ACTION_SEEK : VN_MUSIC_ACTION_QUERY, command);
+        EXPECT_EQ(calls ? desc.positionFrame : 0, position);
+        EXPECT_EQ(static_cast<std::uint32_t>(VN_STALE_HANDLE), result);
+        ++calls;
+    }
+    EXPECT_EQ(2u, calls);
+}
+
 TEST(TraceV5, PostActionRecordsPinnedFieldWisePayload) {
     constexpr VnObjectId kActionId = harkentest::ObjectId(0xA099u);
     constexpr std::uint64_t kCallerSeed = UINT64_C(0x1020304050607080);
@@ -1316,19 +1353,6 @@ TEST(TraceCodec, RetiredBodyVintagesAreRejected) {
 }
 
 TEST(TraceCodec, CurrentWorldRoundTripsTypedTransitionsExactly) {
-    harken::StableAuthoredPathStepV1 path{};
-    path.playable.kind = harken::PlayableKindV1::Container;
-    path.playable.stableId = harkentest::ObjectId(1001);
-    path.playable.expectedProgramSemanticFingerprint = 1002;
-    path.playable.contentRevision = 1003;
-    path.playable.routeStableId = harkentest::ObjectId(1004);
-    path.playable.compatibilityFingerprint = 1005;
-    path.stableChildOrdinal = 7;
-    path.trackId = harkentest::ObjectId(8);
-    path.clipId = harkentest::ObjectId(9);
-    path.clipGuidHigh = 10;
-    path.clipGuidLow = 11;
-
     harken::TransitionRuleViewV1 rule{};
     rule.stableRuleOrdinal = 3;
     rule.sourceAny = 1;
@@ -1338,21 +1362,14 @@ TEST(TraceCodec, CurrentWorldRoundTripsTypedTransitionsExactly) {
     rule.sourceFade.active = 1;
     rule.sourceFade.durationFrames = 480;
     rule.sourceFade.curveLocalId = 17;
-    rule.bridgeFadeIn.curveLocalId = UINT32_MAX;
-    rule.bridgeFadeOut.curveLocalId = UINT32_MAX;
     rule.targetFade.active = 1;
     rule.targetFade.durationFrames = 960;
     rule.targetFade.curveLocalId = 18;
-    rule.requiredClockFingerprint = 0x12345678;
     rule.authoredStableOrder = 4;
 
     harken::TransitionProgramViewV1 transition{};
     transition.ownerContainerStableId = harkentest::ObjectId(1001);
     transition.ruleCount = 1;
-    transition.downwardPathStepCount = 1;
-    transition.maxContainerDescent = 6;
-    transition.maxOwnerAscent = 5;
-    transition.downwardPathSteps = &path;
     transition.rules = &rule;
 
     harken::ContainerWorldInstallViewV1 world{};
@@ -1371,23 +1388,14 @@ TEST(TraceCodec, CurrentWorldRoundTripsTypedTransitionsExactly) {
     const auto& roundTrip = *decoded.ProductionView();
     ASSERT_EQ(1u, roundTrip.transitionCount);
     ASSERT_NE(nullptr, roundTrip.transitions);
-    ASSERT_EQ(1u, roundTrip.transitions[0].downwardPathStepCount);
     ASSERT_EQ(1u, roundTrip.transitions[0].ruleCount);
-    EXPECT_EQ(path.clipGuidLow,
-              roundTrip.transitions[0].downwardPathSteps[0].clipGuidLow);
     EXPECT_EQ(rule.sourceExit,
               roundTrip.transitions[0].rules[0].sourceExit);
-    EXPECT_EQ(rule.requiredClockFingerprint,
-              roundTrip.transitions[0].rules[0].requiredClockFingerprint);
     EXPECT_EQ(rule.targetFade.durationFrames,
               roundTrip.transitions[0].rules[0].targetFade.durationFrames);
 
-    path.clipGuidLow = 99;
-    rule.requiredClockFingerprint = 99;
-    EXPECT_EQ(11u,
-              roundTrip.transitions[0].downwardPathSteps[0].clipGuidLow);
-    EXPECT_EQ(UINT64_C(0x12345678),
-              roundTrip.transitions[0].rules[0].requiredClockFingerprint);
+    rule.sourceFade.durationFrames = 99;
+    EXPECT_EQ(480u, roundTrip.transitions[0].rules[0].sourceFade.durationFrames);
 
     std::vector<std::uint8_t> reencoded;
     ASSERT_TRUE(harken::EncodeCurrentWorldShippingBody(roundTrip, reencoded));
@@ -1842,6 +1850,9 @@ TEST(TraceCodec, ConfigWireImageRoundTripsWithoutNativePointers) {
     config.scheduleLeadBlocks = 12;
     config.scheduleHorizonFrames = 32768;
     config.maxTransactionSpanFrames = 24000;
+    config.elapsedVoiceParkEnabled = 1;
+    config.streamReturnWindowFrames = 8192;
+    config.maxLogicalVoices = 137;
     config.onNotification = reinterpret_cast<VnNotificationCallback>(
         static_cast<std::uintptr_t>(0x1234u));
     config.notificationUserData = reinterpret_cast<void*>(
@@ -1873,10 +1884,37 @@ TEST(TraceCodec, ConfigWireImageRoundTripsWithoutNativePointers) {
     EXPECT_EQ(config.scheduleHorizonFrames, decoded.scheduleHorizonFrames);
     EXPECT_EQ(config.maxTransactionSpanFrames,
               decoded.maxTransactionSpanFrames);
+    EXPECT_EQ(1u, decoded.elapsedVoiceParkEnabled);
+    EXPECT_EQ(8192u, decoded.streamReturnWindowFrames);
+    EXPECT_EQ(137u, decoded.maxLogicalVoices);
     EXPECT_EQ(nullptr, decoded.onNotification);
     EXPECT_EQ(nullptr, decoded.notificationUserData);
     EXPECT_EQ(nullptr, decoded.logCallback);
     EXPECT_EQ(nullptr, decoded.logUserData);
+}
+
+TEST(TraceCodec, VintageSeventeenKeepsSchedulingWithoutEnablingElapsedParking) {
+    auto config = MakeNullConfig(7, kBlockFrames, 48000);
+    config.structSize = offsetof(VnConfig, elapsedVoiceParkEnabled);
+    config.audibilityParkEnabled = 1;
+    config.scheduleLeadBlocks = 7;
+    config.scheduleHorizonFrames = 32768;
+    config.maxTransactionSpanFrames = 24000;
+    config.elapsedVoiceParkEnabled = 1;
+    config.streamReturnWindowFrames = 8192;
+    std::vector<std::uint8_t> wire;
+    ASSERT_TRUE(harken::EncodeTraceConfig(config, wire));
+    EXPECT_EQ(harken::kTraceConfigWireBytesV17, wire.size());
+    VnConfig decoded{};
+    std::uint32_t vintage{};
+    ASSERT_TRUE(harken::DecodeTraceConfig(wire.data(), wire.size(), &decoded, &vintage));
+    EXPECT_EQ(17u, vintage);
+    EXPECT_EQ(1u, decoded.audibilityParkEnabled);
+    EXPECT_EQ(config.scheduleLeadBlocks, decoded.scheduleLeadBlocks);
+    EXPECT_EQ(config.scheduleHorizonFrames, decoded.scheduleHorizonFrames);
+    EXPECT_EQ(config.maxTransactionSpanFrames, decoded.maxTransactionSpanFrames);
+    EXPECT_EQ(0u, decoded.elapsedVoiceParkEnabled);
+    EXPECT_EQ(0u, decoded.streamReturnWindowFrames);
 }
 
 TEST(TraceCodec, VintageFifteenOmitsCooldownCapacity) {
@@ -2421,6 +2459,26 @@ TEST(Trace, EmitterHandleAllocationFailureKeepsBothCreateEntriesRunning) {
         EXPECT_EQ(1u, Capture().traceFailed);
         AssertEngineStillSounds(session.Engine(), harkentest::ObjectId(1));
     }
+}
+
+TEST(Trace, FiringHandleAllocationFailureDoesNotRejectAnAcceptedPost) {
+    EngineSession session(MakeNullConfig(4, kBlockFrames));
+    ASSERT_EQ(VN_OK, session.InitResult());
+    VnPostActionDesc post{};
+    post.structSize = sizeof(post);
+    post.actionId = harkentest::ObjectId(0xA099u);
+    ASSERT_NO_FATAL_FAILURE(InstallImmediateTraceActionWorld(session.Engine(), post.actionId));
+    ASSERT_EQ(VN_OK, Vn_TraceStart(TracePath("firing_storage_failure.vtrc").c_str()));
+    VnActionFiringHandle firing{};
+    {
+        TraceRecorderFaultGuard fault(harken::TraceRecorderFault::HandleStorage);
+        ASSERT_EQ(VN_OK, Vn_PostAction(&post, &firing));
+    }
+    VnActionFiringInfo info{};
+    info.structSize = sizeof(info);
+    EXPECT_EQ(VN_OK, Vn_QueryActionFiring(firing, &info));
+    EXPECT_EQ(0u, Capture().traceActive);
+    EXPECT_EQ(1u, Capture().traceFailed);
 }
 
 TEST(Trace, PreviewHandleAllocationFailureKeepsEngineRunning) {

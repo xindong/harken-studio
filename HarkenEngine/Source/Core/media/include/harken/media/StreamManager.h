@@ -13,11 +13,14 @@
 #include "harken/core/EngineConfig.h"
 #include "harken/core/StreamRing.h"
 #include "harken/media/PackMediaRange.h"
+#include "harken/media/ExternalMediaRoot.h"
 #include "harken/media/PackFormatV2.h"
 #include "harken/media/StreamByteSource.h"
 
+#include <algorithm>
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <cstdint>
 #include <deque>
@@ -29,7 +32,7 @@
 
 namespace harken {
 
-namespace detail { struct StreamManagerTestAccess; }
+namespace detail { struct StreamManagerTestAccess; struct HostPacingTestAccess; }
 class VorbisCodec;
 
 // Deterministic streaming-thread failures for internal boundary tests.
@@ -86,6 +89,7 @@ public:
     StreamManager& operator=(const StreamManager&) = delete;
 
     struct StreamFacts {
+        std::uint32_t dynamicFrameLimit = 0;
         std::uint32_t fileIndex = 0;
         std::uint32_t sampleRate = 0;
         std::uint32_t channelCount = 0;
@@ -100,6 +104,7 @@ public:
     // The control owner retains each request until adoption or cancellation.
     // The I/O lane publishes result and opened with a release store to complete.
     struct SourceOpen {
+        std::shared_ptr<ExternalMediaLocator::Observer> observation;
         std::shared_ptr<const PackMediaRange> input;
         std::shared_ptr<const PackMediaRange> opened;
         std::shared_ptr<const VorbisStreamMedia> vorbis;
@@ -108,9 +113,23 @@ public:
         std::atomic<bool> complete{false};
         VnResult result = VN_BACKPRESSURE;
     };
+    // The manager outlives both the I/O producers and the timeline consumer.
+    // Subscribe before checking readiness so a racing completion cannot be lost.
+    StreamServiceWake& TimelineWake() noexcept { return m_timelineWake; }
+    void WatchPreparation() noexcept { m_watchPreparation.exchange(true, std::memory_order_acq_rel); }
+    bool PreparationAdvanced() const noexcept { return !m_watchPreparation.load(std::memory_order_acquire); }
+
+    // A hot source stays pinned between the admission decision and preparation.
+    bool NeedsAsyncOpen(const std::shared_ptr<const PackMediaRange>& range,
+                        std::shared_ptr<const PackMediaRange>& hotLease) const noexcept;
     VnResult ResolvePackSource(const std::shared_ptr<const PackMediaRange>& range,
                                StreamFacts* out, std::shared_ptr<const PackMediaRange>* preparationLease = nullptr,
                                std::shared_ptr<SourceOpen>* pending = nullptr);
+    // Only an outstanding read or a busy resolver is a media wait. Pool and
+    // file admission failures retain their normal scheduling dependencies.
+    VnResult ResolvePackSource(const std::shared_ptr<const PackMediaRange>& range,
+                               StreamFacts* out, std::shared_ptr<const PackMediaRange>* preparationLease,
+                               std::shared_ptr<SourceOpen>* pending, bool* waitingForOpen);
 
     // Facts by file index rather than id — the generation-pinned lookup a
     // deferred stream start uses so it begins on the file it was admitted
@@ -122,8 +141,16 @@ public:
     // A resolved external range must remain pinned across retries until
     // a pending start or a stream slot owns this exact source generation.
     bool NeedsPreparationLease(std::uint32_t fileIndex, std::uint64_t sourceGeneration) const noexcept;
+    // A logical timeline keeps the file generation alive without promising a ring.
+    bool PinFile(std::uint32_t fileIndex);
+    void UnpinFile(std::uint32_t fileIndex);
     bool AcquirePendingRef(std::uint32_t fileIndex);
     void ReleasePendingRef(std::uint32_t fileIndex);
+    // A detached elapsed source keeps exactly its own slot and file. Unlike
+    // pending starts this needs no second descriptor, even at capacity one.
+    bool ReserveReturn(std::uint32_t fileIndex, std::uint64_t ringToken);
+    void ReleaseReturn(std::uint64_t reservation);
+    std::uint32_t ReservedReturnCount() const noexcept;
 
     // Side-effect-free capacity peek: the index of a Free slot, or false
     // when every slot is taken. The API is externally synchronized and
@@ -141,10 +168,17 @@ public:
     // against the outstanding pending-start reservations so promised capacity
     // is never handed to a second claimant. Logic thread only.
     std::uint32_t FreeSlotCount() const;
+    // Diagnostic bound only. Retiring rings must still be detached by
+    // the worker before an actual claim can succeed.
+    std::uint32_t FreeOrRetiringSlotCount() const noexcept;
     std::uint32_t RingFrames() const noexcept { return m_ringFrames; }
 
     // The slot's ring, for wiring into the voice render context.
     StreamRing* RingOf(std::uint32_t slot);
+
+    // Usable frames in this installed dynamic window, or zero for a stale
+    // token, a detached source or a ring with the legacy sizing policy.
+    std::uint32_t InstalledWindowFrames(std::uint64_t ringToken) const noexcept;
 
     // Publishes a peeked slot as Active: resets the ring for the file's
     // channel count, binds the file, seeds the read cursor to startFrame (0 =
@@ -157,7 +191,7 @@ public:
                           std::uint64_t loopStartFrame,
                           std::uint64_t loopEndFrame,
                           std::uint32_t loopCount,
-                          std::uint64_t* outRingToken = nullptr);
+                          std::uint64_t* outRingToken = nullptr, std::uint32_t windowFrames = 0);
 
     // Prepares one replacement ring for an absolute, single-pass seek. The
     // returned token is slot-and-generation exact; the caller owns the Active
@@ -168,7 +202,7 @@ public:
                              std::uint32_t prebufferTargetFrames,
                              std::uint32_t* outSlot,
                              StreamRing** outRing,
-                             std::uint64_t* outRingToken);
+                             std::uint64_t* outRingToken, std::uint32_t windowFrames = 0);
     bool RetirePreparedSlot(StreamRing* ring,
                             std::uint64_t ringToken) noexcept;
 
@@ -182,6 +216,8 @@ public:
         std::uint32_t loopCount = 1;
         std::uint32_t prebufferTargetFrames = 0;
         std::uint32_t pendingSlotReservations = 0;
+        std::uint64_t returnReservation = 0;
+        std::uint32_t dynamicWindowFrames = 0;
     };
 
     // Preparation ownership is independent of the ring generation: taking a
@@ -204,7 +240,11 @@ public:
     // A live token pins the exact source until cancellation/retirement or Take.
     // Take transfers the Active ring exactly once; its recipient then owns the
     // existing RetirePreparedSlot/render retirement obligation.
-    VnResult BeginReplacement(const ReplacementRequest& request, PreparedToken* out);
+    struct BufferedPrefix;
+    std::shared_ptr<const BufferedPrefix> SaveUnheardPrefix(std::uint64_t ringToken,
+        const ReplacementRequest& request) const;
+    VnResult BeginReplacement(const ReplacementRequest& request, PreparedToken* out,
+        const BufferedPrefix* prefix = nullptr);
     PreparationState QueryReplacement(PreparedToken token) const noexcept;
 
     // A coherent manager-owned identity/readiness projection. Logic thread only;
@@ -231,6 +271,9 @@ public:
     void PublishPlaybackObservations();
 #endif
     bool CancelReplacement(PreparedToken token) noexcept;
+    // The caller may inspect the ready ring while the token still owns it.
+    // No consumption or publication is allowed before TakeReplacement.
+    VnResult BorrowReadyReplacement(PreparedToken token, PreparedStream* out) noexcept;
     VnResult TakeReplacement(PreparedToken token, PreparedStream* out) noexcept;
 
     // Transfers preparation ownership without making the stream ready to start.
@@ -389,14 +432,29 @@ private:
     };
 
     static constexpr int kCleanupIoLane = 0;
-    static constexpr int kPreparationIoLane = 1;
-    static constexpr int kSteadyIoOwner = 2;
+    static constexpr int kFirstOpenLane = 1;
+    static constexpr int kSteadyIoOwner = 0; // Per-slot mailbox, never a preparation lane.
+    int BaseWidth() const noexcept { return std::min(2, m_startWidthLimit); }
+    int FirstPreparationLane() const noexcept { return kFirstOpenLane + m_startWidthLimit; }
+    int FirstSteadyLane() const noexcept { return FirstPreparationLane() + m_startWidthLimit; }
+    struct StartReaders {
+        int width = 0;
+        bool waiting = false;
+        std::chrono::steady_clock::time_point saturatedSince{};
+    };
+    void AdjustStartReaders(StartReaders& pool, int first);
+    void StartIoLane(int index);
 
     struct StreamSlot {
         std::uint32_t index = 0;
         StreamRing ring;
+        std::unique_ptr<float[]> expandedPlanes;
+        // Publish the generation and the usable size together. The consumer
+        // never reads mutable packet state to preflight a direct pitch change.
+        std::atomic<std::uint64_t> installedWindow{0};
+        std::uint64_t returnReservation = 0; // Logic-owned across IO retirement.
         bool promotionPending = false; // Logic-owned; not ring ownership.
-        int ioLane = -1; // -1 idle, kPreparationIoLane or kSteadyIoOwner
+        int ioLane = -1; // -1 idle, kSteadyIoOwner or the actual preparation lane.
         SlotIoJob io;
         ReadWindow window;
         std::uint64_t passGoal = 0;
@@ -426,6 +484,8 @@ private:
         bool loopInfinite = false;
         std::uint32_t loopPassesRemaining = 1;
         std::uint32_t stagedChunk = kNoChunk;
+        // The manager may issue one preparation read for multiple independent rings.
+        std::uint32_t preparingChunk = kNoChunk;
         bool feedStopped = false;        // end reached or integrity abort
     };
 
@@ -445,16 +505,17 @@ private:
     std::chrono::milliseconds ServiceWaitInterval() const noexcept;
     VnResult PostAndWait(Request& request);
     static void SetPcmRefillInterval(StreamSlot& slot, const StreamFile& file) noexcept;
-    // Caller holds m_mutex and has acquired the source's active reference.
-    // The slot is private and its storage is already prepared; cannot fail.
+    std::uint32_t DynamicFrameLimit(const StreamFile& file) const noexcept;
+    // The slot is private. Finish all storage preparation before publication.
     std::uint64_t InitializeSlot(std::uint32_t slot, std::uint32_t fileIndex,
                                 StreamFile& file, std::uint64_t startFrame,
                                 std::uint64_t loopStartFrame,
                                 std::uint64_t loopEndFrame,
-                                std::uint32_t loopCount);
+                                std::uint32_t loopCount, std::uint32_t windowFrames = 0);
     // Source validation and I/O are split into bounded execution steps.
     // Manager methods hold m_mutex; executors touch private job data only.
     void SettleIo();
+    void SharePreparedChunk(const StreamSlot& owner, const ChunkJob& job);
 #if HARKEN_ENGINE_DEV
     void CompleteReadObservation(StreamSlot& slot, const ChunkJob& job,
         const VnMonitorStreamFactV1& facts, bool valid, bool exception) noexcept;
@@ -464,6 +525,7 @@ private:
     void ServiceRequests();
     void IoMain(std::size_t laneIndex);
     void SteadyIoMain();
+    void CancelIo() noexcept;
     void StopIo() noexcept;
     void QueueCleanup(std::unique_ptr<StreamFile> file) noexcept;
     void QueueDrainedAdoptedSources() noexcept;
@@ -492,6 +554,9 @@ private:
     void DetachRetiredSlots();
     // Closes retiring files whose active and pending counts both drained.
     // Streaming thread, under the mutex (m_files mutation).
+    std::shared_ptr<const PackMediaRange> FindOpenedPackSource(
+        const std::shared_ptr<const PackMediaRange>& range,
+        std::shared_ptr<const VorbisStreamMedia>* preparedVorbis) const noexcept;
     VnResult ResolveOpenedPackSource(const std::shared_ptr<const PackMediaRange>& range, StreamFacts* out,
                                    const std::shared_ptr<const ExternalMediaLocator>& locator,
                                    std::shared_ptr<const VorbisStreamMedia> preparedVorbis = {});
@@ -501,6 +566,12 @@ private:
     struct IoLane {
         enum class Kind { Chunk, Cleanup, Open } kind = Kind::Chunk;
         std::shared_ptr<SourceOpen> open;
+        // The worker owns open until completion. The manager keeps only
+        // a cancellation handle so it never races the worker's release.
+        std::weak_ptr<SourceOpen> runningOpen;
+        std::condition_variable wake;
+        bool retire = false; // Under m_ioMutex, only after the manager has settled the job.
+        std::chrono::steady_clock::time_point idleSince{};
         std::atomic<unsigned> state{0}; // idle, queued, running, completed
         std::atomic<bool> cancelled{false};
         ChunkJob chunk;
@@ -527,7 +598,8 @@ private:
                           const StreamByteSource& source);
     static bool SelectWindowChunk(const ChunkJob& job, ReadWindow& window) noexcept;
     static bool ValidateChunk(const ChunkJob& job, const ReadWindow& window);
-    void RecordRingHighWater(const StreamRing& ring) noexcept;
+    void FinishFeed(StreamSlot& slot, StreamTerminalReason reason) noexcept;
+    void RecordRingWrite(const StreamSlot& slot) noexcept;
     void CompleteChunk(StreamSlot& slot, const ChunkJob& job,
                               bool valid);
 
@@ -535,7 +607,8 @@ private:
         StreamSlot* slot = nullptr;
         std::uint32_t maxServeFrames = 0;
         std::uint32_t framesServed = 0;
-        bool scalarOnly = false;
+        // A borrowed window is valid only during this service pass under m_mutex.
+        const StreamSlot* staging = nullptr;
     };
     ServiceCursor BeginSlotService(StreamSlot& slot) const;
     static void ResetPacketCursor(StreamSlot&, const StreamFile&);
@@ -545,6 +618,7 @@ private:
     VorbisCodec* const m_codec;
     const std::size_t m_externalDecodeBudget;
     std::uint32_t m_ringFrames = 0; // per-slot capacity, power of two
+    const std::uint64_t m_windowSpareBytes;
     const std::uint32_t m_prebufferMs;
 
     // Registered files. Publication and retirement share m_mutex with logic.
@@ -557,11 +631,12 @@ private:
     const std::uint32_t m_slotLimit;
     GrowingRowStorage<StreamSlot> m_slots;
     std::uint32_t m_pendingPromotionCount = 0;
+    const int m_startWidthLimit;
+    StartReaders m_openReaders, m_prepareReaders;
     std::vector<std::unique_ptr<IoLane>> m_ioLanes;
     std::atomic<bool> m_ioStop{false};
     std::atomic<bool> m_ioShutdownReady{false};
     std::mutex m_ioMutex;
-    std::condition_variable m_ioWake;
     std::condition_variable m_steadyWake;
     std::deque<StreamSlot*> m_readySteady; // one entry per outstanding steady slot
     VnResult OpenSource(SourceOpen& job);
@@ -571,10 +646,11 @@ private:
         StreamSlot* slot;
         double remainingSeconds;
     };
-    std::vector<RefillCandidate> m_refillCandidates;
+    std::vector<RefillCandidate> m_refillCandidates, m_prepareCandidates;
     std::vector<std::shared_ptr<const StreamByteSource>> m_adoptedSources;
     std::size_t m_slotCursor = 0;
     friend struct detail::StreamManagerTestAccess;
+    friend struct detail::HostPacingTestAccess;
     std::array<GrowingRowStorage<float>, kMaxChannels> m_ringStorage;
     // Logic-owned backing demand follows the existing file pending references.
     std::array<std::uint32_t, kMaxChannels> m_pendingRingSlots{};
@@ -582,6 +658,11 @@ private:
     // Request transport between the logic and streaming threads. The
     // audio thread never touches any of this.
     mutable std::mutex m_mutex;
+    void NotifyPreparation() noexcept {
+        if (m_watchPreparation.exchange(false, std::memory_order_acq_rel)) m_timelineWake.Signal();
+    }
+    std::atomic<bool> m_watchPreparation{false};
+    StreamServiceWake m_timelineWake;
     StreamServiceWake m_serviceWake;
     std::condition_variable m_done;  // requesters wait here
     std::deque<Request*> m_requests;

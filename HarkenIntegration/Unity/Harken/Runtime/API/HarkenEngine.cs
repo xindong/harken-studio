@@ -40,6 +40,21 @@ namespace Harken
         public static VnResult QueryRuntimeFault(out RuntimeFaultInfo info)
             => RuntimeFaultDiagnostics.Query(out info);
 
+        /// <summary>
+        /// Drains authored Sound rejections and replacements on the logic thread.
+        /// Use one consumer. A short buffer leaves remaining events queued. Dropped
+        /// events accumulate since Init and never change firing completion.
+        /// </summary>
+        public static unsafe VnResult DrainVoiceLimitEvents(Span<VnVoiceLimitEventV1> events,
+                                                          out uint count, out ulong dropped)
+        {
+            count = 0;
+            dropped = 0;
+            if (!NativeAbi.IsAtLeast(2, 2)) return VnResult.VN_CAPABILITY_UNAVAILABLE;
+            fixed (VnVoiceLimitEventV1* rows = events)
+                return HarkenNative.Vn_DrainVoiceLimitEvents(rows, (uint)events.Length, out count, out dropped);
+        }
+
         internal static bool IsAtLeast(this VnAbiVersionInfo abi, uint major, uint minor) =>
             abi.major > major || (abi.major == major && abi.minor >= minor);
 

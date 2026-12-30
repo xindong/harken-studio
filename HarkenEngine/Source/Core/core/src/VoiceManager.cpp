@@ -1,6 +1,7 @@
 #include "harken/core/VoiceManager.h"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <limits>
 
@@ -16,10 +17,22 @@ double OrderedAudibility(double value) {
 
 } // namespace
 
+// A stable key remains comparable when a later collection omits candidates
+// held by other claims. Fold the sign of a finite IEEE-754 value to sort
+// negative and positive dB together, with the two zeroes tied as in Decide.
+std::uint64_t VoiceManager::PressureOrder(const LiveCandidate& candidate,
+                                          std::uint32_t policy) noexcept {
+    if (policy != 1) return candidate.startOrder;
+    const double db = candidate.audibilityDb;
+    const auto bits = std::bit_cast<std::uint64_t>(db == 0.0 ? 0.0 : db);
+    constexpr auto sign = std::uint64_t{1} << 63;
+    return bits & sign ? ~bits : bits ^ sign;
+}
+
 VoiceManager::VoiceManager(std::uint32_t renderCapacity, std::uint32_t logicalCapacity,
                            std::uint32_t initialRender)
     : m_virtualCapacity(logicalCapacity - std::min(renderCapacity, logicalCapacity)) {
-    if (!m_claims.Reserve(renderCapacity) || !m_candidates.Reserve(renderCapacity) ||
+    if (!m_claims.Reserve(logicalCapacity) || !m_candidates.Reserve(logicalCapacity) ||
         !m_requests.Reserve(logicalCapacity) ||
         !PrepareRenderSlots(std::min(initialRender, renderCapacity)))
         throw detail::LogicPreparationFailure{};
@@ -27,7 +40,7 @@ VoiceManager::VoiceManager(std::uint32_t renderCapacity, std::uint32_t logicalCa
 
 bool VoiceManager::PrepareRenderSlots(std::uint32_t count) noexcept {
     return m_claims.ConstructThrough(count) && m_candidates.ConstructThrough(count) &&
-        m_requests.ConstructThrough(std::min(m_requests.Capacity(), count + m_virtualCapacity));
+        m_requests.ConstructThrough(count + std::min(m_virtualCapacity, m_requests.Capacity() - count));
 }
 
 VoiceManager::Decision VoiceManager::Decide(
@@ -37,7 +50,7 @@ VoiceManager::Decision VoiceManager::Decide(
     const LiveCandidate* candidates, std::uint32_t candidateCount) const {
     Decision decision;
     const bool finiteRequest = std::isfinite(request.audibilityDb);
-    if (request.kind != RequestKind::ParkedReturn &&
+    if (request.kind != RequestKind::ParkedReturn && request.kind != RequestKind::Rebalance &&
         request.residency == Residency::ApproximateParkingAllowed &&
         parkingEnabled && virtualCapacityAvailable && finiteRequest &&
         request.audibilityDb < parkThresholdDb) {
@@ -54,6 +67,11 @@ VoiceManager::Decision VoiceManager::Decide(
         return decision;
     }
 
+    const bool residentRequest = request.kind == RequestKind::PlayableStart ||
+        request.kind == RequestKind::Rebalance;
+    const auto mayYield = [=](const LiveCandidate& voice) {
+        return voice.canYield || (residentRequest && voice.directTransfer);
+    };
     const LiveCandidate* victim = nullptr;
     for (std::uint32_t i = 0; i < candidateCount; ++i) {
         const LiveCandidate& candidate = candidates[i];
@@ -63,28 +81,37 @@ VoiceManager::Decision VoiceManager::Decide(
             !std::isfinite(candidate.audibilityDb)) {
             continue;
         }
+        // Raw-to-raw reservations reuse a source row. Other requests can
+        // keep the source identity and hand off just its rendering budget.
+        if (residentRequest && !candidate.internal && !candidate.directTransfer &&
+            !candidate.directReplace) continue;
+        if (!request.canWaitForFade && !(parkingEnabled && mayYield(candidate))) continue;
+        // A returning pressure victim must win on its merits. In particular,
+        // "oldest" cannot make two equal voices trade places on every update.
+        if (request.kind == RequestKind::Rebalance &&
+            (!mayYield(candidate) ||
+             (candidate.priority == request.priority &&
+              (stealPolicy != 1 || candidate.audibilityDb >= request.audibilityDb)))) {
+            continue;
+        }
+        if (mayYield(candidate) && parkingEnabled && !virtualCapacityAvailable) continue;
         if (victim == nullptr) {
             victim = &candidate;
             continue;
         }
-        const std::uint32_t candidateSlot =
-            static_cast<std::uint32_t>(candidate.renderHandle);
-        const std::uint32_t victimSlot =
-            static_cast<std::uint32_t>(victim->renderHandle);
-        const bool better =
-            stealPolicy == 1
-                ? (candidate.audibilityDb < victim->audibilityDb ||
-                   (candidate.audibilityDb == victim->audibilityDb &&
-                    candidateSlot < victimSlot))
-                : (candidate.startOrder < victim->startOrder ||
-                   (candidate.startOrder == victim->startOrder &&
-                    candidateSlot < victimSlot));
-        if (better) {
-            victim = &candidate;
+        if (request.kind == RequestKind::Rebalance && candidate.priority != victim->priority) {
+            if (candidate.priority < victim->priority) victim = &candidate;
+            continue;
         }
+        const auto a = PressureOrder(candidate, stealPolicy);
+        const auto b = PressureOrder(*victim, stealPolicy);
+        if (a < b || (a == b && static_cast<std::uint32_t>(candidate.renderHandle) <
+                               static_cast<std::uint32_t>(victim->renderHandle))) victim = &candidate;
     }
     if (victim != nullptr) {
-        decision.kind = DecisionKind::Steal;
+        decision.kind = mayYield(*victim) && parkingEnabled && virtualCapacityAvailable
+            ? DecisionKind::YieldRender
+            : residentRequest || victim->internal ? DecisionKind::ReplaceRender : DecisionKind::Steal;
         decision.victimRenderHandle = victim->renderHandle;
     }
     return decision;
@@ -134,6 +161,7 @@ void VoiceManager::SortRequests() {
 }
 
 void VoiceManager::ClearCandidates() {
+    collected_ = false;
     m_candidateCount = 0;
 }
 
@@ -143,6 +171,15 @@ bool VoiceManager::AddCandidate(const LiveCandidate& candidate) {
     }
     m_candidates[m_candidateCount++] = candidate;
     return true;
+}
+
+void VoiceManager::ProtectCandidate(VnVoiceHandle source) noexcept {
+    for (std::uint32_t i = 0; i < m_candidateCount; ++i) {
+        if (m_candidates[i].renderHandle == source) {
+            m_candidates[i].protection = Protection::Protected;
+            return;
+        }
+    }
 }
 
 void VoiceManager::SortParkCandidates() {

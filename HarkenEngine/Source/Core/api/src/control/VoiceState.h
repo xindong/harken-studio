@@ -34,6 +34,10 @@
 #include "harken/render/VoicePool.h"
 #include "harken/render/VoiceTimelineSink.h"
 
+#include <algorithm>
+#include <bit>
+#include <cmath>
+
 namespace harken {
 // Logic-side mirror of one voice->bus send slot: whether it is active, the
 // dense target bus index, and the last-set level. It mirrors the audio-thread
@@ -194,6 +198,56 @@ struct PendingStartRecord {
 // Render slot at start for PCM audibility return and M9 stream pressure
 // waiting. Cleared when a slot's voice ends. Logic thread only.
 struct VoicePlayFacts {
+    // A resident source retains its original completion receiver and bindings.
+    bool timelineSource = false;
+    bool canVirtualize = false;
+    bool canWaitForStream = false;
+    // Keep the reason on the source generation. Authored constraints do
+    // not change while it is alive. Live taps and inserts are checked again
+    // at each audibility decision.
+    enum class ElapsedPolicy : std::uint8_t {
+        Disabled, UnsupportedSource, Music, Synchronized, Insert, NoReturnWindow, ShortStreamBuffer, Eligible
+    };
+    ElapsedPolicy elapsedPolicy = ElapsedPolicy::Disabled;
+    bool AllowsElapsedPark() const noexcept { return elapsedPolicy == ElapsedPolicy::Eligible; }
+    std::uint32_t dynamicFrameLimit = 0;
+    bool CanBufferReturn(const EngineConfig& config, double pitch,
+                         std::uint32_t installedFrames = 0) const noexcept {
+        const auto scale = double(sourceSampleRate) / config.mixRate.SampleRate();
+        // Fixed legacy rings reserve a full extra block before detaching.
+        if (!dynamicFrameLimit)
+            return StreamReadWindow(pitch * scale, config.blockFrames, 2) <= std::bit_ceil(config.streamRingFrames);
+        const auto limit = installedFrames ? std::min(installedFrames, dynamicFrameLimit) : dynamicFrameLimit;
+        return StreamReadWindow(pitch * scale, config.blockFrames) <= limit;
+    }
+    static std::uint32_t PlanStreamWindow(const EngineConfig& config, std::uint32_t rate,
+                                          std::uint32_t limit, double pitch) noexcept {
+        if (!config.dynamicVoiceScheduling || !limit) return 0;
+        const auto scale = double(rate) / config.mixRate.SampleRate();
+        if (StreamReadWindow(pitch * scale, config.blockFrames) > limit) return 0;
+        // Leave headroom for a live change to 4x. A later cold preparation
+        // also accounts for the current resolved rate if it is higher.
+        const auto desired = StreamReadWindow(std::max(4.0, pitch) * scale, config.blockFrames, 2);
+        return static_cast<std::uint32_t>(std::min<double>(limit, desired));
+    }
+    std::uint32_t DynamicWindowFrames(const EngineConfig& config, double pitch) const noexcept {
+        return PlanStreamWindow(config, sourceSampleRate, dynamicFrameLimit, pitch);
+    }
+    void SetElapsedPolicy(const EngineConfig& config, bool streamed, std::uint64_t frames,
+                          bool music, bool synchronized, bool hasInsert) noexcept {
+        if (!config.elapsedVoiceParkEnabled) elapsedPolicy = ElapsedPolicy::Disabled;
+        else if (music) elapsedPolicy = ElapsedPolicy::Music;
+        else if (synchronized) elapsedPolicy = ElapsedPolicy::Synchronized;
+        else if (hasInsert) elapsedPolicy = ElapsedPolicy::Insert;
+        else if (!frames || resampleProfile != ResampleProfile::LegacyCompatibility)
+            elapsedPolicy = ElapsedPolicy::UnsupportedSource;
+        else if (streamed && !config.streamReturnWindowFrames) elapsedPolicy = ElapsedPolicy::NoReturnWindow;
+        else if (streamed && !CanBufferReturn(config, basePitchRatio)) elapsedPolicy = ElapsedPolicy::ShortStreamBuffer;
+        else elapsedPolicy = ElapsedPolicy::Eligible;
+    }
+    bool belowThreshold = false;
+    bool resourcePressure = false;
+    bool virtualReported = false;
     bool valid = false;
     VnVoiceHandle renderHandle = 0;
     VnSoundId originPlayable{};   // the Sound id the play named
@@ -230,18 +284,23 @@ struct EnginePlaybackPathStorage {
     VnObjectId soundId{};
     VnObjectId outputBusId{};
     std::uint32_t pathRowCount = 0;
+    std::uint32_t allocatedPathRows = 0;
     PlaybackPathRow firstPathRow{};
-    std::unique_ptr<PlaybackPathRow[]> additionalPathRows;
+    std::unique_ptr<PlaybackPathRow[]> pathRows;
     std::uint32_t sendCount = 0;
     std::vector<TimelineVoiceSendInstall> sends;
 
     bool PreparePath(std::size_t count, std::size_t sendRows = 0) noexcept {
-        if (memguard::IsAudioTagged() || count > kPlaybackPathRowCapacity) return false;
+        if (memguard::IsAudioTagged() || count > UINT32_MAX) return false;
         try {
             sends.resize(sendRows);
-            if (count <= 1 || additionalPathRows != nullptr) return true;
+            if (count <= 1 || count <= allocatedPathRows) return true;
             detail::LogicAllocCheckpoint(detail::LogicAllocSite::PlaybackPathStorage);
-            additionalPathRows = std::make_unique<PlaybackPathRow[]>(kPlaybackPathRowCapacity - 1u);
+            const auto capacity = std::max(count, static_cast<std::size_t>(kPlaybackPathRowCapacity));
+            auto next = std::make_unique<PlaybackPathRow[]>(capacity);
+            if (pathRowCount > 1) std::copy_n(pathRows.get(), pathRowCount, next.get());
+            pathRows = std::move(next);
+            allocatedPathRows = static_cast<std::uint32_t>(capacity);
         } catch (...) { harken::detail::RecordCurrentLogicAllocFailure(harken::detail::LogicAllocSite::EngineStorage);
             return false;
         }
@@ -249,12 +308,14 @@ struct EnginePlaybackPathStorage {
     }
 
     void AssignPath(std::span<const PlaybackPathRow> rows) noexcept {
-        assert(rows.size() <= kPlaybackPathRowCapacity &&
-               (rows.size() <= 1 || additionalPathRows != nullptr));
+        assert(rows.size() <= 1 || (pathRows && rows.size() <= allocatedPathRows));
         pathRowCount = static_cast<std::uint32_t>(rows.size());
-        firstPathRow = rows.empty() ? PlaybackPathRow{} : rows.front();
-        if (rows.size() > 1)
-            std::copy(rows.begin() + 1, rows.end(), additionalPathRows.get());
+        if (pathRowCount == 1) firstPathRow = rows.front();
+        if (pathRowCount > 1) std::copy(rows.begin(), rows.end(), pathRows.get());
+    }
+
+    std::span<const PlaybackPathRow> Rows() const noexcept {
+        return {pathRowCount > 1 ? pathRows.get() : &firstPathRow, pathRowCount};
     }
 
     PlaybackPathObservation Capture() const noexcept {
@@ -262,10 +323,13 @@ struct EnginePlaybackPathStorage {
         observation.voiceInstance = voiceInstance;
         observation.soundId = soundId;
         observation.outputBusId = outputBusId;
-        observation.path.rowCount = pathRowCount;
-        if (pathRowCount != 0) observation.path.rows[0] = firstPathRow;
-        if (pathRowCount > 1)
-            std::copy_n(additionalPathRows.get(), pathRowCount - 1u, observation.path.rows + 1);
+        const auto rows = Rows();
+        if (rows.size() <= kPlaybackPathRowCapacity) {
+            observation.path.rowCount = pathRowCount;
+            std::copy(rows.begin(), rows.end(), observation.path.rows);
+        } else {
+            observation.extended = rows;
+        }
         observation.sendCount = sendCount;
         observation.sends = std::span<const TimelineVoiceSendInstall>(sends).first(sendCount);
         return observation;

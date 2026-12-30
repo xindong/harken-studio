@@ -11,7 +11,7 @@ namespace Harken.Unity
     public sealed class HarkenProjectSettings : ScriptableObject
     {
         public const string ResourceName = "HarkenProjectSettings";
-        public const uint DefaultMaxVoices = 0;
+        [Obsolete("The selected Pack defines voice limits.")] public const uint DefaultMaxVoices = 0;
         [Obsolete("Capacities grow on demand; this value has no effect.")] public const uint DefaultMaxPacks = 256;
         [Obsolete("Capacities grow on demand; this value has no effect.")] public const uint DefaultMaxActions = 256;
         [Obsolete("Capacities grow on demand; this value has no effect.")] public const uint DefaultMaxActionFirings = 256;
@@ -23,7 +23,6 @@ namespace Harken.Unity
         [SerializeField] private bool enableRemoteDiscovery = true;
         [SerializeField, Min(0)] private int remoteDiscoveryPort;
         [SerializeField] private string remoteApplicationName = string.Empty;
-        [SerializeField] private uint maxVoices = DefaultMaxVoices;
         [SerializeField] private string language = string.Empty;
         [SerializeField] private string packPlatform = string.Empty;
         [SerializeField] private string initPack = "Init.bytes";
@@ -34,7 +33,7 @@ namespace Harken.Unity
         private static HarkenProjectSettings transient;
 
         public bool EnableCommunicationInBuilds => enableCommunicationInBuilds;
-        public uint MaxVoices => maxVoices;
+        [Obsolete("The selected Pack defines voice limits.")] public uint MaxVoices => 0;
         public string Language => language ?? string.Empty;
         public string PlatformName => packPlatform ?? string.Empty;
         public string InitPack => string.IsNullOrEmpty(initPack) ? "Init.bytes" : initPack;
@@ -62,18 +61,6 @@ namespace Harken.Unity
                 transient.hideFlags = HideFlags.HideAndDontSave;
             }
             return transient;
-        }
-
-        internal static void ApplyStartupCapacity(ref VnConfig config, HarkenProjectSettings settings = null)
-        {
-            settings = settings != null ? settings : ActiveForStartup();
-            config.maxVoices = settings.MaxVoices;
-            // A single emitter stop can address every render voice atomically.
-            if (config.maxVoices > 256u)
-            {
-                config.commandQueueDepth = Math.Max(config.commandQueueDepth, config.maxVoices);
-                config.maxControlCommandsPerQuantum = Math.Max(config.maxControlCommandsPerQuantum, config.maxVoices);
-            }
         }
 
         internal static bool TryResolvePackDirectory(out string fullPath, out string error, HarkenProjectSettings settings = null)

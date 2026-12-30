@@ -471,6 +471,9 @@ public:
     std::uint64_t NoPackCount() const { return m_noPackCount; }
 
 private:
+    friend class PreviewMusicProject;
+    PackResourceRevisionToken previewResource_ = 0;
+
     struct Slot {
         bool loaded = false;
         std::uint32_t generation = 1;

@@ -48,6 +48,24 @@ static VnResult PostActionObserved(const VnPostActionDesc* desc,
         desc, outFiring, validator, context, true, request, observation, ownerPackStableId);
 }
 
+// One active Play with no child firings cannot own an authored Stop or a
+// retirement observer on another root. Other firings can still observe it.
+static harken::EnginePlayableServiceRow* SingleSoundForStop(harken::Engine& engine,
+    VnActionFiringHandle firing, const harken::ActionFiringSnapshot& snapshot) noexcept {
+    if (snapshot.directStepCount != 1 || snapshot.childFiringCount || snapshot.livePlayableCount != 1 ||
+        snapshot.ownedDeferredCount || snapshot.root != firing) return nullptr;
+    harken::ActionFiringStepResult step{};
+    if (!engine.actionFirings.CaptureStep(firing, 0, &step) ||
+        step.opcode != static_cast<std::uint32_t>(harken::ActionOpcodeV1::Play) ||
+        step.state != harken::ActionStepState::Active || !step.producedPlayableInstance) return nullptr;
+    auto* row = engine.playableServices.TryAt(step.producedServiceSlot);
+    if (!row || row->phase == harken::EnginePlayableStartPhase::Free || row->partitionRetiring ||
+        row->rootInstance != step.producedPlayableInstance || !row->IsStandaloneSound() ||
+        row->Invocation().actionFiring != firing ||
+        row->Invocation().actionExecutionOrdinal != step.executionOrdinal) return nullptr;
+    return row;
+}
+
 static VnResult StopActionObserved(VnActionFiringHandle firing,
                              uint32_t fadeMs, const harken::MonitorControlCause& cause) {
     try {
@@ -79,39 +97,48 @@ static VnResult StopActionObserved(VnActionFiringHandle firing,
 
                 std::uint32_t scratchCount = 0;
                 std::uint32_t treePlayableCount = 0;
-                for (harken::EnginePlayableServiceRow& row :
-                     engine->playableServices) {
-                    if (row.phase == harken::EnginePlayableStartPhase::Free) {
-                        continue;
-                    }
-
-                    const bool treeCancellation =
-                        !row.parentService.Valid() && !row.partitionRetiring &&
-                        engine->actionFirings.BelongsToTree(
-                            firing, row.Invocation().actionFiring);
-                    harken::PlayableRetirementObserver observer{};
-                    if (!row.parentService.Valid()) observer = row.Invocation().pendingStopRetirement;
-                    const bool treeObserver =
-                        (observer.actionFiring != 0 ||
-                         engine->playableInstances.CaptureRetirementObserver(
-                            row.rootInstance, &observer)) &&
-                        engine->actionFirings.BelongsToTree(
-                            firing, observer.actionFiring);
-                    if (!treeCancellation && !treeObserver) {
-                        continue;
-                    }
-                    if (scratchCount >=
-                        engine->actionStopScratch.size()) {
-                        return VN_DEVICE_ERROR;
-                    }
-                    harken::EngineActionStopScratch& scratch =
-                        engine->actionStopScratch[scratchCount++];
+                auto* single = SingleSoundForStop(*engine, firing, snapshot);
+                if (single) {
+                    if (engine->actionStopScratch.size() == 0) return VN_DEVICE_ERROR;
+                    auto& scratch = engine->actionStopScratch[scratchCount++];
                     scratch = {};
-                    scratch.row = &row;
-                    scratch.retirementObserver = observer;
-                    scratch.treeCancellation = treeCancellation;
-                    scratch.treeObserver = treeObserver;
-                    treePlayableCount += treeCancellation ? 1u : 0u;
+                    scratch.row = single;
+                    scratch.treeCancellation = true;
+                    ++treePlayableCount;
+                } else {
+                    for (auto& row : engine->playableServices) {
+                        if (row.phase == harken::EnginePlayableStartPhase::Free) {
+                            continue;
+                        }
+
+                        const bool treeCancellation =
+                            !row.parentService.Valid() && !row.partitionRetiring &&
+                            engine->actionFirings.BelongsToTree(
+                                firing, row.Invocation().actionFiring);
+                        harken::PlayableRetirementObserver observer{};
+                        if (!row.parentService.Valid()) observer = row.Invocation().pendingStopRetirement;
+                        const bool treeObserver =
+                            (observer.actionFiring != 0 ||
+                             engine->playableInstances.CaptureRetirementObserver(
+                                row.rootInstance, &observer)) &&
+                            engine->actionFirings.BelongsToTree(
+                                firing, observer.actionFiring);
+                        if (!treeCancellation && !treeObserver) {
+                            continue;
+                        }
+                        if (scratchCount >=
+                            engine->actionStopScratch.size()) {
+                            return VN_DEVICE_ERROR;
+                        }
+                        harken::EngineActionStopScratch& scratch =
+                            engine->actionStopScratch[scratchCount++];
+                        scratch = {};
+                        scratch.row = &row;
+                        scratch.retirementObserver = observer;
+                        scratch.treeCancellation = treeCancellation;
+                        scratch.treeObserver = treeObserver;
+                        treePlayableCount += treeCancellation ? 1u : 0u;
+                    }
                 }
 
                 std::uint32_t reportedTreePlayableCount = 0;
@@ -131,28 +158,9 @@ static VnResult StopActionObserved(VnActionFiringHandle firing,
                         scratch.row == nullptr) {
                         continue;
                     }
-                    std::uint32_t commandCount = 0;
-                    bool cancellationRequired = false;
-                    const harken::PlayableControlStatus status =
-                        harken::BeginPlayableCancellation(
-                            *engine, scratch.row->rootInstance, fadeMs,
-                            harken::PlayableCancellationIntent::Stop, true,
-                            &commandCount, true,
-                            &cancellationRequired);
-                    if (status ==
-                        harken::PlayableControlStatus::Backpressure) {
-                        return VN_BACKPRESSURE;
-                    }
-                    if (status != harken::PlayableControlStatus::Ok ||
-                        totalCommandCount > UINT32_MAX - commandCount) {
-                        return VN_DEVICE_ERROR;
-                    }
-                    scratch.commandCount = commandCount;
-                    scratch.treeCancellationRequired =
-                        cancellationRequired;
-                    totalCommandCount += commandCount;
-                    requiredCancellationCount +=
-                        cancellationRequired ? 1u : 0u;
+                    const auto status = AccumulatePlayableStop(*engine, scratch, fadeMs, false,
+                        totalCommandCount, requiredCancellationCount);
+                    if (status != VN_OK) return status;
                 }
                 if (!engine->playableInstances.CanBumpScheduleEpochs(
                         requiredCancellationCount) ||
@@ -162,7 +170,8 @@ static VnResult StopActionObserved(VnActionFiringHandle firing,
                 }
 
                 bool invariantFailed = false;
-                for (auto& operation : engine->authoredStopRoots) {
+                for (std::uint32_t i = 0; !single && i < engine->authoredStopRootPrefixCount; ++i) {
+                    auto& operation = engine->authoredStopRoots[i];
                     if (operation.committed && operation.operation &&
                         engine->actionFirings.BelongsToTree(
                             firing, operation.operation->Identity().actionFiring)) {
@@ -186,7 +195,8 @@ static VnResult StopActionObserved(VnActionFiringHandle firing,
                         }
                     }
                 }
-                for (auto& operation : engine->authoredStopRoots) {
+                for (std::uint32_t i = 0; !single && i < engine->authoredStopRootPrefixCount; ++i) {
+                    auto& operation = engine->authoredStopRoots[i];
                     if (operation.committed && operation.operation && operation.cancellation.Valid() &&
                         engine->actionFirings.BelongsToTree(
                             firing, operation.operation->Identity().actionFiring)) {
@@ -197,25 +207,15 @@ static VnResult StopActionObserved(VnActionFiringHandle firing,
                      ++index) {
                     harken::EngineActionStopScratch& scratch =
                         engine->actionStopScratch[index];
-                    if (!scratch.treeCancellation ||
-                        !scratch.treeCancellationRequired) {
-                        continue;
-                    }
-                    const harken::PlayableControlStatus status =
-                        harken::BeginPlayableCancellation(
-                            *engine, scratch.row->rootInstance, fadeMs,
-                            harken::PlayableCancellationIntent::Stop, false,
-                            nullptr, true, nullptr, false, false, cause);
-                    if (status != harken::PlayableControlStatus::Ok) {
+                    if (scratch.treeCancellation && !CommitPlayableStop(*engine, scratch, fadeMs, cause))
                         invariantFailed = true;
-                    }
                 }
                 if (!engine->actionFirings.MarkTreeStopping(
                         firing,
                         harken::ActionTerminalReason::StopRequested, cause)) {
                     invariantFailed = true;
                 }
-                if (!harken::CancelActionDeferredTree(*engine, firing)) {
+                if (!single && !harken::CancelActionDeferredTree(*engine, firing)) {
                     invariantFailed = true;
                 }
                 if (invariantFailed) {
@@ -247,6 +247,13 @@ static VnResult StopAllObserved(uint32_t fadeMs, const harken::MonitorControlCau
     } catch (...) { harken::detail::RecordCurrentLogicAllocFailure(harken::detail::LogicAllocSite::EngineStorage);
         return VN_DEVICE_ERROR;
     }
+}
+
+VnResult DrainVoiceLimitEvents(VnVoiceLimitEventV1* events, uint32_t capacity,
+                              uint32_t* outCount, uint64_t* outDropped) {
+    auto* engine = harken::detail::g_engine;
+    if (!engine || engine->callbackFatalSticky) return VN_NOT_INITIALIZED;
+    return engine->voices.Limits().Drain(events, capacity, outCount, outDropped);
 }
 
 VnResult QueryActionFiring(VnActionFiringHandle firing,
@@ -410,10 +417,14 @@ VnResult SeekActionFiring(const VnActionSeekDescV1* desc,
                         voice.streamContentRevision ||
                     facts.sampleRate != voice.streamSampleRate ||
                     facts.channelCount != voice.streamChannelCount ||
-                    facts.frameCount != voice.streamFrameCount ||
-                    !engine->voices.CaptureStreamRingToken(
-                        row.renderHandle, &oldRingToken)) {
+                    facts.frameCount != voice.streamFrameCount) {
                     return VN_STALE_HANDLE;
+                }
+                if (!engine->voices.CaptureStreamRingToken(row.renderHandle, &oldRingToken) &&
+                    !engine->voices.HasDetachedStream(row.renderHandle, facts.fileIndex)) {
+                    // The audio owner can be between publishing the ring and
+                    // publishing its handoff state. Refuse the entire batch.
+                    return engine->voices.IsAlive(row.renderHandle) ? VN_BACKPRESSURE : VN_STALE_HANDLE;
                 }
                 preparation.streamed = true;
                 preparation.streamFileIndex = facts.fileIndex;
@@ -524,7 +535,9 @@ VnResult SeekActionFiring(const VnActionSeekDescV1* desc,
             seek.batchCommandCount = targetCount;
             const harken::EngineActionSeekPreparation& preparation =
                 engine->actionSeekPreparationScratch[index];
-            if (!preparation.streamed) continue;
+            // A detached source has no read ring to replace. The same batch
+            // still validates and commits its source position on the audio owner.
+            if (!preparation.streamed || !preparation.expectedOldRingToken) continue;
 
             const std::uint64_t prebufferFrames64 =
                 (static_cast<std::uint64_t>(engine->config.prebufferMs) *
@@ -547,7 +560,8 @@ VnResult SeekActionFiring(const VnActionSeekDescV1* desc,
                           preparation.streamContentRevision,
                           static_cast<std::uint64_t>(seek.frameValue),
                           prebufferFrames, &streamSlot, &replacementRing,
-                          &replacementRingToken);
+                          &replacementRingToken, engine->streams.InstalledWindowFrames(
+                              preparation.expectedOldRingToken));
             if (prepared != VN_OK) {
                 rollbackHandoffs();
                 engine->commands.CancelReservedBatch(&reservation);
@@ -730,7 +744,7 @@ VnResult QueryActionStep(VnActionFiringHandle firing,
             .ObjectId(outResult->ownerActionId)
             .ObjectId(outResult->targetStableId)
             .U64(outResult->logicCommitSequence)
-            .U64(outResult->childFiring)
+            .FiringOutput(outResult->childFiring)
             .U64(outResult->producedPlayableInstance)
             .U32(outResult->authoredEventIndex)
             .U32(outResult->executionOrdinal)
@@ -774,7 +788,8 @@ VnResult ReleaseActionFiring(VnActionFiringHandle firing) {
                         &ownerCount)) {
                     return VN_DEVICE_ERROR;
                 }
-                const auto nativeReturned = engine->ReleaseOriginalActionFiringTree(firing);
+                const auto packs = engine->OriginalPacksForRelease(firing);
+                const auto nativeReturned = engine->ReleaseOriginalActionFiringTree(packs);
                 if (nativeReturned != VN_OK) return nativeReturned;
                 for (std::uint32_t index = 0; index < ownerCount; ++index) {
                     const auto& owner =
@@ -782,7 +797,7 @@ VnResult ReleaseActionFiring(VnActionFiringHandle firing) {
                     if (owner.kind != harken::ActionFiringOwnerKind::Pack) {
                         continue;
                     }
-                    if (engine->OriginalActionFiringOwnsLease(firing, owner.pack)) continue;
+                    if (engine->OriginalActionFiringOwnsLease(packs, owner.pack)) continue;
                     if (engine->packComposition.ValidateLease(owner.pack) !=
                         VN_OK) {
                         continue;
@@ -798,7 +813,7 @@ VnResult ReleaseActionFiring(VnActionFiringHandle firing) {
                     }
                 }
                 if (!engine->actionFirings.ReleaseRoot(firing)) return VN_DEVICE_ERROR;
-                engine->ForgetReleasedOriginalActionFiringTree(firing);
+                engine->ForgetReleasedOriginalActionFiringTree(packs);
                 return VN_OK;
             }();
         } catch (...) { harken::detail::RecordCurrentLogicAllocFailure(harken::detail::LogicAllocSite::ApiEntry);

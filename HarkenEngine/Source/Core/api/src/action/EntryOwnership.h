@@ -22,6 +22,10 @@ harken::EngineActionPlayScratch* AcquireFrontierAttempt(
     harken::Engine& engine, harken::EngineFrontierAttemptToken* token = nullptr,
     bool preferHighSlots = false, bool needsContainerState = true) noexcept;
 
+harken::EngineActionPlayScratch* AcquireDeferredMusicAttempt(
+    harken::Engine& engine, harken::EngineFrontierAttemptToken& token,
+    bool leaf, VnResult& failure) noexcept;
+
 bool MatchesPrivateImmediateVcProducerChain(harken::Engine& engine,
     const harken::EngineImmediateEntryAttempt& attempt, bool issued) noexcept;
 
@@ -85,6 +89,9 @@ bool CaptureInitialRootQueueCurrentMutation(harken::Engine& engine,
 
 bool ValidateInitialRootQueueCurrent(
     harken::Engine& engine, const harken::EnginePlayableServiceRow& row) noexcept;
+
+bool HasSingleInitialQueueCurrent(
+    const harken::EnginePlayableServiceRow& row) noexcept;
 
 bool IsInitialQueueTimingOnlyCurrent(
     const harken::EnginePlayableServiceRow& row) noexcept;

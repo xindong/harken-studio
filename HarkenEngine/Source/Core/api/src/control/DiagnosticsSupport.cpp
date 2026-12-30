@@ -240,6 +240,11 @@ void FormatLogRecord(const harken::LogRecord& record, char* out,
                       static_cast<unsigned long long>(record.arg0),
                       static_cast<unsigned long long>(record.arg1));
         break;
+    case harken::kLogCodeStreamReturnTimeout:
+        std::snprintf(out, capacity, "stream voice %llu missed its return window of %llu mixed frames",
+                      static_cast<unsigned long long>(record.arg0),
+                      static_cast<unsigned long long>(record.arg1));
+        break;
     case harken::kLogCodeStreamWorkerFailed:
         std::snprintf(out, capacity,
                       "streaming thread stopped; active streams ended and "

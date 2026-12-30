@@ -25,6 +25,10 @@
 #include "harken/render/VoicePool.h"
 
 namespace harken {
+struct EngineMusicLeaf;
+struct EngineMusicTree;
+struct EngineMusicSession;
+
 struct EngineNaturalClipDeadline {
     OccurrenceToken occurrence{};
     std::uint64_t occurrenceEpoch = 0;
@@ -83,6 +87,8 @@ struct EngineScheduleCohortSource {
 };
 
 struct EngineScheduleAggregateChild {
+    // Owned by the tree. Records and leaf identities outlive voice retirement.
+    EngineMusicLeaf* musicLeaf = nullptr;
     PlayableRefV1 content{};
     std::uint64_t startOffsetFrames = 0;
     std::uint64_t endOffsetFrames = UINT64_MAX;
@@ -143,6 +149,12 @@ struct EngineMusicScheduleBatch {
     // These records never move after a preparation owner borrows one.
     std::vector<EngineScheduleAggregateChild> children;
     std::uint64_t iteration = 0;
+};
+
+struct EngineMusicTreeState {
+    std::shared_ptr<EngineMusicTree> tree;
+    // Stable storage for later entries, including overlapping instances.
+    std::vector<std::unique_ptr<EngineMusicScheduleBatch>> batches;
 };
 
 struct EngineMusicQueuePosition {
@@ -277,6 +289,7 @@ struct EngineScheduleAggregateState {
     // Prepared to the real clip count; membership is immutable after publication.
     std::vector<EngineScheduleAggregateChild> children;
     std::vector<std::unique_ptr<EngineScheduleSourceCohort>> sourceCohorts;
+    std::unique_ptr<EngineMusicTreeState> musicTree;
     std::unique_ptr<EngineMusicScheduleState> music;
     std::unique_ptr<EngineTrackRepeatState> trackRepeat;
     std::unique_ptr<EngineOrdinaryScheduleState> ordinary;
@@ -292,6 +305,9 @@ struct EngineScheduleAggregateState {
     template<class Visitor>
     bool VisitChildren(Visitor&& visitor) {
         for (auto& child : children) if (!visitor(child)) return false;
+        if (musicTree != nullptr)
+            for (auto& batch : musicTree->batches)
+                for (auto& child : batch->children) if (!visitor(child)) return false;
         if (music != nullptr)
             for (auto& batch : music->batches)
                 for (auto& child : batch->children) if (!visitor(child)) return false;
@@ -307,6 +323,9 @@ struct EngineScheduleAggregateState {
     template<class Visitor>
     bool VisitChildren(Visitor&& visitor) const {
         for (const auto& child : children) if (!visitor(child)) return false;
+        if (musicTree != nullptr)
+            for (const auto& batch : musicTree->batches)
+                for (const auto& child : batch->children) if (!visitor(child)) return false;
         if (music != nullptr)
             for (const auto& batch : music->batches)
                 for (const auto& child : batch->children) if (!visitor(child)) return false;

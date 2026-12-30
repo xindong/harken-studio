@@ -180,21 +180,8 @@ VnResult ResolveConfigForInitialDevice(const VnConfig* config,
     if (config == nullptr || out == nullptr) {
         return VN_INVALID_ARG;
     }
-    // structSize versions the struct. Thirteen vintages exist, each ending at the
-    // offset of the next vintage's first appended field: the original struct
-    // (ends before the callback fields), the transport vintage (ends before
-    // the log fields), the log vintage (ends before the effect-pool fields),
-    // the effect-pool vintage (ends before the stream fields), the stream
-    // vintage (ends before the playback-management fields), the
-    // playback-management vintage (ends before the trigger-depth field), the
-    // trigger-depth vintage (ends before the multichannel fields), the
-    // multichannel vintage (ends before the binding-pool fields), the
-    // binding-pool vintage (ends before the gain-pool field), the gain-pool
-    // vintage (ends before the limiter-pool field), the limiter-pool vintage
-    // (ends before the Compressor/dynamic fields), the Compressor/dynamic
-    // vintage (ends before the Bus-topology snapshot fields), and the current
-    // full struct.
-    // Appended fields of an older caller read as engine defaults.
+    // Each historical structSize ends at an append-only field boundary.
+    // Never access the omitted tail of an older caller's allocation.
     const std::uint32_t vintage1Size =
         static_cast<std::uint32_t>(offsetof(VnConfig, onNotification));
     const std::uint32_t vintage2Size =
@@ -236,6 +223,9 @@ VnResult ResolveConfigForInitialDevice(const VnConfig* config,
     const std::uint32_t vintage17Size = static_cast<std::uint32_t>(
         offsetof(VnConfig, maxTransactionSpanFrames) +
         sizeof(VnConfig::maxTransactionSpanFrames));
+    const std::uint32_t vintage18Size = static_cast<std::uint32_t>(
+        offsetof(VnConfig, streamReturnWindowFrames) +
+        sizeof(VnConfig::streamReturnWindowFrames));
     if (config->structSize != sizeof(VnConfig) &&
         config->structSize != vintage1Size &&
         config->structSize != vintage2Size &&
@@ -253,7 +243,8 @@ VnResult ResolveConfigForInitialDevice(const VnConfig* config,
         config->structSize != vintage14Size &&
         config->structSize != vintage15Size &&
         config->structSize != vintage16Size &&
-        config->structSize != vintage17Size) {
+        config->structSize != vintage17Size &&
+        config->structSize != vintage18Size) {
         return VN_INVALID_ARG;
     }
     const bool hasTransportFields = (config->structSize >= vintage2Size);
@@ -505,6 +496,25 @@ VnResult ResolveConfigForInitialDevice(const VnConfig* config,
         if (config->maxPackReplacementPeakBytes != 0) {
             resolved.maxPackReplacementPeakBytes =
                 config->maxPackReplacementPeakBytes;
+        }
+    }
+    if (config->structSize >= vintage18Size) {
+        if (config->elapsedVoiceParkEnabled > 1u) return VN_INVALID_CONFIG;
+        resolved.elapsedVoiceParkEnabled =
+            resolved.audibilityParkEnabled != 0 && config->elapsedVoiceParkEnabled != 0;
+        if (resolved.elapsedVoiceParkEnabled)
+            resolved.streamReturnWindowFrames = config->streamReturnWindowFrames;
+    }
+    if (config->structSize == sizeof(VnConfig)) {
+        if (config->reserved14) return VN_INVALID_ARG;
+        if (config->maxLogicalVoices) {
+            if (resolved.automaticRenderVoices || !resolved.elapsedVoiceParkEnabled || resolved.voiceStealPolicy ||
+                config->maxParkedVoices || config->maxLogicalVoices <= renderVoiceCapacity)
+                return VN_INVALID_CONFIG;
+            resolved.dynamicVoiceScheduling = true;
+            virtualVoiceCapacity = config->maxLogicalVoices - renderVoiceCapacity;
+            if (!resolved.maxStreams)
+                resolved.maxStreams = std::min(renderVoiceCapacity, kMaxStreamsCeiling);
         }
     }
     if (hasSchedulingFields) {
@@ -865,6 +875,9 @@ VnResult ResolveConfigForInitialDevice(const VnConfig* config,
         streamingAggregateBytes > kMaxStreamMemoryBytes) {
         return VN_INVALID_CONFIG;
     }
+
+    if (resolved.dynamicVoiceScheduling && resolved.maxStreams)
+        resolved.streamWindowSpareBytes = (kMaxStreamMemoryBytes - streamingAggregateBytes) / resolved.maxStreams;
 
     *out = resolved;
     return VN_OK;

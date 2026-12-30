@@ -212,6 +212,22 @@ TEST_F(MixRateDeviceTest, OutputTicketCancellationNeverStartsCallbackOrRevivesOl
     EXPECT_EQ(VN_STALE_HANDLE, Vn_CancelOutputPreparation(outputTicket));
 }
 
+TEST_F(MixRateDeviceTest, SchedulingVintageKeepsFixedOutputWithNoVoiceTail) {
+    auto config = MakeConfig(VN_DEVICE_REAL, 48000);
+    config.mixChannelLayout = VN_CHANNEL_LAYOUT_STEREO;
+    config.structSize = offsetof(VnConfig, elapsedVoiceParkEnabled);
+    config.audibilityParkEnabled = 1;
+    config.elapsedVoiceParkEnabled = UINT32_MAX;
+    config.streamReturnWindowFrames = UINT32_MAX;
+    ASSERT_EQ(VN_OK, Vn_BeginOutputPreparation(&config, &outputTicket));
+    ASSERT_EQ(VN_OK, Vn_InitWithOutputPreparation(&config, outputTicket));
+    auto* engine = harken::detail::ActiveEngine();
+    ASSERT_NE(nullptr, engine);
+    EXPECT_TRUE(engine->device.RenderAdmissionCommitted());
+    EXPECT_FALSE(engine->config.elapsedVoiceParkEnabled);
+    EXPECT_EQ(0u, engine->config.streamReturnWindowFrames);
+}
+
 TEST_F(MixRateDeviceTest, OutputTicketRejectsUnsupportedBeginAndMismatchedAdoption) {
     auto config = MakeConfig(VN_DEVICE_NULL, 48000);
     config.mixChannelLayout = VN_CHANNEL_LAYOUT_STEREO;

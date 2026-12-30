@@ -638,6 +638,14 @@ namespace Harken.Test
                     " with state " + info.state + ".");
                 return false;
             }
+            var missing = new ActionFiring(ulong.MaxValue);
+            result = missing.ControlMusic(VnMusicActionCommand.VN_MUSIC_ACTION_QUERY, out var music);
+            if (result != VnResult.VN_STALE_HANDLE || music.structSize != Marshal.SizeOf<VnMusicActionStatusV1>() ||
+                missing.ControlMusic(VnMusicActionCommand.VN_MUSIC_ACTION_PAUSE, out _, 1) != VnResult.VN_INVALID_ARG)
+            {
+                Console.WriteLine("[Action] FAIL: music command or status layout mismatch, result " + result);
+                return false;
+            }
             Console.WriteLine("[Action] stale firing state contract PASS.");
             return true;
         }
@@ -647,6 +655,11 @@ namespace Harken.Test
             Voice staleVoice = default;
             var pos = new VnVec3 { x = 1.0f, y = 0.0f, z = 0.0f };
 
+            Span<VnVoiceLimitEventV1> limitEvents = stackalloc VnVoiceLimitEventV1[4];
+            if (HarkenEngine.DrainVoiceLimitEvents(Span<VnVoiceLimitEventV1>.Empty,
+                    out uint count, out ulong dropped) != VnResult.VN_OK || count != 0 || dropped != 0)
+                return 1;
+
             // --- warmup: JIT every method and its marshaling stub once ---
             Values.SetValue(varId, 1.0f);
             staleVoice.SetVolume(-3.0f, 0);
@@ -654,6 +667,8 @@ namespace Harken.Test
             staleVoice.SetPosition(pos);
             Actions.Post(actionId, Emitter.None, out _);
             HarkenEngine.Update();
+            if (HarkenEngine.DrainVoiceLimitEvents(limitEvents, out count, out dropped) != VnResult.VN_OK ||
+                count != 0 || dropped != 0) return 1;
 
             _ = GC.GetAllocatedBytesForCurrentThread();
             long controlBefore = GC.GetAllocatedBytesForCurrentThread();
@@ -678,6 +693,8 @@ namespace Harken.Test
                 staleVoice.SetPosition(pos);
                 Actions.Post(actionId, Emitter.None, out _);
                 HarkenEngine.Update();
+                if (HarkenEngine.DrainVoiceLimitEvents(limitEvents, out count, out dropped) != VnResult.VN_OK ||
+                    count != 0 || dropped != 0) return 1;
             }
             long delta = GC.GetAllocatedBytesForCurrentThread() - before;
 

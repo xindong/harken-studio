@@ -143,7 +143,7 @@ bool PrepareAuthoredStopResource(
                 static_cast<std::uint32_t>(installation->renderHandle),
                 static_cast<std::uint32_t>(installation->renderHandle >> 32),
                 resource.dispatchFrame, deadline, generation, installation->target,
-                &resource.arm)) return false;
+                &resource.arm, harken::TimelineArmOperationKind::TransientControl)) return false;
         if (root.fadeStartFrame < identity.stopFrame &&
             installation->onsetFrame < identity.stopFrame) {
             auto& payload = resource.payloads[eventCount];
@@ -814,6 +814,77 @@ bool CaptureDeferredActionStopRoots(
     }
 
     const std::uint32_t captureStart = plan.deferredPreparedCount;
+    // Keep the capture on the observing firing. The original Play owns the
+    // definition, and cancellation can return either firing independently.
+    if (planned.deferredPlayCaptures && !ActionStopTimingIsLocal(authored)) {
+        const auto add = [&](harken::ActionFiringHandle firing, std::uint32_t step,
+                             const harken::PackPartitionLease& sourceLease) {
+            if (plan.deferredPreparedCount == UINT32_MAX ||
+                !engine.actionDeferredScratch.ConstructThrough(plan.deferredPreparedCount + 1u)) {
+                plan.result = VN_BACKPRESSURE;
+                return false;
+            }
+            auto& scratch = engine.actionDeferredScratch[plan.deferredPreparedCount++];
+            if (scratch.originalPackLease.Valid()) {
+                engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
+                plan.result = VN_RUNTIME_RECREATE_REQUIRED;
+                return false;
+            }
+            scratch = {};
+            scratch.plannedStepIndex = plannedStepIndex;
+            scratch.pendingPlayFiring = firing;
+            scratch.pendingPlayStepIndex = step;
+            scratch.silenceFrame = planned.deferredFrame ? planned.deferredFrame : planned.quantizeBaseFrame;
+            if (authored.quantizeTiming == harken::ActionQuantizeTimingV1::Immediate) {
+                if (scratch.silenceFrame >= UINT64_MAX - planned.fadeFrames) {
+                    plan.result = VN_CAPABILITY_UNAVAILABLE;
+                    return false;
+                }
+                scratch.silenceFrame += planned.fadeFrames;
+            }
+            std::uint32_t fade{};
+            if (!ComputeStopFadeWindows(scratch.silenceFrame, planned.fadeFrames, planned.quantizeBaseFrame,
+                engine.timelinePool.PublishCutoffFrame(), &scratch.fadeStartFrame, &fade)) {
+                plan.result = VN_BACKPRESSURE;
+                return false;
+            }
+            if (plan.deferredParentFiring != 0) return true;
+            std::uint32_t unusedPlayableRows = 0;
+            plan.result = CountDeferredInstanceRows(plan, authored, sourceLease, planned.depth,
+                unusedPlayableRows, futureTrees, true);
+            return plan.result == VN_OK;
+        };
+        for (std::uint32_t i = 0; i < plannedStepIndex; ++i) {
+            const auto& play = engine.actionStepPlanScratch[i];
+            if (play.followingStopIndex != plannedStepIndex) continue;
+            const harken::PackPartitionLease* sourceLease = nullptr;
+            for (std::uint32_t j = 0; j < captureStart; ++j) {
+                const auto& candidate = engine.actionDeferredScratch[j];
+                if (candidate.plannedStepIndex == i ||
+                    (play.deferredSoundGroup != UINT32_MAX &&
+                     engine.actionStepPlanScratch[candidate.plannedStepIndex].deferredSoundGroup ==
+                         play.deferredSoundGroup)) {
+                    sourceLease = &candidate.targetPackLease;
+                    break;
+                }
+            }
+            if (!sourceLease) {
+                plan.result = VN_DEVICE_ERROR;
+                return false;
+            }
+            if (!add(engine.actionFiringPlanScratch[play.firingIndex].handle,
+                     play.step->authoredEventIndex, *sourceLease)) return false;
+        }
+        for (const auto& pending : plan.pendingStopTargets) {
+            if (pending.stopIndex != plannedStepIndex) continue;
+            harken::ActionDeferredRecord play{};
+            if (!engine.actionDeferredRecords.Capture(pending.play, &play)) {
+                plan.result = VN_BACKPRESSURE;
+                return false;
+            }
+            if (!add(play.firing, pending.step, play.targetPackLease)) return false;
+        }
+    }
     for (harken::EnginePlayableServiceRow& row : engine.playableServices) {
         if ((row.phase == harken::EnginePlayableStartPhase::Free && !row.actionPrepared) ||
             row.parentService.Valid()) continue;
@@ -1110,13 +1181,15 @@ bool VisitAuthoredStopInstallations(
 
 bool PrepareScheduledActionStop(
     ImmediateActionPlan& plan, harken::EnginePlayableServiceRow& row,
-    std::uint32_t stepIndex, std::uint64_t fadeStart, std::uint64_t silence) noexcept {
+    harken::PlayableInstanceHandle publicInstance, std::uint32_t stepIndex,
+    std::uint64_t fadeStart, std::uint64_t silence) noexcept {
     auto& engine = *plan.engine;
     if (plan.stopCaptureCount == UINT32_MAX ||
         !engine.actionStopScratch.ConstructThrough(plan.stopCaptureCount + 1u)) return false;
     auto& scratch = engine.actionStopScratch[plan.stopCaptureCount++];
     scratch = {};
     scratch.row = &row;
+    scratch.publicInstance = publicInstance;
     scratch.plannedStepIndex = stepIndex;
     scratch.fadeStartFrame = fadeStart;
     scratch.silenceFrame = silence;
@@ -1244,8 +1317,7 @@ bool PrepareImmediateActionStop(
              row.Invocation().actionExecutionOrdinal >= planned.executionOrdinal) ||
             (row.controlLifecycle != harken::PlayableControlLifecycle::Preparing &&
              row.controlLifecycle != harken::PlayableControlLifecycle::Active &&
-             row.controlLifecycle != harken::PlayableControlLifecycle::AudibleRetiring) ||
-            engine.playableInstances.HasCancellationClaim(row.rootInstance)) {
+             row.controlLifecycle != harken::PlayableControlLifecycle::AudibleRetiring)) {
             continue;
         }
         const auto* publicService = &row;
@@ -1269,6 +1341,17 @@ bool PrepareImmediateActionStop(
             return false;
         }
         const auto publicInstance = PublicPlayableInstance(*publicService);
+        if (plan.deferredPlayInputs) {
+            // Existing live roots were captured at Post. Only the exact
+            // postponed Play can acquire this additional Stop observer.
+            const auto& inputs = plan.deferredPlayInputs->stops;
+            if (!publicService->actionPrepared ||
+                publicService->Invocation().actionFiring != engine.actionFiringPlanScratch[planned.firingIndex].handle ||
+                std::none_of(inputs.begin(), inputs.end(), [&](const auto& saved) {
+                    return saved.executionOrdinal == planned.executionOrdinal &&
+                        saved.playOrdinal == publicService->Invocation().actionExecutionOrdinal;
+                })) continue;
+        }
         const bool nestedVariableControlRoot =
             row.Invocation().variableControlOuterRootInstance != 0;
         // A previous selection may be logically complete while its native
@@ -1295,9 +1378,7 @@ bool PrepareImmediateActionStop(
             (row.controlLifecycle !=
                  harken::PlayableControlLifecycle::Preparing &&
              row.controlLifecycle !=
-                 harken::PlayableControlLifecycle::Active && !retiringChild) ||
-            engine.playableInstances.HasCancellationClaim(
-                row.rootInstance)) {
+                 harken::PlayableControlLifecycle::Active && !retiringChild)) {
             continue;
         }
         if (plan.deferredStopRootCaptured &&
@@ -1389,13 +1470,27 @@ bool PrepareImmediateActionStop(
             return false;
         }
 
+        // A scheduled operation can already own this step's claim. Its
+        // other rows still need their own control arms and transactions.
+        if (engine.playableInstances.HasCancellationClaim(publicInstance)) {
+            bool currentStep = false;
+            for (auto index = captureStart; index < plan.stopCaptureCount; ++index) {
+                const auto& prior = engine.actionStopScratch[index];
+                if (prior.scheduledControl && prior.publicInstance == publicInstance) {
+                    currentStep = true;
+                    break;
+                }
+            }
+            if (!currentStep) continue;
+        }
+
         if (!CancelTransferredQueueArrivals(engine, row, true)) {
             plan.result = VN_BACKPRESSURE;
             (void)ReleaseImmediateActionStops(plan);
             return false;
         }
         if (scheduleControl) {
-            if (!PrepareScheduledActionStop(plan, row, plannedStepIndex, fadeStart, silence)) {
+            if (!PrepareScheduledActionStop(plan, row, publicInstance, plannedStepIndex, fadeStart, silence)) {
                 plan.result = VN_BACKPRESSURE;
                 (void)ReleaseImmediateActionStops(plan);
                 return false;
@@ -1428,14 +1523,7 @@ bool PrepareImmediateActionStop(
         scratch = {};
         const auto& stopFiring =
             engine.actionFiringPlanScratch[planned.firingIndex];
-        if (!engine.playableInstances.PrepareCancellation(
-                row.rootInstance, stopFiring.handle,
-                planned.executionOrdinal, &scratch.cancellation)) {
-            plan.result = VN_BACKPRESSURE;
-            plan.playCommandCount = commandBase;
-            (void)ReleaseImmediateActionStops(plan);
-            return false;
-        }
+        scratch.publicInstance = publicInstance;
         scratch.row = &row;
         scratch.controlCause = harken::MakeMonitorControlCause(plan.playbackRequest, stopFiring.handle, 0, planned.executionOrdinal);
         scratch.plannedStepIndex = plannedStepIndex;
@@ -1443,18 +1531,35 @@ bool PrepareImmediateActionStop(
         scratch.commandCount = commandCount;
         scratch.fadeStartFrame = fadeStart;
         scratch.silenceFrame = silence;
-        scratch.treeObserver = !row.parentService.Valid();
         scratch.prepared = true;
         ++plan.stopCaptureCount;
     }
 
+    // All older claims were excluded during capture. A claim seen here
+    // belongs to this step, even when a child preceded its public service.
+    const auto& stopFiring = engine.actionFiringPlanScratch[planned.firingIndex];
+    for (auto index = captureStart; index < plan.stopCaptureCount; ++index) {
+        auto& scratch = engine.actionStopScratch[index];
+        if (scratch.scheduledControl || engine.playableInstances.HasCancellationClaim(scratch.publicInstance))
+            continue;
+        if (!engine.playableInstances.PrepareCancellation(scratch.publicInstance, stopFiring.handle,
+                planned.executionOrdinal, &scratch.cancellation)) {
+            plan.result = VN_BACKPRESSURE;
+            (void)ReleaseImmediateActionStops(plan);
+            return false;
+        }
+        scratch.treeObserver = true;
+    }
+
     if (engine.actionFiringPlanScratch[planned.firingIndex].prepared.Valid()) {
-        harken::ActionFiringStepResult stepResult =
-            MakeImmediateActionStepResult(
-                plan, planned,
-                plan.stopCaptureCount == captureStart
-                    ? harken::ActionStepState::NoOp
-                    : harken::ActionStepState::Active);
+        auto state = harken::ActionStepState::Active;
+        if (plan.stopCaptureCount == captureStart) {
+            if (!planned.deferredPlayCaptures) state = harken::ActionStepState::NoOp;
+            else if (planned.stopHasFarLeaves && !ActionStopTimingIsLocal(authored))
+                state = harken::ActionStepState::AwaitingMaterialization;
+        }
+        auto stepResult = MakeImmediateActionStepResult(plan, planned, state);
+        stepResult.capturedPlayableCount = planned.deferredPlayCaptures;
         // Physical services retain their own exact Stop operations. The public
         // completion observer belongs to the invocation's whole playable tree.
         for (std::uint32_t index = captureStart; index < plan.stopCaptureCount; ++index)

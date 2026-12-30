@@ -120,7 +120,7 @@ bool CancelFrontierQueueInitialDecision(void* opaque) noexcept {
             &parent->storage.frontierQueues[context->queueIndex].current == &current &&
             &current.initialDecisionContext == context && !current.canonicalInitial &&
             !current.decision.Valid() && !current.canonicalDecision.Valid() && !current.decisionCommitted &&
-            row != nullptr && row->InvocationValid() && row->Invocation().actionFiring == current.canonicalRoot &&
+            row != nullptr && row->BelongsToImmediateCohort(current.canonicalRoot) &&
             row->Invocation().worldGeneration == current.canonicalRequest.world &&
             row->partition.slot == current.canonicalPartition.slot &&
             row->partition.generation == current.canonicalPartition.generation &&

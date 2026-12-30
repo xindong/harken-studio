@@ -12,6 +12,7 @@
 #include "../PrivateVcPageCohortFaultForTest.h"
 #include "../TopologySlotPlan.h"
 #include "../container/ContainerEntry.h"
+#include "../container/MusicPlanService.h"
 #include "../container/ContainerSelection.h"
 #include "../container/QueuePreparation.h"
 #include "../container/QueueResources.h"
@@ -51,6 +52,7 @@
 #include <cstddef>
 #include <memory>
 #include <new>
+#include <optional>
 #include <utility>
 #include <vector>
 
@@ -60,7 +62,7 @@ bool ReleaseImmediateActionPlayableLease(
     harken::Engine& engine, harken::EngineActionPlayScratch* scratch,
     const ImmediateActionPlan* plan) noexcept {
     const bool releasePackLease =
-        plan == nullptr || !plan->materializingDeferred;
+        plan == nullptr || !plan->BorrowsDeferredPlayLease();
     return ReleaseImmediateActionPlayableLease(engine, scratch,
                                                releasePackLease);
 }
@@ -87,7 +89,7 @@ bool AcquireImmediateActionPlayableAnchor(
         }
         return true;
     }
-    if (plan.materializingDeferred) {
+    if (plan.BorrowsDeferredPlayLease()) {
         if (scratch->packLeaseOwned) {
             return true;
         }
@@ -136,10 +138,10 @@ bool AcquireImmediateActionPlayableAnchor(
         return true;
     }
     harken::PackIdentityLookup found;
-    const VnResult acquired = plan.engine->AcquirePackIdentityLease(
+    const VnResult acquired = plan.AcquirePackLease(
         target.stableId, harken::PackLeaseSlice::Playable, &found,
-        &scratch->storage.originalPackLease, 0,
-        &plan.engine->actionFiringPlanScratch[plan.engine->actionStepPlanScratch[plannedStepIndex].firingIndex].owner.pack);
+        &scratch->storage.originalPackLease,
+        plan.engine->actionFiringPlanScratch[plan.engine->actionStepPlanScratch[plannedStepIndex].firingIndex].owner.pack);
     if (acquired != VN_OK) {
         plan.result = acquired;
         return false;
@@ -165,13 +167,15 @@ bool AcquireImmediateActionPlayableAnchor(
         plan.result = VN_BAD_PACK;
         return false;
     }
-    if (target.kind == harken::ActionTargetKindV1::Container &&
-        scratch->packPlaybackView.ResolveContainer(
-            target.stableId, target.expectedProgramSemanticFingerprint) ==
-            nullptr) {
-        (void)ReleaseImmediateActionPlayableLease(*plan.engine, scratch, &plan);
-        plan.result = VN_BAD_PACK;
-        return false;
+    if (target.kind == harken::ActionTargetKindV1::Container) {
+        harken::music::ResolvedNode music;
+        const auto result = ResolveActionMusicTarget(scratch->packPlaybackView, target, music);
+        if (result != VN_OK && (result != VN_UNKNOWN_ID ||
+            !scratch->packPlaybackView.ResolveContainer(target.stableId, target.expectedProgramSemanticFingerprint))) {
+            (void)ReleaseImmediateActionPlayableLease(*plan.engine, scratch, &plan);
+            plan.result = VN_BAD_PACK;
+            return false;
+        }
     }
     return true;
 }
@@ -227,6 +231,21 @@ harken::PlayableRefV1 MakeImmediateActionPlayableRef(
     return root;
 }
 
+VnResult ResolveActionMusicTarget(const harken::PackPlaybackView& view,
+    const harken::ActionObjectRefV1& target, harken::music::ResolvedNode& out) noexcept {
+    out = {};
+    harken::PlayableKindV1 kind{};
+    harken::PlayableKind instance{};
+    if (target.kind == harken::ActionTargetKindV1::Sound ||
+        !ResolveImmediateActionPlayableKind(target.kind, &kind, &instance)) return VN_UNKNOWN_ID;
+    const auto* property = view.ResolveProperty(ImmediateActionTargetPropertyKind(target.kind), target.stableId);
+    if (!property) return VN_UNKNOWN_ID;
+    const auto result = harken::music::ResolveMusicNode(view, MakeImmediateActionPlayableRef(*property, kind), &out);
+    if (result == VN_OK && property->programSemanticFingerprint != target.expectedProgramSemanticFingerprint)
+        return VN_BAD_PACK;
+    return result;
+}
+
 VnResult CountDeferredInstanceRows(const ImmediateActionPlan& plan,
     const harken::ActionStepProgramViewV1& step, const harken::PackPartitionLease& lease,
     std::uint32_t depth, std::uint32_t& rows,
@@ -255,7 +274,7 @@ VnResult CountDeferredInstanceRows(const ImmediateActionPlan& plan,
             harken::detail::RecordCurrentLogicAllocFailure(harken::detail::LogicAllocSite::EngineStorage);
             return VN_OUT_OF_MEMORY;
         }
-        const auto controls = std::min(engine.config.voiceCapacity.Render(), engine.authoredStopResources.Capacity());
+        const auto controls = std::min(engine.voices.Capacity(), engine.authoredStopResources.Capacity());
         return trees->AddArms(controls) ? VN_OK : VN_BACKPRESSURE;
     }
     if (!stop && step.opcode != harken::ActionOpcodeV1::Play) return VN_OK;
@@ -277,6 +296,30 @@ VnResult CountDeferredInstanceRows(const ImmediateActionPlan& plan,
     harken::PackPlaybackView view{};
     const bool pack = lease.leaseToken != 0;
     if (pack && !engine.packComposition.PlaybackViewAtLease(lease, &view)) return VN_BAD_PACK;
+    if (pack) {
+        harken::music::ResolvedNode music;
+        const auto resolved = ResolveActionMusicTarget(view, step.target, music);
+        if (resolved == VN_OK) {
+            // All starts in the preparation window need distinct records,
+            // even when two consecutive clips never sound at the same time.
+            // The actual branch is still chosen at materialization.
+            const auto leaves = std::min(music.demand.preparationVoices, engine.voices.Capacity());
+            if (leaves != 0) {
+                try {
+                    if (!trees) trees = std::make_unique<harken::Engine::DeferredTreeBacking>();
+                } catch (const std::bad_alloc&) {
+                    harken::detail::RecordCurrentLogicAllocFailure(harken::detail::LogicAllocSite::EngineStorage);
+                    return VN_OUT_OF_MEMORY;
+                }
+                if (!trees->AddArms(leaves) || (!stop && !trees->AddRenderScratch(leaves))) return VN_OUT_OF_MEMORY;
+            }
+            if (stop) return VN_OK;
+            if (leaves >= UINT32_MAX - rows) return VN_OUT_OF_MEMORY;
+            rows += 1u + static_cast<std::uint32_t>(leaves);
+            return VN_OK;
+        }
+        if (resolved != VN_UNKNOWN_ID) return resolved;
+    }
     const auto world = pack ? harken::PlayableWorldViewV1{} : ImmediateActionPlayableWorld(plan);
     harken::PlayableRefV1 root{};
     if (kind == harken::PlayableKindV1::Container) {
@@ -320,7 +363,7 @@ VnResult CountDeferredInstanceRows(const ImmediateActionPlan& plan,
             }
             if (!result) return pack ? VN_BAD_PACK : VN_BAD_CURRENT_WORLD;
             const auto leaves = backing::ReservedRows(result.profile);
-            const auto arms = stop ? std::min<std::uint64_t>(leaves, engine.config.voiceCapacity.Render())
+            const auto arms = stop ? std::min<std::uint64_t>(leaves, engine.voices.Capacity())
                                    : std::max(leaves + result.profile.Q, backing::DeferredArmMembers(result.profile));
             if (arms) {
                 if (!trees) trees = std::make_unique<harken::Engine::DeferredTreeBacking>();
@@ -716,7 +759,7 @@ bool HasOriginalQueueSuccessorCancelDependency(harken::Engine& engine,
         later->initialOriginalGroupRoot == 0 ||
         later->initialOriginalCohortService != row->identity ||
         later->initialOriginalCohortInvocationGeneration != row->invocationGeneration ||
-        later->initialOriginalGroupRoot != row->Invocation().actionFiring ||
+        later->initialOriginalGroupRoot != row->PendingImmediateCohortRoot() ||
         later->row->Invocation().actionFiring != row->Invocation().actionFiring)
         return false;
     return true;
@@ -769,6 +812,40 @@ bool CancelPreparedOrdinarySoundNativePrefix(harken::Engine& engine,
         engine.voices.ReleaseObserved(row->releaseObserver) &&
         !engine.originalSourceSubmissions.HasOriginalVoice(row->arm);
 }
+
+namespace {
+// Reservations stay in place because their address is registered elsewhere.
+void TrimInitialQueueEntryDecisionOwners(harken::Engine& engine) noexcept {
+    auto& count = engine.initialQueueEntryDecisionOwnerCount;
+    while (count != 0 && engine.initialQueueEntryDecisionOwnersScratch[count - 1u].root == 0) --count;
+}
+
+bool ReleaseBorrowedInitialQueueEntry(harken::Engine& engine,
+    harken::EngineInitialQueueEntryDecisionOwner& owner,
+    harken::EngineActionPlayStorage* storage) noexcept {
+    const bool resolved = storage != nullptr &&
+        ResolveBorrowedInitialQueueCurrent(engine, owner) != nullptr;
+    owner = {};
+    if (resolved) return true;
+    // The record no longer matches its entry. Keep its memory and drop the entry,
+    // so later cleanup cannot follow either one.
+    if (storage != nullptr) storage->phase = harken::EngineFrontierAttemptPhase::Quarantined;
+    engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
+    return false;
+}
+
+bool WithdrawInitialQueueEntryBorrows(harken::Engine& engine,
+    harken::EngineActionPlayScratch& scratch) noexcept {
+    bool withdrawn = true;
+    for (std::uint32_t index = engine.initialQueueEntryDecisionOwnerCount; index-- > 0;) {
+        auto& owner = engine.initialQueueEntryDecisionOwnersScratch[index];
+        if (owner.transferred || !BorrowsInitialQueueCurrentFrom(owner, scratch.storage)) continue;
+        withdrawn = ReleaseBorrowedInitialQueueEntry(engine, owner, &scratch.storage) && withdrawn;
+    }
+    TrimInitialQueueEntryDecisionOwners(engine);
+    return withdrawn;
+}
+} // namespace
 
 bool ReleaseImmediateActionPlay(
     harken::Engine& engine, harken::EngineActionPlayScratch* scratch,
@@ -855,6 +932,8 @@ bool ReleaseImmediateActionPlay(
             *wait = ImmediateActionReleaseWait::OriginalQueueSuccessor;
         return false;
     }
+    // Entries borrow this record's queues and must go before the queues are torn down.
+    if (!WithdrawInitialQueueEntryBorrows(engine, *scratch)) return false;
     // Original Action Queue forests own admissions before the complete ledger exists.
     // Seal their exposure before releasing any member, selection, or Queue owner.
     if (IsInitialQueueRootForest(engine, *scratch) &&
@@ -1430,12 +1509,11 @@ bool ReleaseImmediateActionPlay(
     return ReleaseImmediateActionPlay(engine, scratch, nullptr);
 }
 
-bool ValidatePreparedTerminalQueueCurrent(
+bool ValidatePreparedNestedQueueCurrent(
     ImmediateActionPlan& plan, std::uint32_t preparedCount,
     const harken::EnginePlayableServiceRow& row) noexcept {
     auto& engine = *plan.engine;
-    if (!row.actionPrepared || !row.queueNaturalEnd || row.queueSignalOnlyNoOverlap ||
-        !IsInitialQueueTimingOnlyCurrent(row) ||
+    if (!row.actionPrepared || !row.parentService.Valid() || !IsInitialQueueTimingOnlyCurrent(row) ||
         row.PendingImmediateCohortRoot() != plan.rootHandle ||
         row.queueInitialCohortEntryFrame != plan.admittedImmediateFrame ||
         !engine.playablePartitions.Owns(row.partition, row.identity)) return false;
@@ -1453,7 +1531,7 @@ bool ValidatePreparedTerminalQueueCurrent(
         }
     }
     if (queue == nullptr || source == nullptr || source->row == nullptr ||
-        queue->engine != &engine || queue->hasSuccessor || !queue->prepared.Valid() ||
+        queue->engine != &engine || queue->hasSuccessor != row.queueSignalOnlyNoOverlap || !queue->prepared.Valid() ||
         queue->prepared.Token().slot != row.queueInstance.slot ||
         queue->prepared.Token().generation != row.queueInstance.generation ||
         source->row->invocation != row.invocation ||
@@ -1539,6 +1617,30 @@ bool ValidatePreparedTerminalQueueCurrent(
         row.QueuePayload().queueCurrentCompletion.absoluteLogicalCompleteFrame == row.QueuePayload().queueCompletionFrame;
 }
 
+// Keep every Play for commit and rollback. Only the entry lane excludes
+// new sources already claimed by an immediate Stop in this firing.
+std::uint32_t SelectInitialActionEntries(ImmediateActionPlan& plan) noexcept {
+    auto count = plan.preparedPlayCount;
+    if (!plan.originalPlainSoundRoute || plan.stopCaptureCount == 0) return count;
+    for (std::uint32_t index = 0; index < plan.preparedPlayCount; ++index) {
+        auto* play = FindImmediateActionPlay(plan, index);
+        if (!play || !play->prepared || !play->row || !play->row->actionPrepared ||
+            !play->row->pendingImmediateEntry || !play->row->InvocationValid() ||
+            play->row->Invocation().actionFiring != plan.rootHandle ||
+            play->row->PendingImmediateCohortRoot() != plan.rootHandle) continue;
+        for (std::uint32_t capture = 0; capture < plan.stopCaptureCount; ++capture) {
+            const auto& stop = plan.engine->actionStopScratch[capture];
+            if (stop.prepared && !stop.scheduledControl && stop.row == play->row &&
+                play->plannedStepIndex < stop.plannedStepIndex) {
+                play->plainStartCancelled = true;
+                --count;
+                break;
+            }
+        }
+    }
+    return count;
+}
+
 bool ComputeInitialActionLaneDemand(
     ImmediateActionPlan& plan, std::uint32_t preparedCount,
     harken::ImmediateLaneDemand* out) noexcept {
@@ -1568,7 +1670,7 @@ bool ComputeInitialActionLaneDemand(
     for (std::uint32_t index = 0; index < preparedCount; ++index) {
         auto* play = FindImmediateActionPlay(plan, index);
         if (play == nullptr || play->row == nullptr ||
-            !play->row->pendingImmediateEntry) continue;
+            !play->row->pendingImmediateEntry || play->plainStartCancelled) continue;
         auto& row = *play->row;
         const auto firstEvent = eventCount;
         const auto firstGroup = groupCount;
@@ -1645,13 +1747,12 @@ bool ComputeInitialActionLaneDemand(
             continue;
         }
         if (IsInitialQueueTimingOnlyCurrent(holder)) {
-            if (holder.queueNaturalEnd && !holder.queueSignalOnlyNoOverlap &&
-                !ValidatePreparedTerminalQueueCurrent(plan, preparedCount, holder)) return false;
+            if ((holder.queueNaturalEnd || !holder.arm.Valid()) &&
+                !ValidatePreparedNestedQueueCurrent(plan, preparedCount, holder)) return false;
             continue;
         }
         hasInitialQueueHolder = true;
-        if (!holder.InvocationValid() ||
-            holder.Invocation().actionFiring != plan.rootHandle ||
+        if (!holder.BelongsToImmediateCohort(plan.rootHandle) ||
             holder.queueInitialCohortEntryFrame !=
                 plan.admittedImmediateFrame ||
             !holder.QueuePayload().queueUnplacedCredit.Valid() ||
@@ -1806,11 +1907,11 @@ bool ComputeInitialActionLaneDemand(
     return true;
 }
 
-bool ComputeImmediateEntryStorageDemand(const ImmediateActionPlan& plan, std::uint32_t preparedCount,
+bool ComputeImmediateEntryStorageDemand(const ImmediateActionPlan& plan, std::uint32_t entryCount,
     harken::EngineImmediateEntryStorageDemand* out) noexcept {
     auto& engine = *plan.engine;
     *out = {};
-    out->selectionProducers = preparedCount;
+    out->selectionProducers = entryCount;
     out->queueCoordinators = std::any_of(engine.playableServices.begin(), engine.playableServices.end(),
         [&](const auto& holder) {
             return holder.queueTimingPending && holder.PendingImmediateCohortRoot() == plan.rootHandle &&
@@ -1822,7 +1923,7 @@ bool ComputeImmediateEntryStorageDemand(const ImmediateActionPlan& plan, std::ui
         const auto addVoices = [&](std::uint32_t count) {
             out->privateVoices += std::min(count, engine.voices.Capacity() - out->privateVoices);
         };
-        for (std::uint32_t index = 0; index < preparedCount; ++index) {
+        for (std::uint32_t index = 0; index < plan.preparedPlayCount; ++index) {
             const auto* play = FindImmediateActionPlay(plan, index);
             if (play == nullptr || !play->prepared ||
                 play->voiceStartCount > play->voiceStarts.size() ||
@@ -1842,7 +1943,7 @@ bool ComputeImmediateEntryStorageDemand(const ImmediateActionPlan& plan, std::ui
         }
         return true;
     }
-    out->plainSources = preparedCount;
+    out->plainSources = entryCount;
     for (std::uint32_t capture = 0; capture < plan.stopCaptureCount; ++capture) {
         const auto& prepared = engine.actionStopScratch[capture].authoredStop;
         auto slot = prepared.firstResource;
@@ -1859,7 +1960,7 @@ bool ComputeImmediateEntryStorageDemand(const ImmediateActionPlan& plan, std::ui
     return true;
 }
 
-bool CaptureOriginalPlainActionManifest(ImmediateActionPlan& plan,
+bool CaptureOriginalPlainActionManifest(ImmediateActionPlan& plan, std::uint32_t entryCount,
     harken::EngineImmediateEntryAttempt& attempt) noexcept {
     auto& engine = *plan.engine;
     if (!plan.originalPlainSoundRoute || !attempt.active || attempt.root != plan.rootHandle ||
@@ -1869,6 +1970,7 @@ bool CaptureOriginalPlainActionManifest(ImmediateActionPlan& plan,
     attempt.plainSelected = true;
     for (std::uint32_t index = 0; index < plan.preparedPlayCount; ++index) {
         const auto* play = FindImmediateActionPlay(plan, index);
+        if (play != nullptr && play->plainStartCancelled) continue;
         if (play == nullptr || play->row == nullptr || !play->prepared ||
             play->voiceStartCount != 1 || attempt.plainSourceCount >= attempt.plainSources.size()) return false;
         auto& row = *play->row;
@@ -1964,7 +2066,7 @@ bool CaptureOriginalPlainActionManifest(ImmediateActionPlan& plan,
         if (row == nullptr) return false;
         row->immediateLane = attempt.lane;
     }
-    return attempt.plainSourceCount == plan.preparedPlayCount;
+    return attempt.plainSourceCount == entryCount;
 }
 
 bool OriginalInitialSingleQueueOriginRouteEligible(ImmediateActionPlan& plan,
@@ -2035,7 +2137,9 @@ void ClassifyRelativeActionStarts(ImmediateActionPlan& plan) noexcept {
     plan.relativeVariableRoots = 0;
     if (plan.engine == nullptr || plan.playCount == 0 || plan.stopCount != 0 ||
         plan.variableWriteCount != 0 || plan.selectionResetCount != 0 ||
-        plan.queueResetCount != 0 || plan.queueReplacementCount != 0 || plan.materializingDeferred ||
+        plan.queueResetCount != 0 || plan.queueReplacementCount != 0 ||
+        (plan.materializingDeferred && !plan.materializingSoundGroup &&
+            (plan.stepCount != 1 || plan.engine->actionStepPlanScratch[0].deferredFrame)) ||
         plan.nativeFixedSelection || plan.nativeMusicSelection) return;
     std::uint32_t blends = 0;
     bool fixed = false;
@@ -2105,6 +2209,37 @@ bool InitialSoundSequenceQueueRouteEligible(const ImmediateActionPlan& plan) noe
         if (program->children[i].playable.kind != harken::PlayableKindV1::Sound) return false;
     return true;
 }
+
+namespace {
+bool IsDeferredMusicPlay(const ImmediateActionPlan& plan, const harken::EngineActionStepPlanRow& step) noexcept {
+    const auto& target = step.step->target;
+    if (!plan.materializingDeferred || target.kind == harken::ActionTargetKindV1::Sound ||
+        plan.engine->packComposition.Authority() != harken::PackAuthorityMode::Pack) return false;
+    const auto& lease = plan.BorrowsDeferredPlayLease() ? plan.targetPackLease
+        : plan.engine->actionFiringPlanScratch[step.firingIndex].owner.pack;
+    harken::PackPlaybackView view{};
+    harken::music::ResolvedNode music;
+    return lease.leaseToken != 0 && plan.engine->packComposition.PlaybackViewAtLease(lease, &view) &&
+        ResolveActionMusicTarget(view, target, music) == VN_OK;
+}
+
+// Music builds its own initial voices. Other steps' tree reservations must
+// neither limit this preparation nor follow the music into later segments.
+struct DeferredMusicSlots {
+    harken::Engine& engine;
+    decltype(engine.actionPlayScratch)::SuspendedPreparedUse suspended;
+    const std::uint32_t width;
+    const harken::ActionFiringHandle owner;
+
+    explicit DeferredMusicSlots(harken::Engine& e) noexcept
+        : engine(e), suspended(e.actionPlayScratch), width(std::exchange(e.borrowedTreeWidth, 0u)),
+          owner(std::exchange(e.preparingDeferredTreeOwner, 0)) {}
+    ~DeferredMusicSlots() {
+        engine.preparingDeferredTreeOwner = owner;
+        engine.borrowedTreeWidth = width;
+    }
+};
+} // namespace
 
 bool ReserveImmediateActionPlaysImpl(void* opaque,
                                      std::uint32_t count) noexcept {
@@ -2204,10 +2339,19 @@ bool ReserveImmediateActionPlaysImpl(void* opaque,
             continue;
         }
         harken::EngineFrontierAttemptToken attemptToken{};
-        auto* attempt = preparedCount < engine.actionPlayAttemptTokens.size()
-            ? AcquireFrontierAttempt(engine, &attemptToken, false,
-                needsAttemptContainerState) : nullptr;
+        std::optional<DeferredMusicSlots> musicSlots;
+        VnResult failure = VN_BACKPRESSURE;
+        harken::EngineActionPlayScratch* attempt = nullptr;
+        if (preparedCount < engine.actionPlayAttemptTokens.size()) {
+            if (IsDeferredMusicPlay(*plan, planned)) {
+                musicSlots.emplace(engine);
+                attempt = AcquireDeferredMusicAttempt(engine, attemptToken, false, failure);
+            } else {
+                attempt = AcquireFrontierAttempt(engine, &attemptToken, false, needsAttemptContainerState);
+            }
+        }
         if (attempt == nullptr) {
+            musicSlots.reset();
             (void)ReleaseImmediateActionStops(*plan);
             for (std::uint32_t prior = preparedCount;
                  prior-- > 0;) {
@@ -2215,7 +2359,7 @@ bool ReserveImmediateActionPlaysImpl(void* opaque,
                     engine, FindImmediateActionPlay(*plan, prior), plan);
             }
             CancelImmediateActionPreparedVariables(*plan);
-            plan->result = VN_BACKPRESSURE;
+            plan->result = failure;
             return false;
         }
         engine.actionPlayAttemptTokens[preparedCount] = attemptToken;
@@ -2229,11 +2373,11 @@ bool ReserveImmediateActionPlaysImpl(void* opaque,
             owner.stepIndex = plan->deferredStepIndex;
             owner.targetLease = plan->targetPackLease;
             owner.attemptGeneration = attempt->storage.generation;
-            owner.active = true;
         }
         if (preparedCount != 0) {
             auto* previous = FindImmediateActionPlay(*plan, preparedCount - 1u);
             if (previous == nullptr || previous->storage.rollbackSuccessor.Valid()) {
+                musicSlots.reset();
                 (void)ReleaseImmediateActionPlay(engine, attempt, plan);
                 (void)ReleaseImmediateActionStops(*plan);
                 for (std::uint32_t prior = preparedCount; prior-- > 0;) {
@@ -2247,8 +2391,13 @@ bool ReserveImmediateActionPlaysImpl(void* opaque,
             previous->storage.rollbackSuccessor = attemptToken;
         }
         auto& nextScratch = *attempt;
-        if (!PrepareImmediateActionPlay(
-                *plan, stepIndex, &nextScratch) ||
+        const bool prepared = PrepareImmediateActionPlay(*plan, stepIndex, &nextScratch);
+        musicSlots.reset();
+        if (!prepared ||
+            (nextScratch.row != nullptr && nextScratch.row->pendingImmediateEntry &&
+             (!nextScratch.row->InvocationValid() ||
+              nextScratch.row->Invocation().actionFiring != engine.actionFiringPlanScratch[planned.firingIndex].handle ||
+              nextScratch.row->PendingImmediateCohortRoot() != plan->rootHandle || plan->rootHandle == 0)) ||
             !PrepareInitialNestedQueueActionResources(*plan, nextScratch)) {
             (void)ReleaseImmediateActionPlay(engine, &nextScratch, plan);
             (void)ReleaseImmediateActionStops(*plan);
@@ -2329,14 +2478,15 @@ bool ReserveImmediateActionPlaysImpl(void* opaque,
     plan->playCommandsReserved = plan->playCommandCount != 0 && !plan->nativeMusicResetPlaysFirst;
     harken::ImmediateLaneDemand laneDemand{};
     harken::EngineImmediateEntryStorageDemand entryStorageDemand{};
+    const auto entryCount = SelectInitialActionEntries(*plan);
     bool laneDemandComputed = false;
     for (std::uint32_t index = 0; index < preparedCount; ++index) {
         auto* play = FindImmediateActionPlay(*plan, index);
         if (play == nullptr || play->row == nullptr ||
-            !play->row->pendingImmediateEntry) continue;
+            !play->row->pendingImmediateEntry || play->plainStartCancelled) continue;
         if (!laneDemandComputed) {
             if (!ComputeInitialActionLaneDemand(*plan, preparedCount, &laneDemand) ||
-                !ComputeImmediateEntryStorageDemand(*plan, preparedCount, &entryStorageDemand)) {
+                !ComputeImmediateEntryStorageDemand(*plan, entryCount, &entryStorageDemand)) {
                 ReleaseImmediateActionPlays(plan, count);
                 plan->result = VN_BACKPRESSURE;
                 return false;
@@ -2378,7 +2528,7 @@ bool ReserveImmediateActionPlaysImpl(void* opaque,
             }
         }
         if (plan->originalPlainSoundRoute &&
-            !CaptureOriginalPlainActionManifest(*plan, *plan->reservedCohortAttempt)) {
+            !CaptureOriginalPlainActionManifest(*plan, entryCount, *plan->reservedCohortAttempt)) {
             ReleaseImmediateActionPlays(plan, count);
             plan->result = VN_BACKPRESSURE;
             return false;
@@ -2419,8 +2569,7 @@ bool ReserveImmediateActionPlaysImpl(void* opaque,
                         return false;
                     }
                 }
-                if (!holder.identity.Valid() || !holder.InvocationValid() ||
-                    holder.Invocation().actionFiring != plan->rootHandle ||
+                if (!holder.identity.Valid() || !holder.BelongsToImmediateCohort(plan->rootHandle) ||
                     (holder.invocationGeneration !=
                          plan->reservedCohortAttempt->initialInvocationGeneration && vcProducers != 1 &&
                      !engine.MatchesInitialSoundQueueParticipant(
@@ -2914,12 +3063,28 @@ bool ReleaseInitialQueueEntryDecisionOwners(
             released = false;
             continue;
         }
-        released = ReleaseQueueEntryDecisionOwner(engine, owner) && released;
+        if (owner.borrowedCurrent != nullptr) {
+            const auto storage = std::find_if(engine.actionPlayStorage.begin(), engine.actionPlayStorage.end(),
+                [&owner](const auto& candidate) noexcept {
+                    return BorrowsInitialQueueCurrentFrom(owner, candidate);
+                });
+            released = ReleaseBorrowedInitialQueueEntry(engine, owner,
+                storage != engine.actionPlayStorage.end() ? &*storage : nullptr) && released;
+        } else {
+            released = ReleaseQueueEntryDecisionOwner(engine, owner) && released;
+        }
     }
-    if (released) {
-        engine.initialQueueEntryDecisionOwnerCount = 0;
-    }
+    TrimInitialQueueEntryDecisionOwners(engine);
     return released;
+}
+
+bool HasInitialQueueEntryDecisionOwners(
+    const harken::Engine& engine, harken::ActionFiringHandle root) noexcept {
+    for (std::uint32_t index = 0; index < engine.initialQueueEntryDecisionOwnerCount; ++index) {
+        const auto owner = engine.initialQueueEntryDecisionOwnersScratch[index].root;
+        if (owner != 0) return owner == root;
+    }
+    return false;
 }
 
 bool ReleaseInitialQueueEntryDecisionOwners(
@@ -2931,15 +3096,20 @@ bool ReleaseInitialQueueEntryDecisionOwners(
 bool ReserveImmediateActionPlays(void* opaque,
                                  std::uint32_t count) noexcept {
     const bool reserved = ReserveImmediateActionPlaysImpl(opaque, count);
-    if (reserved || opaque == nullptr) return reserved;
+    if (opaque == nullptr) return reserved;
     auto& plan = *static_cast<ImmediateActionPlan*>(opaque);
+    if (reserved) {
+        const auto status = ReserveInitialMusicAudio(plan);
+        if (status == VN_OK) return true;
+        plan.result = status;
+        ReleaseImmediateActionPlays(opaque, count);
+        return false;
+    }
     const auto* attempt = plan.engine == nullptr ? nullptr :
         FindImmediateEntryAttempt(*plan.engine, plan.rootHandle);
     if (attempt != nullptr && attempt->lane.Valid()) return false;
     if (plan.engine != nullptr &&
-        plan.engine->initialQueueEntryDecisionOwnerCount != 0 &&
-        plan.engine->initialQueueEntryDecisionOwnersScratch[0].root ==
-            plan.rootHandle &&
+        HasInitialQueueEntryDecisionOwners(*plan.engine, plan.rootHandle) &&
         !ReleaseInitialQueueEntryDecisionOwners(plan))
         plan.engine->RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
     return false;
@@ -2967,6 +3137,8 @@ void ReleaseImmediateActionPlays(void* opaque,
         count != plan->playCount + plan->stopCount) {
         return;
     }
+    plan->initialMusic.reset();
+    plan->musicHistory.reset();
     if (plan->playCommandsReserved) {
         plan->playCommandsCancelledUnpublished =
             plan->playCommandsDisposition.CancelledUnpublishedFrom(plan->engine->commands) ||

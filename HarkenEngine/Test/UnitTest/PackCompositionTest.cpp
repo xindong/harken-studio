@@ -1,3 +1,4 @@
+#include "Common/HostPacing.h"
 #include "harken/core/detail/PageCommitFault.h"
 #include <harken/HarkenDevelopment.h>
 #include "UnitTest/CanonicalPackSetActivate.h"
@@ -35,6 +36,7 @@
 #include "harken/media/PackFormatV2.h"
 #include "harken/media/PackLogicImage.h"
 #include "harken/media/PackTable.h"
+#include "harken/media/RuntimeMedia.h"
 #include "PackLogicStore.h"
 #include "TraceFormat.h"
 #include "SharedQueueTrace.h"
@@ -1638,6 +1640,44 @@ TEST(PackCompositionContract, InspectInitReturnsProviderBorrowOnEveryExit) {
     EXPECT_EQ(48u, provider.released);
 }
 
+TEST(PackCompositionContract, InspectInitReleasesBorrowAcrossEngineReplacement) {
+    struct Provider {
+        VnConfig config = MakeNullConfig();
+        std::vector<std::uint8_t> bytes = BuildInit();
+        unsigned releases = 0;
+    } provider;
+    EngineSession session(provider.config);
+    ASSERT_EQ(VN_OK, session.InitResult());
+    VnPackLoadDesc load{};
+    load.structSize = sizeof(load);
+    load.flags = VN_PACK_LOAD_FLAG_PROVIDER;
+    load.providerUserData = &provider;
+    load.provide = [](void* data, std::uint64_t, const char*, std::uint32_t, std::uint64_t,
+                      VnPackByteSpan* span) -> VnResult {
+        auto& source = *static_cast<Provider*>(data);
+        EXPECT_EQ(VN_OK, Vn_Term());
+        span->structSize = sizeof(*span);
+        span->bytes = source.bytes.data();
+        span->byteCount = source.bytes.size();
+        return VN_OK;
+    };
+    load.release = [](void* data, std::uint64_t, VnPackByteSpan) {
+        auto& source = *static_cast<Provider*>(data);
+        ++source.releases;
+        EXPECT_EQ(VN_OK, Vn_Init(&source.config));
+    };
+    for (unsigned pass = 1; pass <= 2; ++pass) {
+        if (pass == 2) provider.bytes.resize(1);
+        VnInitPackInspectReport report{};
+        report.structSize = sizeof(report);
+        const auto result = Vn_InspectInitPack(&load, &report);
+        EXPECT_EQ(pass == 1 ? VN_OK : VN_BAD_PACK, result);
+        EXPECT_EQ(result, report.result);
+        EXPECT_EQ(pass, provider.releases);
+        EXPECT_EQ(VN_OK, Vn_Update());
+    }
+}
+
 TEST(PackCompositionContract, InspectInitResolvesAndEnforcesContainmentRootWithoutEngine) {
     (void)Vn_Term();
     ASSERT_EQ(nullptr, harken::detail::ActiveEngine());
@@ -2013,7 +2053,10 @@ TEST(PackComposition, FirstInitPublicationTerminatesProvisionalContentWritesOnly
 
 class NativeSlicePack : public ::testing::Test {
 protected:
-    EngineSession session{MakeNullConfig(4, 64, 48000)};
+    explicit NativeSlicePack(unsigned voices = 4, unsigned blockFrames = 64)
+        : session(MakeNullConfig(voices, blockFrames, 48000)) {}
+
+    EngineSession session;
     VnPackHandle content = 0;
 
     void Load(const std::vector<std::uint8_t>& bytes) {
@@ -8558,6 +8601,93 @@ std::vector<std::uint8_t> BuildImmediateTrackPlayPack(
     return builder.Build();
 }
 
+enum class DeferredChildPath { None, Sound, Queue, Direct, Nested, TwoPlays, TwoPosts, PostLater, FuturePlay };
+
+constexpr auto kDeferredLeaf = harkentest::ObjectId(72001);
+constexpr auto kDeferredParent = harkentest::ObjectId(72010);
+constexpr auto kDeferredRecovery = harkentest::ObjectId(72011);
+constexpr std::int64_t kChildDelay = 1500000000;
+
+std::vector<std::uint8_t> DeferredChildPartition(
+    std::uint64_t packStableId, std::uint64_t partitionRevision,
+    ContainerWorldInstallViewV1 world, DeferredChildPath path) {
+    const auto& firstSound = world.playableProperties[0];
+    const auto& action = world.actions[0];
+    const auto& step = action.steps[0];
+    auto play = step;
+    play.target.kind = ActionTargetKindV1::Sound;
+    play.target.stableId = firstSound.stableId;
+    play.target.expectedProgramSemanticFingerprint = firstSound.programSemanticFingerprint;
+    auto leaf = action;
+    leaf.actionStableId = kDeferredLeaf;
+    // The replacement changes the nested definition as well as the PCM.
+    auto leafPlay = play;
+    if (path == DeferredChildPath::Nested && partitionRevision > 1) {
+        SetAbsoluteTime(&leafPlay.delay, 10000000);
+        leaf.directFeatureMask = leaf.transitiveFeatureMask = 1;
+    }
+    leaf.steps = &leafPlay;
+    leaf.programSemanticFingerprint = ComputeActionProgramFingerprintV1(leaf);
+    const auto post = [&](const ActionProgramViewV1& target, std::int64_t delay) {
+        auto step = play;
+        step.opcode = ActionOpcodeV1::PostAction;
+        step.target.kind = ActionTargetKindV1::Action;
+        step.target.stableId = target.actionStableId;
+        step.target.expectedProgramSemanticFingerprint = target.programSemanticFingerprint;
+        SetAbsoluteTime(&step.delay, delay);
+        return step;
+    };
+    const bool nested = path == DeferredChildPath::Nested;
+    const bool posts = path == DeferredChildPath::TwoPosts;
+    const bool later = path == DeferredChildPath::PostLater;
+    const bool future = path == DeferredChildPath::FuturePlay;
+    const bool sibling = path == DeferredChildPath::TwoPlays;
+    std::array childSteps{play, play};
+    if (path == DeferredChildPath::Queue) childSteps[0] = step;
+    if (nested) childSteps[0] = post(leaf, kChildDelay);
+    if (posts) childSteps.fill(post(leaf, 0));
+    if (later) childSteps[1] = post(leaf, kChildDelay);
+    if (future) SetAbsoluteTime(&childSteps[0].delay, 300000000);
+    childSteps[1].authoredEventIndex = 1;
+    auto child = leaf;
+    child.actionStableId = action.actionStableId;
+    child.steps = childSteps.data();
+    child.stepCount = sibling || posts || later ? 2 : 1;
+    child.directFeatureMask = child.transitiveFeatureMask = nested || later || future ? 1 : 0;
+    child.expandedFiringCount = posts ? 3 : nested || later ? 2 : 1;
+    child.expandedStepOccurrenceCount = child.stepCount + child.expandedFiringCount - 1;
+    child.programSemanticFingerprint = ComputeActionProgramFingerprintV1(child);
+
+    const bool direct = path == DeferredChildPath::Direct;
+    std::array parentSteps{play, post(child, kChildDelay)};
+    if (direct) {
+        parentSteps[1] = play;
+        SetAbsoluteTime(&parentSteps[1].delay, kChildDelay);
+    }
+    parentSteps[1].authoredEventIndex = sibling ? 1 : 0;
+    auto parent = leaf;
+    parent.actionStableId = kDeferredParent;
+    parent.steps = parentSteps.data() + (sibling ? 0 : 1);
+    parent.stepCount = sibling ? 2 : 1;
+    parent.directFeatureMask = parent.transitiveFeatureMask = 1;
+    parent.expandedFiringCount = direct ? 1 : 1 + child.expandedFiringCount;
+    parent.expandedStepOccurrenceCount = parent.stepCount + (direct ? 0 : child.expandedStepOccurrenceCount);
+    parent.programSemanticFingerprint = ComputeActionProgramFingerprintV1(parent);
+    auto delayed = play;
+    SetAbsoluteTime(&delayed.delay, kChildDelay);
+    auto recovery = leaf;
+    recovery.actionStableId = kDeferredRecovery;
+    recovery.steps = &delayed;
+    recovery.directFeatureMask = recovery.transitiveFeatureMask = 1;
+    recovery.programSemanticFingerprint = ComputeActionProgramFingerprintV1(recovery);
+    std::array actions{leaf, child, parent, recovery};
+    world.actions = actions.data();
+    world.actionCount = actions.size();
+    world.identity.runtimeSemanticFingerprint = ComputeCurrentWorldFingerprintV4(world);
+    EXPECT_EQ(WorldInstallStatus::Ok, ValidateCurrentWorldV1(world));
+    return WrapWorldPartition(packStableId, partitionRevision, world, 0);
+}
+
 std::vector<std::uint8_t> ImmediateSequenceQueuePlayPartitionPayload(
     std::uint64_t packStableId, std::uint64_t partitionRevision,
     VnObjectId actionId, VnObjectId containerId,
@@ -8566,7 +8696,8 @@ std::vector<std::uint8_t> ImmediateSequenceQueuePlayPartitionPayload(
     std::uint8_t cycleCount = 1,
     MemoryScopeV1 memoryScope = MemoryScopeV1::Emitter,
     std::int64_t delayNanoseconds = 0,
-    VnBusId route = VN_BUS_MASTER) {
+    VnBusId route = VN_BUS_MASTER,
+    DeferredChildPath path = DeferredChildPath::None) {
     PlayablePropertyProgramViewV1 firstSound = MakeSoundProperty(firstSoundId);
     firstSound.contentRevision = firstRevision;
     firstSound.routeStableId = route;
@@ -8614,7 +8745,6 @@ std::vector<std::uint8_t> ImmediateSequenceQueuePlayPartitionPayload(
     program.queueCycle = cycleCount == 1 ? QueueCycleV1::Once
                                          : QueueCycleV1::Loop;
     program.queueCycleCount = cycleCount == 1 ? 0 : cycleCount;
-    program.queueSplice = QueueSpliceV1::Butt;
     program.childCount = 2;
     program.children = children;
 
@@ -8670,6 +8800,9 @@ std::vector<std::uint8_t> ImmediateSequenceQueuePlayPartitionPayload(
     world.actionCount = 1;
     world.capacity.maxKnownScheduleLeaves = 16;
     world.capacity.maxTrackSegmentScheduleDepth = 8;
+    if (path != DeferredChildPath::None) {
+        return DeferredChildPartition(packStableId, partitionRevision, world, path);
+    }
     world.identity.runtimeSemanticFingerprint =
         ComputeCurrentWorldFingerprintV4(world);
     return WrapWorldPartition(packStableId, partitionRevision, world, 4);
@@ -8685,7 +8818,8 @@ std::vector<std::uint8_t> BuildImmediateSequenceQueuePlayPack(
     std::int64_t delayNanoseconds = 0,
     VnBusId route = VN_BUS_MASTER,
     std::uint32_t firstRate = 48000,
-    std::uint32_t secondRate = 48000) {
+    std::uint32_t secondRate = 48000,
+    DeferredChildPath path = DeferredChildPath::None) {
     const float* firstChannels[1] = {firstPlanar.data()};
     const float* secondChannels[1] = {secondPlanar.data()};
     std::uint64_t firstRevision = 0;
@@ -8705,11 +8839,374 @@ std::vector<std::uint8_t> BuildImmediateSequenceQueuePlayPack(
                          packStableId, partitionRevision, actionId, containerId,
                          firstSoundId, secondSoundId, firstRevision,
                          secondRevision, cycleCount, memoryScope,
-                         delayNanoseconds, route));
+                         delayNanoseconds, route, path));
     builder.AddMedia(firstSoundId, std::move(firstPlanar), 1, firstRate);
     builder.AddMedia(secondSoundId, std::move(secondPlanar), 1, secondRate);
     return builder.Build();
 }
+
+class DeferredChildPack : public NativeSlicePack {
+protected:
+    using NativeSlicePack::NativeSlicePack;
+
+    static std::vector<std::uint8_t> Build(DeferredChildPath path, unsigned revision = 1, float level = 0.25f) {
+        auto first = harkentest::MakeDC(4800, revision == 1 ? level : -level);
+        auto second = harkentest::MakeDC(4800, -0.125f);
+        return BuildImmediateSequenceQueuePlayPack(22, revision, revision, harkentest::ObjectId(72009),
+            harkentest::ObjectId(72002), harkentest::ObjectId(72006), harkentest::ObjectId(72007),
+            std::move(first), std::move(second), 1, MemoryScopeV1::Global, 0, VN_BUS_MASTER,
+            48000, 48000, path);
+    }
+
+    VnActionFiringHandle firing = 0;
+    harkentest::Capture pcm;
+
+    void Start(DeferredChildPath path) {
+        ASSERT_NO_FATAL_FAILURE(Load(Build(path)));
+        auto desc = Post();
+        desc.actionId = kDeferredParent;
+        ASSERT_EQ(VN_OK, Vn_PostAction(&desc, &firing));
+        ASSERT_EQ(1u, session.Engine()->actionDeferredRecords.LiveCount());
+    }
+
+    void Render(unsigned ms) {
+        for (unsigned i = 0; i < ms * 48 / session.Engine()->config.blockFrames; ++i) {
+            harkentest::PumpAndCapture(session.Engine(), 1, pcm);
+            ASSERT_EQ(VN_OK, Vn_Update());
+        }
+        EXPECT_FALSE(session.Engine()->runtimeRecreateRequired);
+    }
+
+    static VnActionStepResult Step(VnActionFiringHandle handle, unsigned index = 0) {
+        VnActionStepResult step{sizeof(step)};
+        EXPECT_EQ(VN_OK, Vn_QueryActionStep(handle, index, &step));
+        return step;
+    }
+
+    void Finish() {
+        EXPECT_EQ(0u, session.Engine()->actionDeferredRecords.LiveCount());
+        EXPECT_EQ(VN_OK, Vn_ReleaseActionFiring(firing));
+        Render(40);
+        EXPECT_EQ(0u, session.Engine()->packs.RetiringCount());
+        auto desc = Post();
+        desc.actionId = kDeferredRecovery;
+        VnActionFiringHandle next = 0;
+        ASSERT_EQ(VN_OK, Vn_PostAction(&desc, &next));
+        pcm = {};
+        Render(2000);
+        const auto recovery = Step(next);
+        EXPECT_EQ(VN_ACTION_STEP_SUCCEEDED, recovery.state);
+        EXPECT_EQ(VN_OK, recovery.result);
+        ASSERT_GT(pcm.left.size(), 72000u);
+        EXPECT_EQ(4800, std::count_if(pcm.left.begin() + 72000, pcm.left.end(),
+                                      [](float s) { return std::abs(s) > 0.01f; }));
+        EXPECT_EQ(VN_OK, Vn_ReleaseActionFiring(next));
+        EXPECT_EQ(VN_OK, Vn_UnloadPackEx(content, VN_PACK_UNLOAD_REFUSE_IF_USED));
+    }
+};
+
+class DeferredChildPlayback : public DeferredChildPack, public ::testing::WithParamInterface<DeferredChildPath> {};
+
+TEST_P(DeferredChildPlayback, RendersEveryOccurrenceAndRetires) {
+    const auto path = GetParam();
+    ASSERT_NO_FATAL_FAILURE(Start(path));
+    Render(2000);
+    const auto step = Step(firing);
+    EXPECT_EQ(VN_ACTION_STEP_SUCCEEDED, step.state);
+    EXPECT_EQ(VN_OK, step.result);
+    if (path != DeferredChildPath::Direct) {
+        ASSERT_NE(0u, step.childFiring);
+        const auto child = Step(step.childFiring);
+        EXPECT_EQ(VN_ACTION_STEP_SUCCEEDED, child.state);
+        EXPECT_EQ(VN_OK, child.result);
+    }
+    const auto audible = [](float sample) { return sample > 0.01f; };
+    const auto onset = std::find_if(pcm.left.begin(), pcm.left.end(), audible);
+    ASSERT_NE(pcm.left.end(), onset);
+    EXPECT_GE(onset - pcm.left.begin(), 72000);
+    EXPECT_LT(onset - pcm.left.begin(), 76800);
+    EXPECT_EQ(4800, std::count_if(onset, pcm.left.end(), audible));
+    if (path == DeferredChildPath::Queue) {
+        ASSERT_GE(pcm.left.end() - onset, 9600);
+        EXPECT_TRUE(std::all_of(onset, onset + 4800, audible));
+        EXPECT_TRUE(std::all_of(onset + 4800, onset + 9600, [](float s) { return s < -0.01f; }));
+    }
+    Finish();
+}
+
+INSTANTIATE_TEST_SUITE_P(Pack, DeferredChildPlayback, ::testing::Values(
+    DeferredChildPath::Sound, DeferredChildPath::Queue, DeferredChildPath::Direct));
+
+struct DeferredBurstCase {
+    DeferredChildPath path;
+    unsigned voices;
+    unsigned count;
+};
+
+class DeferredBurst : public DeferredChildPack, public ::testing::WithParamInterface<DeferredBurstCase> {
+protected:
+    DeferredBurst() : DeferredChildPack(GetParam().voices, 256) {}
+};
+
+TEST_P(DeferredBurst, RendersAdmittedStartsAndSettlesOverflow) {
+    const auto [path, voices, count] = GetParam();
+    ASSERT_NO_FATAL_FAILURE(Load(Build(path, 1, 0.01f)));
+    auto desc = Post();
+    desc.actionId = kDeferredParent;
+    std::vector<VnActionFiringHandle> roots(count);
+    for (auto& root : roots) ASSERT_EQ(VN_OK, Vn_PostAction(&desc, &root));
+    Render(2000);
+    const unsigned voicesPerRoot = path == DeferredChildPath::TwoPosts ? 2u : 1u;
+    const auto admitted = std::min(count, voices / voicesPerRoot);
+    const auto expectedLevel = admitted * voicesPerRoot * 0.01f;
+    const auto audible = [=](float s) { return std::abs(s - expectedLevel) < 0.001f; };
+    ASSERT_GE(pcm.left.size(), 76800u);
+    EXPECT_EQ(4800, std::count_if(pcm.left.begin() + 72000, pcm.left.end(), audible));
+    EXPECT_TRUE(audible(pcm.left[76799]));
+    for (unsigned i = 0; i < count; ++i) {
+        SCOPED_TRACE(i);
+        const auto step = Step(roots[i]);
+        if (i < admitted) {
+            EXPECT_EQ(VN_ACTION_STEP_SUCCEEDED, step.state);
+            if (path == DeferredChildPath::TwoPosts) {
+                ASSERT_NE(0u, step.childFiring);
+                for (unsigned j = 0; j < 2; ++j) {
+                    const auto post = Step(step.childFiring, j);
+                    EXPECT_EQ(VN_ACTION_STEP_SUCCEEDED, post.state);
+                    ASSERT_NE(0u, post.childFiring);
+                    const auto play = Step(post.childFiring);
+                    EXPECT_EQ(VN_ACTION_STEP_SUCCEEDED, play.state);
+                    EXPECT_EQ(VN_OK, play.result);
+                }
+            } else if (path == DeferredChildPath::Sound) {
+                ASSERT_NE(0u, step.childFiring);
+                EXPECT_EQ(VN_ACTION_STEP_SUCCEEDED, Step(step.childFiring).state);
+            }
+        } else {
+            EXPECT_EQ(VN_ACTION_STEP_FAILED, step.state);
+            EXPECT_EQ(VN_BACKPRESSURE, step.result);
+            EXPECT_EQ(0u, step.childFiring);
+            VnActionFiringInfo info{sizeof(info)};
+            ASSERT_EQ(VN_OK, Vn_QueryActionFiring(roots[i], &info));
+            EXPECT_EQ(VN_ACTION_TERMINAL_DEADLINE, info.terminalReason);
+        }
+        EXPECT_EQ(VN_OK, Vn_ReleaseActionFiring(roots[i]));
+    }
+    EXPECT_EQ(0u, session.Engine()->actionDeferredRecords.LiveCount());
+    EXPECT_EQ(VN_OK, Vn_UnloadPackEx(content, VN_PACK_UNLOAD_REFUSE_IF_USED));
+}
+
+INSTANTIATE_TEST_SUITE_P(Pack, DeferredBurst, ::testing::Values(
+    DeferredBurstCase{DeferredChildPath::Direct, 16, 17},
+    DeferredBurstCase{DeferredChildPath::Sound, 16, 17},
+    DeferredBurstCase{DeferredChildPath::TwoPosts, 128, 40}));
+
+class DeferredSingleVoice : public DeferredChildPack {
+protected:
+    DeferredSingleVoice() : DeferredChildPack(1, 256) {}
+};
+
+TEST_F(DeferredSingleVoice, ExpiringOnePostDoesNotDelayTheNextStart) {
+    ASSERT_NO_FATAL_FAILURE(Start(DeferredChildPath::Sound));
+    auto desc = Post();
+    desc.actionId = kDeferredParent;
+    VnActionFiringHandle second = 0, third = 0;
+    const auto renderTo = [&](unsigned ms) {
+        while (pcm.left.size() < ms * 48u) {
+            harkentest::PumpAndCapture(session.Engine(), 1, pcm);
+            ASSERT_EQ(VN_OK, Vn_Update());
+        }
+    };
+    renderTo(20);
+    ASSERT_EQ(VN_OK, Vn_PostAction(&desc, &second));
+    renderTo(1900);
+    const auto missed = Step(second);
+    EXPECT_EQ(VN_ACTION_STEP_FAILED, missed.state);
+    EXPECT_EQ(VN_BACKPRESSURE, missed.result);
+    EXPECT_EQ(0u, missed.childFiring);
+    auto* engine = session.Engine();
+    EXPECT_GE(engine->timelinePool.PublishCutoffFrame(), engine->mixer.BlocksRendered() * 256);
+    ASSERT_EQ(VN_OK, Vn_PostAction(&desc, &third));
+    Render(2000);
+    const auto audible = [](float s) { return s > 0.01f; };
+    ASSERT_GT(pcm.left.size(), 163200u);
+    EXPECT_EQ(4800, std::count_if(pcm.left.begin() + 72000, pcm.left.begin() + 163200, audible));
+    EXPECT_EQ(4800, std::count_if(pcm.left.begin() + 163200, pcm.left.end(), audible));
+    for (auto root : {firing, third}) {
+        ASSERT_NE(0u, Step(root).childFiring);
+        EXPECT_EQ(VN_ACTION_STEP_SUCCEEDED, Step(Step(root).childFiring).state);
+    }
+    EXPECT_EQ(VN_OK, Vn_ReleaseActionFiring(second));
+    EXPECT_EQ(VN_OK, Vn_ReleaseActionFiring(third));
+    Finish();
+}
+
+TEST_F(DeferredChildPack, FuturePlayCountsOnlyAfterMaterialization) {
+    ASSERT_NO_FATAL_FAILURE(Start(DeferredChildPath::FuturePlay));
+    const auto info = [](VnActionFiringHandle handle) {
+        VnActionFiringInfo result{sizeof(result)};
+        EXPECT_EQ(VN_OK, Vn_QueryActionFiring(handle, &result));
+        return result;
+    };
+    auto& firings = session.Engine()->actionFirings;
+    for (unsigned ms = 0; ms < 1600 && !Step(firing).childFiring; ms += 4) {
+        Render(4);
+    }
+    const auto child = Step(firing).childFiring;
+    ASSERT_NE(0u, child);
+    ASSERT_EQ(VN_ACTION_STEP_AWAITING_MATERIALIZATION, Step(child).state);
+    EXPECT_EQ(VN_ACTION_FIRING_ACTIVE, info(firing).state);
+    EXPECT_EQ(VN_ACTION_FIRING_ACTIVE, info(child).state);
+    EXPECT_EQ(1u, firings.OwnedDeferredCount(child));
+    EXPECT_EQ(0u, info(child).livePlayableCount);
+
+    // The instance is counted at admission, which can precede the first audible frame.
+    for (unsigned ms = 0; ms < 2000 && firings.OwnedDeferredCount(child); ms += 4) {
+        Render(4);
+    }
+    EXPECT_EQ(0u, firings.OwnedDeferredCount(child));
+    EXPECT_EQ(1u, info(child).livePlayableCount);
+    Render(2000);
+    EXPECT_EQ(4800, std::count_if(pcm.left.begin(), pcm.left.end(),
+                                  [](float sample) { return sample > 0.01f; }));
+    for (const auto handle : {child, firing}) {
+        const auto ended = info(handle);
+        EXPECT_EQ(VN_ACTION_STEP_SUCCEEDED, Step(handle).state);
+        EXPECT_EQ(0u, ended.livePlayableCount);
+        EXPECT_EQ(VN_ACTION_FIRING_TERMINAL_RETAINED, ended.state);
+        EXPECT_EQ(VN_ACTION_OUTCOME_SUCCEEDED, ended.outcome);
+    }
+    ASSERT_EQ(VN_OK, Vn_ReleaseActionFiring(firing));
+    EXPECT_EQ(VN_OK, Vn_UnloadPackEx(content, VN_PACK_UNLOAD_REFUSE_IF_USED));
+}
+
+TEST_F(DeferredChildPack, StopBetweenDelayedPostsCancelsTheInnerStep) {
+    ASSERT_NO_FATAL_FAILURE(Start(DeferredChildPath::Nested));
+    Render(2000);
+    const auto parent = Step(firing);
+    ASSERT_EQ(VN_ACTION_STEP_SUCCEEDED, parent.state);
+    EXPECT_EQ(VN_OK, parent.result);
+    ASSERT_EQ(VN_ACTION_STEP_AWAITING_MATERIALIZATION, Step(parent.childFiring).state);
+    ASSERT_EQ(VN_OK, Vn_StopActionFiring(firing, 0));
+    Render(1800);
+    const auto cancelled = Step(parent.childFiring);
+    EXPECT_EQ(VN_ACTION_STEP_CANCELLED, cancelled.state);
+    EXPECT_EQ(VN_OK, cancelled.result);
+    EXPECT_TRUE(std::all_of(pcm.left.begin(), pcm.left.end(), [](float s) { return s == 0; }));
+    Finish();
+}
+
+TEST_F(DeferredChildPack, NestedPostKeepsOriginalProgramAndMediaUntilRootRelease) {
+    ASSERT_NO_FATAL_FAILURE(Start(DeferredChildPath::Nested));
+    Render(800);
+    ASSERT_EQ(VN_OK, Replace(Build(DeferredChildPath::Nested, 2)));
+    EXPECT_EQ(1u, session.Engine()->packs.RetiringCount());
+    Render(3000);
+    auto handle = firing;
+    for (unsigned level = 0; level < 3; ++level) {
+        const auto step = Step(handle);
+        ASSERT_EQ(VN_ACTION_STEP_SUCCEEDED, step.state);
+        EXPECT_EQ(VN_OK, step.result);
+        handle = step.childFiring;
+    }
+    EXPECT_EQ(1u, session.Engine()->packs.RetiringCount());
+    EXPECT_EQ(4800, std::count_if(pcm.left.begin(), pcm.left.end(), [](float s) { return s > 0.01f; }));
+    EXPECT_GE(*std::min_element(pcm.left.begin(), pcm.left.end()), 0.0f);
+    Finish();
+}
+
+
+
+TEST_F(DeferredChildPack, BindingRejectsAStaleRecordGeneration) {
+    ASSERT_NO_FATAL_FAILURE(Start(DeferredChildPath::Direct));
+    ActionDeferredRecordToken token{};
+    ActionDeferredRecord record{};
+    ActionDeferredRecordState state{};
+    auto& engine = *session.Engine();
+    ASSERT_TRUE(engine.actionDeferredRecords.CaptureAt(0, &token, &record, &state));
+    ++token.generation;
+    auto storage = std::make_unique<EngineActionPlayStorage>();
+    EXPECT_FALSE(engine.BindOriginalDeferredPlayAttempt(*storage, token, record.targetPackLease));
+    Render(2000);
+    Finish();
+}
+
+struct DeferredLeaseFailure {
+    DeferredChildPath path;
+    bool limitClosures;
+    bool physical;
+};
+
+class DeferredChildPressure : public DeferredChildPack, public ::testing::WithParamInterface<DeferredLeaseFailure> {};
+
+TEST_P(DeferredChildPressure, SecondLeaseRefusalRollsBackOnlyTheChildWithoutRetry) {
+    const auto [path, limitClosures, physical] = GetParam();
+    const bool sibling = path == DeferredChildPath::TwoPlays;
+    ASSERT_NO_FATAL_FAILURE(Start(path));
+    Render(800);
+    auto& engine = *session.Engine();
+    if (limitClosures) engine.packs.SetStorageCommitPageLimitsForTests(SIZE_MAX, 0, SIZE_MAX);
+    else engine.packComposition.SetLeaseStorageCommitPageLimitsForTests(0, 0, 0);
+
+    // Exhaust the committed rows, then free exactly one for the first acquisition.
+    std::vector<EngineOriginalPackIdentityLease> held;
+    PackIdentityLookup lookup{};
+    for (;;) {
+        EngineOriginalPackIdentityLease lease;
+        const auto result = engine.AcquirePackIdentityLease(kDeferredLeaf,
+            PackLeaseSlice::SharedActionAndDeferred, &lookup, &lease);
+        if (result == VN_BACKPRESSURE) break;
+        ASSERT_EQ(VN_OK, result);
+        held.push_back(std::move(lease));
+    }
+    ASSERT_FALSE(held.empty());
+    ASSERT_EQ(VN_OK, engine.ReleaseOriginalPackIdentityLease(held.back()));
+    held.pop_back();
+    // Each attempt must reacquire the first lease before hitting the full table.
+    unsigned attempts = 0;
+    engine.originalPackResourceAcquiredContextForTest = &attempts;
+    engine.originalPackResourceAcquiredHookForTest = [](Engine&, const PackPartitionLease&,
+                                                       PackResourceClosureToken, void* count) {
+        ++*static_cast<unsigned*>(count);
+    };
+    {
+        std::optional<harken::detail::ScopedPageCommitFaultForTests> fault;
+        if (physical) fault.emplace();
+        Render(1300);
+    }
+    engine.originalPackResourceAcquiredHookForTest = nullptr;
+    engine.originalPackResourceAcquiredContextForTest = nullptr;
+    engine.packComposition.SetLeaseStorageCommitPageLimitsForTests(SIZE_MAX, SIZE_MAX, SIZE_MAX);
+    engine.packs.SetStorageCommitPageLimitsForTests(SIZE_MAX, SIZE_MAX, SIZE_MAX);
+    for (auto& lease : held) EXPECT_EQ(VN_OK, engine.ReleaseOriginalPackIdentityLease(lease));
+
+    EXPECT_EQ(1u, attempts);
+    const auto failed = Step(firing, sibling ? 1 : 0);
+    EXPECT_EQ(VN_ACTION_STEP_FAILED, failed.state);
+    EXPECT_EQ(physical ? VN_OUT_OF_MEMORY : VN_BACKPRESSURE, failed.result);
+    EXPECT_EQ(0u, failed.childFiring);
+    VnActionFiringInfo info{sizeof(info)};
+    ASSERT_EQ(VN_OK, Vn_QueryActionFiring(firing, &info));
+    EXPECT_EQ(sibling ? VN_ACTION_OUTCOME_SUCCEEDED_WITH_STEP_FAILURE : VN_ACTION_OUTCOME_FAILED, info.outcome);
+    EXPECT_EQ(VN_ACTION_TERMINAL_CAPACITY, info.terminalReason);
+    if (sibling) {
+        const auto first = Step(firing);
+        EXPECT_EQ(VN_ACTION_STEP_SUCCEEDED, first.state);
+        EXPECT_EQ(VN_OK, first.result);
+    }
+    EXPECT_EQ(sibling ? 4800 : 0, std::count_if(pcm.left.begin(), pcm.left.end(), [](float s) { return s > 0.01f; }));
+    ASSERT_GT(pcm.left.size(), 48000u);
+    EXPECT_TRUE(std::all_of(pcm.left.begin() + 48000, pcm.left.end(), [](float s) { return s == 0; }));
+    EXPECT_GE(engine.timelinePool.PublishCutoffFrame(), pcm.left.size());
+    Finish();
+}
+
+INSTANTIATE_TEST_SUITE_P(Pack, DeferredChildPressure, ::testing::Values(
+    DeferredLeaseFailure{DeferredChildPath::TwoPlays, false, false},
+    DeferredLeaseFailure{DeferredChildPath::TwoPlays, true, true},
+    DeferredLeaseFailure{DeferredChildPath::TwoPosts, false, true},
+    DeferredLeaseFailure{DeferredChildPath::TwoPosts, true, false},
+    DeferredLeaseFailure{DeferredChildPath::PostLater, false, false}));
 
 std::vector<std::uint8_t> ImmediateRandomQueuePlayPartitionPayload(
     std::uint64_t packStableId, std::uint64_t partitionRevision,
@@ -8765,7 +9262,6 @@ std::vector<std::uint8_t> ImmediateRandomQueuePlayPartitionPayload(
     program.randomDiscipline = RandomDisciplineV1::Rotation;
     program.memoryScope = MemoryScopeV1::Emitter;
     program.queueCycle = QueueCycleV1::Once;
-    program.queueSplice = QueueSpliceV1::Butt;
     program.childCount = 2;
     program.children = children;
 
@@ -8857,13 +9353,19 @@ std::vector<std::uint8_t> BuildImmediateRandomQueuePlayPack(
     return builder.Build();
 }
 
+enum class VariableActionOrder {
+    Play, SetPlay, PlaySet, StopPlay, PlayStop, DirectStopPlay, DirectPlayStop, PlayStopPlay,
+    DirectPlayStopPlay, AcrossTrack, TrackFirst, AcrossVariable, VariableFirst, TrackTwice, DirectPlaySet
+};
+
 std::vector<std::uint8_t> ImmediateVariableControlDiscretePlayPartitionPayload(
     std::uint64_t packStableId, std::uint64_t partitionRevision,
     VnObjectId actionId, VnObjectId containerId,
     VnObjectId firstSoundId, VnObjectId secondSoundId,
     std::uint64_t firstRevision, std::uint64_t secondRevision,
     bool logicalTrackChildren = false,
-    std::int64_t delayNanoseconds = 0) {
+    std::int64_t delayNanoseconds = 0,
+    VariableActionOrder order = VariableActionOrder::Play) {
     PlayablePropertyProgramViewV1 firstSound = MakeSoundProperty(firstSoundId);
     firstSound.contentRevision = firstRevision;
     firstSound.programSemanticFingerprint =
@@ -9019,6 +9521,39 @@ std::vector<std::uint8_t> ImmediateVariableControlDiscretePlayPartitionPayload(
     action.transitiveFeatureMask = action.directFeatureMask;
     action.expandedStepOccurrenceCount = 1;
     action.expandedFiringCount = 1;
+    ActionStepProgramViewV1 ordered[]{step, step, step};
+    if (order != VariableActionOrder::Play) {
+        using Order = VariableActionOrder;
+        const auto soundTarget = [](const auto& sound) {
+            return ActionObjectRefV1{ActionTargetKindV1::Sound, 0, sound.stableId, sound.programSemanticFingerprint};
+        };
+        const bool replay = order == Order::PlayStopPlay || order == Order::DirectPlayStopPlay;
+        auto& control = ordered[order == Order::SetPlay || order == Order::StopPlay || order == Order::DirectStopPlay ? 0 : 1];
+        if (order == Order::SetPlay || order == Order::PlaySet || order == Order::DirectPlaySet) {
+            if (order == Order::DirectPlaySet) ordered[0].target = soundTarget(firstSound);
+            SetAbsoluteTime(&control.delay, 0);
+            control.opcode = ActionOpcodeV1::SetVariable;
+            control.target = {ActionTargetKindV1::Variable, 0, variable.variableId, 0};
+            control.valueBits = std::bit_cast<std::uint32_t>(1.0f);
+            control.scope = ActionScopeV1::Global;
+        } else if (order == Order::AcrossTrack || order == Order::TrackFirst || order == Order::TrackTwice ||
+                   order == Order::AcrossVariable || order == Order::VariableFirst) {
+            if (order == Order::AcrossTrack || order == Order::TrackFirst || order == Order::TrackTwice) {
+                for (auto& member : ordered) member.target = {ActionTargetKindV1::Track, 0, trackProperties[0].stableId,
+                    trackProperties[0].programSemanticFingerprint};
+            }
+            if (order != Order::TrackTwice)
+                ordered[order == Order::AcrossTrack || order == Order::AcrossVariable ? 0 : 1].target = soundTarget(secondSound);
+        } else {
+            if (order == Order::DirectStopPlay || order == Order::DirectPlayStop || order == Order::DirectPlayStopPlay)
+                for (auto& member : ordered) member.target = soundTarget(firstSound);
+            control.opcode = ActionOpcodeV1::Stop;
+        }
+        ordered[1].authoredEventIndex = 1;
+        ordered[2].authoredEventIndex = 2;
+        action.steps = ordered;
+        action.stepCount = action.expandedStepOccurrenceCount = replay ? 3 : 2;
+    }
     action.programSemanticFingerprint = ComputeActionProgramFingerprintV1(action);
 
     ContainerWorldInstallViewV1 world{};
@@ -10838,7 +11373,7 @@ void ActivateHostActionPacks(const std::string (&paths)[2]) {
     ASSERT_EQ(VN_OK, Vn_Update());
 }
 
-void CheckHostActionWithoutUpdates(ContainerBatchShape shape, bool stop) {
+void CheckHostActionWithoutUpdates(ContainerBatchShape shape, bool stop, bool inspect = false) {
     constexpr auto actionId = harkentest::ObjectId(3003);
     constexpr std::uint32_t frames = 256;
     constexpr std::uint32_t horizon = 16384;
@@ -10885,11 +11420,38 @@ void CheckHostActionWithoutUpdates(ContainerBatchShape shape, bool stop) {
     ASSERT_EQ(VN_OK, Vn_PostAction(&post, &firing));
     // A paced host keeps rendering past the entire scheduling window.
     // Do not access the worker's mutable engine state from the test.
-    const auto start = std::chrono::steady_clock::now();
-    for (std::uint32_t block = 0; block < blocks; ++block) {
-        if (stop && block == 28) ASSERT_EQ(VN_OK, Vn_StopActionFiring(firing, 0));
-        ASSERT_EQ(VN_OK, Vn_RenderHostOutput(pcm.data() + block * frames * 2, frames, 2));
-        std::this_thread::sleep_until(start + std::chrono::milliseconds(5 * (block + 1)));
+    const auto render = [&] {
+        for (std::uint32_t block = 0; block < blocks; ++block) {
+            if (stop && block == 28) ASSERT_EQ(VN_OK, Vn_StopActionFiring(firing, 0));
+            ASSERT_EQ(VN_OK, Vn_RenderHostOutput(pcm.data() + block * frames * 2, frames, 2));
+            harkentest::ElapseHostFrames(frames);
+        }
+    };
+    if (inspect) {
+        struct Provider {
+            const decltype(render)& pull;
+            std::vector<std::uint8_t> bytes;
+        } provider{render, BuildInit()};
+        VnPackLoadDesc load{};
+        load.structSize = sizeof(load);
+        load.flags = VN_PACK_LOAD_FLAG_PROVIDER;
+        load.providerUserData = &provider;
+        load.provide = [](void* context, uint64_t, const char*, uint32_t, uint64_t,
+                          VnPackByteSpan* span) -> VnResult {
+            auto& reader = *static_cast<Provider*>(context);
+            std::thread host(reader.pull);
+            host.join();
+            span->structSize = sizeof(*span);
+            span->bytes = reader.bytes.data();
+            span->byteCount = reader.bytes.size();
+            return VN_OK;
+        };
+        VnInitPackInspectReport report{};
+        report.structSize = sizeof(report);
+        ASSERT_EQ(VN_OK, Vn_InspectInitPack(&load, &report));
+        ASSERT_EQ(VN_OK, report.result);
+    } else {
+        render();
     }
     EXPECT_EQ(0u, callbacks.delivered.load());
     const bool timed = shape == ContainerBatchShape::TimedSibling;
@@ -10922,6 +11484,10 @@ TEST(PackCompositionContract, HostRunsNestedLayersAndDefersCallbacksUntilUpdate)
 TEST(PackCompositionContract, HostStartsDelayedSiblingWithoutUpdatesAndHonorsStop) {
     CheckHostActionWithoutUpdates(ContainerBatchShape::TimedSibling, false);
     CheckHostActionWithoutUpdates(ContainerBatchShape::TimedSibling, true);
+}
+
+TEST(PackCompositionContract, InspectInitProviderCannotDelayHostAction) {
+    CheckHostActionWithoutUpdates(ContainerBatchShape::TimedSibling, false, true);
 }
 
 TEST(PackCompositionContract, PostedTrackKeepsRepeatedAudioOnItsSampleBoundary) {
@@ -10990,9 +11556,8 @@ void CheckImmediateRepost(ContainerBatchShape shape, std::uint32_t layers, bool 
     constexpr std::uint32_t blocks = 520;
     std::vector<float> pcm(blocks * frames * 2);
     ASSERT_EQ(VN_OK, Vn_PostAction(&post, &first));
-    const auto start = std::chrono::steady_clock::now();
     for (std::uint32_t block = 0; block < blocks; ++block) {
-        if (paced) std::this_thread::sleep_until(start + std::chrono::milliseconds(3 * (block + 1)));
+        if (paced) harkentest::ElapseHostFrames(frames);
         if (block == repost) ASSERT_EQ(VN_OK, Vn_PostAction(&post, &second));
         ASSERT_EQ(VN_OK, Vn_Update());
         ASSERT_EQ(VN_OK, Vn_RenderHostOutput(pcm.data() + block * frames * 2, frames, 2));
@@ -16763,7 +17328,7 @@ TEST(PackComposition, PackActionDelayedPermanentPlayablePressureExpires) {
         fixture.resourceRevision));
 }
 
-TEST(PackComposition, PackActionDelayedExpiryCleansOnePairPerRenderedQuantum) {
+TEST(PackComposition, PackActionDelayedExpirySharesOneBatchPerRenderedQuantum) {
     DelayedPackPlayFixture fixture(MakeNullConfig(8, 256, 48000),
                                    "f5-delayed-expiry-quota");
     ASSERT_EQ(VN_OK, fixture.session.InitResult());
@@ -16771,10 +17336,13 @@ TEST(PackComposition, PackActionDelayedExpiryCleansOnePairPerRenderedQuantum) {
     VnPostActionDesc post{};
     post.structSize = sizeof(post);
     post.actionId = harkentest::ObjectId(2002);
-    VnActionFiringHandle secondFiring = 0;
-    ASSERT_EQ(VN_OK, Vn_PostAction(&post, &secondFiring));
-    ASSERT_NE(0u, secondFiring);
-    ASSERT_EQ(2u, engine->actionDeferredRecords.LiveCount());
+    std::array<VnActionFiringHandle, 33> firings{};
+    firings[0] = fixture.firing;
+    for (std::size_t i = 1; i < firings.size(); ++i) {
+        ASSERT_EQ(VN_OK, Vn_PostAction(&post, &firings[i]));
+        ASSERT_NE(0u, firings[i]);
+    }
+    ASSERT_EQ(firings.size(), engine->actionDeferredRecords.LiveCount());
 
     engine->nullBackend.Pump(220);
     ASSERT_EQ(220u, engine->mixer.BlocksRendered());
@@ -16787,7 +17355,7 @@ TEST(PackComposition, PackActionDelayedExpiryCleansOnePairPerRenderedQuantum) {
     engine->nullBackend.Pump(1);
     ASSERT_EQ(VN_OK, Vn_Update());
     EXPECT_EQ(0u, engine->actionDeferredRecords.LiveCount());
-    for (VnActionFiringHandle firing : {fixture.firing, secondFiring}) {
+    for (VnActionFiringHandle firing : firings) {
         VnActionStepResult step{};
         step.structSize = sizeof(step);
         ASSERT_EQ(VN_OK, Vn_QueryActionStep(firing, 0, &step));
@@ -17988,7 +18556,6 @@ std::vector<std::uint8_t> ImmediateNestedQueueContainerPlayPartitionPayload(
     queueProgram.memoryScope = queueMemoryScope;
     queueProgram.queueCycle = QueueCycleV1::Once;
     queueProgram.queueCycleCount = 0;
-    queueProgram.queueSplice = QueueSpliceV1::Butt;
     queueProgram.childCount = 2;
     queueProgram.children = queueChildren;
 
@@ -18323,7 +18890,6 @@ std::vector<std::uint8_t> ImmediateQueueCompositeChildPlayPartitionPayload(
     program.mode = ContainerModeV1::SequenceQueue;
     program.memoryScope = MemoryScopeV1::Emitter;
     program.queueCycle = QueueCycleV1::Once;
-    program.queueSplice = QueueSpliceV1::Butt;
     program.childCount = 2;
     program.children = children;
     if (mixedZeroWorkTrack || logicalOnlyTrack) {
@@ -18458,6 +19024,318 @@ std::vector<std::uint8_t> BuildImmediateQueueCompositeChildPlayPack(
     builder.AddMedia(firstSoundId, std::move(firstPlanar));
     builder.AddMedia(secondSoundId, std::move(secondPlanar));
     return builder.Build();
+}
+
+TEST(PackCompositionContract, HostCompositeActionOpensOnlySelectedColdMediaOffCaller) {
+    using Order = VariableActionOrder;
+    enum class Shape { Random, Nested, Track, Queue, Variable, VariableTrack, NestedVariable, QueueTrack,
+                       RandomTwice, SoundFirst, SoundLast, Segment };
+    enum class Finish { Normal, Cancel, Fault };
+    const auto run = [](Shape shape, int holdBlocks, Order order = Order::Play,
+                        std::int64_t delayNs = 0, Finish finish = Finish::Normal) {
+        SCOPED_TRACE(static_cast<int>(order));
+        SCOPED_TRACE(delayNs);
+        SCOPED_TRACE(static_cast<int>(finish));
+        const bool expired = delayNs > 0 && holdBlocks > 0;
+        const bool stopped = order == Order::PlayStop || order == Order::DirectPlayStop;
+        const bool distinct = order == Order::AcrossTrack || order == Order::TrackFirst ||
+            order == Order::AcrossVariable || order == Order::VariableFirst;
+        const bool paired = distinct || order == Order::TrackTwice || shape == Shape::RandomTwice ||
+            shape == Shape::SoundFirst || shape == Shape::SoundLast;
+        constexpr auto action = harkentest::ObjectId(3003);
+        constexpr auto root = harkentest::ObjectId(4510);
+        constexpr auto sound = harkentest::ObjectId(4511);
+        constexpr auto other = harkentest::ObjectId(4512);
+        constexpr auto track = harkentest::ObjectId(4513);
+        const auto samples = harkentest::MakeDC(4096, 0.25f);
+        const float* planes[] = {samples.data()};
+        std::uint64_t revision{};
+        ASSERT_TRUE(ComputeMediaPcmContentRevisionV1(48000, 1, samples.size(), planes, 1, &revision));
+        ImageBuilder content(HK_PACK_KIND_CANONICAL_CONTENT);
+        content.AddEntry(HK_PACK_ENTRY_KIND_PACK_REQUIREMENT_BLOCK, 33, RequirementPayload(33, 1, 9));
+        std::vector<std::uint8_t> partition;
+        switch (shape) {
+        case Shape::RandomTwice:
+        case Shape::SoundFirst:
+        case Shape::SoundLast:
+            partition = ImmediateContainerPlayPartitionPayload(33, 9, action, root, sound, revision, false,
+                MemoryScopeV1::Global, 2, nullptr, shape == Shape::RandomTwice ? ContainerBatchShape::Direct :
+                shape == Shape::SoundFirst ? ContainerBatchShape::SoundFirst : ContainerBatchShape::SoundLast);
+            break;
+        case Shape::Random:
+        case Shape::Nested:
+            partition = ImmediateContainerPlayPartitionPayload(33, 9, action, root, sound, revision, false,
+                MemoryScopeV1::Global, 1, nullptr,
+                shape == Shape::Random ? ContainerBatchShape::Direct : ContainerBatchShape::Nested);
+            break;
+        case Shape::Track:
+            partition = ImmediateTrackPlayPartitionPayload(33, 9, action, root, sound, revision, 1);
+            break;
+        case Shape::Segment:
+            partition = ImmediateSegmentPlayPartitionPayload(33, 9, action, root, track, sound, revision);
+            break;
+        case Shape::Queue:
+            partition = ImmediateSequenceQueuePlayPartitionPayload(33, 9, action, root, sound, other,
+                revision, revision, 1, MemoryScopeV1::Global);
+            break;
+        case Shape::Variable:
+        case Shape::VariableTrack:
+            partition = ImmediateVariableControlDiscretePlayPartitionPayload(33, 9, action, root, sound, other,
+                revision, revision, shape == Shape::VariableTrack, delayNs, order);
+            break;
+        case Shape::NestedVariable:
+            partition = ImmediateRandomContainerToVariableControlPlayPartitionPayload(
+                33, 9, action, root, track, sound, revision);
+            break;
+        case Shape::QueueTrack:
+            partition = ImmediateQueueCompositeChildPlayPartitionPayload(33, 9, action, root, track,
+                harkentest::ObjectId(4514), sound, other, revision, revision, false);
+            break;
+        }
+        content.AddEntry(HK_PACK_ENTRY_KIND_CANONICAL_DEFINITION_PARTITION, 33, std::move(partition));
+        const auto addStream = [&](VnObjectId id) {
+            std::vector<std::uint8_t> reference(sizeof(HkPackSoundMediaReference));
+            StoreObjectId(reference.data(), id);
+            StoreLE32(reference.data() + offsetof(HkPackSoundMediaReference, location), HK_PACK_MEDIA_LOCATION_EXTERNAL);
+            StoreLE32(reference.data() + offsetof(HkPackSoundMediaReference, loadMode), HK_PACK_MEDIA_LOAD_STREAM);
+            content.AddEntry(HK_PACK_ENTRY_KIND_SOUND_MEDIA_REFERENCE, id, std::move(reference),
+                             HK_PACK_SOUND_MEDIA_REFERENCE_VINTAGE);
+        };
+        const bool queue = shape == Shape::Queue || shape == Shape::QueueTrack;
+        addStream(sound);
+        if (queue || shape == Shape::Variable || shape == Shape::VariableTrack) addStream(other);
+        const std::string paths[]{WriteTemp("host-composite-init.pack", BuildInit()),
+                                  WriteTemp("host-composite-content.pack", content.Build())};
+        struct Source {
+            struct Reader { Source* owner; bool gated; };
+            Reader gated{this, true}, ready{this, false};
+            std::uint64_t heldId{};
+            bool fault{};
+            std::vector<std::uint8_t> bytes;
+            std::thread::id caller = std::this_thread::get_id();
+            std::atomic<bool> callerRead{};
+            std::uint64_t payloadStart{};
+            std::atomic<bool> holdPayload{}, payloadEntered{};
+            std::atomic<std::uint64_t> firstOpened{};
+            std::atomic<unsigned> opened{}, released{};
+        } source;
+        const RuntimeMediaInfo info{48000, 1, HK_PACK_SAMPLE_FORMAT_F32_PLANAR, samples.size()};
+        ASSERT_EQ(VN_OK, BuildRuntimeMedia(info,
+            {reinterpret_cast<const std::uint8_t*>(samples.data()), samples.size() * sizeof(float)}, source.bytes));
+        source.payloadStart = LoadLE64(source.bytes.data() + offsetof(HkRuntimeMediaHeader, payloadOffset));
+        source.holdPayload.store(holdBlocks > 0);
+        source.heldId = sound.low;
+        source.fault = finish == Finish::Fault;
+        auto config = MakeNullConfig(8, 256, 48000);
+        config.scheduleLeadBlocks = 4;
+        config.maxStreams = paired ? 2u : 8u;
+        config.deviceMode = VN_DEVICE_HOST;
+        config.deviceChannelLayout = VN_CHANNEL_LAYOUT_STEREO;
+        EngineSession session(config);
+        ASSERT_EQ(VN_OK, session.InitResult());
+        VnMediaSourceResolverV1 resolver{};
+        resolver.structSize = sizeof(resolver);
+        resolver.userData = &source;
+        resolver.release = [](void*) {};
+        resolver.resolve = [](void* data, VnObjectId id, const char*, VnByteSourceDescV1* out) -> VnResult {
+            if (!out) return VN_OK;
+            auto& file = *static_cast<Source*>(data);
+            if (file.opened.fetch_add(1) == 0) file.firstOpened.store(id.low);
+            out->structSize = sizeof(*out);
+            out->byteLength = file.bytes.size();
+            out->userData = id.low == file.heldId ? &file.gated : &file.ready;
+            out->release = [](void* data) { ++static_cast<Source::Reader*>(data)->owner->released; };
+            out->readAt = [](void* data, std::uint64_t offset, void* destination, std::uint32_t count,
+                             std::uint32_t* read, const VnReadCancellationViewV1* cancel) -> std::int32_t {
+                const auto& reader = *static_cast<Source::Reader*>(data);
+                auto& file = *reader.owner;
+                if (std::this_thread::get_id() == file.caller) file.callerRead.store(true);
+                if (reader.gated && offset >= file.payloadStart && file.fault) return VN_BYTE_READ_IO_ERROR;
+                if (reader.gated && offset >= file.payloadStart && file.holdPayload.load()) {
+                    file.payloadEntered.store(true);
+                    const harkentest::ParkedRead parked([&] {
+                        return file.holdPayload.load() && !(cancel && cancel->isCancelled(cancel->context));
+                    });
+                    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+                    while (file.holdPayload.load() && std::chrono::steady_clock::now() < until) {
+                        if (cancel && cancel->isCancelled(cancel->context)) return VN_BYTE_READ_CANCELLED;
+                        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                    }
+                }
+                if (offset > file.bytes.size() || count > file.bytes.size() - offset) return VN_BYTE_READ_IO_ERROR;
+                std::memcpy(destination, file.bytes.data() + offset, count);
+                *read = count;
+                return VN_BYTE_READ_OK;
+            };
+            return VN_OK;
+        };
+        ASSERT_EQ(VN_OK, Vn_SetMediaSourceResolverV1(&resolver));
+        ASSERT_NO_FATAL_FAILURE(ActivateHostActionPacks(paths));
+        EXPECT_EQ(0u, source.opened.load());
+        VnPostActionDesc post{};
+        post.structSize = sizeof(post);
+        post.actionId = action;
+        VnActionFiringHandle firing{};
+        ASSERT_EQ(VN_OK, Vn_PostAction(&post, &firing));
+        std::array<float, 512> output{};
+        std::size_t audible{};
+        std::int64_t firstFrame = -1;
+        float firstValue{}, peak{};
+        const bool liveSwitch = shape == Shape::VariableTrack && order == Order::PlaySet;
+        std::size_t fadeSamples{};
+        std::int64_t lastFrame = -1;
+        for (int block = 0; block < holdBlocks + 60; ++block) {
+            if (finish == Finish::Cancel && block == holdBlocks / 2) {
+                EXPECT_TRUE(source.payloadEntered.load());
+                ASSERT_EQ(VN_OK, Vn_StopActionFiring(firing, 0));
+            }
+            if (block == holdBlocks && holdBlocks > 0) {
+                EXPECT_TRUE(source.payloadEntered.load());
+                EXPECT_EQ(0u, audible);
+                source.holdPayload.store(false);
+            }
+            ASSERT_EQ(VN_OK, Vn_RenderHostOutput(output.data(), 256, 2));
+            ASSERT_EQ(VN_OK, Vn_Update());
+            for (int i = 0; i < 256; ++i) {
+                const auto value = output[2 * i];
+                if (value == 0.0f) continue;
+                if (!audible++) {
+                    firstValue = value;
+                    firstFrame = block * 256 + i;
+                }
+                peak = std::max(peak, value);
+                if (liveSwitch) {
+                    lastFrame = block * 256 + i;
+                    if (value < firstValue || fadeSamples) {
+                        ++fadeSamples;
+                        EXPECT_NEAR(firstValue * (1.0f - static_cast<float>(fadeSamples) / 240.0f), value, 1e-5f);
+                    }
+                }
+            }
+            harkentest::ElapseHostFrames(256);
+        }
+        VnActionStepResult result{};
+        result.structSize = sizeof(result);
+        ASSERT_EQ(VN_OK, Vn_QueryActionStep(firing, 0, &result));
+        VnActionStepResult second{};
+        second.structSize = sizeof(second);
+        if (order != Order::Play || paired) EXPECT_EQ(VN_OK, Vn_QueryActionStep(firing, 1, &second));
+        if (expired || finish != Finish::Normal) {
+            VnActionFiringInfo state{};
+            state.structSize = sizeof(state);
+            ASSERT_EQ(VN_OK, Vn_QueryActionFiring(firing, &state));
+            const bool cancel = finish == Finish::Cancel;
+            const bool wrote = order == Order::DirectPlaySet || order == Order::PlaySet;
+            EXPECT_EQ(cancel ? VN_ACTION_OUTCOME_CANCELLED : wrote
+                ? VN_ACTION_OUTCOME_SUCCEEDED_WITH_STEP_FAILURE : VN_ACTION_OUTCOME_FAILED, state.outcome);
+            if (expired) EXPECT_EQ(VN_ACTION_TERMINAL_DEADLINE, state.terminalReason);
+            EXPECT_EQ(cancel ? VN_ACTION_STEP_CANCELLED : VN_ACTION_STEP_FAILED, result.state);
+            if (order != Order::Play || paired)
+                EXPECT_EQ(wrote ? VN_ACTION_STEP_SUCCEEDED : result.state, second.state);
+            EXPECT_EQ(0u, state.livePlayableCount);
+            EXPECT_EQ(0u, audible);
+        } else if (shape == Shape::QueueTrack) {
+            // This simultaneous streaming Queue child is unsupported. A cold
+            // request must report the same refusal once preparation completes.
+            EXPECT_EQ(VN_ACTION_STEP_FAILED, result.state);
+            EXPECT_EQ(VN_CAPABILITY_UNAVAILABLE, result.result);
+            EXPECT_EQ(0u, audible);
+        } else {
+            EXPECT_EQ(VN_OK, result.result);
+            EXPECT_EQ(order == Order::StopPlay || order == Order::DirectStopPlay
+                ? VN_ACTION_STEP_NO_OP : VN_ACTION_STEP_SUCCEEDED, result.state);
+            if (paired || order != Order::Play) EXPECT_EQ(VN_ACTION_STEP_SUCCEEDED, second.state);
+            if (stopped || order == Order::PlayStopPlay || order == Order::DirectPlayStopPlay) {
+                EXPECT_EQ(1u, second.capturedPlayableCount);
+                EXPECT_EQ(0u, second.remainingPlayableCount);
+            }
+            if (liveSwitch) {
+                // The live track observes the subsequent Set at its next
+                // evaluation. Its replacement starts in a gap. Require a
+                // continuous source followed by the whole 5 ms release.
+                EXPECT_EQ(239u, fadeSamples);
+                EXPECT_EQ(lastFrame - firstFrame + 1, static_cast<std::int64_t>(audible));
+                EXPECT_GT(audible, fadeSamples + 64u);
+                EXPECT_LT(audible, samples.size());
+            } else {
+                EXPECT_EQ(stopped ? 0u : samples.size() * (queue ? 2u : 1u), audible);
+            }
+            if (!stopped) {
+                if (delayNs > 0)
+                    EXPECT_EQ(config.scheduleLeadBlocks * 256 + delayNs * 48000 / 1'000'000'000, firstFrame);
+                EXPECT_FLOAT_EQ(paired ? 0.5f : 0.25f, firstValue);
+                EXPECT_FLOAT_EQ(firstValue, peak);
+            }
+            if (order == Order::PlayStopPlay || order == Order::DirectPlayStopPlay) {
+                VnActionStepResult replay{};
+                replay.structSize = sizeof(replay);
+                ASSERT_EQ(VN_OK, Vn_QueryActionStep(firing, 2, &replay));
+                EXPECT_EQ(VN_ACTION_STEP_SUCCEEDED, replay.state);
+            }
+        }
+        if (shape != Shape::QueueTrack && !distinct)
+            EXPECT_EQ(order == Order::SetPlay ? other.low : sound.low, source.firstOpened.load());
+        EXPECT_FALSE(source.callerRead.load());
+        {
+            // Accessing the internal engine takes the timeline away from
+            // its worker. Inspect it only after all public playback checks.
+            auto& engine = *session.Engine();
+            EXPECT_EQ(config.maxStreams, engine.streams.FreeSlotCount());
+            EXPECT_EQ(0u, engine.actionDeferredRecords.LiveCount());
+            if (shape == Shape::RandomTwice || shape == Shape::SoundFirst || shape == Shape::SoundLast) {
+                SelectionMemoryKeyV1 key{};
+                key.world = engine.packComposition.CompositeGeneration();
+                key.containerStableId = root;
+                key.programSemanticFingerprint = MakeContainerProperty(root, 1).programSemanticFingerprint;
+                key.memoryScope = MemoryScopeV1::Global;
+                key.emitterSlot = UINT32_MAX;
+                const auto snapshot = engine.selectionMemory.Snapshot(key);
+                EXPECT_TRUE(snapshot.found);
+                EXPECT_EQ(shape == Shape::RandomTwice ? 2u : 1u, snapshot.selectionOrdinal);
+                EXPECT_EQ(0u, snapshot.pendingCount);
+            }
+        }
+        EXPECT_EQ(VN_OK, Vn_ReleaseActionFiring(firing));
+        ASSERT_EQ(VN_OK, Vn_Term());
+        session.Release();
+        EXPECT_EQ(queue || distinct ? 2u : 1u, source.opened.load());
+        EXPECT_EQ(source.opened.load(), source.released.load());
+    };
+    for (auto shape : {Shape::Random, Shape::Nested, Shape::Track, Shape::Segment, Shape::Queue, Shape::Variable,
+                       Shape::VariableTrack, Shape::NestedVariable, Shape::QueueTrack}) {
+        SCOPED_TRACE(static_cast<int>(shape));
+        run(shape, shape == Shape::QueueTrack ? 0 : 32);
+    }
+    for (auto order : {Order::SetPlay, Order::PlaySet, Order::StopPlay, Order::PlayStop,
+                       Order::DirectStopPlay, Order::DirectPlayStop, Order::PlayStopPlay, Order::DirectPlayStopPlay,
+                       Order::AcrossTrack, Order::TrackFirst, Order::AcrossVariable, Order::VariableFirst, Order::TrackTwice}) {
+        SCOPED_TRACE(static_cast<int>(order));
+        const bool track = order == Order::AcrossTrack || order == Order::TrackFirst || order == Order::TrackTwice;
+        run(track ? Shape::VariableTrack : Shape::Variable, order >= Order::AcrossTrack ? 32 : 0, order);
+    }
+    for (auto shape : {Shape::RandomTwice, Shape::SoundFirst, Shape::SoundLast}) {
+        SCOPED_TRACE(static_cast<int>(shape));
+        run(shape, 32);
+    }
+    for (const auto shape : {Shape::Variable, Shape::VariableTrack}) {
+        SCOPED_TRACE(static_cast<int>(shape));
+        for (const auto order : {Order::Play, Order::PlaySet}) {
+            run(shape, 32, order, 100'000'000);
+            run(shape, 0, order, 100'000'000);
+        }
+    }
+    run(Shape::Variable, 32, Order::DirectPlaySet, 50'000'000);
+    run(Shape::Variable, 0, Order::DirectPlaySet, 50'000'000);
+    for (auto order : {Order::AcrossTrack, Order::TrackFirst, Order::AcrossVariable, Order::VariableFirst}) {
+        const auto shape = order == Order::AcrossTrack || order == Order::TrackFirst
+            ? Shape::VariableTrack : Shape::Variable;
+        run(shape, 32, order, 100'000'000);
+        run(shape, 0, order, 100'000'000);
+    }
+    run(Shape::Variable, 32, Order::VariableFirst, 0, Finish::Cancel);
+    run(Shape::VariableTrack, 32, Order::AcrossTrack, 0, Finish::Cancel);
+    run(Shape::Variable, 0, Order::AcrossVariable, 0, Finish::Fault);
+    run(Shape::VariableTrack, 0, Order::TrackFirst, 0, Finish::Fault);
 }
 
 std::vector<std::uint8_t> ImmediateSharedLeafFromContentRootPartitionPayload(
@@ -19896,7 +20774,6 @@ struct ContainerMatrixWorld {
         containers[0].childCount = 1;
         containers[0].children = children.data();
         containers[0].queueCycle = QueueCycleV1::Once;
-        containers[0].queueSplice = QueueSpliceV1::Butt;
         if (nestedContainer) {
             containers[1] = MakeContainerProgram(
                 kNested,
@@ -22378,6 +23255,188 @@ TEST(PackComposition, OrdinaryNavigationSuccessorDepth63Through65AcrossEntries) 
 enum class DirectQueueRefusal { None, CommandOneShort, MissingSuccessor };
 enum class LaterControlProbe { Playback, CommandRefusal, PublicationRefusal, Retarget };
 
+void InstallQueueBranches(Engine& engine, ContainerMatrixEntry entry,
+                          QueueSequenceBranchesWorldImage& image, std::uint32_t cycles,
+                          const std::vector<float>& samples, const std::array<std::uint32_t, 4>& sourceRates) {
+    if (entry == ContainerMatrixEntry::PackAction) {
+        constexpr std::uint64_t packId = 22;
+        ImageBuilder builder(HK_PACK_KIND_CANONICAL_CONTENT);
+        builder.AddEntry(HK_PACK_ENTRY_KIND_PACK_REQUIREMENT_BLOCK, packId, RequirementPayload(packId, 1, 1));
+        builder.AddEntry(HK_PACK_ENTRY_KIND_CANONICAL_DEFINITION_PARTITION, packId,
+            WrapWorldPartition(packId, 1, image.world, image.world.playablePropertyCount + 1u + image.world.variableCount));
+        for (std::uint32_t index = 0; index < 4; ++index)
+            builder.AddMedia(harkentest::ObjectId(2300u + index), samples, 1, sourceRates[index]);
+        const auto bytes = builder.Build();
+        const auto locator = "u6-queue-sequences-" + std::to_string(cycles) + ".pack";
+        const auto init = BuildInit();
+        const auto initPath = WriteTemp("u6-queue-sequences-init.pack", init);
+        const auto packPath = WriteTemp(locator, bytes);
+        VnCanonicalPackSetMemberV1 members[2]{};
+        VnCanonicalPackSetMemberResultV1 rows[2]{};
+        const char* paths[] = {initPath.c_str(), packPath.c_str()};
+        for (std::size_t i = 0; i < 2; ++i) {
+            members[i].structSize = sizeof(members[i]);
+            members[i].packStableId = i == 0 ? 11 : packId;
+            members[i].packKind = i == 0 ? VN_CANONICAL_PACK_SET_MEMBER_INIT
+                                        : VN_CANONICAL_PACK_SET_MEMBER_CONTENT;
+            members[i].utf8Path = paths[i];
+            rows[i].structSize = sizeof(rows[i]);
+        }
+        VnCanonicalPackSetActivationReportV1 activated{};
+        ASSERT_EQ(VN_OK, harkentest::ActivateCanonicalMembersV1(
+                              members, 2, rows, activated));
+        ASSERT_NE(0u, rows[1].handle);
+    } else {
+        for (std::uint32_t index = 0; index < 4; ++index) {
+            const auto pcm = harkentest::MonoDesc(samples, sourceRates[index]);
+            ASSERT_EQ(VN_OK, Vn_RegisterPCM(harkentest::ObjectId(2300u + index), &pcm));
+        }
+        ASSERT_EQ(WorldInstallStatus::Ok, InstallContainerWorldV1(engine, image.world).status);
+    }
+}
+
+enum class NestedQueueStop { None, BeforeUpdate, BeforeStart, AfterFirstAudio };
+
+void ExpectNestedQueueAction(ContainerMatrixEntry entry, std::uint32_t frames,
+                             NestedQueueStop stop = NestedQueueStop::None) {
+    SCOPED_TRACE(::testing::Message() << "entry=" << static_cast<unsigned>(entry)
+        << " frames=" << frames << " stop=" << static_cast<unsigned>(stop));
+    const std::vector<float> samples(frames, 0.25f);
+    const float* channels[] = {samples.data()};
+    std::uint64_t revision = 0;
+    ASSERT_TRUE(ComputeMediaPcmContentRevisionV1(48000, 1, frames, channels, 1, &revision));
+    QueueSequenceBranchesWorldImage image({revision, revision, revision, revision}, 1,
+        ContainerModeV1::SequenceQueue, ContainerModeV1::SequenceQueue);
+    if (stop != NestedQueueStop::BeforeStart) {
+        image.containers[2].childCount = 1;
+        image.occurrences.pop_back();
+        image.world.playableOccurrenceCount = image.occurrences.size();
+        image.world.identity.runtimeSemanticFingerprint = ComputeCurrentWorldFingerprintV4(image.world);
+    }
+    if (stop == NestedQueueStop::BeforeUpdate)
+        image.WrapRoot(ContainerModeV1::SequenceQueue, 3);
+    EngineSession session(MakeNullConfig(0, 256, 48000));
+    ASSERT_EQ(VN_OK, session.InitResult());
+    auto& engine = *session.Engine();
+    ASSERT_NO_FATAL_FAILURE(InstallQueueBranches(engine, entry, image, 1, samples, {48000, 48000, 48000, 48000}));
+    VnPostActionDesc post{};
+    post.structSize = sizeof(post);
+    post.actionId = image.action.actionStableId;
+    ASSERT_EQ(VN_OK, Vn_CreateEmitter(&post.emitter));
+    VnActionFiringHandle firing = 0;
+    ASSERT_EQ(VN_OK, Vn_PostAction(&post, &firing));
+    FrontierTrace trace;
+    std::uint32_t audible = 0;
+    bool stopped = false;
+    for (unsigned block = 0; block < 512; ++block) {
+        if (!stopped && ((stop == NestedQueueStop::BeforeUpdate && block == 0) ||
+            (stop == NestedQueueStop::BeforeStart && block == 1) ||
+            (stop == NestedQueueStop::AfterFirstAudio && audible != 0))) {
+            ASSERT_EQ(VN_OK, Vn_StopActionFiring(firing, 0));
+            stopped = true;
+        }
+        ASSERT_EQ(VN_OK, Vn_Update());
+        engine.nullBackend.Pump(1);
+        trace.Capture(engine);
+        const auto* pcm = engine.nullBackend.LastBlock();
+        for (unsigned frame = 0; frame < engine.nullBackend.BlockFrames(); ++frame)
+            audible += std::abs(pcm[frame * engine.nullBackend.Channels()]) > 1e-5f;
+        if (!engine.playableInstances.LiveCount() && !engine.playablePartitions.OccupiedCount() &&
+            !engine.timelineArms.LiveCount() && !engine.queueInstances.LiveCount()) break;
+    }
+    VnActionFiringInfo info{sizeof(info)};
+    ASSERT_EQ(VN_OK, Vn_QueryActionFiring(firing, &info));
+    EXPECT_EQ(0u, info.livePlayableCount);
+    if (stop == NestedQueueStop::None) {
+        EXPECT_EQ(VN_ACTION_OUTCOME_SUCCEEDED, info.outcome);
+        ASSERT_EQ(2u, trace.heard.size());
+        EXPECT_EQ(harkentest::ObjectId(2300u), trace.heard[0].subject);
+        EXPECT_EQ(harkentest::ObjectId(2301u), trace.heard[1].subject);
+        for (const auto& heard : trace.heard) heard.ExpectNaturalSourceReleased();
+        EXPECT_EQ(2u * frames, audible);
+    } else {
+        EXPECT_TRUE(stopped);
+        EXPECT_EQ(VN_ACTION_OUTCOME_CANCELLED, info.outcome);
+        EXPECT_EQ(VN_ACTION_TERMINAL_STOP_REQUESTED, info.terminalReason);
+        EXPECT_EQ(stop == NestedQueueStop::AfterFirstAudio ? 256u : 0u, audible);
+    }
+    EXPECT_EQ(0u, engine.playableInstances.LiveCount());
+    EXPECT_EQ(0u, engine.playablePartitions.OccupiedCount());
+    EXPECT_EQ(0u, engine.queueInstances.LiveCount());
+    EXPECT_EQ(0u, engine.timelineArms.LiveCount());
+    EXPECT_EQ(0u, engine.voices.ActiveCount());
+    EXPECT_FALSE(engine.runtimeRecreateRequired);
+    ASSERT_EQ(VN_OK, Vn_ReleaseActionFiring(firing));
+    ASSERT_EQ(VN_OK, Vn_DestroyEmitter(post.emitter));
+}
+
+TEST(PackComposition, DirectForwardedQueueKeepsFiniteSoundHandoffsContiguous) {
+    for (const auto frames : {4097u, 48000u}) {
+        SCOPED_TRACE(frames);
+        const std::vector<float> samples(frames, 0.25f);
+        const float* channels[] = {samples.data()};
+        std::uint64_t revision = 0;
+        ASSERT_TRUE(ComputeMediaPcmContentRevisionV1(48000, 1, frames, channels, 1, &revision));
+        constexpr auto mode = ContainerModeV1::SequenceQueue;
+        QueueSequenceBranchesWorldImage image({revision, revision, revision, revision}, 1, mode, mode);
+        image.containers[2].childCount = 1;
+        image.occurrences.pop_back();
+        image.world.playableOccurrenceCount = image.occurrences.size();
+        AuthoredCompletionLeafV1 timing{};
+        timing.startOffset = {AuthoredTimeDomainV1::SourceFrames, 0, 1};
+        timing.duration = {AuthoredTimeDomainV1::NaturalMediaEnd, 0, 1};
+        for (auto index : {0u, 1u}) harkentest::CopyLeafTimingToHint(image.children[index], timing);
+        if (frames == 48000) image.WrapRoot(mode, 3);
+        image.world.identity.runtimeSemanticFingerprint = ComputeCurrentWorldFingerprintV4(image.world);
+        EngineSession session(MakeNullConfig(0, 256, 48000));
+        ASSERT_EQ(VN_OK, session.InitResult());
+        auto& engine = *session.Engine();
+        ASSERT_NO_FATAL_FAILURE(InstallQueueBranches(engine, ContainerMatrixEntry::Direct,
+            image, 1, samples, {48000, 48000, 48000, 48000}));
+        PlayableStartRequest request{};
+        request.root = image.Ref(static_cast<std::uint32_t>(image.properties.size() - 1u));
+        ASSERT_EQ(VN_OK, Vn_CreateEmitter(&request.emitter));
+        const auto owners = CaptureRootQueueOwners(engine);
+        ASSERT_EQ(PlayableStartStatus::Accepted, StartPlayable(engine, request).status);
+        std::uint32_t audible = 0;
+        std::uint32_t gaps = 0;
+        for (unsigned block = 0; block < 416; ++block) {
+            ASSERT_EQ(VN_OK, Vn_Update());
+            engine.nullBackend.Pump(1);
+            const auto* pcm = engine.nullBackend.LastBlock();
+            for (unsigned frame = 0; frame < engine.nullBackend.BlockFrames(); ++frame) {
+                if (std::abs(pcm[frame * engine.nullBackend.Channels()]) > 1e-5f) ++audible;
+                else if (audible != 0 && audible < 2u * frames) ++gaps;
+            }
+        }
+        EXPECT_EQ(2u * frames, audible);
+        EXPECT_EQ(0u, gaps);
+        EXPECT_EQ(owners, CaptureRootQueueOwners(engine));
+        EXPECT_FALSE(engine.runtimeRecreateRequired);
+        ASSERT_EQ(VN_OK, Vn_DestroyEmitter(request.emitter));
+    }
+}
+
+TEST(PackComposition, NestedQueueActionPlaysBothSidesOfThePreparationWindow) {
+    for (const auto entry : {ContainerMatrixEntry::CurrentWorldAction, ContainerMatrixEntry::PackAction})
+        for (const auto frames : {14335u, 14336u, 48000u})
+            ExpectNestedQueueAction(entry, frames);
+}
+
+TEST(PackComposition, NestedQueueRetainsCompletedSuccessorUntilPromotion) {
+    for (const auto entry : {ContainerMatrixEntry::CurrentWorldAction, ContainerMatrixEntry::PackAction})
+        for (const auto frames : {255u, 256u, 257u})
+            ExpectNestedQueueAction(entry, frames);
+}
+
+TEST(PackComposition, NestedQueueStopDrainsPendingWrappersNativeGroupsAndStartReceipts) {
+    for (const auto entry : {ContainerMatrixEntry::CurrentWorldAction, ContainerMatrixEntry::PackAction}) {
+        ExpectNestedQueueAction(entry, 4096, NestedQueueStop::BeforeUpdate);
+        ExpectNestedQueueAction(entry, 4096, NestedQueueStop::BeforeStart);
+        ExpectNestedQueueAction(entry, 48000, NestedQueueStop::AfterFirstAudio);
+    }
+}
+
 void ExpectQueueSequenceBranchesAcrossEntry(ContainerMatrixEntry entry, std::uint32_t cycles,
                                              bool stopAndReplay = false, bool refuseFinal = false,
                                              ContainerModeV1 outerMode = ContainerModeV1::SequenceQueue,
@@ -22634,41 +23693,7 @@ void ExpectQueueSequenceBranchesAcrossEntry(ContainerMatrixEntry entry, std::uin
     EngineSession session(MakeNullConfig(8, 64, 48000));
     ASSERT_EQ(VN_OK, session.InitResult());
     auto& engine = *session.Engine();
-    if (entry == ContainerMatrixEntry::PackAction) {
-        constexpr std::uint64_t packId = 22;
-        ImageBuilder builder(HK_PACK_KIND_CANONICAL_CONTENT);
-        builder.AddEntry(HK_PACK_ENTRY_KIND_PACK_REQUIREMENT_BLOCK, packId, RequirementPayload(packId, 1, 1));
-        builder.AddEntry(HK_PACK_ENTRY_KIND_CANONICAL_DEFINITION_PARTITION, packId,
-            WrapWorldPartition(packId, 1, image.world, image.world.playablePropertyCount + 1u + image.world.variableCount));
-        for (std::uint32_t index = 0; index < 4; ++index)
-            builder.AddMedia(harkentest::ObjectId(2300u + index), samples, 1, sourceRates[index]);
-        const auto bytes = builder.Build();
-        const auto locator = "u6-queue-sequences-" + std::to_string(cycles) + ".pack";
-        const auto init = BuildInit();
-        const auto initPath = WriteTemp("u6-queue-sequences-init.pack", init);
-        const auto packPath = WriteTemp(locator, bytes);
-        VnCanonicalPackSetMemberV1 members[2]{};
-        VnCanonicalPackSetMemberResultV1 rows[2]{};
-        const char* paths[] = {initPath.c_str(), packPath.c_str()};
-        for (std::size_t i = 0; i < 2; ++i) {
-            members[i].structSize = sizeof(members[i]);
-            members[i].packStableId = i == 0 ? 11 : packId;
-            members[i].packKind = i == 0 ? VN_CANONICAL_PACK_SET_MEMBER_INIT
-                                        : VN_CANONICAL_PACK_SET_MEMBER_CONTENT;
-            members[i].utf8Path = paths[i];
-            rows[i].structSize = sizeof(rows[i]);
-        }
-        VnCanonicalPackSetActivationReportV1 activated{};
-        ASSERT_EQ(VN_OK, harkentest::ActivateCanonicalMembersV1(
-                              members, 2, rows, activated));
-        ASSERT_NE(0u, rows[1].handle);
-    } else {
-        for (std::uint32_t index = 0; index < 4; ++index) {
-            const auto pcm = harkentest::MonoDesc(samples, sourceRates[index]);
-            ASSERT_EQ(VN_OK, Vn_RegisterPCM(harkentest::ObjectId(2300u + index), &pcm));
-        }
-        ASSERT_EQ(WorldInstallStatus::Ok, InstallContainerWorldV1(engine, image.world).status);
-    }
+    ASSERT_NO_FATAL_FAILURE(InstallQueueBranches(engine, entry, image, cycles, samples, sourceRates));
     VnEmitterHandle emitter = 0;
     ASSERT_EQ(VN_OK, Vn_CreateEmitter(&emitter));
     SelectionInputTrace localSelectionTrace;
@@ -23268,6 +24293,66 @@ void ExpectQueueSequenceBranchesAcrossEntry(ContainerMatrixEntry entry, std::uin
         for (const auto& onset : actual.heard) ++counts[onset.subject.low - 2300u];
         EXPECT_EQ((std::array<std::uint32_t, 4>{1, 1, 1, 1}), counts);
     }
+    }
+}
+
+TEST(PackComposition, StoppingForwardingQueueLeavesOtherFiringOnTheSamePageAudible) {
+    constexpr auto mode = ContainerModeV1::SequenceQueue;
+    constexpr std::uint32_t frames = 256;
+    const std::vector<float> samples(frames, 0.25f);
+    const float* channels[] = {samples.data()};
+    std::uint64_t revision = 0;
+    ASSERT_TRUE(ComputeMediaPcmContentRevisionV1(48000, 1, frames, channels, 1, &revision));
+    QueueSequenceBranchesWorldImage image({revision, revision, revision, revision}, 1, mode, mode);
+    image.WrapRoot(mode, 3);
+    EngineSession session(MakeNullConfig(0, frames, 48000));
+    ASSERT_EQ(VN_OK, session.InitResult());
+    auto& engine = *session.Engine();
+    ASSERT_NO_FATAL_FAILURE(InstallQueueBranches(engine, ContainerMatrixEntry::CurrentWorldAction,
+        image, 1, samples, {48000, 48000, 48000, 48000}));
+    VnEmitterHandle emitters[2]{};
+    VnActionFiringHandle firings[2]{};
+    VnPostActionDesc post{};
+    post.structSize = sizeof(post);
+    post.actionId = image.action.actionStableId;
+    for (unsigned i = 0; i < 2; ++i) {
+        ASSERT_EQ(VN_OK, Vn_CreateEmitter(&emitters[i]));
+        post.emitter = emitters[i];
+        ASSERT_EQ(VN_OK, Vn_PostAction(&post, &firings[i]));
+    }
+    unsigned elapsed = 0;
+    for (unsigned block = 0; block < 64; ++block) {
+        // Both firings have their fourth leaf on the next page.
+        if (elapsed == 3) ASSERT_EQ(VN_OK, Vn_StopActionFiring(firings[0], 0));
+        ASSERT_EQ(VN_OK, Vn_Update());
+        engine.nullBackend.Pump(1);
+        const auto* pcm = engine.nullBackend.LastBlock();
+        if (elapsed == 0 && pcm[0] == 0.0f) continue;
+        const float expected = elapsed < 3 ? 0.5f : elapsed == 3 ? 0.25f : 0.0f;
+        for (unsigned frame = 0; frame < frames; ++frame)
+            ASSERT_NEAR(expected, pcm[frame * engine.nullBackend.Channels()], 1e-5f) << block << '/' << frame;
+        ++elapsed;
+    }
+    ASSERT_GT(elapsed, 4u);
+    EXPECT_FALSE(engine.runtimeRecreateRequired);
+    EXPECT_EQ(0u, engine.queueInstances.LiveCount());
+    EXPECT_EQ(0u, engine.playablePartitions.OccupiedCount());
+    EXPECT_EQ(0u, engine.timelineArms.LiveCount());
+    for (unsigned i = 0; i < 2; ++i) {
+        VnActionFiringInfo info{sizeof(info)};
+        ASSERT_EQ(VN_OK, Vn_QueryActionFiring(firings[i], &info));
+        if (i == 1) EXPECT_EQ(VN_ACTION_OUTCOME_SUCCEEDED, info.outcome);
+        EXPECT_EQ(0u, info.livePlayableCount);
+        ASSERT_EQ(VN_OK, Vn_ReleaseActionFiring(firings[i]));
+        ASSERT_EQ(VN_OK, Vn_DestroyEmitter(emitters[i]));
+    }
+}
+
+TEST(PackComposition, ForwardingQueuePlaysBothNestedQueueBranchesAcrossEntries) {
+    for (const auto entry : {ContainerMatrixEntry::Direct, ContainerMatrixEntry::CurrentWorldAction, ContainerMatrixEntry::PackAction}) {
+        SCOPED_TRACE(static_cast<unsigned>(entry));
+        ExpectQueueSequenceBranchesAcrossEntry(entry, 1, false, false,
+            ContainerModeV1::SequenceQueue, ContainerModeV1::SequenceQueue, 1);
     }
 }
 
@@ -26561,7 +27646,6 @@ TEST(PackComposition, NestedVariableTrackQueueCompletesWithPreparingPackLease) {
         containers[2].mode = ContainerModeV1::SequenceQueue;
         containers[2].memoryScope = MemoryScopeV1::Emitter;
         containers[2].queueCycle = QueueCycleV1::Once;
-        containers[2].queueSplice = QueueSpliceV1::Butt;
         containers[2].children = queueChildren.data();
         containers[2].childCount = static_cast<std::uint32_t>(queueChildren.size());
         image.occurrenceCount = 3;
@@ -27043,7 +28127,6 @@ static void CheckQueueReentersContainerClips(ContainerMatrixEntry entry,
         image.containers[1].mode = ContainerModeV1::SequenceQueue;
         image.containers[1].randomDiscipline = {};
         image.containers[1].queueCycle = QueueCycleV1::Once;
-        image.containers[1].queueSplice = QueueSpliceV1::Butt;
         image.children[2].frequencyWeight = 0;
         image.children[2].queueStopPolicy = QueueStopPolicyV1::AdvanceQueue;
         AuthoredCompletionLeafV1 leaf{};
@@ -27812,7 +28895,6 @@ void CheckMixedQueueWithNestedSound(std::uint32_t cycles, PlayableKindV1 first =
         sub.mode = ContainerModeV1::SequenceQueue;
         sub.randomDiscipline = {};
         sub.queueCycle = QueueCycleV1::Once;
-        sub.queueSplice = QueueSpliceV1::Butt;
         sub.children = nestedChildren.data();
         sub.childCount = nestedChildren.size();
         std::rotate(children.begin() + nestedPosition, children.end() - 1, children.end());

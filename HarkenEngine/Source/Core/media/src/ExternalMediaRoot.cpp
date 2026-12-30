@@ -185,12 +185,16 @@ std::uint64_t ExternalMediaLocator::Observe(const std::shared_ptr<Observer>& obs
     return traceToken_;
 }
 
+std::shared_ptr<ExternalMediaLocator::Observer> ExternalMediaLocator::BeginBackgroundObservation() const {
+    std::lock_guard lock(mutex_);
+    const auto current = observer_.lock();
+    return current && current->beginBackground ? current->beginBackground(traceToken_) : nullptr;
+}
+
 VnResult ExternalMediaLocator::Acquire(VorbisCodec* codec, std::size_t budget,
-                                     std::shared_ptr<const PackMediaRange>& out,
-                                     StreamReadCancellation cancellation) const try {
-    // Only synchronous trace/replay preparation owns the observer.
+                                      std::shared_ptr<const PackMediaRange>& out,
+                                      StreamReadCancellation cancellation, std::shared_ptr<Observer> observer) const try {
     const bool background = cancellation.requested != nullptr;
-    std::shared_ptr<Observer> observer;
     std::uint64_t token = 0;
     if (!background) {
         std::lock_guard lock(mutex_);

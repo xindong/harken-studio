@@ -276,6 +276,8 @@ class RuntimeAbiManifestTest(unittest.TestCase):
                 344,
                 352,
                 376,
+                384,
+                392,
             ],
             policies["VnConfig"]["acceptedSizes"],
         )

@@ -339,6 +339,89 @@ TEST(StreamRegister, RecreatedEngineRejectsPreviousStreamSeekToken) {
 }
 
 
+TEST(StreamRegister, SharedChunkKeepsSeparateSeekAndLoopCursorsAndAFreeLaneForAnotherOffset) {
+    using Manager = harken::StreamManager;
+    using State = Manager::PreparationState;
+    harken::EngineConfig config{};
+    config.maxStreams = 3;
+    config.streamRingFrames = 64;
+    Manager streams(config);
+    const auto samples = ServiceSamples(512, 0);
+    auto source = std::make_shared<ControlledSource>();
+    const auto range = PcmRange(samples, 128, source);
+    Manager::StreamFacts facts{};
+    ASSERT_EQ(VN_OK, streams.ResolvePackSource(range, &facts));
+    ReleaseReadGate release{*source->gate};
+    source->gate->offset.store(0);
+    Manager::PreparedToken tokens[3]{};
+    auto request = ReplacementAt(facts, 7);
+    request.prebufferTargetFrames = 64;
+    ASSERT_EQ(VN_OK, streams.BeginReplacement(request, &tokens[0]));
+    ASSERT_TRUE(WaitUntil([&] { return source->gate->entered.load(); }));
+    auto loop = request;
+    loop.targetFrame = 37;
+    loop.loopStartFrame = 34;
+    loop.loopEndFrame = 49;
+    loop.loopCount = 4;
+    ASSERT_EQ(VN_OK, streams.BeginReplacement(loop, &tokens[1]));
+    request.targetFrame = 292;
+    ASSERT_EQ(VN_OK, streams.BeginReplacement(request, &tokens[2]));
+    ASSERT_TRUE(WaitUntil([&] { return streams.QueryReplacement(tokens[2]) == State::Ready; }));
+    EXPECT_EQ(State::Preparing, streams.QueryReplacement(tokens[0]));
+    EXPECT_EQ(State::Preparing, streams.QueryReplacement(tokens[1]));
+    source->gate->release.store(true);
+    ASSERT_TRUE(WaitUntil([&] { return streams.QueryReplacement(tokens[0]) == State::Ready &&
+                                      streams.QueryReplacement(tokens[1]) == State::Ready; }));
+    EXPECT_EQ(2u, source->reads.load());
+
+    std::vector<float> looped(samples.begin() + 37, samples.begin() + 49);
+    for (unsigned i = 0; i < 2; ++i)
+        looped.insert(looped.end(), samples.begin() + 34, samples.begin() + 49);
+    looped.insert(looped.end(), samples.begin() + 34, samples.begin() + 56);
+    std::size_t positions[]{7, 0, 292};
+    for (unsigned i = 0; i < 3; ++i) {
+        Manager::PreparedStream stream{};
+        ASSERT_EQ(VN_OK, streams.TakeReplacement(tokens[i], &stream));
+        ExpectAndConsume(*stream.ring, i == 1 ? looped : samples, positions[i], 64);
+        EXPECT_TRUE(streams.RetirePreparedSlot(stream.ring, stream.ringToken));
+    }
+    ASSERT_TRUE(WaitUntil([&] { return streams.FreeSlotCount() == 3; }));
+}
+
+TEST(StreamRegister, CancelledReadCannotKeepTheNextPreparationWaitingForItsProvider) {
+    using Manager = harken::StreamManager;
+    harken::EngineConfig config{};
+    config.maxStreams = 2;
+    config.streamRingFrames = 64;
+    Manager streams(config);
+    const auto samples = ServiceSamples(256, 0);
+    auto source = std::make_shared<ControlledSource>();
+    const auto range = PcmRange(samples, 128, source);
+    Manager::StreamFacts facts{};
+    ASSERT_EQ(VN_OK, streams.ResolvePackSource(range, &facts));
+    ReleaseReadGate release{*source->gate};
+    source->gate->offset.store(0);
+    auto request = ReplacementAt(facts, 7);
+    request.prebufferTargetFrames = 64;
+    Manager::PreparedToken first{}, replay{};
+    ASSERT_EQ(VN_OK, streams.BeginReplacement(request, &first));
+    ASSERT_TRUE(WaitUntil([&] { return source->gate->entered.load(); }));
+    // The old callback is still inside the gate and ignores cancellation.
+    // A second call for the same bytes can already succeed.
+    source->gate->offset.store(UINT64_MAX);
+    ASSERT_TRUE(streams.CancelReplacement(first));
+    ASSERT_EQ(VN_OK, streams.BeginReplacement(request, &replay));
+    ASSERT_TRUE(WaitUntil([&] { return streams.QueryReplacement(replay) == Manager::PreparationState::Ready; }));
+    EXPECT_EQ(0u, streams.FreeSlotCount());
+    Manager::PreparedStream stream{};
+    ASSERT_EQ(VN_OK, streams.TakeReplacement(replay, &stream));
+    std::size_t position = 7;
+    ExpectAndConsume(*stream.ring, samples, position, 64);
+    EXPECT_TRUE(streams.RetirePreparedSlot(stream.ring, stream.ringToken));
+    source->gate->release.store(true);
+    ASSERT_TRUE(WaitUntil([&] { return streams.FreeSlotCount() == 2; }));
+}
+
 TEST(StreamRegister, SlowSameSourceActiveReadDoesNotBlockHealthyInstanceOrReleaseEarly) {
     using Manager = harken::StreamManager;
     for (const bool failWorker : {false, true}) {

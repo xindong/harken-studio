@@ -197,6 +197,18 @@ public:
         return nullptr;
     }
 
+    // Inspect the logic-side definition. The audio plan can lag a newly
+    // published route by a block, and a recycled public handle is a new tap.
+    bool HasVoiceSource(VnVoiceHandle handle) const noexcept {
+        if (!handle || !m_voiceTapInUse) return false;
+        for (std::uint32_t i = 0; i < m_routeCapacity; ++i) {
+            const auto& row = m_routes[i].definition;
+            if (row.active && row.sourceKind == VN_DYNAMIC_SOURCE_VOICE &&
+                row.sourceVoiceHandle == handle) return true;
+        }
+        return false;
+    }
+
     bool HasTargetRoutes(std::uint32_t targetBusIndex,
                          std::uint32_t effectSlot) const {
         for (std::uint32_t i = 0; i < m_routeCapacity; ++i) {

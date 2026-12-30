@@ -27,6 +27,8 @@ namespace harken {
 
 bool HasPredecessorDirectWorldPublication(const Engine& engine) noexcept;
 
+class PreviewMusicProject;
+
 struct ProjectGenerationInstallViewV1 {
     RuntimeProjectGenerationTokenV1 token{};
     std::uint32_t publicationVintage = 1;
@@ -38,6 +40,7 @@ struct ProjectGenerationInstallViewV1 {
     std::uint64_t ownerBaseRevision = 0;
     std::uint64_t ownerRevision = 0;
     ContainerWorldInstallViewV1 compiledWorld{};
+    const PreviewMusicProject* musicBody = nullptr;
     const ProspectiveTopologyView* prospective = nullptr;
     const VnBusId* authoredBusIds = nullptr;
     const float* authoredBusVolumeDb = nullptr;

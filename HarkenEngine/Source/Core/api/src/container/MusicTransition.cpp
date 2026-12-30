@@ -556,8 +556,7 @@ bool PrepareNativeQueueMusicCandidate(harken::Engine& engine,
     naturalRule.sourceExit = harken::TransitionSourceExitV1::NaturalEnd;
     if (defaultNatural) rule = &naturalRule;
     if (rule == nullptr || rule->sourceExit < harken::TransitionSourceExitV1::NaturalEnd ||
-        rule->sourceExit == harken::TransitionSourceExitV1::NextMarker ||
-        program.queueSplice != harken::QueueSpliceV1::Butt) return false;
+        rule->sourceExit == harken::TransitionSourceExitV1::NextMarker) return false;
     auto* musicSource = ResolveTransparentMusicSource(engine, source,
         rule->sourceExit == harken::TransitionSourceExitV1::NaturalEnd);
     std::uint64_t boundaryFrame = 0;

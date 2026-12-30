@@ -17,6 +17,9 @@
 
 namespace harken_api {
 
+VnActionFiringHandle VariableImmediateRoot(const ContainerPreparationContext* context,
+    VnActionFiringHandle stepFiring) noexcept;
+
 template <typename WorldView>
 harken::PlayableStartResult PrepareVariableControlInitialImpl(
     harken::Engine& engine,
@@ -584,6 +587,11 @@ harken::PlayableStartResult PrepareVariableControlInitialImpl(
         return result;
     }
     const bool laneEntry = pendingImmediateLane;
+    const auto laneRoot = laneEntry ? VariableImmediateRoot(schedulePreparation, rootMetadata.actionFiring) : 0;
+    if (laneEntry && laneRoot == 0) {
+        result.status = harken::PlayableStartStatus::InvalidInput;
+        return result;
+    }
     const std::uint32_t groupCount =
         static_cast<std::uint32_t>(haveDiscrete) +
         static_cast<std::uint32_t>(continuousCount != 0);
@@ -689,7 +697,7 @@ harken::PlayableStartResult PrepareVariableControlInitialImpl(
         return result;
     }
     scratch->row = &row;
-    scratch->variableControl = true;
+    scratch->BeginVariableControlOwnership();
     earlySelections.transferred = true;
     row.root = request.root;
     if (serviceParent != nullptr) {
@@ -745,6 +753,7 @@ harken::PlayableStartResult PrepareVariableControlInitialImpl(
     row.Invocation().emitterOrigin = request.emitterOrigin;
     row.Invocation().invocationEmitter = request.emitter;
     row.Invocation().actionFiring = rootMetadata.actionFiring;
+    if (laneEntry) engine.SetPlayableServiceCohortRoot(row, laneRoot);
     if (!row.parentService.Valid())
         row.Invocation().actionExecutionOrdinal = rootMetadata.actionExecutionOrdinal;
     row.variableControlEmitter = request.emitter;

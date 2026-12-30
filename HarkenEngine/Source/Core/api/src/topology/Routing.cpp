@@ -226,8 +226,7 @@ bool CaptureBusActivityOwners(Engine& engine, const TopologyPlanView& topology,
             const auto slot = static_cast<std::uint32_t>(render);
             if (signals != nullptr && render != 0 && slot < engine.playbackPaths.size() &&
                 engine.playbackPaths[slot].voiceInstance == render) {
-                const auto path = engine.playbackPaths[slot].Capture();
-                count = member({path.path.rows, path.path.rowCount});
+                count = member(engine.playbackPaths[slot].Rows());
                 if (count == UINT32_MAX) return false;
             }
             route(dry, count, true);

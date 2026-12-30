@@ -10,6 +10,8 @@ struct VorbisFixture {
     // Interleaved samples in Vorbis order, decoded independently by vorbisfile.
     std::vector<float> reference;
 };
+VorbisFixture MakeIndexedStereoFixture(unsigned rate, unsigned frames,
+                                       unsigned loopStart = 0, unsigned loopEnd = 0);
 VorbisFixture MakeVorbisFixture(unsigned channels, bool streaming = false,
     std::uint64_t loopStart = 0, std::uint64_t loopEnd = 0,
     std::uint32_t granularity = 4096, bool packFormat = false, std::uint32_t leadingTrim = 0);

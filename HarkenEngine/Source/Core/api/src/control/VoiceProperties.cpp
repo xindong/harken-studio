@@ -389,6 +389,17 @@ VnResult SetVoicePitch(VnVoiceHandle handle, float ratio) {
     }
     const float cents = static_cast<float>(
         harken::RatioToCents(static_cast<double>(ratio)));
+    const auto& facts = engine->voicePlayFacts[static_cast<std::uint32_t>(render)];
+    if (facts.renderHandle == render && facts.isStream && facts.dynamicFrameLimit) {
+        const auto next = engine->params.ReduceWithSlot(render, harken::kTargetVoicePitch,
+            harken::kSlotApiDirect, cents);
+        std::uint64_t token = 0;
+        if (!engine->voices.CaptureStreamRingToken(render, &token))
+            token = engine->voices.PendingReturnRingToken(render);
+        const auto installed = engine->streams.InstalledWindowFrames(token);
+        if (!facts.CanBufferReturn(engine->config, WireRatioFromCents(next), installed))
+            return VN_INVALID_CONFIG;
+    }
     const float resolvedCents = engine->params.SetApiDirect(
         render, harken::kTargetVoicePitch, cents);
     // The setter validated ITS argument, but the reduction may add

@@ -30,6 +30,7 @@
 #include "harken/core/VariableLabel.h"
 
 #include "harken/media/PackFormat.h"
+#include "harken/media/VoiceLimitImage.h"
 #include "harken/media/PackFormatV2.h"
 #include "harken/media/PcmRegistry.h"
 
@@ -136,6 +137,7 @@ struct PackEmbeddedMedia {
 };
 
 struct PackCanonicalImage {
+    std::shared_ptr<const VoiceLimitImage> voiceLimits;
     std::vector<PackSoundMediaReference> soundMediaReferences;
     std::vector<PackEmbeddedMedia> embeddedMedia;
     PackCanonicalImage() = default;
@@ -161,7 +163,7 @@ struct PackCanonicalImage {
     bool AllowsVoiceBinding(std::uint32_t scope) const noexcept {
         return packKind != HK_PACK_KIND_INIT ||
                (scope == VN_TARGET_SCOPE_VOICE && hasPartition &&
-                partitionHeader.bodyVintage == kCurrentWorldBodyVintageV21);
+                 UsesSharedInit(partitionHeader.bodyVintage));
     }
 
     std::vector<std::uint8_t> partitionBody;
