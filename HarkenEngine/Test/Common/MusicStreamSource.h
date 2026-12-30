@@ -86,8 +86,7 @@ struct PackBytes {
     }
 };
 
-inline void ActivateFromBytes(Host& host, PackBytes& init, PackBytes& content,
-                              PackBytes* delayed = nullptr, bool secondChunk = false) {
+inline void ActivateMusicBytes(Host& host, PackBytes& init, PackBytes& content) {
     auto& f = host.pack;
     VnByteSourceDescV1 providers[]{init.Source(), content.Source()};
     VnCanonicalPackSetMemberV2 members[2]{};
@@ -115,6 +114,12 @@ inline void ActivateFromBytes(Host& host, PackBytes& init, PackBytes& content,
     VnCanonicalPackSetActivationReportV1 report{};
     report.structSize = sizeof(report);
     ASSERT_EQ(VN_OK, Vn_ActivateCanonicalPackSetV2(&desc, &report));
+}
+
+inline void ActivateFromBytes(Host& host, PackBytes& init, PackBytes& content,
+                              PackBytes* delayed = nullptr, bool secondChunk = false) {
+    ASSERT_NO_FATAL_FAILURE(ActivateMusicBytes(host, init, content));
+    auto& f = host.pack;
     if (delayed) {
         delayed->readOnCaller.store(false);
         delayed->heads.store(0);

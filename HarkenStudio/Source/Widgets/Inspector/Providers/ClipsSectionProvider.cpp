@@ -4,7 +4,6 @@
 
 #include "Core/ActionManager.h"
 #include "Core/AuthoringPolicy.h"
-#include "Core/Components/VSegment.h"
 #include "Core/Components/VTrack.h"
 #include "Core/ItemTypeCatalog.h"
 #include "Core/ProjectManager.h"
@@ -33,14 +32,7 @@
 namespace harken::studio {
 namespace {
 
-CoordinateResult initialClipDuration(const ProjectItem& track)
-{
-    const auto* segment = track.parent() ? track.parent()->comp<VSegment>() : nullptr;
-    auto duration = TimelineCoordinates::fromSeconds(
-        1.0, segment ? segment->segmentTime : SegmentTimeSpec{});
-    if (duration) duration.value = std::max<int64_t>(1, duration.value);
-    return duration;
-}
+constexpr int64_t kInitialClipDuration = TimelineCoordinates::kNanosecondsPerSecond;
 
 class ClipsListWidget final : public QWidget
 {
@@ -163,13 +155,10 @@ private:
         if (!track || !target || !ItemTypeCatalog::isTimelineClipTarget(target->type)) return false;
         if (inspector_ && inspector_->currentContextItem() != track) return false;
         const auto resolve = [&project](const QUuid& guid) { return project.findItemByGuid(guid); };
-        if (!AuthoringPolicy::validateTimeline(*track, resolve)
-            || !AuthoringPolicy::validateNewSubtree(*target, nullptr, resolve)) return false;
+        if (!AuthoringPolicy::validateNewSubtree(*target, resolve)) return false;
         auto clips = track->comp<VTrack>()->clips;
         if (replacing.isNull()) {
-            const auto duration = initialClipDuration(*track);
-            if (!duration) return false;
-            Clip clip{QUuid::createUuid(), target->guid(), 0, duration.value};
+            Clip clip{QUuid::createUuid(), target->guid(), 0, kInitialClipDuration};
             if (!clips.mintOccurrenceOrdinal(&clip)) return false;
             clips.items.push_back(clip);
         } else {
@@ -209,10 +198,8 @@ private:
                 || !self->canSelect(ref.guid)) return;
             auto* target = ProjectManager::instance().findItemByGuid(ref.guid);
             auto* track = self->boundItem();
-            const auto duration = initialClipDuration(*track);
-            if (!duration) return;
             auto clips = track->comp<VTrack>()->clips;
-            Clip clip{QUuid::createUuid(), target->guid(), 0, duration.value};
+            Clip clip{QUuid::createUuid(), target->guid(), 0, kInitialClipDuration};
             if (!clips.mintOccurrenceOrdinal(&clip)) return;
             clips.items.push_back(clip);
             if (self->commit(clips)) self->selected_ = clip.clipGuid;
@@ -233,10 +220,7 @@ private:
         }
         rows_.clear();
         auto* track = boundItem();
-        const bool editable = track && AuthoringPolicy::validateTimeline(*track, [](const QUuid& guid) {
-            return ProjectManager::instance().findItemByGuid(guid);
-        }).ok();
-        add_->setEnabled(editable);
+        add_->setEnabled(track != nullptr);
         if (track) {
             const auto& clips = track->comp<VTrack>()->clips.items;
             for (size_t index = 0; index < clips.size(); ++index) {
@@ -254,7 +238,6 @@ private:
                 rowLayout->setContentsMargins(0, 0, 0, 0);
                 rowLayout->setSpacing(0);
                 auto* number = table_->createRowNumber(row, static_cast<int>(index));
-                number->setEnabled(editable);
                 rowLayout->addWidget(number);
                 auto* cell = table_->createCell(row);
                 cell->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
@@ -262,7 +245,6 @@ private:
                 reference->setObjectName(QStringLiteral("clipChildObject"));
                 reference->setCompact(true);
                 reference->setCompactPickable(true);
-                reference->setReadOnly(!editable);
                 reference->setFilterTypes(ItemTypeCatalog::userFacingChildTypesOf(ProjectItem::Type::Track));
                 reference->setSelectorTitle(tr("Select Clip Child"));
                 reference->setDirectChildParentGuid(boundGuid_);

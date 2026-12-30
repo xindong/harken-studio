@@ -18,7 +18,8 @@ public:
     static bool Active(const Engine&) noexcept;
     static std::uint64_t WorldGeneration(const Engine&, std::uint64_t composite) noexcept;
     static PlayableStartResult Submit(Engine&, PlayableKindV1, VnObjectId, VnEmitterHandle,
-                                      const MonitorRequestContext&, ActionOpcodeV1);
+                                      const MonitorRequestContext&, ActionOpcodeV1, const std::int64_t* position = nullptr,
+                                      VnActionFiringHandle* outFiring = nullptr);
     VnPreviewPrepareStatus Prepare(Engine&, const std::shared_ptr<CurrentWorldBodyImage>&,
                                    std::uint64_t ownerId);
     WorldInstallStatus PrepareImage(VariableServiceV1& variables,

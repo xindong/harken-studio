@@ -5,6 +5,7 @@
 namespace harken::studio::LocationPingAnimation {
 
 inline constexpr int kDurationMs = 620;
+inline constexpr double kFillOpacity = 0.22;
 
 inline qreal popProgress(qreal progress)
 {

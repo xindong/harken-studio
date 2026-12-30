@@ -297,7 +297,10 @@ public:
     using PreviewPlayableState = harken::studio::bridge::PreviewPlayableState;
 
     PreviewPlayableStartResult playPreviewPlayable(
-        uint32_t playableKind, harken::studio::types::ObjectId stableId, quint64 emitterHandle = 0);
+        uint32_t playableKind, harken::studio::types::ObjectId stableId, quint64 emitterHandle = 0,
+        std::optional<int64_t> startFrame = std::nullopt);
+    harken::studio::bridge::ActionSeekStartResult seekPreviewPlayable(quint64 handle, double positionMs);
+    std::optional<int64_t> previewPlayablePosition(quint64 handle) const;
     int32_t resetPreviewPlayable(uint32_t playableKind, harken::studio::types::ObjectId stableId);
     int32_t stopPreviewPlayable(quint64 handle, uint32_t fadeMs = 0);
     int32_t queryPreviewPlayable(quint64 handle,

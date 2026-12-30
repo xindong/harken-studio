@@ -1,4 +1,5 @@
 #include "harken_studio_build/WorldCodec.h"
+#include "harken_studio_build/MusicProgram.h"
 #include "harken_studio_build/VariableDefinition.h"
 
 #include <array>
@@ -264,6 +265,7 @@ struct CurrentWorldBodyImage::Impl {
     std::vector<ActionProgramViewV1> actionViews;
     std::vector<SignalRelationV1> signalRelations;
     std::vector<SignalReceiverV1> signalReceivers;
+    MusicProgram music;
 
     void Refresh() noexcept {
         propertyViews.clear();
@@ -1114,16 +1116,21 @@ bool EncodeCurrentWorldPartitionBody(const ContainerWorldInstallViewV1& world,
                                      std::vector<std::uint8_t>& out) noexcept {
     if (world.sourceBodyVintage == kCurrentWorldShippingBodyVintage)
         return EncodeCurrentWorldShippingBody(world, out);
-    if ((world.sourceBodyVintage != kCurrentWorldBodyVintageV20 && world.sourceBodyVintage != kCurrentWorldBodyVintageV21) ||
+    const bool sharedInit = UsesSharedInit(world.sourceBodyVintage);
+    if ((world.sourceBodyVintage != kCurrentWorldBodyVintageV20 && !sharedInit) ||
         !CountPointer(world.signalRelationCount, world.signalRelations, UINT32_MAX) ||
         !CountPointer(world.signalReceiverCount, world.signalReceivers, UINT32_MAX) ||
-        !ValidateCurrentWorldSectionGroupsV1(world) || !EncodeCurrentWorldBodyImpl(world, out)) {
+        !ValidateMusicPartition(world) || !ValidateCurrentWorldSectionGroupsV1(world) ||
+        !EncodeCurrentWorldBodyImpl(world, out)) {
         out.clear();
         return false;
     }
-    if (world.sourceBodyVintage == kCurrentWorldBodyVintageV21 && !world.signalRelationCount && !world.signalReceiverCount)
-        return true;
     try {
+        if (world.musicProgram != nullptr && !AppendMusicBody(*world.musicProgram, out)) {
+            out.clear();
+            return false;
+        }
+        if (sharedInit && !world.signalRelationCount && !world.signalReceiverCount) return true;
         const auto offset = out.size();
         const auto relations = std::uint64_t{world.signalRelationCount};
         const auto receivers = std::uint64_t{world.signalReceiverCount};
@@ -1167,8 +1174,15 @@ CurrentWorldBodyDecodeResult CurrentWorldBodyImage::DecodeWithResult(
         state.bodyVintage = worldTraceVintage;
         PackBodyReadWorld<Impl> visitor{{{}, world}, *decoded, state};
         if (!ReadPackBodyWorldBody(reader, visitor)) return state.result;
+        if (worldTraceVintage == kCurrentWorldBodyVintageV22) {
+            std::size_t consumed = 0;
+            if (!ReadMusicBody({reader.bytes + reader.offset, reader.size - reader.offset}, &decoded->music, &consumed) ||
+                !reader.Take(consumed))
+                return CurrentWorldBodyDecodeResult::Invalid;
+            world.musicProgram = &decoded->music;
+        }
         if (worldTraceVintage == kCurrentWorldBodyVintageV20 ||
-            (worldTraceVintage == kCurrentWorldBodyVintageV21 && (world.identity.capabilityMask & kWorldCapabilitySignalRelations))) {
+            (UsesSharedInit(worldTraceVintage) && (world.identity.capabilityMask & kWorldCapabilitySignalRelations))) {
             const auto* counts = reader.Take(kPackBytes<HkPackBodyWorldSignalCounts>);
             if (counts == nullptr ||
                 !ParsePackRow<HkPackBodyWorldSignalCounts>(counts, kPackBytes<HkPackBodyWorldSignalCounts>, &world))
@@ -1200,7 +1214,7 @@ CurrentWorldBodyDecodeResult CurrentWorldBodyImage::DecodeWithResult(
             return CurrentWorldBodyDecodeResult::Invalid;
         }
         decoded->Refresh();
-        if (!ValidateCurrentWorldSectionGroupsV1(decoded->view))
+        if (!ValidateMusicPartition(decoded->view) || !ValidateCurrentWorldSectionGroupsV1(decoded->view))
             return CurrentWorldBodyDecodeResult::Invalid;
         impl_ = std::move(decoded);
         return CurrentWorldBodyDecodeResult::Ok;

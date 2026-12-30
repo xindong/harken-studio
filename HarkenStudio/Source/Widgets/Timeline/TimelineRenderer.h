@@ -1,5 +1,6 @@
 #pragma once
 
+#include "TimelineClipContent.h"
 #include "TimelineTicks.h"
 
 #include "Core/AssetPipeline/WaveformCache.h"
@@ -18,6 +19,7 @@
 #include <QVector>
 
 #include <cstdint>
+#include <functional>
 #include <optional>
 
 class QPainter;
@@ -28,11 +30,13 @@ struct TimelineStyleView
 {
     QColor canvasBackground;
     QColor canvasBorder;
-    QColor placeholderText;
     QColor axisText;
     QColor accent;
     QColor textPrimary;
     QColor lasso;
+    QColor grid;
+    QColor dropTarget;
+    QColor hoverOverlay;
     DomainColors::Timeline timeline;
     DomainColors::Music music;
     WaveformStyle waveform;
@@ -40,33 +44,25 @@ struct TimelineStyleView
     ThemeMetrics metrics;
 };
 
+QColor timelineGridColor(const ThemeSnapshot& theme);
+
 struct TimelineLaneRect
 {
     QRect rect;
-    bool highlighted = false;
-    bool selected = false;
+    bool dropTarget = false;
     QColor accent;
+};
+
+struct TimelineMiniatureBar
+{
+    QRectF rect;
+    QColor color;
 };
 
 struct TimelineGridLine
 {
     QLine line;
     bool major = false;
-};
-
-enum class TimelineSemanticBandKind : uint8_t
-{
-    Nominal = 0,
-    Pickup,
-    Tail,
-    Unavailable
-};
-
-struct TimelineSemanticBand
-{
-    TimelineSemanticBandKind kind = TimelineSemanticBandKind::Nominal;
-    QRect rect;
-    QString label;
 };
 
 enum class TimelineClipVisualState : uint8_t
@@ -83,8 +79,6 @@ struct TimelineClipItem
     QIcon typeIcon;
     QColor objectColor;
     TimelineClipVisualState state = TimelineClipVisualState::Normal;
-    bool muted = false;
-    bool residual = false;
     int clipIndex = -1;
     QUuid guid;
     std::optional<int> emergencePixel;
@@ -97,6 +91,7 @@ struct TimelineClipItem
     QRect waveformViewport;
     double waveformStartFrame = 0.0;
     double waveformFrameCount = 0.0;
+    QVector<TimelineMiniatureBar> miniature;
 };
 
 struct TimelineCrossfadeRegion
@@ -123,19 +118,14 @@ struct TimelineMarker
     int labelMaxWidth = 0;
     bool selected = false;
     bool hovered = false;
-};
-
-struct TimelineNominalBar
-{
-    bool visible = false;
-    QRect rect;
+    bool outlined = false;
 };
 
 struct TimelineCursor
 {
     bool visible = false;
     int x = 0;
-    bool highlighted = false;
+    bool hovered = false;
 };
 
 struct TimelinePlayhead
@@ -165,41 +155,40 @@ struct TimelineLasso
 struct TimelineRenderData
 {
     QRect viewport;
+    QRect exposed; // The part that is painted. Empty means all of it.
     double viewOffset = 0;
-    qreal pxPerUnit = 0.0;
-    TimelineDomain domain = TimelineDomain::Absolute;
     QVector<TimelineLaneRect> laneRects;
     QVector<TimelineGridLine> gridLines;
     QVector<AmplitudeAxisTick> amplitudeTicks;
     TimeAxisTicks timeAxis;
     bool frameless = false;
     bool markerStrip = false;
-    QVector<TimelineSemanticBand> semanticBands;
     QVector<TimelineClipItem> clipItems;
     QVector<TimelineCrossfadeRegion> crossfadeRegions;
     QVector<TimelineMarker> markers;
-    TimelineNominalBar nominalBar;
     TimelineCursor editCursor;
     TimelinePlayhead playhead;
     TimelineDropIndicator dropIndicator;
     TimelineSnapGuide snapGuide;
     TimelineLasso lasso;
-    QString placeholder;
 };
 
 class TimelineRenderer
 {
 public:
     static int clipTitleHeight(const ThemeMetrics& metrics);
+    static QVector<TimelineMiniatureBar> miniatureBars(const TimelineMiniature& miniature, const QRectF& area, qreal rowLimit,
+                                                       const std::function<double(int64_t)>& pixelAt);
     static QRect markerHandleRect(int x, int height, TimelineMarkerShape shape,
                                   const ThemeMetrics::TimeAxis& geometry);
     static void render(QPainter& painter,
                        const TimelineStyleView& style,
                        const TimelineRenderData& data);
     static void drawVerticalLine(QPainter& painter, const QColor& color, int x, const QRect& bounds);
-    static void drawCursorLine(QPainter& painter, const QColor& color, int x, const QRect& bounds);
-    static void drawCursorHandle(QPainter& painter, const QColor& color, const QColor& outline,
-                                 const QRect& bounds);
+    static void drawCursorLine(QPainter& painter, const QColor& color, int x, const QRect& bounds,
+                               const QColor& hoverOverlay = {});
+    static void drawCursorHandle(QPainter& painter, const QColor& color, const QRect& bounds,
+                                 const QColor& hoverOverlay = {});
     static void drawTickSet(QPainter& painter,
                             const TimelineStyleView& style,
                             const TimelineTickSet& ticks,

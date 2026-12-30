@@ -48,6 +48,7 @@ struct CurveRenderHandle
     QPointF anchor;
     QPointF position;
     bool active = false;
+    bool hovered = false;
 };
 
 struct CurveRenderLasso
@@ -106,6 +107,7 @@ public:
     static void render(QPainter& painter,
                        const CurveStyle& style,
                        const CurveRenderData& data);
+    static QPointF handleWithin(const CurveStyle& style, const QRectF& bounds, const QPointF& position);
 };
 
 }

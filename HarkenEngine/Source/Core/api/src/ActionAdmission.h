@@ -26,6 +26,6 @@ VnResult PostActionWithValidation(
     ActionAdmissionValidator validator, const void* context,
     bool journalCall = true, const MonitorRequestContext& request = {},
     monitor::RequestObservation* observation = nullptr,
-    std::uint64_t ownerPackStableId = 0);
+    std::uint64_t ownerPackStableId = 0, const std::int64_t* position = nullptr);
 
 } // namespace harken::detail

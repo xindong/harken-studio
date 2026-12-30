@@ -37,12 +37,14 @@
 #include "Core/AI/AIDurableMemoryStore.h"
 #include "Core/AI/OpenAICompatibleLLMProvider.h"
 #include "Core/PanelInstanceRegistry.h"
+#include "Core/PartLayer.h"
 #include "Core/LayoutController.h"
 #include "Core/WindowPlacement.h"
 #include "Core/BuiltinLayouts.h"
 #include "Core/NamedLayoutStore.h"
 #include "Core/SelectionRouter.h"
 #include "Widgets/Selector/ObjectRefNavigation.h"
+#include "Widgets/Shared/PartArrivalText.h"
 #include "Core/StandaloneEditorDispatch.h"
 #include "Core/BusController.h"
 #include "Core/WorkspaceWindowManager.h"
@@ -79,10 +81,10 @@
 #include "Widgets/ConversionEditor/ConversionEditorPanel.h"
 #include "Widgets/GridEditor/GridEditorPanel.h"
 #include "Widgets/GridEditor/GridEditorWidget.h"
+#include "Widgets/Timeline/TimelineAudition.h"
 #include "Widgets/Timeline/TimelineEditorPanel.h"
 #include "Widgets/Information/InformationPanel.h"
 #include "Widgets/LogPanel/LogPanel.h"
-#include "Widgets/Blueprint/BlueprintCanvasWidget.h"
 #include "Widgets/Blueprint/BlueprintPanel.h"
 #include "Dialogs/AboutDialog.h"
 #include "Widgets/Assistant/AssistantPanel.h"
@@ -722,6 +724,8 @@ void MainWindow::initializeStructure(
                     [this](const QUuid& soundGuid, const QUuid& entryId) {
                 openExternalEditor(ExternalEditorSelection::source(soundGuid, entryId));
             });
+            connect(ed, &GridEditorPanel::externalEditorRequested, this,
+                    [this](const ExternalEditorSelection& selection) { openExternalEditor(selection); });
             wireStandaloneEditorPin(ed);
             return ed;
         };
@@ -778,19 +782,17 @@ void MainWindow::initializeStructure(
         info.createConfigured = [this](int id) -> QWidget* {
             auto* editor = new TimelineEditorPanel(this);
             editor->setPanelId(id);
+            new TimelineAudition(*editor, *auditionManager_);
             connect(editor, &TimelineEditorPanel::panelFocused, this, [this](int panelId) {
                 panelRegistry_->setLastFocusedPanelId(QStringLiteral("TimelineEditor"), panelId);
             });
-            connect(editor, &TimelineEditorPanel::laneSelectionRequested, this,
-                    [this](ProjectItem* track, const PlacementContext& context) {
+            connect(editor, &TimelineEditorPanel::inspectionRequested, this,
+                    [this](ProjectItem* item, const PlacementContext& context) {
                 if (selectionRouter_)
-                    selectionRouter_->selectItem(track, false, context);
+                    selectionRouter_->selectItem(item, false, context);
             });
-            connect(editor, &TimelineEditorPanel::clipSelectionRequested, this,
-                    [this](ProjectItem* target, const PlacementContext& context) {
-                if (selectionRouter_)
-                    selectionRouter_->selectItem(target, false, context);
-            });
+            connect(editor, &TimelineEditorPanel::auditionTargetRequested,
+                    this, &MainWindow::requestAuditionTarget);
             connect(editor, &TimelineEditorPanel::blueprintRequested, this,
                     [this](ProjectItem* subject, const PlacementContext& context) {
                 if (blueprintDock_)
@@ -897,14 +899,14 @@ void MainWindow::initializeStructure(
     }
     {
         SelectionRouter::Views v;
-        v.blueprintCanvas        = blueprintCanvas_;
+        v.blueprint              = blueprintPanel_;
         v.projectExplorer        = projectExplorer_;
         v.blueprintDock          = blueprintDock_;
         selectionRouter_->setViews(v);
     }
     {
         BusController::Views v;
-        v.blueprintCanvas    = blueprintCanvas_;
+        v.blueprint          = blueprintPanel_;
         v.blueprintDock      = blueprintDock_;
         busController_->setViews(v);
     }
@@ -1150,6 +1152,8 @@ void MainWindow::setupAudioEngine()
         if (!auditionTargetGuid_.isNull() && !auditionTarget())
             setAuditionTarget(nullptr);
     });
+    connect(&ProjectManager::instance(), &ProjectManager::itemMoved,
+            this, &MainWindow::reconcileAuditionTargets);
     connect(&ProjectManager::instance(), &ProjectManager::itemPropertyChanged,
             this, [this](ProjectItem* item, const QString& property, const QObject*) {
         if ((property == QStringLiteral("mode") || property == QStringLiteral("playType"))
@@ -1177,7 +1181,7 @@ void MainWindow::setupAudioEngine()
     if (ipcServer_)
     {
         registerDesktopEditorCommands({&AudioEngine::instance(), &ProjectManager::instance(),
-                                ipcServer_, this, projectExplorer_, blueprintCanvas_,
+                                ipcServer_, this, projectExplorer_, blueprintCanvas(),
                                 auditionManager_});
     }
 }
@@ -1602,14 +1606,18 @@ void MainWindow::setStatusMessage(const QString& message, LogEntry::Level level)
     QtControlSkin::setSemanticProperty(statusButton_, "logLevel", LogEntry::levelToString(level));
 }
 
+BlueprintCanvasWidget* MainWindow::blueprintCanvas() const
+{
+    return blueprintPanel_ ? blueprintPanel_->canvas() : nullptr;
+}
+
 void MainWindow::setupCentralDocks()
 {
-    auto* blueprintPanel = new BlueprintPanel();
-    blueprintCanvas_ = blueprintPanel->canvas();
-    blueprintCanvas_->setAuditionTarget(auditionTargetGuid_, auditionTargetLocked_);
-    connect(blueprintCanvas_, &BlueprintCanvasWidget::auditionTargetLockRequested,
+    blueprintPanel_ = new BlueprintPanel();
+    blueprintPanel_->setAuditionTarget(auditionTargetGuid_, auditionTargetLocked_);
+    connect(blueprintPanel_, &BlueprintPanel::auditionTargetLockRequested,
             this, &MainWindow::toggleAuditionTargetLock);
-    connect(blueprintPanel, &BlueprintPanel::meterDetachRequested, this,
+    connect(blueprintPanel_, &BlueprintPanel::meterDetachRequested, this,
         [this](const QVariantMap& state) {
             auto* panel = createMeterPanelWithId(panelRegistry_->allocatePanelId(QStringLiteral("Meter")), false);
             panel->restoreState(state);
@@ -1617,7 +1625,7 @@ void MainWindow::setupCentralDocks()
 
     blueprintDock_ = new ads::CDockWidget(tr("Blueprint"));
     blueprintDock_->setObjectName(QStringLiteral("BlueprintDock"));
-    blueprintDock_->setWidget(blueprintPanel, ads::CDockWidget::ForceNoScrollArea);
+    blueprintDock_->setWidget(blueprintPanel_, ads::CDockWidget::ForceNoScrollArea);
 
     controlPanel_ = new ControlPanel(this);
 }
@@ -2427,12 +2435,12 @@ void MainWindow::createPrimaryWorkspaceDocks()
 
 void MainWindow::connectWorkspaceWindowSignals()
 {
-    if (blueprintCanvas_) {
-        connect(blueprintCanvas_, &BlueprintCanvasWidget::nodeSelected,
+    if (blueprintPanel_) {
+        connect(blueprintPanel_, &BlueprintPanel::nodeSelected,
                 selectionRouter_, &SelectionRouter::onBlueprintNodeSelected);
-        connect(blueprintCanvas_, &BlueprintCanvasWidget::selectionCleared,
+        connect(blueprintPanel_, &BlueprintPanel::selectionCleared,
                 selectionRouter_, &SelectionRouter::onBlueprintSelectionCleared);
-        connect(blueprintCanvas_, &BlueprintCanvasWidget::nodeDoubleClicked,
+        connect(blueprintPanel_, &BlueprintPanel::nodeDoubleClicked,
                 selectionRouter_, &SelectionRouter::onBlueprintNodeDoubleClicked);
     }
 
@@ -2914,6 +2922,15 @@ void MainWindow::registerStandaloneEditorType(const QString& type, StandaloneEdi
     standaloneEditorTypes_.insert(type, std::move(info));
 }
 
+namespace {
+
+bool isTimelineLane(const ProjectItem& item)
+{
+    return item.type == ProjectItem::Type::Track || PartLayer::isPart(item);
+}
+
+}
+
 QWidget* MainWindow::createStandaloneEditorPanel(const QString& type)
 {
     QWidget* editor = createStandaloneEditorPanelWithId(
@@ -2924,13 +2941,9 @@ QWidget* MainWindow::createStandaloneEditorPanel(const QString& type)
                    || type == QLatin1String("GridEditor"))) {
         const StandaloneEditorTypeInfo ti = standaloneEditorTypes_.value(type);
         ProjectItem* item = currentStandaloneEditorSelection();
-        ProjectItem* track = type == QLatin1String("TimelineEditor") && item
-            && item->type == ProjectItem::Type::Track ? item : nullptr;
         if (type == QLatin1String("TimelineEditor")) item = TimelineEditorPanel::timelineOwner(item);
         if (ti.accepts && ti.accepts(item) && ti.bind)
             ti.bind(editor, item);
-        if (track)
-            if (auto* timeline = qobject_cast<TimelineEditorPanel*>(editor)) timeline->selectLane(track->guid());
     }
     return editor;
 }
@@ -3049,9 +3062,7 @@ QWidget* MainWindow::activeStandaloneEditorPanel(const QString& type,
 
 QWidget* MainWindow::openStandaloneEditor(const QString& type, ProjectItem* item)
 {
-    ProjectItem* track = nullptr;
     if (type == QLatin1String("TimelineEditor") && item) {
-        if (item->type == ProjectItem::Type::Track) track = item;
         item = TimelineEditorPanel::timelineOwner(item);
         if (!item) return nullptr;
     }
@@ -3076,8 +3087,6 @@ QWidget* MainWindow::openStandaloneEditor(const QString& type, ProjectItem* item
     const StandaloneEditorTypeInfo ti = standaloneEditorTypes_.value(type);
     if (item && ti.bind)
         ti.bind(editor, item);
-    if (track)
-        if (auto* timeline = qobject_cast<TimelineEditorPanel*>(editor)) timeline->selectLane(track->guid());
     setStandaloneEditorVisible(editor, true);
     editor->setFocus(Qt::OtherFocusReason);
     return editor;
@@ -3095,13 +3104,12 @@ void MainWindow::pushSelectionToStandaloneEditors(ProjectItem* item,
                 pushEffectSelectionToEditors(item->guid(), {});
             continue;
         }
-        if (type == QLatin1String("TimelineEditor") && item && item->type == ProjectItem::Type::Track) {
+        if (type == QLatin1String("TimelineEditor") && item && isTimelineLane(*item)) {
             auto* owner = TimelineEditorPanel::timelineOwner(item);
             ads::CDockWidget* matchingDock = nullptr;
             for (auto* timeline : allTimelineEditorPanels()) {
                 auto* dock = dockOfPanel(timeline);
                 if (!owner || timeline->boundItem() != owner || !dock || dock->isClosed()) continue;
-                timeline->selectLane(item->guid());
                 if (!matchingDock || timeline->panelId() == panelRegistry_->lastFocusedPanelId(type))
                     matchingDock = dock;
             }
@@ -3290,9 +3298,8 @@ void MainWindow::wireInspectorPanelSignals(InspectorPanel* panel)
         [this](int, const QString&, const QString&) { refreshInspectorDockTitles(); });
 
     connect(panel, &InspectorPanel::editorLaunchRequested, this,
-        [this](int, const QString& slot, ProjectItem* item,
-               const PlacementContext* placement) {
-            openEditorForSlot(slot, item, placement);
+        [this](int, const QString& slot, ProjectItem* item, const PlacementContext*) {
+            openEditorForSlot(slot, item);
         });
 }
 
@@ -3306,8 +3313,7 @@ void MainWindow::locateProjectItem(const QUuid& itemGuid)
     }
 }
 
-void MainWindow::openEditorForSlot(const QString& slot, ProjectItem* item,
-                                   const PlacementContext* placement)
+void MainWindow::openEditorForSlot(const QString& slot, ProjectItem* item)
 {
     if (EditorLaunchMap::isSlotDisabled(slot)) {
         if (statusBar())
@@ -3321,11 +3327,7 @@ void MainWindow::openEditorForSlot(const QString& slot, ProjectItem* item,
             statusBar()->showMessage(tr("The editor for this section is coming soon."), 4000);
         return;
     }
-    const std::optional<PlacementContext> context = placement
-        ? std::optional<PlacementContext>(*placement) : std::nullopt;
-    QWidget* editor = openStandaloneEditor(type, item);
-    if (auto* grid = qobject_cast<GridEditorPanel*>(editor))
-        grid->setPlacementContext(context);
+    openStandaloneEditor(type, item);
 }
 
 void MainWindow::showInspectorForItem(InspectorPanel* panel, ProjectItem* item)
@@ -3913,6 +3915,13 @@ void MainWindow::connectSignals()
         if (swapCount > 0)
             statusBar()->showMessage(
                 tr("Hot-swapped %1 audio file(s)").arg(swapCount), 5000);
+    });
+    connect(&ProjectManager::instance(), &ProjectManager::layersSettled, this,
+            [this](const QStringList& wrapped, const QStringList& detached) {
+        QStringList messages;
+        if (!wrapped.isEmpty()) messages.append(PartArrivalText::wrapped(wrapped));
+        if (!detached.isEmpty()) messages.append(PartArrivalText::detached(detached));
+        statusBar()->showMessage(messages.join(QStringLiteral("  ")), 8000);
     });
     auto* externalChangeTimer = new QTimer(this);
     externalChangeTimer->setSingleShot(true);
@@ -4907,7 +4916,7 @@ void MainWindow::onPlayRequested()
 
     if (ItemTypeCatalog::isAuditionable(selectedItem->type))
     {
-        uint32_t id = auditionManager_->playItem(*selectedItem);
+        uint32_t id = auditionManager_->playItem(*selectedItem, 0, auditionStart(*selectedItem));
         if (id != 0)
         {
             const auto audition = auditionManager_->getAudition(id);
@@ -4993,16 +5002,52 @@ void MainWindow::onStopPressed()
     }
 }
 
+namespace {
+
+ProjectItem* auditionOwner(ProjectItem* item)
+{
+    ProjectItem* segment = PartLayer::owningSegment(*item);
+    return segment ? segment : item;
+}
+
+}
+
 ProjectItem* MainWindow::auditionTarget() const
 {
     return ProjectManager::instance().findItemByGuid(auditionTargetGuid_);
 }
 
+// Playback starts at the cursor of the timeline that shows the object.
+std::optional<int64_t> MainWindow::auditionStart(const ProjectItem& item) const
+{
+    const QString type = QStringLiteral("TimelineEditor");
+    const TimelineEditorPanel* timeline = nullptr;
+    for (const auto& [id, widget] : panelRegistry_->instances(type)) {
+        const auto* panel = qobject_cast<const TimelineEditorPanel*>(widget);
+        if (panel && panel->isVisible() && panel->boundItem() == &item
+            && (!timeline || id == panelRegistry_->lastFocusedPanelId(type)))
+            timeline = panel;
+    }
+    if (!timeline || timeline->editCursor() <= timeline->contentExtent().start) return std::nullopt;
+    const auto cursor = timeline->cursorOnContent();
+    if (!cursor) return std::nullopt;
+    return TimelineAudition::sampleAt(*cursor);
+}
+
 void MainWindow::requestAuditionTarget(ProjectItem* item)
 {
     if (!item || !ItemTypeCatalog::isAuditionable(item->type)) return;
+    item = auditionOwner(item);
     followedAuditionTargetGuid_ = item->guid();
     if (!auditionTargetLocked_) setAuditionTarget(item);
+}
+
+void MainWindow::reconcileAuditionTargets()
+{
+    if (auto* followed = ProjectManager::instance().findItemByGuid(followedAuditionTargetGuid_))
+        followedAuditionTargetGuid_ = auditionOwner(followed)->guid();
+    if (auto* target = auditionTarget(); target && auditionOwner(target) != target)
+        setAuditionTarget(auditionOwner(target));
 }
 
 void MainWindow::toggleAuditionTargetLock(const QUuid& target)
@@ -5024,8 +5069,8 @@ void MainWindow::refreshAuditionTargetMarkers()
         projectExplorer_->setAuditionTarget(auditionTargetGuid_, auditionTargetLocked_);
     for (auto* hierarchy : allHierarchyPanels())
         hierarchy->setAuditionTarget(auditionTargetGuid_, auditionTargetLocked_);
-    if (blueprintCanvas_)
-        blueprintCanvas_->setAuditionTarget(auditionTargetGuid_, auditionTargetLocked_);
+    if (blueprintPanel_)
+        blueprintPanel_->setAuditionTarget(auditionTargetGuid_, auditionTargetLocked_);
 }
 
 void MainWindow::setAuditionTarget(ProjectItem* item)

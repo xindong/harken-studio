@@ -233,6 +233,7 @@ bool FeedResampler(VoiceRenderContext& ctx) {
             ctx.loopInfinite || ctx.loopPassesRemaining > 1;
         const std::uint64_t limit =
             wrapAtLimit ? ctx.loopEndFrame : ctx.pcm.frames;
+        if (ctx.srcCursor >= limit) return false;
         const std::uint64_t remaining = limit - ctx.srcCursor;
         std::uint32_t chunk = static_cast<std::uint32_t>(
             std::min<std::uint64_t>(kResampleChunkFrames,

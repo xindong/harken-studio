@@ -1,11 +1,15 @@
 #include "ObjectDocument.h"
 
 #include "../Core/ComponentCatalog.h"
+#include "../Core/Components/VSegment.h"
+#include "../Core/Components/VSelection.h"
 #include "../Core/FieldGroupJson.h"
 #include "../Core/FieldGroups.h"
 #include "../Core/ObjectCommand.h"
+#include "../Core/PartLayer.h"
 #include "../Core/PlayablePropertyAuthoringV1.h"
 #include "../Core/ProjectTypes.h"
+#include "../Core/TransitionSemantics.h"
 
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -85,6 +89,13 @@ std::optional<QJsonObject> buildObjectDocument(const ProjectData& project,
     });
     if (!components.isEmpty())
         info.insert(QStringLiteral("components"), components);
+
+    if (const auto* segment = item.comp<VSegment>())
+        info.insert(QStringLiteral("time"), segment->time.toPropertyJson());
+    if (const auto* selection = item.comp<VSelection>(); selection && TransitionSemantics::applies(*selection))
+        info.insert(QStringLiteral("effective_transitions"), TransitionSemantics::effectiveJson(*selection));
+    if (const auto* segment = PartLayer::owningSegment(item))
+        info.insert(QStringLiteral("owning_segment_id"), segment->guid().toString(QUuid::WithoutBraces));
 
     if (PlayablePropertyAuthoringV1::isDefinitionType(item.type))
         info.insert(QLatin1String(harkenplayableproperties::studio::kEnvelopeJsonKeyV1),

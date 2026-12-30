@@ -44,6 +44,8 @@ add_library(harken_editor_common STATIC
     PanelScrollArea.h
     ParameterControlHost.cpp
     ParameterControlHost.h
+    CountSpinBox.cpp
+    CountSpinBox.h
     LinearSliderPresenter.cpp
     LinearSliderPresenter.h
     ListFooter.cpp
@@ -102,8 +104,6 @@ add_library(harken_editor_common STATIC
     SourceRangeThumb.h
     ToastPresenter.cpp
     ToastPresenter.h
-    ValueSegmentedControl.cpp
-    ValueSegmentedControl.h
     WaveformRenderer.cpp
     WaveformRenderer.h
     WheelGuard.cpp

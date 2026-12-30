@@ -3,6 +3,7 @@
 #include "Core/AssetPipeline/AssetRegistry.h"
 #include "Core/AssetPipeline/PathUtils.h"
 #include "Core/Components/VSound.h"
+#include "Core/ItemTypeCatalog.h"
 #include "Widgets/Selector/ObjectRefWidget.h"
 #include "Widgets/Selector/ObjectRefNavigation.h"
 #include "Widgets/Selector/RefDomainAdapter.h"
@@ -15,6 +16,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QLabel>
 #include <QLineEdit>
 #include <QMouseEvent>
 #include <QScrollBar>
@@ -23,8 +25,10 @@
 #include <QTreeWidget>
 #include <QTreeWidgetItemIterator>
 
+#include <functional>
 #include <memory>
 #include <optional>
+#include <vector>
 
 using namespace harken::studio;
 
@@ -146,6 +150,90 @@ TEST_F(ObjectRefDropTest, CancellingAnOldWidgetDoesNotCloseAnotherWidgetsPicker)
     EXPECT_EQ(firstChanges, 0);
     EXPECT_EQ(secondChanges, 1);
     EXPECT_EQ(second.currentGuid(), masterBus_->guid());
+}
+
+TEST_F(ObjectRefDropTest, OnlyAnUnavailableReferenceLooksDisabled)
+{
+    ObjectRefWidget reference;
+    reference.setCurrentGuid(masterBus_->guid());
+    const auto* name = reference.findChild<QLabel*>(QStringLiteral("refName"));
+    const auto* pick = reference.findChild<QToolButton*>(QStringLiteral("refPick"));
+    ASSERT_TRUE(name && pick);
+    const auto expect = [&](bool editable, bool disabledLook) {
+        EXPECT_EQ(reference.canAcceptRef(RefId::projectObject(masterBus_->guid())), editable);
+        EXPECT_EQ(!pick->isHidden(), editable);
+        EXPECT_EQ(!name->isEnabled(), disabledLook);
+    };
+    expect(true, false);
+    reference.setReadOnly(true);
+    expect(false, false);
+    reference.setLocked(true);
+    expect(false, true);
+    reference.setReadOnly(false);
+    expect(false, true);
+    reference.setLocked(false);
+    expect(true, false);
+}
+
+TEST_F(ObjectRefDropTest, NoneIsAlwaysListedAndSaysWhyItCannotBeChosen)
+{
+    const RefId bus = RefId::projectObject(masterBus_->guid());
+    const std::vector<RefId> none{RefId::projectObject(QUuid())};
+    ObjectRefWidget reference;
+    std::vector<RefId> changes;
+    QObject::connect(&reference, &ObjectRefWidget::refChanged, [&](const RefId& ref) { changes.push_back(ref); });
+    const auto pickNone = [&](bool allowed) {
+        changes.clear();
+        reference.openSelector();
+        SelectorWindow* picker = nullptr;
+        for (auto* window : QApplication::topLevelWidgets())
+            if (auto* selector = qobject_cast<SelectorWindow*>(window); selector && selector->isVisible()) picker = selector;
+        ASSERT_NE(picker, nullptr);
+        auto* tree = picker->findChild<QTreeWidget*>();
+        QTreeWidgetItem* row = nullptr;
+        for (QTreeWidgetItemIterator it(tree); *it; ++it)
+            if (const QVariant ref = (*it)->data(0, kRoleRefId); ref.isValid() && ref.value<RefId>().isNull()) row = *it;
+        ASSERT_NE(row, nullptr);
+        EXPECT_EQ(row->flags().testFlag(Qt::ItemIsEnabled), allowed);
+        EXPECT_EQ(row->toolTip(0).isEmpty(), allowed);
+        tree->setCurrentItem(row);
+        picker->accept();
+    };
+    const std::vector<std::pair<const char*, std::function<void()>>> states{
+        {"object", [&] { reference.setCurrentRef(bus); }},
+        {"missing", [&] { reference.setUnresolvedReference(QStringLiteral("gone")); }},
+        {"mixed", [&] { reference.setIndeterminate(); }}};
+    for (const auto& [name, show] : states) {
+        SCOPED_TRACE(name);
+        show();
+        reference.setRequired(true);
+        pickNone(false);
+        EXPECT_TRUE(changes.empty());
+        reference.setRequired(false);
+        pickNone(true);
+        EXPECT_EQ(changes, none);
+        pickNone(true);
+        EXPECT_TRUE(changes.empty());
+    }
+    reference.setCurrentRef(bus);
+    reference.setSelectionError([](const RefId& ref) { return ref.isNull() ? QStringLiteral("needed") : QString(); });
+    pickNone(false);
+    EXPECT_TRUE(changes.empty());
+    EXPECT_EQ(reference.currentGuid(), masterBus_->guid());
+}
+
+TEST_F(ObjectRefDropTest, AnEmptyReferenceNamesWhatItExpects)
+{
+    ObjectRefWidget reference;
+    const auto* name = reference.findChild<QLabel*>(QStringLiteral("refName"));
+    for (const auto type : ItemTypeCatalog::allTypes()) {
+        reference.setFilterType(type);
+        reference.setCurrentRef(RefId::projectObject(QUuid()));
+        const QString none = name->text();
+        EXPECT_TRUE(none.contains(ItemTypeCatalog::displayName(type))) << none.toStdString();
+        reference.setIndeterminate();
+        EXPECT_NE(name->text(), none);
+    }
 }
 
 TEST_F(ObjectRefDropTest, DeferredNavigationDoesNotOpenAReplacedOrDestroyedReference)

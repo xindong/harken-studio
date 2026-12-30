@@ -68,6 +68,7 @@ namespace harken::studio {
     class LogPanel;
     class PublisherPanel;
     class BlueprintCanvasWidget;
+    class BlueprintPanel;
     class AssistantPanel;
     class AIAssistantService;
     class IPCServer;
@@ -182,8 +183,9 @@ public:
 
     harken::studio::AuditionManager* auditionManager() const { return auditionManager_; }
     ProjectItem* auditionTarget() const;
+    std::optional<int64_t> auditionStart(const ProjectItem& item) const;
 
-    BlueprintCanvasWidget* blueprintCanvas() const { return blueprintCanvas_; }
+    BlueprintCanvasWidget* blueprintCanvas() const;
 
     struct StandaloneEditorTypeInfo {
         QString label;
@@ -334,6 +336,7 @@ private:
     void enforceDisabledDocks();
     FileViewerPanel* focusedFileViewerPanel() const;
     void requestAuditionTarget(ProjectItem* item);
+    void reconcileAuditionTargets();
     void setAuditionTarget(ProjectItem* item);
     void toggleAuditionTargetLock(const QUuid& target);
     void refreshAuditionTargetMarkers();
@@ -378,7 +381,7 @@ private:
     
     ads::CDockWidget* blueprintDock_ = nullptr;
 
-    BlueprintCanvasWidget* blueprintCanvas_ = nullptr;
+    BlueprintPanel* blueprintPanel_ = nullptr;
 
     ads::CDockManager* dockManager_ = nullptr;
 
@@ -422,8 +425,7 @@ private:
     void wireInspectorPanelSignals(InspectorPanel* panel);
     void locateProjectItem(const QUuid& itemGuid);
 
-    void openEditorForSlot(const QString& slot, ProjectItem* item,
-                           const PlacementContext* placement);
+    void openEditorForSlot(const QString& slot, ProjectItem* item);
 
     void showInspectorForItem(InspectorPanel* panel, ProjectItem* item);
 

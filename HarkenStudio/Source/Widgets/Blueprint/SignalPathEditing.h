@@ -78,8 +78,12 @@ SignalPathConnectPlan prepareSignalPathConnect(const SignalPathGraph& graph,
     SignalPathEndpoint from, SignalPathEndpoint to, bool addSend);
 SignalPathConnectPlan prepareSignalPathConnect(const SignalPathGraph& graph,
     const SignalPathConnectRequest& request);
+// Leads all sources to one Bus in a single step.
+SignalPathConnectPlan prepareSignalPathConnect(const SignalPathGraph& graph,
+    const std::vector<SignalPathEndpoint>& sources, SignalPathEndpoint bus, bool addSend);
 SignalPathConnectPlan prepareSignalPathNodeDrop(const SignalPathGraph& graph,
     const std::vector<SignalPathEndpoint>& sources, SignalPathEndpoint target);
+bool signalPathEdgeDeletable(const SignalPathGraph& graph, size_t edgeIndex);
 SignalPathConnectPlan prepareSignalPathDisconnect(const SignalPathGraph& graph,
     const std::vector<size_t>& edgeIndices);
 bool applySignalPathConnect(SignalPathConnectPlan plan);

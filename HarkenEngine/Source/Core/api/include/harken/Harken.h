@@ -2617,6 +2617,13 @@ typedef struct VnActionStepResult {
  * VN_STALE_HANDLE, never a fallback to the default context. */
 VnResult Vn_PostAction(const VnPostActionDesc* desc,
                        VnActionFiringHandle* outFiring);
+
+/* Start an immediate Play at the requested frame without rendering a prefix.
+ * Segment and Track use signed mix frames relative to Entry. Sound uses
+ * nonnegative source PCM frames. The end is exclusive, even for loops.
+ * Containers and Actions without a single immediate Play have no single cursor. */
+VnResult Vn_PostActionAtPosition(const VnPostActionDesc* desc, int64_t positionFrame,
+                                  VnActionFiringHandle* outFiring);
 VnResult Vn_StopActionFiring(VnActionFiringHandle firing, uint32_t fadeMs);
 VnResult Vn_QueryActionFiring(VnActionFiringHandle firing,
                               VnActionFiringInfo* outInfo);
@@ -2732,13 +2739,14 @@ enum {
     VN_MUSIC_ACTION_FAILED = 5,
 };
 
-/* positionFrame is an absolute output-frame offset from the start of
- * the musical content. Non-seek commands require zero. */
+/* positionFrame is in mix frames relative to Entry, negative in the pickup.
+ * Query, seek and Vn_PostActionAtPosition use the same origin. A seek before
+ * the content goes to its start. Non-seek commands require zero. */
 typedef struct VnMusicActionControlV1 {
     uint32_t structSize;
     VnMusicActionCommand command;
     VnActionFiringHandle firing;
-    uint64_t positionFrame;
+    int64_t positionFrame;
 } VnMusicActionControlV1;
 
 /* The position and generation describe the first authored music root.
@@ -2748,7 +2756,7 @@ typedef struct VnMusicActionStatusV1 {
     VnMusicActionState state;
     VnActionFiringHandle firing;
     uint64_t transportGeneration;
-    uint64_t positionFrame;
+    int64_t positionFrame;
     uint64_t effectiveMixFrame;
     uint32_t rootCount;
     uint32_t mixRate;

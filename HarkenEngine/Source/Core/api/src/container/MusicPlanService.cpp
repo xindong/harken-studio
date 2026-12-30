@@ -528,6 +528,20 @@ void DiscardUnpublishedTrees(harken::EngineMusicSession& session) noexcept {
 }
 } // namespace
 
+// Deferred preparation can commit the first streamed Start exactly at the
+// exclusive publication cutoff. Include only that occupied page, subject to
+// the same deferred, aggregate and arm blockers as the original request.
+U64 IncludeCommittedMusicStart(const harken::Engine& engine, U64 through) noexcept {
+    const auto& pool = engine.timelinePool;
+    if (!engine.musicSession || through >= pool.WindowEndFrame()) return through;
+    for (const auto& tree : engine.musicSession->trees) {
+        if (!tree->activated || tree->cancelled || tree->failed || tree->plan.paused ||
+            !tree->root.demand.hasStreams || tree->base != through) continue;
+        return pool.LastCommittedPageEnd(through, SaturatingAdd(through, pool.QuantumFrames()));
+    }
+    return through;
+}
+
 // A cold Action can materialize after the normal child service pass. Both
 // timeline and variable publication must leave its first page writable until
 // the installed voices have been acknowledged and filed by the logic thread.
@@ -536,9 +550,21 @@ std::uint64_t LimitMusicStartPublication(const harken::Engine& engine, U64 throu
     const auto cutoff = engine.timelinePool.PublishCutoffFrame();
     if (through <= cutoff) return through;
     const auto quantum = engine.timelinePool.QuantumFrames();
+    const auto writable = FirstWritableMusicFrame(engine);
     for (const auto& tree : engine.musicSession->trees) {
-        if (!tree->activated || tree->cancelled || tree->failed || tree->base < cutoff || tree->base >= through)
-            continue;
+        if (!tree->activated || tree->cancelled || tree->failed) continue;
+        // A live write can still cover its original pickup on the next
+        // preparation pass. Keep that page open only until the mixer owns it.
+        const auto* pending = tree->proposal.get();
+        if (pending && pending->write && !pending->rejected && !tree->plan.paused) {
+            for (const auto& item : pending->media) {
+                if (!item.reservation || item.preflight || item.pollingFor) continue;
+                const auto first = tree->transport.ToMixFrame(item.need.required.first);
+                if (first >= writable && first < through)
+                    through = first - first % quantum;
+            }
+        }
+        if (tree->base < cutoff || tree->base >= through) continue;
         for (const auto& leaf : tree->leaves) {
             if (!leaf->child || leaf->withdrawn) continue;
             const auto& ref = leaf->child->service;
@@ -876,15 +902,27 @@ VnResult PrepareMusicTree(ContainerPreparationContext& context,
     auto* action = context.actionQueueInitialization.plan;
     if (!action) return VN_BAD_PACK;
     const auto& history = action->musicHistory ? *action->musicHistory : session.history;
-    const auto status = mu::LocateAt(inputs.Reader(), request, history, planned);
-    if (status != VN_OK) return status;
-    // Direct placement resolves the actual first section, including a
-    // Container's entrance rules. A deferred Play inherits the public cursor.
-    if (!planned.instances.empty())
-        tree->contentStart = std::min<mu::I64>(0, static_cast<mu::I64>(tree->base) - planned.instances.front().entry);
-    if (clock.generation > 1 && clock.position) {
+    const bool inherit = clock.generation > 1;
+    if ((inherit || action->startPosition) && context.root.kind != harken::PlayableKindV1::Container) {
+        // Do not open media from the skipped prefix just to measure the timeline.
+        const auto rc = mu::TimelineBounds(node, inputs.Reader().mixRate, tree->contentStart, tree->contentEnd);
+        if (rc != VN_OK) return rc;
+    } else {
+        const auto status = mu::LocateAt(inputs.Reader(), request, history, planned);
+        if (status != VN_OK) return status;
+        // Direct placement resolves the actual first section, including a
+        // Container's entrance rules. A deferred Play inherits the public cursor.
+        if (!planned.instances.empty())
+            tree->contentStart = std::min<mu::I64>(0, static_cast<mu::I64>(tree->base) - planned.instances.front().entry);
+        if (!planned.instances.empty() && planned.instances.front().window.last != mu::forever) {
+            const auto& root = planned.instances.front();
+            tree->contentEnd = static_cast<mu::I64>(root.window.last - tree->base) + tree->contentStart;
+        }
+    }
+    if (inherit || action->startPosition) {
         request.mode = mu::StartMode::Position;
-        request.position = tree->contentStart + static_cast<mu::I64>(clock.position);
+        request.position = inherit ? std::max(clock.position, tree->contentStart) : *action->startPosition;
+        if (request.position < tree->contentStart || request.position >= tree->contentEnd) return VN_INVALID_ARG;
         if (const auto rc = mu::LocateAt(inputs.Reader(), request, history, planned); rc != VN_OK) return rc;
     }
     if (clock.frozenAt != mu::forever) {
@@ -1640,7 +1678,9 @@ VnResult ProveMedia(harken::Engine& engine, Tree& tree, Proposal& proposed, U64 
             });
         if (pending == proposed.plan.changes.end()) return VN_OK;
         proposed.refused.push_back(pending->attempt);
-        const auto restored = mu::WithdrawUnstarted(proposed.plan, pending->attempt, earliest, proposed.plan);
+        MusicInputs inputs(engine, tree, tree.transport.ToMixFrame(earliest));
+        const auto restored = mu::WithdrawUnstarted(inputs.Reader(), proposed.plan, pending->attempt, earliest,
+            engine.musicSession->history, proposed.plan);
         if (restored != VN_OK) return restored;
         proposed.rejected = false;
         proposed.rejectedOwner = 0;
@@ -1938,8 +1978,13 @@ VnResult ProjectProposalClock(harken::Engine& engine, Tree& tree, Proposal& prop
     if (rebased != VN_OK || !mu::SelectionNeedsRefresh(plan, history)) return rebased;
     MusicInputs inputs(engine, tree, tree.transport.ToMixFrame(earliest));
     mu::TreePlan projected;
-    const auto refreshed = mu::RefreshSelections(inputs.Reader(), plan, plan.origin.service, history, projected);
+    // Reprojection precedes media proof and must finish in this call, even
+    // when the plan came from a time-sliced seek.
+    auto service = plan.origin.service;
+    service.work = mu::forever;
+    const auto refreshed = mu::RefreshSelections(inputs.Reader(), plan, service, history, projected);
     if (refreshed != VN_OK) return refreshed;
+    if (projected.moreWork) return VN_BACKPRESSURE;
     // A released reservation gets a new revision. Keep the published
     // bindings only if replay produced exactly the same ordered draws.
     if (std::equal(plan.selections.begin(), plan.selections.end(), projected.selections.begin(),
@@ -1948,7 +1993,9 @@ VnResult ProjectProposalClock(harken::Engine& engine, Tree& tree, Proposal& prop
     })) {
         for (std::size_t i = 0; i < plan.selections.size(); ++i)
             plan.selections[i].revision = projected.selections[i].revision;
-        return VN_OK;
+        // An unmounted successor has no ticket yet. Its fade deadline
+        // can move even when every existing draw stayed the same.
+        if (!mu::SelectionNeedsRefresh(plan, history)) return VN_OK;
     }
     std::erase_if(proposal.media, [&](const auto& entry) {
         return !entry.pollingFor && std::none_of(projected.leaves.begin(), projected.leaves.end(),
@@ -2054,8 +2101,8 @@ VnResult AdoptProposal(harken::Engine& engine, harken::EnginePlayableServiceRow&
         child.musicLeaf->proof = item->proof;
     }
     auto history = session.history;
-    for (const auto& ticket : tree.plan.selections)
-        if (!ContainsAttempt(candidate.plan, ticket.attempt)) mu::AbandonSelections(ticket.attempt, history);
+    if (tree.plan.origin.identity.transport != candidate.plan.origin.identity.transport)
+        ReleaseMusicHistory(tree, history);
     if (tree.root.demand.hasStreams) {
         for (const auto& leaf : tree.leaves)
             if (!leaf->withdrawn && leaf->media && leaf->planned.need.required.first >= now &&
@@ -2428,7 +2475,9 @@ void ReconcileWaiting(harken::Engine& engine, Tree& tree, Proposal& next, U64 no
 VnResult ApplyWithdrawal(harken::Engine& engine, harken::EnginePlayableServiceRow& row, Tree& tree,
     const mu::Attempt& attempt, U64 now, U64 earliest, mu::Withdrawal scope, Proposal* replacement) {
     Proposal restored;
-    const auto result = mu::WithdrawUnstarted(tree.plan, attempt, earliest, restored.plan, scope);
+    MusicInputs inputs(engine, tree, tree.transport.ToMixFrame(earliest));
+    const auto result = mu::WithdrawUnstarted(inputs.Reader(), tree.plan, attempt, earliest,
+        engine.musicSession->history, restored.plan, scope);
     if (result != VN_OK) return result;
     restored.through = std::min(tree.through, earliest);
     const auto adopted = AdoptProposal(engine, row, tree, restored, now);
@@ -3557,7 +3606,7 @@ bool MusicTreeFinished(harken::EnginePlayableServiceRow& row, std::uint64_t fram
 }
 
 VnResult PrepareMusicSeek(harken::Engine& engine, Tree& old, harken::MusicSeekRoot& root,
-    mu::SelectionHistory& history, U64 position, U64 at, bool& waiting) {
+    mu::SelectionHistory& history, mu::I64 position, U64 at, bool& waiting) {
     auto* row = engine.ResolvePlayableService(old.service);
     if (!row || !row->scheduleAggregate || !row->scheduleAggregate->musicTree ||
         row->scheduleAggregate->musicTree->tree.get() != &old || old.cancelled || old.failed ||
@@ -3578,14 +3627,23 @@ VnResult PrepareMusicSeek(harken::Engine& engine, Tree& old, harken::MusicSeekRo
     tree.base = at;
     tree.through = PreparationThrough(engine, at);
     tree.nextOrdinal = old.nextOrdinal;
-    if (old.plan.origin.identity.transport == mu::forever || position > INT64_MAX) return VN_INVALID_ARG;
+    if (old.plan.origin.identity.transport == mu::forever) return VN_INVALID_ARG;
+    if (tree.root.handle->self.kind == harken::PlayableKindV1::Container) {
+        tree.contentStart = old.contentStart;
+        tree.contentEnd = old.contentEnd;
+    } else {
+        const auto rc = mu::TimelineBounds(tree.root, engine.config.mixRate.SampleRate(),
+                                           tree.contentStart, tree.contentEnd);
+        if (rc != VN_OK) return rc;
+    }
+    position = std::max(position, tree.contentStart);
+    if (position >= tree.contentEnd) return VN_INVALID_ARG;
     tree.plan.origin = old.plan.origin;
     auto& origin = tree.plan.origin;
     ++origin.identity.transport;
     origin.identity.mixOffset = 0;
     origin.mode = mu::StartMode::Position;
-    tree.contentStart = old.contentStart;
-    origin.position = tree.contentStart + static_cast<mu::I64>(position);
+    origin.position = position;
     // Allow a control pass one layout step per frame of publication lead.
     // A long random queue can yield without imposing any depth or time limit.
     const U64 work = static_cast<U64>(engine.config.blockFrames) *

@@ -8,10 +8,10 @@
 #include "Core/FontManager.h"
 #include "Core/NumericFormat.h"
 #include "Core/ThemeManager.h"
+#include "Widgets/Common/CountSpinBox.h"
 #include "Widgets/Common/DecimalSpinBox.h"
 #include "Widgets/Common/ParameterBinding.h"
 #include "Widgets/Common/ParameterControlHost.h"
-#include "Widgets/Common/ValueSegmentedControl.h"
 
 #include <QEvent>
 #include <QDataStream>
@@ -122,7 +122,7 @@ struct NodeContentEditor::Row
     ParameterBinding* binding = nullptr;
     DecimalSpinBox* editor = nullptr;
     QStackedWidget* valueStack = nullptr;
-    ValueSegmentedControl* loop = nullptr;
+    CountSpinBox* loop = nullptr;
     QWidget* loopHost = nullptr;
     bool editingValue = false;
 };
@@ -161,34 +161,17 @@ NodeContentEditor::NodeContentEditor(const NodeContentInfo& info, NodeContentFie
             row->loopHost = new QWidget(this);
             auto* layout = new QHBoxLayout(row->loopHost);
             layout->setContentsMargins(0, 0, 0, 0);
-            row->loop = new ValueSegmentedControl(row->loopHost);
+            row->loop = new CountSpinBox(row->loopHost);
             row->loop->setObjectName(QStringLiteral("nodeEditor_loopCount"));
-            row->loop->setSegments(row->property.segments);
             row->loop->installEventFilter(this);
-            for (auto* button : row->loop->findChildren<QToolButton*>())
-                button->installEventFilter(this);
             layout->addWidget(row->loop);
             row->loopHost->hide();
             row->value->installEventFilter(this);
-            Row* entry = row.get();
-            connect(row->loop, &ValueSegmentedControl::segmentPicked, this,
-                [this, field, entry](const QVariant& value) {
-                    entry->loopHost->hide();
-                    entry->valueStack->show();
-                    emit valueCommitted(field, value);
-                    emit editingClosed();
-                });
-            connect(row->loop, &ValueSegmentedControl::numericEditBegan, this,
-                [this, field]() { emit editBegan(field); });
-            connect(row->loop, &ValueSegmentedControl::numericPreviewed, this,
-                [this, field](const QVariant& value) { emit editPreviewed(field, value); });
-            connect(row->loop, &ValueSegmentedControl::numericEditEnded, this,
-                [this, field, entry](bool committed) {
-                    entry->loopHost->hide();
-                    entry->valueStack->show();
-                    emit editEnded(field, committed);
-                    emit editingClosed();
-                });
+            connect(row->loop, &QSpinBox::valueChanged, this,
+                [this, field](int value) { emit valueCommitted(field, value); });
+            connect(row->loop, &QSpinBox::editingFinished, this, [this, host = row->loopHost] {
+                if (!host->isHidden()) finishEditing(true);
+            });
         } else {
             row->slider = new ParameterControlHost(row->property.label,
                 ParameterPresenterContext::InspectorFloat,
@@ -409,7 +392,7 @@ void NodeContentEditor::setValues(const NodeContentInfo& info)
             } else if (row->field == NodeContentField::Loop) {
                 const auto count = info.loopCount.value_or(1);
                 row->value->setText(count == 0 ? kPositiveInfinityText : QString::number(count));
-                if (row->loop && !row->loop->isEditing()) row->loop->setValue(count);
+                row->loop->setCount(count);
             } else {
                 const double value = fieldValue(info, row->field);
                 row->value->setText(value <= -96.0 ? kNegativeInfinityText
@@ -419,12 +402,6 @@ void NodeContentEditor::setValues(const NodeContentInfo& info)
         }
     }
     updateMetrics();
-}
-
-void NodeContentEditor::setContext(const QString& context)
-{
-    for (const auto& row : rows_)
-        if (row->loop) row->loop->setContext(context + QStringLiteral("/loopCount"));
 }
 
 void NodeContentEditor::setRouteGainMode(bool enabled)
@@ -450,11 +427,10 @@ void NodeContentEditor::setRouteGainMode(bool enabled)
 }
 
 void NodeContentEditor::prepareForReuse(const NodeContentInfo& info, NodeContentFields fields,
-                                      int columnWidth, bool routeGain, const QString& context)
+                                      int columnWidth, bool routeGain)
 {
     {
         const QScopedValueRollback guard(metricsSuspended_, true);
-        setContext(context);
         setValues(info);
         if (fields_ != fields) setFields(fields);
         setLabelWidth(columnWidth);
@@ -484,6 +460,7 @@ bool NodeContentEditor::beginValueEditingAt(const QPoint& position)
             row->valueStack->hide();
             row->loopHost->show();
             row->loop->setFocus(Qt::MouseFocusReason);
+            row->loop->selectAll();
         } else {
             const QSignalBlocker blocker(row->editor);
             row->editor->setValue(row->binding->value());
@@ -618,8 +595,8 @@ void NodeContentEditor::finishEditing(bool committed, std::optional<NodeContentF
                 else row->binding->cancelEdit();
             }
             if (row->loopHost) {
-                if (committed) row->loop->commitNumericEdit();
-                else row->loop->cancelNumericEdit();
+                if (committed) row->loop->interpretText();
+                else row->loop->discardEdit();
                 row->loopHost->hide();
                 row->valueStack->setVisible(fields_.testFlag(row->field));
             }

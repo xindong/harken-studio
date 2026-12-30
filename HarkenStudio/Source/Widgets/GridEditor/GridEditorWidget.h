@@ -1,6 +1,6 @@
 #pragma once
 
-#include "Core/PlacementContext.h"
+#include "Core/ExternalEditorSelection.h"
 #include "Core/ProjectTypes.h"
 
 #include <QUuid>
@@ -47,7 +47,6 @@ public:
     SelectionListWidget* selectionList() const { return selectionList_; }
     QString statusText() const;
 
-    void setPlacementContext(const std::optional<PlacementContext>& placement);
     void drillInto(const QUuid& target);
     void drillBackTo(int depth);
 
@@ -61,6 +60,7 @@ signals:
     void navigateToItem(const QUuid& itemGuid);
     void locateItem(const QUuid& itemGuid);
     void sourceEditorRequested(const QUuid& soundGuid, const QUuid& entryId);
+    void externalEditorRequested(const ExternalEditorSelection& selection);
 
 protected:
     void showEvent(QShowEvent* event) override;
@@ -76,7 +76,6 @@ private:
     ProjectItem* boundItem_ = nullptr;
     ProjectItem* displayItem_ = nullptr;
     std::vector<QUuid> drillPath_;
-    std::optional<PlacementContext> placement_;
 
     QWidget* crumbBar_ = nullptr;
     QWidget* crumbsHost_ = nullptr;

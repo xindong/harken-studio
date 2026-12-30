@@ -8,8 +8,11 @@
 #include "harken_project_schema/ProjectInput.h"
 #include "harken_studio_build/VoiceLimitTable.h"
 
+#include <harken_studio_build/MusicProgram.h>
+
 #include <map>
 #include <memory>
+#include <optional>
 #include <set>
 #include <unordered_map>
 #include <vector>
@@ -41,6 +44,8 @@ public:
     std::vector<harkencurrentworldcompiler::ContainerAuthoringV1> containers;
     std::vector<harkencurrentworldcompiler::TransitionProgramAuthoringV1>
         transitions;
+    // Replaces the containers and the transitions, which only the old format has.
+    std::optional<harken::studio::build::MusicDefinitions> music;
     std::vector<harkencurrentworldcompiler::ActionProgramAuthoringV1> actions;
     std::vector<harkencurrentworldcompiler::DuckingSendAuthoringV1> duckingSends;
     bool emitEmptySignalTables = false;

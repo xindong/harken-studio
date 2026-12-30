@@ -5,6 +5,7 @@
 
 #include <QFontMetrics>
 #include <QPainter>
+#include <QPolygonF>
 
 #include <algorithm>
 #include <cmath>
@@ -151,10 +152,14 @@ TimeAxisTicks buildNanosecondTimeAxisTicks(NanosecondPosition start, double span
         return static_cast<int64_t>(std::clamp(
             tickStep(std::max(double(std::max<int64_t>(1, minimumStep)), span * labelWidth / width)), 1.0, 5e18));
     };
+    const auto labelDecimals = [format](int64_t step) {
+        const int decimals = axisDecimalsForStep(double(step) / 1e9, 3);
+        return format == TimeAxisLabelFormat::MinutesSecondsMilliseconds && decimals == 1 ? 2 : decimals;
+    };
     int64_t majorStep = stepForDecimals(0);
     if (format == TimeAxisLabelFormat::MinutesSecondsMilliseconds) {
         for (;;) {
-            const int64_t nextStep = stepForDecimals(axisDecimalsForStep(double(majorStep) / 1e9, 3));
+            const int64_t nextStep = stepForDecimals(labelDecimals(majorStep));
             if (nextStep <= majorStep)
                 break;
             majorStep = nextStep;
@@ -163,7 +168,7 @@ TimeAxisTicks buildNanosecondTimeAxisTicks(NanosecondPosition start, double span
     const int64_t minorStep = majorStep >= 5 && majorStep / 5 >= minimumStep ? majorStep / 5 : majorStep;
     result.majorStep = double(majorStep) / 1e9;
     result.minorStep = double(minorStep) / 1e9;
-    const int decimals = axisDecimalsForStep(result.majorStep, 3);
+    const int decimals = labelDecimals(majorStep);
     const int64_t remainder = start.nanoseconds % minorStep;
     const int64_t offset = remainder < 0 ? -remainder
         : remainder > 0 ? minorStep - remainder : start.fraction > 0.0 ? minorStep : 0;
@@ -186,7 +191,7 @@ TimeAxisTicks buildNanosecondTimeAxisTicks(NanosecondPosition start, double span
                 labelIndices.append(result.ticks.size());
             }
         }
-        result.ticks.append({double(value) / 1e9, x, major, {}, false, {}, value});
+        result.ticks.append({double(value) / 1e9, x, major, {}, false, value});
         if (value > std::numeric_limits<int64_t>::max() - minorStep)
             break;
         value += minorStep;
@@ -201,44 +206,35 @@ TimeAxisTicks buildNanosecondTimeAxisTicks(NanosecondPosition start, double span
 void drawTimeAxisRuler(QPainter& painter, const QColor& gridColor, const QColor& textColor,
     const ThemeMetrics::TimeAxis& geometry,
     const QRect& bounds, int tickBottom, const TimeAxisTicks& ticks, FontRole role,
-    TimeAxisLabelAlignment alignment, bool pairedLabels)
+    TimeAxisLabelAlignment alignment, TimeAxisTickEdge edge)
 {
     painter.save();
     painter.setClipRect(bounds, Qt::IntersectClip);
     painter.setRenderHint(QPainter::Antialiasing, false);
-    const QFont primaryFont = FontManager::instance().getFont(role);
-    const QFont secondaryFont = FontManager::instance().getFont(FontRole::Caption);
-    const QFontMetrics metrics(primaryFont, painter.device());
-    const QFontMetrics secondaryMetrics(secondaryFont, painter.device());
-    const int secondaryHeight = pairedLabels ? secondaryMetrics.height() : 0;
+    const QFont font = FontManager::instance().getFont(role);
+    const QFontMetrics metrics(font, painter.device());
+    const bool hanging = edge == TimeAxisTickEdge::Top;
+    const QRect labels = hanging ? bounds.adjusted(0, geometry.minorTickLength, 0, 0)
+                                 : bounds.adjusted(0, 0, 0, -geometry.majorTickLength);
     int lastLabelRight = bounds.left();
     for (const auto& tick : ticks.ticks) {
         const int x = bounds.left() + tick.pixel;
-        painter.setPen(timeAxisTickColor(gridColor, tick.major));
-        const int tickHeight = tick.major ? geometry.majorTickLength : geometry.minorTickLength;
-        painter.drawLine(x, tickBottom + 1 - tickHeight, x, tickBottom);
+        painter.setPen(timeAxisTickColor(gridColor, tick.major, tick.beat));
+        const int tickHeight = tick.major ? geometry.majorTickLength
+            : tick.beat ? (geometry.majorTickLength + geometry.minorTickLength) / 2 : geometry.minorTickLength;
+        const int tickTop = hanging ? bounds.top() : tickBottom + 1 - tickHeight;
+        painter.drawLine(x, tickTop, x, tickTop + tickHeight - 1);
         if (tick.label.isEmpty())
             continue;
-        const int textWidth = std::max(metrics.horizontalAdvance(tick.label),
-            pairedLabels ? secondaryMetrics.horizontalAdvance(tick.secondaryLabel) : 0);
+        const int textWidth = metrics.horizontalAdvance(tick.label);
         const int padding = geometry.labelPadding;
         const int left = alignment == TimeAxisLabelAlignment::AfterTick ? x + padding
             : std::clamp(x - textWidth / 2, bounds.left() + padding,
                 std::max(bounds.left() + padding, bounds.right() - padding - textWidth));
         if (left >= lastLabelRight + padding && left + textWidth <= bounds.right() - padding) {
-            if (pairedLabels && !tick.secondaryLabel.isEmpty()) {
-                painter.setFont(secondaryFont);
-                painter.setPen(textColor);
-                painter.drawText(QRect(left, bounds.top(), textWidth, secondaryHeight),
-                    Qt::AlignLeft | Qt::AlignVCenter, tick.secondaryLabel);
-                painter.setPen(gridColor);
-                painter.drawLine(left, bounds.top() + secondaryHeight - 1,
-                    left + textWidth - 1, bounds.top() + secondaryHeight - 1);
-            }
-            painter.setFont(primaryFont);
+            painter.setFont(font);
             painter.setPen(textColor);
-            painter.drawText(QRect(left, bounds.top() + secondaryHeight, textWidth,
-                    bounds.height() - secondaryHeight - geometry.majorTickLength),
+            painter.drawText(QRect(left, labels.top(), textWidth, labels.height()),
                 Qt::AlignLeft | Qt::AlignVCenter, tick.label);
             lastLabelRight = left + textWidth;
         }
@@ -246,11 +242,11 @@ void drawTimeAxisRuler(QPainter& painter, const QColor& gridColor, const QColor&
     painter.restore();
 }
 
-QColor timeAxisTickColor(const QColor& tick, bool major)
+QColor timeAxisTickColor(const QColor& tick, bool major, bool beat)
 {
     QColor color = tick;
     if (!major)
-        color.setAlphaF(color.alphaF() * 0.5);
+        color.setAlphaF(color.alphaF() * (beat ? 0.75 : 0.5));
     return color;
 }
 
@@ -272,15 +268,40 @@ void drawTimeAxisGrid(QPainter& painter, const QColor& majorColor,
     painter.restore();
 }
 
-void drawTimeAxisHandle(QPainter& painter, const QColor& color,
-    const QColor& grooveColor, const QRect& bounds)
+void drawTimeAxisMarker(QPainter& painter, const QColor& color, const QColor& grooveColor,
+    const QColor& hoverOverlay, const TimeAxisMarker& marker)
 {
     painter.save();
-    painter.fillRect(bounds, color);
-    painter.setPen(grooveColor);
-    const int inset = bounds.height() / 6;
-    for (int x : {bounds.left() + bounds.width() / 3, bounds.right() - bounds.width() / 3})
-        painter.drawLine(x, bounds.top() + inset, x, bounds.bottom() - inset);
+    painter.setRenderHint(QPainter::Antialiasing, false);
+    const int width = marker.emphasized || marker.hovered ? 2 : 1;
+    const QRect line(marker.start ? marker.x : marker.x + 1 - width, marker.top,
+                     width, marker.bottom + 1 - marker.top);
+    const auto drawLine = [&](const QColor& tint) {
+        if (marker.outlined) {
+            painter.setPen(QPen(tint, width, Qt::DashLine));
+            painter.drawLine(line.topRight(), line.bottomRight());
+        } else {
+            painter.fillRect(line, tint);
+        }
+    };
+    drawLine(color);
+    if (marker.hovered)
+        drawLine(hoverOverlay);
+    if (!marker.handle.isEmpty()) {
+        const QRect& handle = marker.handle;
+        if (marker.outlined) {
+            painter.setPen(QPen(color, 1));
+            painter.setBrush(grooveColor);
+            painter.drawRect(handle.adjusted(0, 0, -1, -1));
+        } else {
+            painter.fillRect(handle, color);
+            const int inset = handle.height() / 6;
+            for (int x : {handle.left() + handle.width() / 3, handle.right() - handle.width() / 3})
+                painter.fillRect(x, handle.top() + inset, 1, handle.height() - inset * 2, grooveColor);
+        }
+        if (marker.hovered)
+            painter.fillRect(handle, hoverOverlay);
+    }
     painter.restore();
 }
 
@@ -288,6 +309,33 @@ QRect timeAxisHandleRect(int x, int top, bool start, const ThemeMetrics::TimeAxi
 {
     return {start ? x : x - geometry.handleWidth + 1, top,
             geometry.handleWidth, geometry.handleBandHeight};
+}
+
+QRectF fadeHandleRect(double x, double edge, Qt::Corner corner, const ThemeMetrics::TimeAxis& geometry)
+{
+    const bool left = corner == Qt::TopLeftCorner || corner == Qt::BottomLeftCorner;
+    const bool top = corner == Qt::TopLeftCorner || corner == Qt::TopRightCorner;
+    const double column = std::round(x);
+    const double extent = geometry.handleWidth;
+    return {left ? column : column + 1 - extent, top ? edge : edge - extent, extent, extent};
+}
+
+void drawFadeHandle(QPainter& painter, const QColor& color, const QRectF& bounds, Qt::Corner corner,
+    const QColor& hoverOverlay)
+{
+    QPolygonF triangle{bounds.topLeft(), bounds.topRight(), bounds.bottomRight(), bounds.bottomLeft()};
+    triangle.remove(corner == Qt::TopLeftCorner ? 2 : corner == Qt::TopRightCorner ? 3
+        : corner == Qt::BottomRightCorner ? 0 : 1);
+    painter.save();
+    painter.setRenderHint(QPainter::Antialiasing);
+    painter.setPen(Qt::NoPen);
+    for (const QColor& layer : {color, hoverOverlay}) {
+        if (!layer.isValid())
+            continue;
+        painter.setBrush(layer);
+        painter.drawPolygon(triangle);
+    }
+    painter.restore();
 }
 
 }

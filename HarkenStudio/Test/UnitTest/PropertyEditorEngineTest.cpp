@@ -202,7 +202,7 @@ TEST(PropertyEditorEngineSelection, SharedReferencesKeepMixedInheritanceAndAtomi
     ASSERT_NE(inherit, nullptr);
     ASSERT_NE(settings, nullptr);
     EXPECT_EQ(inherit->checkState(), Qt::PartiallyChecked);
-    EXPECT_TRUE(settings->isReadOnly());
+    EXPECT_TRUE(settings->isLocked());
     inherit->click();
     EXPECT_EQ(inherit->checkState(), Qt::Checked);
     EXPECT_EQ(history.undoStack()->count(), 1);
@@ -213,7 +213,7 @@ TEST(PropertyEditorEngineSelection, SharedReferencesKeepMixedInheritanceAndAtomi
     history.redo();
     inherit->click();
     EXPECT_EQ(inherit->checkState(), Qt::Unchecked);
-    EXPECT_FALSE(settings->isReadOnly());
+    EXPECT_FALSE(settings->isLocked());
     const auto firstLocal = first->fieldGroups;
     const auto secondLocal = second->fieldGroups;
     emit settings->refChanged(RefId::projectObject(conversionItem->guid()));
@@ -225,7 +225,7 @@ TEST(PropertyEditorEngineSelection, SharedReferencesKeepMixedInheritanceAndAtomi
     for (const auto& platform : manager.currentProject()->platforms) {
         PlatformContextService::instance().setPrimary(platform.id);
         EXPECT_EQ(settings->currentGuid(), conversionItem->guid());
-        EXPECT_FALSE(settings->isReadOnly());
+        EXPECT_FALSE(settings->isLocked());
     }
     emit settings->refChanged(RefId::projectObject(QUuid()));
     EXPECT_EQ(history.undoStack()->count(), 4);
@@ -257,6 +257,12 @@ TEST(PropertyEditorEngineSelection, SharedReferencesKeepMixedInheritanceAndAtomi
     EXPECT_TRUE(harken::studio::project_schema::IsNull(first->fieldGroups.conversion.shared.localHistory->settingsRef));
     EXPECT_EQ(second->fieldGroups, secondStable);
     EXPECT_EQ(history.undoStack()->index(), historyIndex + 1);
+    const auto* shown = settings->findChild<QLabel*>(QStringLiteral("refName"));
+    const QString none = shown->text();
+    panel.setFieldGroupSelection({first, second});
+    EXPECT_NE(shown->text(), none);
+    EXPECT_NE(shown->text(), conversionItem->name());
+    panel.showItemInspector(first);
     history.undo();
     EXPECT_EQ(first->fieldGroups, firstStable);
     EXPECT_EQ(second->fieldGroups, secondStable);

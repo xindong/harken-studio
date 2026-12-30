@@ -2,11 +2,14 @@
 
 #include "Core/ThemeSnapshot.h"
 #include "Core/Timeline/TimelineTypes.h"
+#include "Widgets/Common/TimeAxis.h"
 
 #include <QString>
 #include <QVector>
 
 #include <cstdint>
+
+class QFontMetrics;
 
 namespace harken::studio {
 
@@ -27,9 +30,20 @@ struct TimelineTickSet
     int64_t minorStep = 0;
 };
 
-int64_t timelineCoordinateUnit(const SegmentTimeSpec& spec);
-int64_t timelineSnapGrid(const SegmentTimeSpec& spec);
-QString formatTimelineBar(int64_t coordinate, const SegmentTimeSpec& spec);
+struct TimelineAxis
+{
+    TimeAxisTicks ticks;
+    int64_t grid = 1;
+};
+
+struct TimelineAxes
+{
+    TimelineAxis seconds;
+    TimelineAxis measures;
+};
+
+QString formatTimelineBar(int64_t ticks, const SegmentTimeSpec& spec);
+QString formatTimelineBeat(int64_t ticks, const SegmentTimeSpec& spec);
 
 TimelineTickSet buildTimelineTicks(const SegmentTimeSpec& spec,
                                    int64_t viewOrigin,
@@ -38,5 +52,10 @@ TimelineTickSet buildTimelineTicks(const SegmentTimeSpec& spec,
                                    int width,
                                    const ThemeMetrics::Timeline& metrics,
                                    int pixelOrigin = 0);
+
+// Both axes place their ticks in nanoseconds; the measures grid counts in ticks.
+TimelineAxes buildTimelineAxes(const SegmentTimeSpec& spec, const NanosecondPosition& start,
+                               double span, int width, const QFontMetrics& font,
+                               const ThemeMetrics::Timeline& metrics);
 
 }

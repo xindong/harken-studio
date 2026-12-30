@@ -292,7 +292,7 @@ quint64 PackBuildRunner::start(ProjectPackBuildService::Request request, Origin 
             if (isCurrent()) PackGenerationRecordStore::instance().updateObservation(id, observation);
         }, Qt::QueuedConnection);
     };
-    const bool partial = request.options.updateSelectedOnly || !request.options.onlyActionStableIds.empty();
+    const bool partial = request.options.updateSelectedOnly;
     request.platformFinished = [this, isCurrent, cancel, partial, origin, actionName, language = request.options.language,
                                 platforms = request.platforms, callback = std::move(feedback.platform)](const auto& completed) {
         const auto records = generationRecordsFor(completed, origin, actionName, language);

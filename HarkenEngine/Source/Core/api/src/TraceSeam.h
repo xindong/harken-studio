@@ -165,7 +165,8 @@ void RecordPreviewPlayPlayable(
     TraceRecorder* recorder, bool argsReadable, std::uint32_t structSize,
     std::uint32_t kind, VnObjectId stableId, std::uint64_t emitter,
     std::uint32_t flags, std::uint32_t reserved, std::int32_t result,
-    std::uint32_t returnedKind, std::uint64_t handle) noexcept;
+    std::uint32_t returnedKind, std::uint64_t handle,
+    const std::int64_t* position, VnActionFiringHandle firing) noexcept;
 void RecordPreviewResetPlayable(
     TraceRecorder* recorder, bool argsReadable, std::uint32_t structSize,
     std::uint32_t kind, VnObjectId stableId, std::uint64_t emitter,
@@ -251,7 +252,7 @@ inline void RecordSessionTerminate(TraceRecorder*) noexcept {}
 inline void RecordPreviewPlayPlayable(TraceRecorder*, bool, std::uint32_t, std::uint32_t,
                                       VnObjectId, std::uint64_t, std::uint32_t,
                                       std::uint32_t, std::int32_t, std::uint32_t,
-                                      std::uint64_t) noexcept {}
+                                      std::uint64_t, const std::int64_t*, VnActionFiringHandle) noexcept {}
 inline void RecordPreviewResetPlayable(TraceRecorder*, bool, std::uint32_t, std::uint32_t,
                                        VnObjectId, std::uint64_t, std::uint32_t,
                                        std::uint32_t, std::int32_t) noexcept {}

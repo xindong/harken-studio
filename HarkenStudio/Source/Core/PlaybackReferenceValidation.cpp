@@ -94,9 +94,9 @@ bool validateOwners(const std::vector<const ProjectItem*>& owners, const FindTar
             }
             for (size_t i = 0; i < selection->transitions.rules.size(); ++i) {
                 const auto& rule = selection->transitions.rules[i];
-                if (rule.source && !check(*rule.source, QStringLiteral("Transition rule %1 source").arg(i)))
+                if (rule.source.isChild() && !check(rule.source.child, QStringLiteral("Transition rule %1 source").arg(i)))
                     return false;
-                if (rule.target && !check(*rule.target, QStringLiteral("Transition rule %1 target").arg(i)))
+                if (rule.target.isChild() && !check(rule.target.child, QStringLiteral("Transition rule %1 target").arg(i)))
                     return false;
             }
         }

@@ -34,6 +34,8 @@ public:
     QString itemToolTipAt(const QPoint& pos, QRect& area) const override;
 
     bool canDropSelectionOn(ProjectItem* target) const;
+    QList<ProjectItem*> itemsAcceptedBy(ProjectItem* target) const;
+    void showDropPreview(const QPoint& position, const QString& text);
     bool canDropSelectionAtBucketRoot(const QString& bucketKey) const;
     bool canDropSelectionIntoFolderRow(QTreeWidgetItem* row) const;
     void selectAll() override;
@@ -82,6 +84,7 @@ private:
     bool additiveSelection_ = false;
     QUuid auditionMarkerPressed_;
     bool mouseReleaseHandled_ = false;
+    QString dropPreview_;
 };
 
 }

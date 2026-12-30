@@ -24,14 +24,6 @@ enum class ThemeColorScheme
     Light
 };
 
-enum class ThemeStateLayer
-{
-    Hover,
-    Pressed,
-    Emphasis,
-    Highlight
-};
-
 inline constexpr int ThemeSoftTintAlpha = 36;
 inline constexpr int ThemeLassoFillAlpha = 48;
 
@@ -52,17 +44,6 @@ inline void paintThemeLasso(QPainter& painter, const QRectF& rect, const QColor&
     painter.setBrush(themeLassoFill(lasso));
     painter.drawRect(rect.normalized());
     painter.restore();
-}
-
-inline QColor themeStateColor(const QColor& base, const QColor& overlay, ThemeStateLayer layer)
-{
-    if (layer == ThemeStateLayer::Highlight)
-        return overlay.lightnessF() > base.lightnessF() ? base.lighter(135) : base.darker(135);
-    const qreal opacity = layer == ThemeStateLayer::Hover ? 0.08
-        : layer == ThemeStateLayer::Pressed ? 0.12 : 0.16;
-    const auto mix = [opacity](qreal from, qreal to) { return from + (to - from) * opacity; };
-    return QColor::fromRgbF(mix(base.redF(), overlay.redF()), mix(base.greenF(), overlay.greenF()),
-                            mix(base.blueF(), overlay.blueF()), base.alphaF());
 }
 
 struct ThemeColors
@@ -141,10 +122,6 @@ struct ThemeColors
     {
         Q_ASSERT(index >= 0);
         return categoricalPalette[static_cast<size_t>(index) % categoricalPalette.size()];
-    }
-    QColor stateColor(const QColor& base, ThemeStateLayer layer) const
-    {
-        return themeStateColor(base, textPrimary, layer);
     }
     QColor disabled(const QColor& color) const
     {
@@ -425,7 +402,7 @@ struct ThemeFontStyle
 
 struct ThemeTypography
 {
-    ThemeFontStyle title{{}, 12, 600};
+    ThemeFontStyle title{{}, 11, 600};
     ThemeFontStyle body{{}, 10, 400};
     ThemeFontStyle caption{{}, 9, 0};
     ThemeFontStyle mono;
@@ -530,7 +507,6 @@ struct QtAdsStyle
     QColor activeTabAccent;
 
     qreal activeTabAccentOpacity = 0.0;
-    qreal dropOverlayOpacity = 0.0;
 
     bool operator==(const QtAdsStyle&) const = default;
 };
@@ -544,11 +520,12 @@ struct ThirdPartyStyles
 struct WaveformStyle
 {
     QColor rulerBackground;
+    QColor timeRulerBackground;
+    QColor rulerTick;
     QColor canvasBackground;
     QColor border;
     QColor grid;
     QColor trimHandle;
-    QColor loopHandle;
     QColor fadeHandle;
 
     struct StaticMode {
@@ -558,21 +535,6 @@ struct WaveformStyle
         int accentPeakAlpha = 0;
         bool operator==(const StaticMode&) const = default;
     } staticMode;
-
-    struct ColorMapMode {
-        std::array<float, 4> offset{};
-        std::array<float, 4> slope{};
-        bool operator==(const ColorMapMode&) const = default;
-    } colorMapMode;
-
-    struct SplitStereo {
-        QColor divider;
-        QColor label;
-        qreal dividerWidth = 0.0;
-        int labelRightInset = 0;
-        int labelBaselineOffset = 0;
-        bool operator==(const SplitStereo&) const = default;
-    } splitStereo;
 
     struct DbScale {
         QColor grid;
@@ -609,14 +571,8 @@ struct CurveStyle
         QColor attenuationVolume;
         QColor attenuationPitch;
         QColor gridFade;
-        QColor handleLine;
-        QColor handleBorder;
-        QColor handleActiveBorder;
-        QColor handleFill;
-        QColor handleActiveFill;
-        QColor pointBorder;
-        QColor pointSelectedBorder;
-        QColor pointSelectedFill;
+        QColor filterResponse;
+        QColor hoverOverlay;
         QColor crosshair;
         QColor playhead;
         QColor readoutBackground;
@@ -688,7 +644,6 @@ struct MeterStyle
     struct Interaction {
         struct Colors {
             QColor crosshair;
-            QColor accentGuide;
             QColor readoutBackground;
             QColor readoutText;
             bool operator==(const Colors&) const = default;
@@ -696,7 +651,6 @@ struct MeterStyle
 
         struct Metrics {
             qreal crosshairLineWidth = 0.0;
-            qreal accentGuideLineWidth = 0.0;
             qreal horizontalPadding = 0.0;
             qreal lineHeight = 0.0;
             qreal extraHeight = 0.0;
@@ -859,6 +813,8 @@ struct DomainColors
     struct Timeline {
         QColor entry;
         QColor rulerBackground;
+        QColor rulerMajorBackground;
+        QColor rulerMinorBackground;
         QColor border;
         QColor grid;
         QColor trackHeaderBackground;
@@ -866,9 +822,6 @@ struct DomainColors
         QColor exit;
         QColor clip;
         QColor emergenceMarker;
-        QColor unavailableOverlay;
-        QColor unavailableText;
-        QColor outOfSpanVeil;
         bool operator==(const Timeline&) const = default;
     } timeline;
 
@@ -881,18 +834,8 @@ struct DomainColors
 
     struct Log {
         QColor category;
-        QColor debug;
-        QColor info;
-        QColor warning;
-        QColor error;
-        QColor critical;
         bool operator==(const Log&) const = default;
     } log;
-
-    struct AI {
-        QColor brandAccent;
-        bool operator==(const AI&) const = default;
-    } ai;
 
     bool operator==(const DomainColors&) const = default;
 };

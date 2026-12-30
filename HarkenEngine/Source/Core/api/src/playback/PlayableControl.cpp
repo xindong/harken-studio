@@ -1884,7 +1884,8 @@ PlayableStartResult StartCurrentPlayable(
 
 PlayableStartResult StartCurrentPlayableByIdentity(
     PlayableKindV1 kind, VnObjectId stableId,
-    std::uint64_t emitter, const MonitorRequestContext& playbackRequest) noexcept {
+    std::uint64_t emitter, const MonitorRequestContext& playbackRequest,
+    std::uint64_t soundStartFrame) noexcept {
     PlayableStartResult result{};
     Engine* engine = detail::ActiveEngine();
     if (engine == nullptr) {
@@ -1973,6 +1974,7 @@ PlayableStartResult StartCurrentPlayableByIdentity(
     request.root.compatibilityFingerprint =
         root->compatibilityFingerprint;
     request.emitter = emitter;
+    request.soundStartFrame = soundStartFrame;
     return StartCurrentPlayable(request);
 }
 
@@ -2658,7 +2660,8 @@ void RecordPreviewPlayPlayable(
     bool argsReadable, std::uint32_t structSize, std::uint32_t kind,
     VnObjectId stableId, std::uint64_t emitter, std::uint32_t flags,
     std::uint32_t reserved, std::int32_t result,
-    std::uint32_t returnedKind, std::uint64_t handle) noexcept {
+    std::uint32_t returnedKind, std::uint64_t handle,
+    const std::int64_t* position, VnActionFiringHandle firing) noexcept {
     Engine* engine = detail::ActiveEngine();
     if (engine == nullptr) return;
     VariableOperationScope variableOperation(engine);
@@ -2669,7 +2672,7 @@ void RecordPreviewPlayPlayable(
     if (engine->trace != nullptr && harken::tracing::Active(engine->trace.get())) {
         harken::tracing::RecordPreviewPlayPlayable(engine->trace.get(),
             argsReadable, structSize, kind, stableId, emitter, flags,
-            reserved, result, returnedKind, handle);
+            reserved, result, returnedKind, handle, position, firing);
     }
 }
 

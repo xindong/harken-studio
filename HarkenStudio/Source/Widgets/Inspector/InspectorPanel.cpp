@@ -4,7 +4,6 @@
 #include "InspectorPanel_p.h"
 #include "VariableRangeDialog.h"
 #include "Core/ActionManager.h"
-#include "Core/AppSettings.h"
 #include "Core/ItemTypeCatalog.h"
 #include "Core/ProjectTypes.h"
 #include "Core/UndoCommands.h"
@@ -83,15 +82,8 @@ InspectorPanel::InspectorPanel(QWidget* parent)
     setObjectName("InspectorPanel");
     d->setupUI();
 
-    connect(&AppSettings::instance(), &AppSettings::fontSizeChanged,
-            this, &InspectorPanel::onFontSettingsChanged);
-
-    connect(&FontManager::instance(), &FontManager::fontChanged, this, [this] {
-        onFontSettingsChanged(PanelId::Inspector, AppSettings::instance().panelFontSize(PanelId::Inspector));
-    });
-    int fontSize = AppSettings::instance().panelFontSize(PanelId::Inspector);
-    QFont font = FontManager::instance().getFont(FontRole::Body, fontSize);
-    setFont(font);
+    connect(&FontManager::instance(), &FontManager::fontChanged, this, &InspectorPanel::applyFont);
+    applyFont();
 
     connect(&ThemeManager::instance(), &ThemeManager::appearanceChanged,
             this, &InspectorPanel::applyTheme);
@@ -210,7 +202,7 @@ void InspectorPanelPrivate::refreshBoundPages(ProjectItem* item, const QString& 
         if (!related && current->type == ProjectItem::Type::Segment
             && (prop == QLatin1String("clips")
                 || prop == QLatin1String("markers")
-                || prop == QLatin1String("segmentTime")))
+                || prop == QLatin1String("time")))
             related = true;
         if (!related) return;
         if (engine->refreshField(prop))
@@ -692,6 +684,8 @@ void InspectorPanel::wireEngineLaunch(PropertyEditorEngine* engine)
             [this](const QString& slot) {
                 requestEditorLaunch(slot);
             });
+    connect(engine, &PropertyEditorEngine::applicabilityChanged,
+            this, &InspectorPanel::reapplySearchFilter);
 }
 
 void InspectorPanel::requestEditorLaunch(const QString& slot)
@@ -799,10 +793,14 @@ void InspectorPanel::onSearchTextChanged(const QString& text)
         return visible;
     };
     
+    const auto applies = [](const CollapsibleSection* section) {
+        const QVariant fields = section->property("inspectorFieldNames");
+        return !fields.isValid() || !fields.toStringList().isEmpty();
+    };
     if (isEmpty)
     {
         for (auto* section : current->findChildren<CollapsibleSection*>())
-            section->setVisible(true);
+            section->setVisible(applies(section));
     }
     else
     {
@@ -810,6 +808,7 @@ void InspectorPanel::onSearchTextChanged(const QString& text)
         auto sections = current->findChildren<CollapsibleSection*>();
         for (auto section : sections)
         {
+            if (!applies(section)) continue;
             // Sections carrying an inline row editor (e.g. the Steps list) own
             // their in-row filtering via searchFilterChanged; never collapse
             // them to empty on a text that only matches a row's contents.
@@ -873,13 +872,9 @@ void InspectorPanel::reapplySearchFilter()
     onSearchTextChanged(d->searchBox_->text());
 }
 
-void InspectorPanel::onFontSettingsChanged(PanelId panelId, int size)
+void InspectorPanel::applyFont()
 {
-    if (panelId == PanelId::Inspector)
-    {
-        QFont font = FontManager::instance().getFont(FontRole::Body, size);
-        setFont(font);
-    }
+    setFont(FontManager::instance().getFont(FontRole::Body));
 }
 
 void InspectorPanel::applyTheme()

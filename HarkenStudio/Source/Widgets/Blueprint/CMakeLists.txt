@@ -18,6 +18,8 @@ add_library(harken_editor_blueprint STATIC
     NodeContentEditorPool.h
     NodeContentEditorPool.cpp
     NodeContentInfo.h
+    NodeContentSource.h
+    NodeContentSource.cpp
     NodeGraphLayer.h
     BlueprintCanvasWidget.h
     BlueprintCanvasWidget.cpp
@@ -29,6 +31,12 @@ add_library(harken_editor_blueprint STATIC
     BlueprintVisibilityMenu.cpp
     BlueprintConnectCommand.h
     BlueprintConnectCommand.cpp
+    BlueprintFeedback.h
+    BlueprintFeedback.cpp
+    BlueprintMenus.h
+    BlueprintMenus.cpp
+    BlueprintPainting.h
+    BlueprintPainting.cpp
     BlueprintImportUtils.h
     BlueprintImportUtils.cpp
     # S2 — drag-drop audio import: commonPrefix / snapToGrid free utilities
@@ -56,6 +64,23 @@ add_library(harken_editor_blueprint STATIC
     SignalPathSource.cpp
     SignalPathPlayback.h
     SignalPathPlayback.cpp
+    RouteModel.h
+    RouteModel.cpp
+    RouteListing.h
+    RouteListing.cpp
+    RouteLayout.h
+    RouteLayout.cpp
+    RouteRelation.h
+    RouteRelation.cpp
+    RouteView.h
+    RouteView.cpp
+    RoutePainter.h
+    RoutePainter.cpp
+    RouteFieldArea.h
+    RouteFieldArea.cpp
+    RouteCanvasWidget.h
+    RouteCanvasWidget.cpp
+    RouteCanvasWidget_Editing.cpp
     # Shared edit-result type referenced by BlueprintCanvasWidget::ConnectResult.
     BlueprintEditTypes.h
 )

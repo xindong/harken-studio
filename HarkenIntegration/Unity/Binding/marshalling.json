@@ -1454,6 +1454,14 @@
         "wire": "out"
       }
     ],
+    "VnPreview_QueryPlayableFiring": [
+      {
+        "wire": "u64"
+      },
+      {
+        "wire": "out"
+      }
+    ],
     "VnPreview_ResetPlayable": [
       {
         "wire": "desc",
@@ -1868,6 +1876,30 @@
       {
         "wire": "desc",
         "type": "VnMediaSourceResolverV1"
+      }
+    ],
+    "Vn_PostActionAtPosition": [
+      {
+        "wire": "postactiondesc",
+        "type": "VnPostActionDesc"
+      },
+      {
+        "wire": "i64"
+      },
+      {
+        "wire": "out"
+      }
+    ],
+    "VnPreview_PlayPlayableAtPosition": [
+      {
+        "wire": "desc",
+        "type": "VnPreviewPlayPlayableDescV2"
+      },
+      {
+        "wire": "i64"
+      },
+      {
+        "wire": "out"
       }
     ]
   },

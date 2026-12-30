@@ -3382,7 +3382,7 @@ void RecordMusicTake(const std::string& path, MusicTake take,
         }
     };
     VnMusicActionStatusV1 status{};
-    const auto control = [&](VnMusicActionCommand command, std::uint64_t frame = 0) {
+    const auto control = [&](VnMusicActionCommand command, std::int64_t frame = 0) {
         const VnMusicActionControlV1 desc{sizeof(desc), command, host.firing, frame};
         status.structSize = sizeof(status);
         return Vn_ControlMusicAction(&desc, &status);
@@ -3424,6 +3424,96 @@ void RecordMusicTake(const std::string& path, MusicTake take,
 }
 
 } // namespace
+
+#if HARKEN_DEVELOPMENT_PREVIEW
+TEST(TraceReplayE2E, DirectMusicAuditionsReplayBorrowedFiringsAndPositions) {
+    using namespace harkentest::musichost;
+    const auto path = TempPath("preview_music.vtrc");
+    const auto capture = path + ".raw";
+    std::vector<std::uint8_t> original;
+    {
+        EngineSession session(HostConfig());
+        ASSERT_EQ(VN_OK, session.InitResult());
+        auto* engine = session.Engine();
+        ASSERT_EQ(VN_OK, Vn_TraceStart(path.c_str()));
+        Host host;
+        auto& f = host.pack;
+        auto samples = Fixture::Stereo(rate, .125f, 0);
+        std::fill_n(samples.begin() + rate / 4, rate / 4, .375f);
+        f.MakeSegment(std::move(samples));
+        ASSERT_TRUE(f.RefreshReferences());
+        VnPreviewBusV1 master{VN_BUS_MASTER, VN_BUS_MASTER};
+        VnPreviewProjectDescV1 desc{};
+        VnPreviewProjectHandle handle = 0;
+        std::vector<std::uint8_t> bytes;
+        std::uint64_t generation = 0;
+        desc.structSize = sizeof(desc);
+        desc.projectSessionId = 1;
+        desc.authoringRevision = 1;
+        desc.runtimeEpoch = 1;
+        desc.submissionSerial = 1;
+        desc.publishedBusFingerprint = 1;
+        desc.compileTargetProfileFingerprint = 1;
+        desc.ownerId = 1;
+        desc.ownerRevision = 1;
+        desc.buses = &master;
+        desc.busCount = 1;
+        const auto score = f.music.View();
+        ContainerWorldInstallViewV1 world{};
+        world.identity.projectId = f.project;
+        world.sourceBodyVintage = kCurrentWorldBodyVintageV22;
+        world.musicProgram = &score;
+        world.playableProperties = f.properties.data();
+        world.playablePropertyCount = static_cast<std::uint32_t>(f.properties.size());
+        world.playableOccurrences = f.occurrences.data();
+        world.playableOccurrenceCount = static_cast<std::uint32_t>(f.occurrences.size());
+        world.identity.capabilityMask = detail::ComputeCurrentWorldLocalCapabilityMaskV1(world);
+        world.identity.runtimeSemanticFingerprint = ComputeCurrentWorldFingerprintV8(world);
+        ASSERT_TRUE(EncodeCurrentWorldBodyV22(world, bytes));
+        auto music = desc;
+        music.bodyVintage = kCurrentWorldBodyVintageV22;
+        music.body = bytes.data();
+        music.bodyBytes = bytes.size();
+        ASSERT_EQ(VN_PREVIEW_PREPARE_OK, VnPreview_PrepareProject(&music, &handle));
+        const float* planes[] = {f.samples.data(), f.samples.data() + rate};
+        VnPCMDesc pcm{sizeof(pcm), rate, 2, VN_PCM_LAYOUT_PLANAR, VN_PCM_POLICY_COPY, 0, rate, nullptr, planes};
+        std::uint64_t revision = 0;
+        ASSERT_EQ(VN_OK, VnPreview_RegisterPcm(f.soundId, &pcm, 0, 0, &revision));
+        ASSERT_EQ(VN_PREVIEW_COMMIT_OK, VnPreview_CommitProject(handle, &generation));
+        const auto render = [&] {
+            for (unsigned i = 0; i < 16; ++i) {
+                engine->nullBackend.Pump(1);
+                CaptureLastBlock(engine, &original);
+                ASSERT_EQ(VN_OK, Vn_Update());
+            }
+        };
+        ASSERT_NO_FATAL_FAILURE(render());
+        VnPreview_DrainProjectAcks();
+        ASSERT_TRUE(VnPreview_ProjectIsOpen(generation));
+        VnPreviewPlayPlayableDescV2 play{sizeof(play), VN_PREVIEW_PLAYABLE_KIND_SEGMENT, f.rootId};
+        VnPreviewPlayableHandle first = 0, second = 0;
+        ASSERT_EQ(VN_PREVIEW_OK, VnPreview_PlayPlayable(&play, &first));
+        ASSERT_EQ(VN_PREVIEW_OK, VnPreview_PlayPlayableAtPosition(&play, rate / 4, &second));
+        ASSERT_NO_FATAL_FAILURE(render());
+        ASSERT_NEAR(.5f, engine->nullBackend.LastBlock()[0], .00001f);
+        VnActionFiringHandle firing = 0;
+        ASSERT_EQ(VN_PREVIEW_OK, VnPreview_QueryPlayableFiring(first, &firing));
+        VnMusicActionControlV1 seek{sizeof(seek), VN_MUSIC_ACTION_SEEK, firing, rate / 4};
+        VnMusicActionStatusV1 status{sizeof(status)};
+        ASSERT_EQ(VN_OK, Vn_ControlMusicAction(&seek, &status));
+        ASSERT_NO_FATAL_FAILURE(render());
+        ASSERT_NEAR(.75f, engine->nullBackend.LastBlock()[0], .00001f);
+        ASSERT_EQ(VN_OK, Vn_TraceStop());
+    }
+    const auto run = RunHost("trace-replay " + path + " --capture " + capture);
+    ASSERT_EQ(0, run.exitCode) << run.output;
+    EXPECT_NE(std::string::npos, run.output.find(", 0 unreplayable skipped")) << run.output;
+    EXPECT_EQ(original, ReadFileBytes(capture));
+    std::remove(path.c_str());
+    std::remove(capture.c_str());
+}
+
+#endif
 
 TEST(TraceReplayE2E, MusicControlsReproduceOriginalAudioAndResults) {
     struct Take {
@@ -3602,7 +3692,7 @@ TEST(TraceReplayE2E, MusicReplayUsesPublishedClockAndReleasedFiringIdentity) {
                 snapshots.EndWrite();
             }
             desc.command = command;
-            desc.positionFrame = command == VN_MUSIC_ACTION_SEEK ? 16000 : 0;
+            desc.positionFrame = command == VN_MUSIC_ACTION_SEEK ? -16000 : 0;
             const auto expected = (published.blocksRendered + engine->timelinePool.PublishLeadQuanta())
                 * config.blockFrames;
             ASSERT_LT(engine->timelinePool.PublishCutoffFrame(), expected);

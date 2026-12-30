@@ -2,6 +2,7 @@
 
 #include "CurveSelection.h"
 #include "PlacementContext.h"
+#include "TransitionSemantics.h"
 
 #include <optional>
 
@@ -9,13 +10,14 @@ namespace harken::studio {
 
 struct ExternalEditorSelection
 {
-    enum class Kind { None, Attenuation, Binding, Source, Filter };
+    enum class Kind { None, Attenuation, Binding, Source, Filter, Transition };
 
     Kind kind = Kind::None;
     QUuid ownerGuid;
     CurveSelection curve;
     BindingAddress bindingAddress;
     QUuid sourceEntryId;
+    TransitionEndpoints transitionEndpoints;
     bool attenuationSlot = false;
     std::optional<PlacementContext> placement;
 
@@ -61,6 +63,15 @@ struct ExternalEditorSelection
         return selection;
     }
 
+    static ExternalEditorSelection transition(const QUuid& container, const TransitionEndpoints& endpoints)
+    {
+        ExternalEditorSelection selection;
+        selection.kind = Kind::Transition;
+        selection.ownerGuid = container;
+        selection.transitionEndpoints = endpoints;
+        return selection;
+    }
+
     bool sameContext(const ExternalEditorSelection& other) const
     {
         if (kind != other.kind || ownerGuid != other.ownerGuid || placement != other.placement)
@@ -75,6 +86,8 @@ struct ExternalEditorSelection
             return sourceEntryId == other.sourceEntryId;
         case Kind::Filter:
             return true;
+        case Kind::Transition:
+            return transitionEndpoints == other.transitionEndpoints;
         case Kind::None:
             return false;
         }

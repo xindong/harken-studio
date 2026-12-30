@@ -19,6 +19,8 @@
 namespace harken::studio {
 namespace {
 
+constexpr qreal kGridOpacity = 0.5;
+
 QColor withOpacity(QColor color, qreal opacity)
 {
     color.setAlphaF(color.alphaF() * opacity);
@@ -69,14 +71,9 @@ void drawViewport(QPainter& painter,
     QRegion background(data.viewport);
     for (const TimelineLaneRect& lane : data.laneRects) {
         background -= lane.rect;
-        QColor fill = style.timeline.trackBackground;
-        if (lane.selected)
-            fill = themeStateColor(fill, style.textPrimary, ThemeStateLayer::Hover);
-        if (lane.highlighted)
-            fill = themeStateColor(fill, style.textPrimary, ThemeStateLayer::Emphasis);
-        painter.fillRect(lane.rect, fill);
-        if (lane.selected)
-            painter.fillRect(lane.rect, withOpacity(style.accent.isValid() ? style.accent : fill, 28 / 255.0));
+        painter.fillRect(lane.rect, style.timeline.trackBackground);
+        if (lane.dropTarget)
+            painter.fillRect(lane.rect, style.dropTarget);
         if (lane.accent.isValid())
             painter.fillRect(QRect(lane.rect.left(), lane.rect.top(),
                                    3, lane.rect.height()),
@@ -90,7 +87,7 @@ void drawGrid(QPainter& painter,
               const TimelineStyleView& style,
               const TimelineRenderData& data)
 {
-    const QColor grid = withOpacity(style.timeline.grid, 100 / 255.0);
+    const QColor& grid = style.grid;
     if (!data.timeAxis.ticks.isEmpty()) {
         drawTimeAxisGrid(painter, grid, data.viewport, data.timeAxis,
             withOpacity(grid, 0.5), withOpacity(grid, 0.75));
@@ -108,36 +105,11 @@ void drawGrid(QPainter& painter,
     painter.restore();
 }
 
-void drawSemanticBands(QPainter& painter,
-                       const TimelineStyleView& style,
-                       const TimelineRenderData& data)
+void drawMiniature(QPainter& painter, const QVector<TimelineMiniatureBar>& bars,
+                   const TimelineStyleView& style, qreal opacity)
 {
-    const auto& timeline = style.timeline;
-    const QColor veil = timeline.outOfSpanVeil;
-    const QColor veilLabel = style.placeholderText.isValid()
-        ? style.placeholderText
-        : timeline.unavailableText;
-    for (const TimelineSemanticBand& band : data.semanticBands) {
-        switch (band.kind) {
-        case TimelineSemanticBandKind::Nominal:
-            painter.fillRect(band.rect, withOpacity(timeline.entry, 24 / 255.0));
-            break;
-        case TimelineSemanticBandKind::Pickup:
-        case TimelineSemanticBandKind::Tail:
-            painter.fillRect(band.rect, veil);
-            break;
-        case TimelineSemanticBandKind::Unavailable:
-            painter.fillRect(band.rect,
-                             QBrush(timeline.unavailableOverlay, Qt::BDiagPattern));
-            break;
-        }
-        if (band.label.isEmpty() || band.rect.width() < 40)
-            continue;
-        painter.setPen(veilLabel);
-        painter.setFont(FontManager::instance().getFont(FontRole::Caption));
-        painter.drawText(band.rect.adjusted(0, 1, 0, 0),
-                         Qt::AlignHCenter | Qt::AlignTop, band.label);
-    }
+    for (const TimelineMiniatureBar& bar : bars)
+        painter.fillRect(bar.rect, withOpacity(bar.color.isValid() ? bar.color : style.timeline.clip, opacity));
 }
 
 void drawWaveform(QPainter& painter,
@@ -212,10 +184,7 @@ void drawEmergence(QPainter& painter,
         painter.drawLine(body.left() + 2, body.top() + 2,
                          body.right() - 2, body.top() + 2);
     }
-    painter.setPen(QPen(withOpacity(style.timeline.emergenceMarker, 70 / 255.0), 6));
-    painter.drawLine(x, body.top(), x, body.bottom());
-    painter.setPen(QPen(style.timeline.emergenceMarker, 2));
-    painter.drawLine(x, body.top(), x, body.bottom());
+    TimelineRenderer::drawVerticalLine(painter, style.timeline.emergenceMarker, x, body);
 }
 
 void drawClipItem(QPainter& painter,
@@ -229,12 +198,9 @@ void drawClipItem(QPainter& painter,
         return;
     painter.save();
     painter.setClipRect(item.rect, Qt::IntersectClip);
-    if (item.residual)
-        painter.setOpacity(0.35);
-    else if (item.muted)
-        painter.setOpacity(0.3);
     painter.fillRect(item.rect, clipFill(item, style));
     drawWaveform(painter, item, style);
+    drawMiniature(painter, item.miniature, style, 110 / 255.0);
     drawEmergence(painter, item, style, titleHeight);
     const QRect title(item.rect.topLeft(), QSize(item.rect.width(),
         std::min(item.rect.height(), titleHeight)));
@@ -271,8 +237,10 @@ void drawClips(QPainter& painter,
     }
     painter.save();
     painter.setFont(font);
-    for (qsizetype i = 0; i < data.clipItems.size(); ++i)
-        drawClipItem(painter, style, data.clipItems[i], labels[i], metrics, titleHeight);
+    for (qsizetype i = 0; i < data.clipItems.size(); ++i) {
+        if (data.exposed.isEmpty() || data.exposed.intersects(data.clipItems[i].rect))
+            drawClipItem(painter, style, data.clipItems[i], labels[i], metrics, titleHeight);
+    }
     painter.restore();
 }
 
@@ -307,27 +275,12 @@ QColor markerColor(const TimelineStyleView& style, const TimelineMarker& marker)
     return style.textPrimary;
 }
 
-void drawMarkerHandle(QPainter& painter, const TimelineMarker& marker, const QColor& color,
-                      const QColor& grooveColor, const ThemeMetrics& metrics)
+void drawDiamond(QPainter& painter, const TimelineMarker& marker, const QColor& color, const ThemeMetrics& metrics)
 {
     const int x = marker.x;
     const int h = std::min(marker.height, metrics.timeAxis.handleBandHeight);
-    QPolygon flag;
-    switch (marker.shape) {
-    case TimelineMarkerShape::EntryHandle:
-    case TimelineMarkerShape::ExitHandle:
-        drawTimeAxisHandle(painter, color, grooveColor,
-            TimelineRenderer::markerHandleRect(x, marker.height, marker.shape, metrics.timeAxis));
-        return;
-    case TimelineMarkerShape::Diamond:
-        flag << QPoint(x, 1) << QPoint(x + metrics.timeAxis.handleWidth / 2, h / 2)
-             << QPoint(x, h - 1) << QPoint(x - metrics.timeAxis.handleWidth / 2, h / 2);
-        break;
-    case TimelineMarkerShape::Line:
-        break;
-    }
-    if (flag.isEmpty())
-        return;
+    const QPolygon flag{QPoint(x, 1), QPoint(x + metrics.timeAxis.handleWidth / 2, h / 2),
+                        QPoint(x, h - 1), QPoint(x - metrics.timeAxis.handleWidth / 2, h / 2)};
     if (marker.selected) {
         painter.setPen(QPen(withOpacity(color, 80 / 255.0), 6));
         painter.setBrush(Qt::NoBrush);
@@ -342,15 +295,17 @@ void drawMarkerHandle(QPainter& painter, const TimelineMarker& marker, const QCo
 }
 
 void drawMarker(QPainter& painter, const TimelineMarker& marker, const QColor& color,
-                const QColor& grooveColor, const QColor& stateOverlay, const ThemeMetrics& metrics)
+                const TimelineStyleView& style)
 {
+    const ThemeMetrics& metrics = style.metrics;
     painter.save();
-    const QColor handleColor = marker.selected || marker.hovered
-        ? themeStateColor(color, stateOverlay, ThemeStateLayer::Highlight) : color;
     painter.setRenderHint(QPainter::Antialiasing, false);
     if (marker.kind == MarkerKind::Entry || marker.kind == MarkerKind::Exit) {
-        painter.setPen(QPen(handleColor, marker.selected || marker.hovered ? 2 : 1));
-        painter.drawLine(marker.x, 0, marker.x, marker.height - 1);
+        drawTimeAxisMarker(painter, color, style.canvasBackground, style.hoverOverlay,
+            {.x = marker.x, .top = 0, .bottom = marker.height - 1,
+             .handle = TimelineRenderer::markerHandleRect(marker.x, marker.height, marker.shape, metrics.timeAxis),
+             .start = marker.kind == MarkerKind::Entry, .emphasized = marker.selected,
+             .hovered = marker.hovered, .outlined = marker.outlined});
     } else {
         const int lineAlpha = marker.shape == TimelineMarkerShape::Line
             ? (marker.selected ? 160 : 90)
@@ -358,8 +313,10 @@ void drawMarker(QPainter& painter, const TimelineMarker& marker, const QColor& c
         painter.setPen(QPen(withOpacity(color, lineAlpha / 255.0), 2));
         painter.drawLine(marker.x, 1, marker.x, marker.height - 2);
     }
-    painter.setRenderHint(QPainter::Antialiasing, marker.shape == TimelineMarkerShape::Diamond);
-    drawMarkerHandle(painter, marker, handleColor, grooveColor, metrics);
+    if (marker.shape == TimelineMarkerShape::Diamond) {
+        painter.setRenderHint(QPainter::Antialiasing);
+        drawDiamond(painter, marker, color, metrics);
+    }
     const int labelWidth = marker.labelMaxWidth;
     if (!marker.label.isEmpty() && labelWidth >= metrics.timeAxis.handleWidth * 2) {
         painter.setFont(FontManager::instance().getFont(FontRole::Caption));
@@ -380,21 +337,15 @@ void drawMarkers(QPainter& painter,
               const TimelineRenderData& data)
 {
     for (const TimelineMarker& marker : data.markers)
-        drawMarker(painter, marker, markerColor(style, marker), style.canvasBackground, style.textPrimary,
-                   style.metrics);
-}
-
-void drawPlaceholder(QPainter& painter,
-                     const TimelineStyleView& style,
-                     const TimelineRenderData& data)
-{
-    if (data.placeholder.isEmpty())
-        return;
-    painter.setPen(style.placeholderText);
-    painter.drawText(data.viewport, Qt::AlignCenter, data.placeholder);
+        drawMarker(painter, marker, markerColor(style, marker), style);
 }
 
 } // namespace
+
+QColor timelineGridColor(const ThemeSnapshot& theme)
+{
+    return withOpacity(theme.domains.timeline.grid, kGridOpacity);
+}
 
 void TimelineRenderer::drawVerticalLine(QPainter& painter, const QColor& color, int x, const QRect& bounds)
 {
@@ -408,7 +359,8 @@ void TimelineRenderer::drawVerticalLine(QPainter& painter, const QColor& color, 
     painter.restore();
 }
 
-void TimelineRenderer::drawCursorLine(QPainter& painter, const QColor& color, int x, const QRect& bounds)
+void TimelineRenderer::drawCursorLine(QPainter& painter, const QColor& color, int x, const QRect& bounds,
+                                      const QColor& hoverOverlay)
 {
     if (!color.isValid() || bounds.isEmpty())
         return;
@@ -416,29 +368,37 @@ void TimelineRenderer::drawCursorLine(QPainter& painter, const QColor& color, in
     painter.save();
     painter.setClipRect(bounds, Qt::IntersectClip);
     painter.setRenderHint(QPainter::Antialiasing, false);
-    painter.fillRect(QRectF(stroke.center - stroke.width / 2, bounds.top(),
-        stroke.width, bounds.height()), color);
+    const QRectF line(stroke.center - stroke.width / 2, bounds.top(), stroke.width, bounds.height());
+    painter.fillRect(line, color);
+    if (hoverOverlay.isValid())
+        painter.fillRect(line, hoverOverlay);
     painter.restore();
 }
 
-void TimelineRenderer::drawCursorHandle(QPainter& painter, const QColor& color, const QColor& outline,
-                                        const QRect& bounds)
+void TimelineRenderer::drawCursorHandle(QPainter& painter, const QColor& color, const QRect& bounds,
+                                        const QColor& hoverOverlay)
 {
     if (!color.isValid() || bounds.isEmpty())
         return;
     const auto stroke = cursorStroke(painter, bounds.center().x());
     const QTransform transform = painter.deviceTransform();
-    const qreal halfWidth = (std::round(bounds.width() * transform.m11()) - 1) / (2 * transform.m11());
-    const qreal top = (std::round(transform.map(QPointF(0, bounds.top())).y())
-        + 0.5 - transform.dy()) / transform.m22();
-    const qreal bottom = (std::round(transform.map(QPointF(0, bounds.bottom() + 1)).y())
-        - 0.5 - transform.dy()) / transform.m22();
+    const qreal reach = std::round(bounds.width() * transform.m11()) / (2 * transform.m11());
+    const auto row = [&](int y) {
+        return (std::round(transform.map(QPointF(0, y)).y()) - transform.dy()) / transform.m22();
+    };
+    const qreal top = row(bounds.top());
+    const qreal bottom = row(bounds.bottom() + 1);
+    const QPolygonF shape{QPointF(stroke.center - reach, top), QPointF(stroke.center + reach, top),
+        QPointF(stroke.center + stroke.width / 2, bottom), QPointF(stroke.center - stroke.width / 2, bottom)};
     painter.save();
     painter.setRenderHint(QPainter::Antialiasing, true);
-    painter.setPen(QPen(outline, 0));
+    painter.setPen(Qt::NoPen);
     painter.setBrush(color);
-    painter.drawPolygon(QPolygonF{QPointF(stroke.center - halfWidth, top),
-        QPointF(stroke.center + halfWidth, top), QPointF(stroke.center, bottom)});
+    painter.drawPolygon(shape);
+    if (hoverOverlay.isValid()) {
+        painter.setBrush(hoverOverlay);
+        painter.drawPolygon(shape);
+    }
     painter.restore();
 }
 
@@ -446,6 +406,25 @@ int TimelineRenderer::clipTitleHeight(const ThemeMetrics& metrics)
 {
     return QFontMetrics(FontManager::instance().getFont(FontRole::Caption)).height()
         + metrics.table.cellPaddingY * 2;
+}
+
+QVector<TimelineMiniatureBar> TimelineRenderer::miniatureBars(
+    const TimelineMiniature& miniature, const QRectF& area, qreal rowLimit,
+    const std::function<double(int64_t)>& pixelAt)
+{
+    QVector<TimelineMiniatureBar> bars;
+    if (miniature.rows == 0 || area.isEmpty())
+        return bars;
+    const qreal height = std::min(rowLimit, area.height() / miniature.rows);
+    const qreal top = area.center().y() - height * miniature.rows / 2;
+    for (const auto& span : miniature.spans) {
+        const qreal left = pixelAt(span.start);
+        const qreal width = std::max(1.0, pixelAt(span.end) - left - 1.0);
+        const QRectF bar = QRectF(left, top + span.row * height, width, std::max(1.0, height - 1.0)) & area;
+        if (!bar.isEmpty())
+            bars.append({bar, span.color});
+    }
+    return bars;
 }
 
 QRect TimelineRenderer::markerHandleRect(int x, int height, TimelineMarkerShape shape,
@@ -467,33 +446,22 @@ void TimelineRenderer::render(QPainter& painter,
             drawViewport(painter, style, data);
             drawGrid(painter, style, data);
         }
-        drawSemanticBands(painter, style, data);
         if (!data.frameless)
             for (const TimelineLaneRect& lane : data.laneRects)
                 painter.fillRect(lane.rect.left(), lane.rect.bottom() + 1 - style.metrics.borderWidth,
                     lane.rect.width(), style.metrics.borderWidth, style.canvasBorder);
-        if (data.clipItems.isEmpty() && !data.placeholder.isEmpty())
-            drawPlaceholder(painter, style, data);
-        else {
-            drawClips(painter, style, data);
-            drawCrossfades(painter, style, data);
-        }
-    } else {
-        drawClips(painter, style, data);
-        drawCrossfades(painter, style, data);
     }
+    drawClips(painter, style, data);
+    drawCrossfades(painter, style, data);
     if (data.markerStrip && !data.viewport.isEmpty()) {
         const int border = style.metrics.borderWidth;
         painter.fillRect(data.viewport.left(), data.viewport.bottom() + 1 - border,
             data.viewport.width(), border, style.canvasBorder);
     }
     drawMarkers(painter, style, data);
-    if (data.nominalBar.visible)
-        painter.fillRect(data.nominalBar.rect, style.timeline.entry);
     if (data.editCursor.visible)
-        drawCursorLine(painter, data.editCursor.highlighted
-            ? themeStateColor(style.music.cursor, style.textPrimary, ThemeStateLayer::Highlight)
-            : style.music.cursor, data.editCursor.x, data.viewport);
+        drawCursorLine(painter, style.music.cursor, data.editCursor.x, data.viewport,
+            data.editCursor.hovered ? style.hoverOverlay : QColor());
     if (data.playhead.visible)
         drawCursorLine(painter, style.music.cursor, data.playhead.x, data.viewport);
     if (data.dropIndicator.visible)

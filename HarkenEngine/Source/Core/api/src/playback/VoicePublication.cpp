@@ -2183,6 +2183,7 @@ bool AbortTimelineArm(harken::Engine& engine, harken::TimelineArmToken token,
 
 struct ResolvedTimelineVoiceInstallSource {
     harken::TimelineVoiceInstallFacts facts{};
+    std::uint64_t sourceFrames = 0, loopEndFrame = 0;
     std::span<const harken::PackVoiceBinding*> bindings{};
     std::uint32_t bindingCount = 0;
     const harken::PackEffectPresetSnapshot* effectPresets[harken::kTimelineMaxVoiceEffects]{};
@@ -2268,6 +2269,9 @@ harken::PlayableStartStatus ResolveTimelineVoiceInstallSource(
     if (cut.effectNodeCount > harken::kTimelineMaxVoiceEffects ||
         cut.effectNodeCount > engine.config.fxSlotsPerVoice) return harken::PlayableStartStatus::Capacity;
     auto& voice = source.facts;
+    // Registry PCM stays in the registry. Only leased media is copied
+    // into capturedMedia, so keep the resolved bounds for positioned starts.
+    source.sourceFrames = streamed ? streamFacts.frameCount : media.frames;
     voice.musicPathRows = musicPath ? cut.pathCount : 0;
     voice.streamed = streamed;
     if (streamed) {
@@ -2283,6 +2287,7 @@ harken::PlayableStartStatus ResolveTimelineVoiceInstallSource(
             streamFacts.loopEndFrame == 0 ? streamFacts.frameCount
                                           : streamFacts.loopEndFrame;
     }
+    source.loopEndFrame = streamed ? voice.streamLoopEndFrame : media.LoopEndFrame();
     auto& resolved = source.bindings;
     auto& bindingCount = source.bindingCount;
     if (leaseOrNull != nullptr && leaseOrNull->leaseToken != 0) {
@@ -2504,7 +2509,7 @@ harken::PlayableStartStatus CaptureTimelineVoiceInstallFromCut(
     harken::CapturedTimelineVoiceInstall* out,
     std::uint64_t authoredDurationFrames,
     std::uint64_t sourceOutputOffsetFrames, bool timelineClip,
-    const harken::EngineMusicLeaf* music) noexcept {
+    const harken::EngineMusicLeaf* music, std::uint64_t soundStartFrame) noexcept {
     const auto* musicPath = music ? &music->cut : nullptr;
     const auto* musicSource = music ? &music->planned.need.source : nullptr;
     if (out == nullptr || harken::memguard::IsAudioTagged())
@@ -2513,6 +2518,14 @@ harken::PlayableStartStatus CaptureTimelineVoiceInstallFromCut(
     const auto resolved = ResolveTimelineVoiceInstallSource(
         engine, cut, leaseOrNull, allowDirectActionStream, source, music);
     if (resolved != harken::PlayableStartStatus::Accepted) return resolved;
+    if (soundStartFrame) {
+        auto& facts = source.facts;
+        if (musicSource || soundStartFrame >= source.sourceFrames)
+            return harken::PlayableStartStatus::InvalidInput;
+        facts.sourceStartFrame = soundStartFrame;
+        // Like a seek into the outro, start on the final traversal.
+        if (soundStartFrame >= source.loopEndFrame) facts.loopCount = 1;
+    }
     if (musicSource) {
         auto& facts = source.facts;
         const auto frames = facts.streamed ? facts.streamFrameCount : facts.capturedMedia.frames;

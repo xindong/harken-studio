@@ -1929,7 +1929,7 @@ namespace Harken
     public uint structSize;
     public uint command;
     public ulong firing;
-    public ulong positionFrame;
+    public long positionFrame;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -1939,7 +1939,7 @@ namespace Harken
     public uint state;
     public ulong firing;
     public ulong transportGeneration;
-    public ulong positionFrame;
+    public long positionFrame;
     public ulong effectiveMixFrame;
     public uint rootCount;
     public uint mixRate;

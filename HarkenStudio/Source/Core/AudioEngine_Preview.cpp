@@ -15,7 +15,8 @@
 namespace harken::studio {
 
 AudioEngine::PreviewPlayableStartResult AudioEngine::playPreviewPlayable(
-    uint32_t playableKind, harken::studio::types::ObjectId stableId, quint64 emitterHandle)
+    uint32_t playableKind, harken::studio::types::ObjectId stableId, quint64 emitterHandle,
+    std::optional<int64_t> startFrame)
 {
     PreviewPlayableStartResult result;
     if (!session_) {
@@ -42,7 +43,8 @@ AudioEngine::PreviewPlayableStartResult AudioEngine::playPreviewPlayable(
     }
 
     uint64_t handle = 0;
-    result.status = harken::studio::bridge::playPreviewPlayable(playableKind, stableId, emitterHandle, handle);
+    result.status = harken::studio::bridge::playPreviewPlayable(
+        playableKind, stableId, emitterHandle, handle, startFrame);
     result.handle = handle;
     if (result.status != harken::studio::bridge::kPreviewOk
         && result.status != harken::studio::bridge::kPreviewBackpressure) {
@@ -53,6 +55,19 @@ AudioEngine::PreviewPlayableStartResult AudioEngine::playPreviewPlayable(
                    << "status=" << result.status;
     }
     return result;
+}
+
+harken::studio::bridge::ActionSeekStartResult AudioEngine::seekPreviewPlayable(
+    quint64 handle, double positionMs)
+{
+    if (!session_)
+        return {0, bridge::kEngineNotInit};
+    return bridge::seekPreviewPlayable(handle, positionMs);
+}
+
+std::optional<int64_t> AudioEngine::previewPlayablePosition(quint64 handle) const
+{
+    return session_ ? bridge::previewPlayablePosition(handle) : std::nullopt;
 }
 
 int32_t AudioEngine::resetPreviewPlayable(uint32_t playableKind, harken::studio::types::ObjectId stableId)

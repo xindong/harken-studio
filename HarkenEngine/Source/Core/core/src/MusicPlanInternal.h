@@ -5,7 +5,9 @@
 #include "harken/core/MusicTime.h"
 
 #include <algorithm>
+#include <array>
 #include <optional>
+#include <variant>
 
 namespace harken::music {
 namespace detail {
@@ -26,6 +28,14 @@ inline bool Live(const Container* c) noexcept {
     return c && c->response == Response::Live && (c->mode == Mode::Match ||
         (c->mode == Mode::Blend && c->blendPlay == BlendPlay::ByRegion));
 }
+// Track clips and live regions both have a fixed onset and an inherited
+// window. Remount the occurrence without reevaluating the parent's grid.
+inline bool FixedParent(const Instance& parent) noexcept {
+    const auto* config = Config(parent.node);
+    return parent.ref.kind == Kind::Track ||
+        (parent.role == Role::Paragraph && Live(config) && config->mode == Mode::Blend);
+}
+
 inline auto Find(auto& plan, InstanceId id) noexcept {
     const auto it = std::lower_bound(plan.instances.begin(), plan.instances.end(), id,
         [](const auto& item, InstanceId value) { return item.id < value; });
@@ -55,14 +65,18 @@ struct GridPreview {
     Endpoint selected = none;
     std::vector<ContinuousGridWeight> blend;
     bool revisionOnly = false;
+    std::shared_ptr<const SelectionState> choice;
 };
-struct ClipPreview {
+struct FixedPlacement {
     InstanceId parent = 0;
     MusicPathStep edge{};
     Instant entry{};
     U64 hardEnd = forever;
     std::vector<GainWindow> fades;
     std::vector<GridPreview> grids;
+    U32 row = absent;
+    U64 first = 0;
+    InstanceId order = 0;
 };
 struct Cursor {
     U64 loop = 0, repeat = 0;
@@ -76,10 +90,56 @@ struct Cursor {
     std::vector<U32> excluded;
     std::vector<GridPreview> skipped;
 };
+// A private plan and a pending handoff are valid only for the inputs
+// they read. Playback can continue while either is waiting for work.
+struct PlanInputs {
+    struct ChoiceVersion {
+        SelectionKey key;
+        U64 revision, committed;
+        std::size_t pending;
+        bool operator==(const ChoiceVersion&) const = default;
+    };
+    U64 token = 0, contentRevision = 0, ruleRevision = 0, mixOffset = 0;
+    std::vector<ChoiceVersion> choices;
+    std::vector<std::pair<InstanceId, U64>> planned;
+    std::vector<ChoiceInput> variables;
+    static void Merge(std::vector<ChoiceInput>& into, RowsView<ChoiceInput> values) {
+        for (const auto& v : values)
+            if (std::none_of(into.begin(), into.end(),
+                    [&](const auto& old) { return old.variable == v.variable; })) into.push_back(v);
+    }
+};
+// Timed choices constrain the handoff itself, not the start of the fade.
+// Most transitions have a single unconditional lead and need no intervals.
+struct ExitLead {
+    struct Window { U64 first, last, frames; };
+    U64 fixed = 0;
+    U64 candidateLead = 0;
+    std::vector<Window> timed;
+    std::shared_ptr<const PlanInputs> inputs;
+
+    U64 At(U64 earliest) const noexcept {
+        auto lead = fixed;
+        for (const auto& w : timed) {
+            if (earliest >= w.last) continue;
+            const auto wait = w.first - std::min(w.first, earliest);
+            if (w.frames > wait) lead = std::max(lead, w.frames - wait);
+        }
+        return lead;
+    }
+};
+struct Layout;
 struct ResumePoint {
     InstanceId owner = 0, previous = 0;
     Instant next{};
     Cursor cursor;
+    std::shared_ptr<const Layout> partial{};
+    ExitLead exitLead;
+    std::vector<Change> reserved;
+    // Re-evaluate the natural end even if the new row is unbounded.
+    // An existing outer cut is reapplied only after the new rows mount.
+    struct Reselection { U64 stop, until; bool keepLock; };
+    std::optional<Reselection> reselect;
 };
 struct Anchor {
     InstanceId id = 0;
@@ -113,6 +173,7 @@ struct Draft {
     Instant entry{}, start{}, exit{}, tail{};
     Instant nextClip{INT64_MAX};
     I64 pickupThrough = INT64_MIN;
+    ExitLead exitLead;
     I64 floor = INT64_MIN, limit = INT64_MAX;
     EndKind end = EndKind::Empty;
     Endpoint selected = none;
@@ -120,6 +181,7 @@ struct Draft {
     const Segment* segment = nullptr;
     const SegmentContext* isolated = nullptr;
     std::optional<SoundFacts> sound;
+    U64 projectedAt = forever;
     std::optional<SelectionState> proposal;
     std::optional<Transition> join, leave;
     std::optional<Cursor> pending;
@@ -130,16 +192,18 @@ struct Draft {
     U32 row = absent;
     bool omitted = false, fixed = false, enterRule = false, deferred = false;
     bool schedulesRows = false;
-    bool retained = false, exitByParent = false;
+    bool retained = false, exitByParent = false, deferredExit = false;
 };
 struct Work {
     std::size_t index = 0, child = SIZE_MAX, previous = SIZE_MAX;
     U32 position = 0;
+    std::size_t pickupFrom = SIZE_MAX;
     bool initialized = false;
     std::optional<Cursor> queue;
     std::optional<SelectionState> single;
     std::vector<ContinuousGridWeight> members;
     std::vector<U32> order;
+    bool leadReady = false;
     Instant next{};
     std::optional<Instant> passStart;
     U64 priorLeaves = 0;
@@ -149,16 +213,53 @@ struct Work {
     };
     std::shared_ptr<const Entrance> entrance;
 };
+// A track scans one immutable program and one set of pending choices at
+// a time. A later prefix can introduce more choices and starts a new scan.
+struct PickupScan {
+    struct Reach {
+        const Node* parent = nullptr;
+        U64 lead = 0;
+        U32 next = absent;
+    };
+    std::size_t source = 0, choice = 0;
+    U32 clip = 0;
+    Instant start{};
+    U64 longest = 0;
+    const Node* current = nullptr;
+    const Child* branch = nullptr;
+
+    // A resumed layout owns its cursor but shares untouched pages with
+    // the previous plan. Do not copy a growing graph on every work slice.
+    static constexpr std::size_t width = 32;
+    using Page = std::array<Reach, width>;
+    using Block = std::array<std::shared_ptr<Page>, width>;
+    std::vector<std::shared_ptr<Block>> blocks;
+    Reach& At(std::size_t index);
+};
 struct Layout {
+    PlanInputs inputs;
+    std::optional<PickupScan> scan;
+    bool checkingExit = false;
+    // A private first-body pass uses the same cursor and work budget.
+    std::shared_ptr<Layout> probe;
+    std::size_t probeParent = 0;
+    bool probing = false;
+    std::optional<U64> nextProjection;
     std::vector<Draft> nodes;
     std::vector<Work> stack;
     std::vector<MusicPathStep> path;
-    std::vector<SelectionState> projections;
+    std::vector<SelectionTicket> projections;
     std::size_t prefix = 0;
     I64 first = 0, through = 0;
+    InstanceId trackOwner = 0;
     I64 clipFrom = INT64_MIN;
     I64 suspendAt = INT64_MAX;
     U64 now = 0;
+    // An already measured pickup can precede the authored entry.
+    struct Handoff { I64 entry; U64 onset; };
+    std::optional<Handoff> handoff;
+    // Delay until an unmounted draw can cross a scheduled history change.
+    U64 validFor = forever;
     bool seeking = false, workExhausted = false;
     bool rolling = false, boundsOnly = false;
     U64 leaves = 0;
@@ -167,14 +268,14 @@ struct Layout {
     struct Pickup {
         std::size_t owner;
         I64 first, through;
-        std::vector<SelectionState> projections;
+        std::vector<SelectionTicket> projections;
     };
     std::optional<Pickup> pickup;
     std::vector<Change> reserved;
     std::size_t upcoming = 0;
 };
-VnResult LocateFresh(const ReadContext&, const Locate&, const SelectionHistory&,
-                     const TreePlan* previous, TreePlan&);
+VnResult LocateRoot(const ReadContext&, const Locate&, const SelectionHistory&,
+                    const TreePlan* previous, TreePlan&);
 struct MountOptions {
     InstanceId parent = 0, segment = 0;
     Instant anchor{};
@@ -200,18 +301,31 @@ void ApplyQueueExit(TreePlan&, Continuation&, Change&, std::optional<GainWindow>
 std::optional<Attempt> PendingCut(const TreePlan&, const Continuation&, InstanceId);
 VnResult HoldBeyondCut(TreePlan&, Continuation&, const Attempt&, InstanceId owner, InstanceId firstNew,
                        U64 stop, bool withholdRows = false);
-VnResult LayoutTree(const ReadContext&, const Identity&, const SelectionHistory&, Layout&, Service,
+VnResult LayoutTree(const ReadContext&, const Identity&, const SelectionHistory&, Layout&, Service&,
                     const TreePlan* plan = nullptr);
 VnResult Mount(const ReadContext&, const SelectionHistory&, const Layout&, const MountOptions&,
                TreePlan&, Continuation&, InstanceId& out);
-VnResult Finalize(TreePlan&, Service, std::shared_ptr<Continuation>);
+VnResult FinishPlanning(const ReadContext&, const SelectionHistory&, TreePlan&, Service,
+                        std::shared_ptr<Continuation>, bool incremental = false);
 void BoundOwner(TreePlan&, Continuation&, InstanceId, EndKind, Instant, Instant);
-VnResult Grow(const ReadContext&, const SelectionHistory&, TreePlan&, Continuation&, Service);
+VnResult Grow(const ReadContext&, const SelectionHistory&, TreePlan&, Continuation&, Service&, bool incremental = false);
 VnResult ExtendBlend(const ReadContext&, const SelectionHistory&, TreePlan&, Continuation&, Service,
                      InstanceId blend, U64 lead, bool first, U64& boundary);
 VnResult ResolveBlendExits(const ReadContext&, const SelectionHistory&, TreePlan&, Continuation&, Service);
 VnResult RevisitQueue(const ReadContext&, const SelectionHistory&, TreePlan&, Continuation&,
-                      Service, InstanceId owner, InstanceId source, RowsView<Change> existing);
+                      Service, InstanceId owner, InstanceId source, RowsView<Change> existing, bool rewind = false);
+bool CanResumeLayout(const Layout&, const ReadContext&, const TreePlan&, const SelectionHistory&);
+// A selection can belong to a fixed occurrence or a scheduled handoff.
+// The pointers are borrowed only until the rebuild starts.
+struct LiveDraw { const Change* change; U32 row; };
+struct QueueDraw { InstanceId owner, source; };
+using DrawTarget = std::variant<const FixedPlacement*, const Instance*, LiveDraw, QueueDraw>;
+std::optional<DrawTarget> TargetForDraw(const TreePlan&, InstanceId) noexcept;
+VnResult RewindDraw(const ReadContext&, const SelectionHistory&, TreePlan&, Continuation&,
+                    Service&, DrawTarget, bool incremental);
+VnResult ContinueRevision(const ReadContext&, const SelectionHistory&, const TreePlan&, TreePlan&,
+                          Continuation&, Service&);
+VnResult ContinueTarget(const ReadContext&, const SelectionHistory&, TreePlan&, Continuation&, Service&, bool);
 VnResult Latest(const ReadContext&, const Instance& previous, Instance& current, bool& changed);
 inline bool HasLatest(const ReadContext& read) noexcept { return read.latestFrom || read.latest; }
 VnResult SelectTargetReader(const ReadContext&, U64 ownerClosureToken, PlayableRefV1&, ReadContext&, bool retained);
@@ -228,14 +342,56 @@ struct Continuation {
     };
     std::vector<BlendWait> waitingBlends;
     std::vector<detail::Anchor> anchors;
-    std::vector<detail::ClipPreview> emptyClips;
+    std::vector<detail::FixedPlacement> emptyFixed;
     struct SilentTarget {
         Attempt by{};
         U32 row = absent;
         std::vector<detail::GridPreview> grids;
+        U64 first = 0;
+        InstanceId order = 0;
     };
     std::vector<SilentTarget> silentTargets;
+    bool embeddedChoices = false;
+    bool HasPreviews() const noexcept {
+        return !emptyFixed.empty() || !silentTargets.empty() || embeddedChoices;
+    }
     std::vector<detail::ResumePoint> queues;
+    bool checkDraws = false, deferredExits = false;
+    // Until the first plan is published, elapsed service time delays its origin.
+    std::optional<U64> locateUntil;
+    // Indices refer to the immutable published plan, never to a partial tree.
+    struct Replacement {
+        enum Kind { Live, Fixed, Silent } kind;
+        std::size_t index;
+        U32 row = absent;
+    };
+    // Rolling work may need to replay the original operation from its
+    // published tree. A locate instead restarts from its root request.
+    struct Draft {
+        explicit Draft(const ReadContext&, const Identity&);
+        decltype(&Advance) retry = Advance;
+        detail::PlanInputs inputs;
+        std::shared_ptr<const TreePlan> published;
+        std::shared_ptr<const std::vector<Replacement>> replacements;
+        std::size_t nextReplacement = 0;
+        U64 publishAt = 0;
+    };
+    std::optional<Draft> draft;
+    std::shared_ptr<const std::vector<Attempt>> seekWithdrawals;
+    struct FixedResume {
+        detail::FixedPlacement clip;
+        bool retained;
+    };
+    struct LiveResume {
+        Change previous;
+        U32 row;
+        I64 position;
+    };
+    struct TargetResume {
+        std::variant<FixedResume, LiveResume> placement;
+        detail::Layout partial;
+    };
+    std::shared_ptr<const TargetResume> pendingTarget;
     std::shared_ptr<const detail::Layout> unfinished;
     U64 pausedAt = 0;
     struct Held {

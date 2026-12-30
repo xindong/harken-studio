@@ -45,7 +45,7 @@ void NodeContentEditorPool::prepare(const NodeContentInfo& info, NodeContentFiel
 }
 
 QGraphicsProxyWidget* NodeContentEditorPool::acquire(const NodeContentInfo& info,
-    NodeContentFields fields, int labelWidth, bool routeGain, const QString& context)
+    NodeContentFields fields, int labelWidth, bool routeGain)
 {
     const auto found = std::find_if(entries_.begin(), entries_.end(), [&](const auto& entry) {
         return !entry->active && entry->availableFields == info.fields() && entry->routeGain == routeGain;
@@ -53,7 +53,7 @@ QGraphicsProxyWidget* NodeContentEditorPool::acquire(const NodeContentInfo& info
     auto& entry = found != entries_.end() ? **found : create(info, fields, labelWidth, routeGain);
     entry.active = true;
     auto* editor = static_cast<NodeContentEditor*>(entry.proxy->widget());
-    editor->prepareForReuse(info, fields, labelWidth, routeGain, context);
+    editor->prepareForReuse(info, fields, labelWidth, routeGain);
     return entry.proxy.get();
 }
 

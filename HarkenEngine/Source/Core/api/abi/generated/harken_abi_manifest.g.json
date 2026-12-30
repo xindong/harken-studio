@@ -6154,6 +6154,22 @@
         {
           "callingConvention": "cdecl",
           "edition": "development",
+          "name": "VnPreview_QueryPlayableFiring",
+          "parameters": [
+            {
+              "ctype": "VnPreviewPlayableHandle",
+              "name": "handle"
+            },
+            {
+              "ctype": "VnActionFiringHandle*",
+              "name": "outFiring"
+            }
+          ],
+          "returnType": "VnPreviewResult"
+        },
+        {
+          "callingConvention": "cdecl",
+          "edition": "development",
           "name": "VnPreview_ResetPlayable",
           "parameters": [
             {
@@ -6828,6 +6844,46 @@
             }
           ],
           "returnType": "VnPreviewPrepareStatus"
+        },
+        {
+          "callingConvention": "cdecl",
+          "edition": "core",
+          "name": "Vn_PostActionAtPosition",
+          "parameters": [
+            {
+              "ctype": "const VnPostActionDesc*",
+              "name": "desc"
+            },
+            {
+              "ctype": "int64_t",
+              "name": "positionFrame"
+            },
+            {
+              "ctype": "VnActionFiringHandle*",
+              "name": "outFiring"
+            }
+          ],
+          "returnType": "VnResult"
+        },
+        {
+          "callingConvention": "cdecl",
+          "edition": "development",
+          "name": "VnPreview_PlayPlayableAtPosition",
+          "parameters": [
+            {
+              "ctype": "const VnPreviewPlayPlayableDescV2*",
+              "name": "desc"
+            },
+            {
+              "ctype": "int64_t",
+              "name": "positionFrame"
+            },
+            {
+              "ctype": "VnPreviewPlayableHandle*",
+              "name": "outHandle"
+            }
+          ],
+          "returnType": "VnPreviewResult"
         }
       ],
       "monitorRecordEnvelope": [
@@ -7025,6 +7081,7 @@
         "VnPreview_HasPlayableConsumers",
         "VnPreview_HasWorldGeneration",
         "VnPreview_PlayPlayable",
+        "VnPreview_PlayPlayableAtPosition",
         "VnPreview_PlayVoiceRaw",
         "VnPreview_PrepareProject",
         "VnPreview_PrepareProjectV2",
@@ -7035,6 +7092,7 @@
         "VnPreview_PumpNullMixer",
         "VnPreview_QueryOwnerRevision",
         "VnPreview_QueryPlayable",
+        "VnPreview_QueryPlayableFiring",
         "VnPreview_QueryVoiceWorldGeneration",
         "VnPreview_RefreshVoiceBindings",
         "VnPreview_RegisterPcm",
@@ -7119,6 +7177,7 @@
         "Vn_MonitorStopCapture",
         "Vn_MonitorValidateCapturePlan",
         "Vn_PostAction",
+        "Vn_PostActionAtPosition",
         "Vn_PostNamedResidentActionV1",
         "Vn_QueryAbiVersion",
         "Vn_QueryActionFiring",
@@ -19385,7 +19444,7 @@
               "offset": 16,
               "shape": {
                 "kind": "scalar",
-                "type": "u64"
+                "type": "i64"
               },
               "size": 8
             }
@@ -19442,7 +19501,7 @@
               "offset": 24,
               "shape": {
                 "kind": "scalar",
-                "type": "u64"
+                "type": "i64"
               },
               "size": 8
             },
@@ -29094,7 +29153,7 @@
       }
     }
   },
-  "contractSha256": "de1f7955f0355dcfed36295f7d0803845153c21ed3e5edf2a20b9aeeeb67be1e",
+  "contractSha256": "02f94824577a6db2a877e1ef96f1aae0ca2c1a24cfa136c8c256640d98c513a5",
   "kind": "harken-contract-suite-manifest",
   "schemaVersion": 1
 }

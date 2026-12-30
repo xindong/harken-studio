@@ -150,12 +150,8 @@ void MixingRowCanvas::paintEvent(QPaintEvent*)
     };
     for (int i = 0; i < overlayClips_.size(); ++i)
         drawClip(overlayClips_[i], data.overlays[i].discretePath.value_or(data.overlays[i].path));
-    if (selected_ >= 0 && selected_ < clips_.size()) {
+    if (selected_ >= 0 && selected_ < clips_.size())
         drawClip(selected_, data.discretePath.value_or(data.continuousPath));
-        style.colors.pointBorder = data.curveColor;
-        style.colors.pointSelectedBorder = data.curveColor;
-        style.colors.pointSelectedFill = data.curveColor;
-    }
     CurveRenderer::renderForeground(painter, style, data);
 }
 

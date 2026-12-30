@@ -267,16 +267,7 @@ void SourceEditorWaveformView::paintEvent(QPaintEvent*)
     const ThemeSnapshotPtr theme = ThemeManager::instance().snapshot();
     if (presentation_ == Presentation::TrimEditor) {
         paintTimeline(painter);
-        drawAxisCrosshair(painter, theme->domains.curve, crosshairRect(), crosshair());
-        const QRect plot = waveformRect();
-        const int border = theme->ui.metrics.borderWidth;
-        QRegion borders = QRegion(rect()).subtracted(rect().adjusted(border, border, -border, -border));
-        borders += QRect(plot.left() - border, 0, border, height());
-        borders += QRect(plot.right() + 1, 0, border, height());
-        borders += QRect(0, plot.top() - border, width(), border);
-        borders += QRect(0, plot.bottom() + 1, width(), border);
-        painter.setClipRegion(borders);
-        painter.fillRect(rect(), theme->domains.waveform.border);
+        drawAxisCrosshair(painter, theme->domains.curve, waveformRect(), crosshair());
         return;
     }
 
@@ -296,8 +287,7 @@ void SourceEditorWaveformView::paintEvent(QPaintEvent*)
         if (totalFrames() != 0) {
             const int trimStart = handlePosition(static_cast<int>(Handle::TrimStart));
             const int trimEnd = handlePosition(static_cast<int>(Handle::TrimEnd));
-            QColor trimmedColor = theme->domains.waveform.canvasBackground;
-            trimmedColor.setAlphaF(trimmedColor.alphaF() * 178 / 255.0);
+            const QColor trimmedColor = trimmedRangeFill(theme->domains.waveform.canvasBackground);
             if (trimStart > waveformRect.left())
                 painter.fillRect(QRect(waveformRect.left(), waveformRect.top(),
                                        trimStart - waveformRect.left(), waveformRect.height()),
@@ -310,11 +300,9 @@ void SourceEditorWaveformView::paintEvent(QPaintEvent*)
             if (previewSource_.loopRegion) {
                 const int loopStart = handlePosition(static_cast<int>(Handle::LoopStart));
                 const int loopEnd = handlePosition(static_cast<int>(Handle::LoopEnd));
-                QColor loopFill = theme->domains.waveform.loopHandle;
-                loopFill.setAlphaF(loopFill.alphaF() * 34 / 255.0);
                 painter.fillRect(QRect(loopStart, waveformRect.top(),
                                        std::max(1, loopEnd - loopStart),
-                                       waveformRect.height()), loopFill);
+                                       waveformRect.height()), selectedRangeFill(theme->domains.waveform));
             }
 
             const auto drawHandle = [&](Handle handle, const QColor& color) {
@@ -322,13 +310,10 @@ void SourceEditorWaveformView::paintEvent(QPaintEvent*)
                 const int x = handlePosition(rawHandle);
                 if (x < 0)
                     return;
-                QColor lineColor = color;
-                if (handle == hoveredHandle_ || handle == activeHandle_)
-                    lineColor = theme->ui.colors.stateColor(lineColor, ThemeStateLayer::Highlight);
-                painter.setPen(QPen(lineColor, handle == activeHandle_ ? theme->ui.metrics.accentBorderWidth : theme->ui.metrics.borderWidth));
+                painter.setPen(QPen(color, handle == activeHandle_ ? theme->ui.metrics.accentBorderWidth : theme->ui.metrics.borderWidth));
                 painter.drawLine(x, waveformRect.top(), x, waveformRect.bottom());
                 painter.setPen(Qt::NoPen);
-                painter.setBrush(lineColor);
+                painter.setBrush(color);
                 const bool trim = isTrimHandle(rawHandle);
                 const QPolygon marker = trim
                     ? QPolygon{{x - timeAxisMetrics().handleWidth / 2, waveformRect.top()}, {x + timeAxisMetrics().handleWidth / 2, waveformRect.top()},
@@ -340,8 +325,8 @@ void SourceEditorWaveformView::paintEvent(QPaintEvent*)
             drawHandle(Handle::TrimStart, theme->domains.waveform.trimHandle);
             drawHandle(Handle::TrimEnd, theme->domains.waveform.trimHandle);
             if (previewSource_.loopRegion) {
-                drawHandle(Handle::LoopStart, theme->domains.waveform.loopHandle);
-                drawHandle(Handle::LoopEnd, theme->domains.waveform.loopHandle);
+                drawHandle(Handle::LoopStart, theme->domains.waveform.trimHandle);
+                drawHandle(Handle::LoopEnd, theme->domains.waveform.trimHandle);
             }
             const int playheadX = playheadPosition();
             if (playheadX >= 0) {
@@ -350,7 +335,7 @@ void SourceEditorWaveformView::paintEvent(QPaintEvent*)
                                  playheadX, waveformRect.bottom());
             }
         }
-        drawAxisCrosshair(painter, theme->domains.curve, crosshairRect(), crosshair());
+        drawAxisCrosshair(painter, theme->domains.curve, waveformRect, crosshair());
         return;
     }
 
@@ -604,9 +589,6 @@ SourceEditorWaveformView::Handle SourceEditorWaveformView::hitTestHandle(
     if (!editable_ || totalFrames() == 0)
         return Handle::None;
     if (presentation_ == Presentation::TrimEditor) {
-        const QRect plot = waveformRect();
-        if (position.y() < plot.top() || position.y() >= channelViewportRect().top())
-            return Handle::None;
         const int padding = ThemeManager::instance().metrics().spacingCompact;
         Handle nearest = Handle::None;
         int nearestDistance = timeAxisMetrics().handleWidth + padding;
@@ -653,7 +635,7 @@ void SourceEditorWaveformView::updateHover(const QPoint& position)
     update();
     const FadeHit nextFade = hitTestFade(position);
     if (nextFade.index >= 0) {
-        setCursor(nextFade.part == FadePart::Curve ? Qt::SizeVerCursor : Qt::PointingHandCursor);
+        setCursor(fadeCursor(nextFade));
         if (nextFade != hoveredFade_)
             ToolTip::showText(mapToGlobal(position), fadeTooltip(nextFade), this);
         hoveredFade_ = nextFade;
@@ -681,19 +663,13 @@ void SourceEditorWaveformView::updateHover(const QPoint& position)
     }
 }
 
-QRect SourceEditorWaveformView::crosshairRect() const
-{
-    return presentation_ == Presentation::TrimEditor
-        ? waveformRect().intersected(channelViewportRect()) : waveformRect();
-}
-
 AxisCrosshair SourceEditorWaveformView::crosshair() const
 {
     AxisCrosshair result;
     if (!hoverPosition_ || !asset_ || totalFrames() == 0
         || activeHandle_ != Handle::None || hoveredHandle_ != Handle::None
         || activeFade_.index >= 0 || hoveredFade_.index >= 0
-        || panOrigin_ || valueEditor_ || !crosshairRect().contains(*hoverPosition_))
+        || panOrigin_ || valueEditor_ || !waveformRect().contains(*hoverPosition_))
         return result;
     const QRect wave = presentation_ == Presentation::TrimEditor
         ? channelWaveformRect() : waveformRect();

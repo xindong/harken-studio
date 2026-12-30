@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "producingPackage": "m0-5",
   "kind": "wire-opcodes",
-  "count": 114,
+  "count": 115,
   "entries": [
     {
       "name": "Vn_Init",
@@ -459,6 +459,10 @@
     {
       "name": "Vn_ControlMusicAction",
       "opcode": 199
+    },
+    {
+      "name": "Vn_PostActionAtPosition",
+      "opcode": 200
     }
   ]
 }

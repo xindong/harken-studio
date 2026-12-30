@@ -25,6 +25,7 @@ struct ImmediateActionPlan {
     std::vector<std::shared_ptr<const harken::PackMediaRange>> additionalHotLeases;
     VnEmitterHandle emitter = 0;
     std::uint64_t callerSeed = 0;
+    std::optional<std::int64_t> startPosition;
     VnObjectId rootActionStableId{};
     std::uint64_t rootActionProgramSemanticFingerprint = 0;
     harken::LogicCommitSequence materializationSequence = 0;

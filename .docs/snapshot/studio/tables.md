@@ -5,7 +5,7 @@
 | 面板 | 表格与用途 |
 |---|---|
 | Inspector | 编辑对象的源、片段、步骤、衰减、标签、效果与路由，反查 Bus 输入 |
-| Selection Editor | Content 编辑容器选择列表，Transition 编辑过渡规则 |
+| Selection Editor | Content 编辑容器选择列表，Transition 编辑交接规则 |
 | External Editor | Binding 编辑本地变量贡献。Sound Source 的 File Properties 对照原始或已转换音频的属性 |
 | Control | Variables 调整试听值与作用域，Variable Bindings 查看绑定与试听曲线 |
 | Import Audio Resources | 处理同名文件冲突 |
@@ -29,16 +29,22 @@
 
 | 模式 | 编辑内容 | 选择规则 |
 |---|---|---|
-| Random | Child、Weight、Waveform | 可重复引用 Child。Single 的 Draw 按权重决定抽取频率，Shuffle 和 Queue 按权重影响顺序 |
-| Sequence | Child、Waveform | 按列表顺序，支持重复、替换与重排 |
-| Match | Child、Waveform、Variable 条件列 | `*` 匹配任意值，列顺序影响优先级，同优先级按行序。无 Child 的行跳过，缺失 Label 保留原引用 |
+| Random | Child、Weight、Waveform、Repeat | 可重复引用 Child。Single 的 Draw 按权重决定抽取频率，Shuffle 和 Queue 按权重影响顺序 |
+| Sequence | Child、Waveform、Repeat | 按列表顺序，支持重复、替换与重排 |
+| Match | Child、Waveform、Variable 条件列 | `*` 匹配任意值，列顺序影响优先级，同优先级按行序。Child 为 None 的行照常参与匹配，命中时不播放。缺失 Label 保留原引用 |
 | Blend | 每行选择 Variable，编辑 Child 列表与增益曲线 | 横轴为变量值，纵轴为 0–100%。跨行的同一 Child 共用播放，增益相乘，不自动归一化 |
+
+| 播放设置 | 适用范围与取值 |
+|---|---|
+| Play Type | Random 与 Sequence 为 Single 或 Queue。Blend 为 Simultaneous（全部子项一起开播，变量只改变增益）或 By Region（变量进入子项的曲线区间时从 Entry 开播，离开时停止）。Match 与 Segment 内的 Container 没有此项 |
+| Repeat | Random 与 Sequence 的每行一个值，为该行每次被选中时连续播放的次数，从 1 再减为 Inf。重复不计入 Min Repeat Gap 与洗牌顺序。Sequence Queue 中排在 Inf 之后的行标为 Never reached。Segment 内的 Container 不使用 |
+| Loop | 在 Inspector 中设置，只有 Sound 与 Queue 具备。Sound 重复整段音频，Queue 重复整个列表 |
 
 | 范围 | 行为 |
 |---|---|
 | Child | 仅可选当前容器的直属子项。Sound 行显示当前平台和语言的激活源波形，点击波形打开源编辑器 |
 | 共享设置 | 模式、Match 变量列、Blend 行的变量与响应设置跨平台共享 |
-| 平台覆盖 | 对当前模式整表建立或移除覆盖，包含顺序、重复项、权重、条件和曲线。新增 Child 同步加入各平台的 Random 和 Sequence，移除 Child 清理所有模式和平台的引用 |
+| 平台覆盖 | 对当前模式整表建立或移除覆盖，包含顺序、重复项、权重、Repeat、条件和曲线。新增 Child 同步加入各平台的 Random 和 Sequence，移除 Child 清理所有模式和平台的引用 |
 | 试听与导出 | 按目标平台的当前模式展开列表，Action 或 Track 的直接引用独立生效。未被选中的 Child 不随容器打包 |
 
 ### Match 与 Blend
@@ -47,10 +53,10 @@
 |---|---|
 | Match 条件 | `* (Any)` 接受任意值。范围内的整数不超过 64 个时列出全部值，超出时列出 Label 并允许输入范围内整数 |
 | Match 引用 | 移动变量时条件整列跟随。缺失 Label 显示 (missing)，不自动变为通配。更换变量时保留原条件，无法解析或越界则拒绝 |
-| Match 诊断 | 按 Control 试听值或变量默认值高亮胜出行。重复或无法胜出的行提示阻挡行号。空 Child 行有警告，不参与匹配和构建 |
+| Match 诊断 | 按 Control 试听值或变量默认值高亮胜出行，None 行同样可以胜出。重复或无法胜出的行提示阻挡行号 |
 | Blend 曲线 | 每行每个 Child 只有一条曲线，Smooth 连续，Step 按整数与 Label 显示阶梯。曲线区间外增益为 0%，更换变量保留原坐标 |
 | Blend 试听 | 选择 Child 与曲线互相联动，游标取 Control 试听值，Child 提示显示各行增益及相乘结果 |
-| 试听跟随 | Random、Sequence、Match 选中行时试听 Child，替换该引用时跟随，清选回到容器。锁定时保持原目标。Inspector 仍编辑容器 |
+| 试听跟随 | Random、Sequence、Match 选中行时试听 Child，替换该引用时跟随，清选回到容器。锁定时保持原目标。Inspector 仍编辑容器。Segment 内的 Container 始终试听所属 Segment |
 
 ## Conversion Editor
 

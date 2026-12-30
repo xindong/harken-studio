@@ -1,11 +1,12 @@
 #pragma once
 
 #include "../Component.h"
+#include "../Timeline/TimeSettings.h"
 #include "../Timeline/TimelineTypes.h"
 
 namespace harken::studio {
 
-class VSegment final : public IComponent
+class VSegment final : public IComponent, public TimelineBounds
 {
 public:
     static constexpr ComponentType kType = ComponentType::Segment;
@@ -15,8 +16,8 @@ public:
     QJsonObject toJson() const override;
     bool fromJson(const QJsonObject& json) override;
 
-    SegmentTimeSpec segmentTime;
-    MarkerLedger markers;
+    TimeSettings time;
+    SegmentTimeSpec clock() const { return time.clock(); }
 };
 
 }

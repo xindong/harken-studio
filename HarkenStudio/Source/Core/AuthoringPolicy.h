@@ -7,23 +7,8 @@
 namespace harken::studio::AuthoringPolicy {
 
 bool supportsObjectColorEditing();
-bool supportsMusicalTime();
-const std::vector<TransitionExitTiming>& allowedTransitionExitTimings();
-bool allowsTransitionExitTiming(TransitionExitTiming timing);
-TransitionRuleDef defaultTransitionRule();
-TransitionTableDef defaultTransitionTable();
-TimelineValidation validateSegmentTime(const SegmentTimeSpec& time);
-TimelineValidation validateSegmentTime(const QJsonObject& time);
 TimelineValidation validateTemplate(const QJsonObject& templateData);
-TimelineValidation validateTimeline(const ProjectItem& item,
-                                    const TimelineItemResolver& resolve);
 TimelineValidation validateNewSubtree(const ProjectItem& item,
-                                      const ProjectItem* destinationParent,
                                       const TimelineItemResolver& resolve);
-TimelineValidation validateTransitions(const TransitionTableDef& replacement,
-                                       const TransitionTableDef* previous = nullptr);
-TimelineValidation validateTransitionActivation(const ProjectItem& container,
-                                                const VSelection& replacement,
-                                                PlatformScope scope = std::nullopt);
 
 }

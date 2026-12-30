@@ -35,6 +35,7 @@ struct ThemeColorBinding
 {
     QString target;
     std::optional<int> alpha;
+    std::optional<int> lightAlpha;
     bool operator==(const ThemeColorBinding&) const = default;
 };
 

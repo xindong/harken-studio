@@ -44,6 +44,7 @@ EXPORTS
     Vn_LoadCurrentWorld
     Vn_LoadPack
     Vn_PostAction
+    Vn_PostActionAtPosition
     Vn_PostNamedResidentActionV1
     Vn_QueryAbiVersion
     Vn_QueryActionFiring

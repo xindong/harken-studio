@@ -1,5 +1,6 @@
 #include "Tooling/Harkenizer/Core/CanonicalRuntimeProjectAdapter.h"
 #include "Tooling/Harkenizer/Core/CanonicalRuntimeProjectAdapterPrivate.h"
+#include "Tooling/Harkenizer/Core/LegacyPackConversion.h"
 #include "CompileTargetProfileCatalog.h"
 
 #include "AssetPipeline/AssetRegistry.h"
@@ -852,6 +853,7 @@ bool copyStudioDefinitionPayload(
     if (const auto* audio = item.comp<VAudio>()) {
         if (!node.presence.Has(Property::LoopCount)) node.loopCount = audio->loopCount;
     }
+    node.loopCount = LegacyPack::loopCount(item, node.loopCount);
     node.presence.Set(Property::LoopCount);
     node.hasSignalGraph = true;
     node.signalGraph = {};
@@ -1114,6 +1116,10 @@ ProjectInputCompileResult compileStudioProjectInputForContext(
     input.projectId = runtimeObjectId(QUuid(project.projectId));
     input.identityIndex = result.identityIndex;
     input.compileTargetProfile = result.compileTargetProfile;
+    const TimelineItemResolver resolveItem = [&index](const QUuid& guid) -> const ProjectItem* {
+        const auto found = index.byQtGuid.find(guid);
+        return found == index.byQtGuid.end() ? nullptr : found->second;
+    };
     std::set<QUuid> owned;
     for (const ProjectItem* item : index.definitions)
         for (const auto& child : item->children())
@@ -1174,6 +1180,7 @@ ProjectInputCompileResult compileStudioProjectInputForContext(
                                  QStringLiteral("clips"));
                 continue;
             }
+            const LegacyPack::Coordinates coordinates(*item, resolveItem);
             for (size_t i = 0; i < timeline->clips.items.size(); ++i) {
                 const harken::studio::Clip& source = timeline->clips.items[i];
                 const auto target = index.byQtGuid.find(source.targetGuid);
@@ -1198,8 +1205,9 @@ ProjectInputCompileResult compileStudioProjectInputForContext(
                     continue;
                 }
                 clip.targetGuid = toAuthoringGuid(source.targetGuid);
-                clip.time = source.start;
-                clip.duration = source.duration;
+                const TimelineSpan placed = coordinates.clip(source);
+                clip.time = placed.start;
+                clip.duration = placed.end - placed.start;
                 clip.semanticOrderKey = source.stableOccurrenceOrdinal;
                 clip.stableOccurrenceOrdinal = source.stableOccurrenceOrdinal;
                 const auto locator = PlayablePropertyAuthoringV1::trackClipLocator(
@@ -1218,21 +1226,18 @@ ProjectInputCompileResult compileStudioProjectInputForContext(
             if (!timeline) {
                 appendDiagnostic(result, ProjectInputDiagnosticCode::UnsupportedField,
                                  QStringLiteral("Segment timeline is missing"), item, {},
-                                 QStringLiteral("segmentTime"));
+                                 QStringLiteral("time"));
                 continue;
             }
             InputSegmentTimeSpec time;
-            time.kind = timeline->segmentTime.domain == TimelineDomain::Musical
-                ? SegmentTimeKind::Musical : SegmentTimeKind::Absolute;
-            for (const auto& source : timeline->segmentTime.tempoMap)
-                time.tempoMap.push_back({source.tick, source.microsecondsPerQuarter});
-            for (const auto& source : timeline->segmentTime.meterMap)
-                time.meterMap.push_back({source.tick,
-                    static_cast<uint16_t>(source.numerator),
-                    static_cast<uint16_t>(source.denominator)});
+            time.kind = SegmentTimeKind::Musical;
+            time.tempoMap.push_back({0, timeline->time.microsecondsPerQuarter});
+            time.meterMap.push_back({0, static_cast<uint16_t>(timeline->time.numerator),
+                                     static_cast<uint16_t>(timeline->time.denominator)});
             node.timeSpec = std::move(time);
             node.startPoint = InputStartPoint{};
             uint32_t nextMarkerId = 1;
+            const LegacyPack::Coordinates coordinates(*item, resolveItem);
             for (const harken::studio::Marker& source : timeline->markers.items) {
                 if (source.kind == harken::studio::MarkerKind::Entry) {
                     if (source.position != 0) {
@@ -1254,7 +1259,7 @@ ProjectInputCompileResult compileStudioProjectInputForContext(
                 marker.markerId = id;
                 marker.kind = source.kind == harken::studio::MarkerKind::Exit ? harken::studio::project_schema::MarkerKind::Exit
                                                         : harken::studio::project_schema::MarkerKind::Custom;
-                marker.position = source.position;
+                marker.position = coordinates.position(source.position);
                 node.markers.push_back(marker);
             }
         }

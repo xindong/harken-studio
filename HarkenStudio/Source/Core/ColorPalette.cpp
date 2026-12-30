@@ -52,7 +52,7 @@ static const ThemeColorSources& studioDefaultColorSources()
         {QStringLiteral("local.toolbar.lockAudition"), QStringLiteral("global.state.activated")},
         {QStringLiteral("local.timeline.track.background.header"), QStringLiteral("global.background.container.fields")},
         {QStringLiteral("local.timeline.track.background.body"), QStringLiteral("global.background.container.canvas")},
-        {QStringLiteral("local.meter.grid"), QStringLiteral("global.component.grid")},
+        {QStringLiteral("local.waveform.ruler"), QStringLiteral("global.component.table.background.shell")},
         {QStringLiteral("local.meter.crosshair"), QStringLiteral("global.component.crosshair")},
         {QStringLiteral("local.curve.playhead"), QStringLiteral("global.state.playing")},
         {QStringLiteral("local.meter.peak.gradient.normal"), QStringLiteral("global.state.activated")},
@@ -67,7 +67,6 @@ static const ThemeColorSources& studioDefaultColorSources()
         {QStringLiteral("local.blueprint.node.port.foreground"), QStringLiteral("global.foreground.opposite")},
         {QStringLiteral("local.blueprint.node.selected.gradient.first"), QStringLiteral("global.overlay.highlight.first")},
         {QStringLiteral("local.blueprint.node.selected.gradient.second"), QStringLiteral("global.overlay.highlight.second")},
-        {QStringLiteral("local.blueprint.grid"), QStringLiteral("global.component.grid")},
         {QStringLiteral("local.blueprint.connection.selected"), QStringLiteral("global.component.selected")},
     };
     return sources;
@@ -113,7 +112,7 @@ static ColorPalette createDarkPalette(const ThemeSnapshot& base)
         {"global.component.dropdown.border", "#34373C"},
         {"global.component.header.primary.background", "#1F2225"},
         {"global.component.header.secondary.background", "#1C1E21"},
-        {"global.component.grid", "#24262A"},
+        {"global.component.grid", "#3F4143"},
         {"global.component.crosshair", "#24262A"},
         {"global.component.table.background.shell", "#1C1E21"},
         {"global.component.table.background.content", "#111316"},
@@ -159,7 +158,9 @@ static ColorPalette createDarkPalette(const ThemeSnapshot& base)
         {"local.waveform.trim", "#2A7FD4"},
         {"local.curve.volume", "#33B6E5"},
         {"local.curve.pitch", "#3DBA4E"},
-        {"local.curve.fade", "#22B497"},
+        {"local.curve.fade", "#95F1DE"},
+        {"local.curve.filter", "#33B6E5"},
+        {"local.meter.grid", "#24262A"},
         {"local.meter.peak.gradient.normal", "#22B497"},
         {"local.meter.peak.holdline", "#DBF2F4F5"},
         {"local.meter.spectrum.holdline", "#9EC9CED4"},
@@ -168,11 +169,14 @@ static ColorPalette createDarkPalette(const ThemeSnapshot& base)
         {"local.meter.spectrogram.gradient.middle", "#1F6779"},
         {"local.meter.spectrogram.gradient.upper.middle", "#21A083"},
         {"local.meter.spectrogram.gradient.high", "#D4EAD9"},
+        {"local.timeline.ruler.background.major", "#1B1D20"},
+        {"local.timeline.ruler.background.minor", "#1B1D20"},
         {"local.timeline.track.background.header", "#15171A"},
         {"local.timeline.track.background.body", "#101215"},
         {"local.timeline.clip.background", "#2A7FD4"},
         {"local.timeline.marker.entry", "#C9AF45"},
         {"local.timeline.marker.exit", "#F0524F"},
+        {"local.timeline.offset", "#FFBE40"},
         {"local.blueprint.node.header.background", "#24262A"},
         {"local.blueprint.node.body.background", "#15171A"},
         {"local.blueprint.node.shell.background", "#17191D"},
@@ -216,21 +220,18 @@ void copyThemeColors(ThemeSnapshot& target, const ThemeSnapshot& source)
     target.thirdParty.qtAds.chromeBackground = source.thirdParty.qtAds.chromeBackground;
     target.thirdParty.qtAds.activeTabAccent = source.thirdParty.qtAds.activeTabAccent;
     target.thirdParty.qtAds.activeTabAccentOpacity = source.thirdParty.qtAds.activeTabAccentOpacity;
-    target.thirdParty.qtAds.dropOverlayOpacity = source.thirdParty.qtAds.dropOverlayOpacity;
 
     auto& waveform = target.domains.waveform;
     const auto& sourceWaveform = source.domains.waveform;
     waveform.rulerBackground = sourceWaveform.rulerBackground;
+    waveform.timeRulerBackground = sourceWaveform.timeRulerBackground;
     waveform.canvasBackground = sourceWaveform.canvasBackground;
     waveform.border = sourceWaveform.border;
+    waveform.rulerTick = sourceWaveform.rulerTick;
     waveform.grid = sourceWaveform.grid;
     waveform.trimHandle = sourceWaveform.trimHandle;
-    waveform.loopHandle = sourceWaveform.loopHandle;
     waveform.fadeHandle = sourceWaveform.fadeHandle;
     waveform.staticMode = sourceWaveform.staticMode;
-    waveform.colorMapMode = sourceWaveform.colorMapMode;
-    waveform.splitStereo.divider = sourceWaveform.splitStereo.divider;
-    waveform.splitStereo.label = sourceWaveform.splitStereo.label;
     waveform.dbScale.grid = sourceWaveform.dbScale.grid;
     waveform.dbScale.label = sourceWaveform.dbScale.label;
 
@@ -257,7 +258,6 @@ void copyThemeColors(ThemeSnapshot& target, const ThemeSnapshot& source)
     target.domains.music = source.domains.music;
     target.domains.log = source.domains.log;
     target.inheritedColorSources = source.inheritedColorSources;
-    target.domains.ai = source.domains.ai;
 }
 
 }

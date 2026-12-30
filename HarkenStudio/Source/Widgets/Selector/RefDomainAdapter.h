@@ -37,6 +37,7 @@ public:
     virtual bool isAvailable(const RefId& id) const { return exists(id); }
     virtual QString displayName(const RefId& id) const = 0;
     virtual QString tooltip(const RefId& id) const = 0;
+    virtual QString typeName(const RefFilter& filter) const = 0;
     virtual QIcon icon(const RefId& id, const QColor& tint) const = 0;
     virtual bool matchesFilter(const RefId& id, const RefFilter& filter) const = 0;
     virtual std::unique_ptr<QObject> connectChanged(

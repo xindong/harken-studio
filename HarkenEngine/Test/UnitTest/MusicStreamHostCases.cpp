@@ -417,6 +417,37 @@ void RenderWithBatchedReads(Host& host, PackBytes& content, unsigned batch, unsi
     EXPECT_FALSE(content.failed.load());
 }
 
+TEST(MusicStreamHost, ReadyImmediateTargetKeepsTheResidentHandoffFrame) {
+    std::size_t resident = 0;
+    for (bool stream : {false, true}) {
+        Host host;
+        ScoreBuilder score(host.pack);
+        const auto a = score.Part(source, 0, 4);
+        const auto b = score.Part(0, head, 4);
+        host.pack.rootId = score.Group({a, b}, host.pack.variableId, {{.exitAt = m::ExitAt::Immediate}}).stableId;
+        auto& target = host.pack.additionalMedia.front();
+        target.stream = stream;
+        ASSERT_TRUE(host.pack.Build());
+        PackBytes init{host.pack.init}, content{host.pack.content};
+        if (stream) ASSERT_NO_FATAL_FAILURE(content.Locate(target.planar));
+        harkentest::EngineSession session(HostConfig());
+        ASSERT_EQ(VN_OK, session.InitResult());
+        ASSERT_NO_FATAL_FAILURE(ActivateFromBytes(host, init, content));
+        ASSERT_NO_FATAL_FAILURE(host.Render(24));
+        ASSERT_LT(host.Onset(), host.pcm.size());
+        ASSERT_EQ(VN_OK, Vn_SetValue(host.pack.variableId, 1.f));
+        ASSERT_EQ(VN_OK, Vn_Update());
+        harkentest::ElapseHostFrames(block);
+        ASSERT_NO_FATAL_FAILURE(host.Render(16, true));
+        const auto first = std::find_if(host.right.begin(), host.right.end(), [](float v) { return v > 0; });
+        ASSERT_NE(host.right.end(), first);
+        const auto onset = static_cast<std::size_t>(first - host.right.begin());
+        if (stream) EXPECT_EQ(resident, onset);
+        else resident = onset;
+        ASSERT_NO_FATAL_FAILURE(host.Stop());
+    }
+}
+
 TEST(MusicStreamHost, StayOnTimeTrimsThePickupOnlyWhenTheStreamMeetsTheOriginalBeat) {
     enum class Timing { Ready, Batched, Missed };
     for (const auto timing : {Timing::Ready, Timing::Batched, Timing::Missed}) {

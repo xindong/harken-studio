@@ -1,4 +1,5 @@
 #include "UnitTest/StudioObjectIdTestSupport.h"
+#include "Support/AITestSupport.h"
 #include "AudioEngine.h"
 #include "CompileTargetProfileCatalog.h"
 #include "ActionManager.h"
@@ -20,7 +21,10 @@
 #include "Widgets/EffectEditor/EffectEditorPanel.h"
 #include "Widgets/Common/ParameterSlider.h"
 #include "Widgets/Common/ParameterBinding.h"
+#include "Widgets/Timeline/TimelineAudition.h"
+#include "Widgets/Timeline/TimelineEditorPanel.h"
 #include "Components/VAudio.h"
+#include "Core/Timeline/TimelineCoordinates.h"
 #include "IPC/IPCServer.h"
 #include "ObjectRegistry.h"
 #include "PlaybackReadiness.h"
@@ -774,6 +778,17 @@ protected:
         ASSERT_TRUE(serviceUntilCurrentWorldReady(engine));
     }
 
+    harken::studio::ProjectItem* music(const char* name, int parts)
+    {
+        using Type = harken::studio::ProjectItem::Type;
+        auto* segment = projects.createItem(layer, QString::fromLatin1(name), Type::Segment);
+        for (int part = 0; part < parts; ++part) {
+            auto* track = projects.createItem(segment, QStringLiteral("Part"), Type::Track);
+            EXPECT_NE(projects.createAudioItem(track, QStringLiteral("Content"), paths[part], 930001 + part), nullptr);
+        }
+        return segment;
+    }
+
     bool collectMedia(harken::studio::bridge::CurrentWorldSoundPreparation& preparation, QString* error)
     {
         const auto snapshot = harken::studio::buildFieldGroupEffectiveSnapshot(*projects.currentProject(),
@@ -1160,6 +1175,140 @@ TEST_F(AuditionLifecycleTest, RawSourcePlaybackIsNeitherLimitedNorCounted)
     EXPECT_EQ(engine.activeVoiceCount(), 3);
 }
 
+TEST_F(AuditionLifecycleTest, PartsAreRefusedInFavorOfTheirSegment)
+{
+    using Type = harken::studio::ProjectItem::Type;
+    auto& actions = harken::studio::ActionManager::instance();
+    const auto reset = qScopeGuard([&] { actions.clearAllForTesting(); });
+    harken::studio::registerAuditionActions(actions, &audition, &engine);
+    auto* segment = projects.createItem(layer, QStringLiteral("Battle"), Type::Segment);
+    auto* track = projects.createItem(segment, QStringLiteral("Drums"), Type::Track);
+    ASSERT_NE(projects.createAudioItem(track, QStringLiteral("Kick"), paths[0], 930001), nullptr);
+    harken::studio::ProjectManager::syncProjectToRuntime(projects.currentProject());
+    ASSERT_TRUE(serviceUntilCurrentWorldReady(engine));
+    const auto play = [&](const harken::studio::ProjectItem* item) {
+        return actions.execute(QStringLiteral("audition_play"),
+            {{QStringLiteral("id"), item->guid().toString(QUuid::WithoutBraces)}}, harken::studio::ActionSource::Internal);
+    };
+    const auto refused = play(track);
+    EXPECT_FALSE(refused.success);
+    EXPECT_EQ(refused.data.value(QStringLiteral("segment_id")).toString(), segment->guid().toString(QUuid::WithoutBraces));
+    EXPECT_TRUE(refused.errorMessage.contains(segment->name()));
+    EXPECT_EQ(audition.activeAuditionCount(), 0);
+    ASSERT_TRUE(play(segment).success);
+    EXPECT_GT(pump(64), 0.05f);
+    audition.stopAll(0);
+    pump(64);
+    EXPECT_EQ(audition.activeAuditionCount(), 0);
+}
+
+TEST_F(AuditionLifecycleTest, CommandsPlaceMusicOnItsTimeline)
+{
+    using namespace harken::studio;
+    auto& actions = ActionManager::instance();
+    const auto reset = qScopeGuard([&] { actions.clearAllForTesting(); });
+    registerAuditionActions(actions, &audition, &engine);
+    auto* segment = music("Battle", 1);
+    ProjectManager::syncProjectToRuntime(projects.currentProject());
+    ASSERT_TRUE(serviceUntilCurrentWorldReady(engine));
+    const auto run = [&](const char* command, const QJsonObject& args) {
+        return actions.execute(QString::fromLatin1(command), args, ActionSource::Internal);
+    };
+    const auto play = [&](const ProjectItem* item, const QJsonValue& position) {
+        return run("audition_play", {{QStringLiteral("id"), item->guid().toString(QUuid::WithoutBraces)},
+                                     {QStringLiteral("sample_position"), position}});
+    };
+    for (const auto* item : {sounds[0], layer, action}) EXPECT_FALSE(play(item, 0).success) << item->name().toStdString();
+    for (const QJsonValue& position : {QJsonValue(0.5), QJsonValue(-4800), QJsonValue(1e12)})
+        EXPECT_FALSE(play(segment, position).success) << position.toDouble();
+    EXPECT_EQ(audition.activeAuditionCount(), 0);
+
+    const auto playing = play(segment, 4800);
+    ASSERT_TRUE(playing.success) << playing.errorMessage.toStdString();
+    EXPECT_GT(pump(64), 0.05f);
+    int moved = 0;
+    QObject::connect(&audition, &AuditionManager::auditionSeekFinished, &audition,
+                     [&](uint32_t, quint64, int32_t result, bool applied) { moved += applied && result == bridge::kEngineOk; });
+    const auto move = run("audition_set_position", {{QStringLiteral("audition_id"), playing.data.value(QStringLiteral("audition_id"))},
+                                                    {QStringLiteral("sample_position"), 9600}});
+    ASSERT_TRUE(move.success) << move.errorMessage.toStdString();
+    pump(200);
+    EXPECT_EQ(moved, 1);
+}
+
+TEST_F(AuditionLifecycleTest, ATimelineKeepsInStepWithTheAuditionOfItsObject)
+{
+    using namespace harken::studio;
+    auto* segment = music("Battle", 1);
+    auto* other = music("Other", 1);
+    TimelineEditorPanel panel;
+    panel.bindItem(segment);
+    ASSERT_TRUE(panel.moveMarker(panel.markerGuid(1), 10 * TimelineCoordinates::kNanosecondsPerSecond, true));
+    ProjectManager::syncProjectToRuntime(projects.currentProject());
+    ASSERT_TRUE(serviceUntilCurrentWorldReady(engine));
+    auto* link = new TimelineAudition(panel, audition);
+    const auto follow = [&] { EXPECT_TRUE(QMetaObject::invokeMethod(link, "follow", Qt::DirectConnection)); };
+    const auto playheadAfter = [&](double seconds) {
+        follow();
+        for (int step = 0; step < 10; ++step) {
+            pump(static_cast<uint32_t>(seconds * 48000 / 64 / 10));
+            follow();
+        }
+        const auto playhead = panel.playheadCoordinate();
+        return playhead ? static_cast<double>(*playhead) / TimelineCoordinates::kNanosecondsPerSecond : -1000;
+    };
+    const auto place = [&](double seconds) {
+        panel.setEditCursor(std::llround(seconds * TimelineCoordinates::kNanosecondsPerSecond), true);
+    };
+    ASSERT_NE(audition.playItem(*other), 0u);
+    EXPECT_EQ(playheadAfter(0.1), -1000);
+
+    place(3);
+    ASSERT_NE(audition.playItem(*segment), 0u);
+    EXPECT_NEAR(playheadAfter(0.5), 0.5, 0.05) << "the cursor was put there before";
+    place(4);
+    EXPECT_NEAR(playheadAfter(0.5), 4.5, 0.05);
+    place(1);
+    follow();
+    place(6);
+    EXPECT_NEAR(playheadAfter(0.5), 6.45, 0.05) << "the later of two moves in a row";
+    place(1000);
+    EXPECT_NEAR(playheadAfter(0.5), 6.95, 0.05) << "there is nothing behind the content";
+    ASSERT_TRUE(panel.moveMarker(panel.markerGuid(0), TimelineCoordinates::kNanosecondsPerSecond, true));
+    QCoreApplication::processEvents();
+    EXPECT_NEAR(playheadAfter(0.1), 6.05, 0.05) << "the Entry Point has moved by a second";
+    place(2);
+    EXPECT_NEAR(playheadAfter(0.5), 2.5, 0.05);
+    audition.stopAll(0);
+    EXPECT_EQ(playheadAfter(0.1), -1000);
+}
+
+TEST_F(AuditionLifecycleTest, ATimelineOpenedDuringTheAuditionFollowsIt)
+{
+    using namespace harken::studio;
+    auto* segment = music("Battle", 1);
+    ProjectManager::syncProjectToRuntime(projects.currentProject());
+    ASSERT_TRUE(serviceUntilCurrentWorldReady(engine));
+    ASSERT_NE(audition.playItem(*segment), 0u);
+    pump(64);
+    TimelineEditorPanel panel;
+    new TimelineAudition(panel, audition);
+    panel.bindItem(segment);
+    EXPECT_TRUE(TestSupport::spinUntil([&] { return panel.playheadCoordinate().has_value(); }));
+}
+
+TEST_F(AuditionLifecycleTest, MissingAudioOnlyStopsTheMusicThatUsesIt)
+{
+    auto* intact = music("Intact", 1);
+    auto* broken = music("Broken", 2);
+    ASSERT_TRUE(QFile::remove(paths[1]));
+    harken::studio::ProjectManager::syncProjectToRuntime(projects.currentProject());
+    ASSERT_TRUE(serviceUntilCurrentWorldReady(engine));
+    EXPECT_EQ(audition.playItem(*broken), 0u);
+    ASSERT_NE(audition.playItem(*intact), 0u);
+    EXPECT_GT(pump(64), 0.05f);
+}
+
 TEST_F(AuditionLifecycleTest, CompletionAndToolbarScopeAreIndependentOfOtherAudio)
 {
     const auto rawSound = engine.mintRawPcmSoundId();
@@ -1405,6 +1554,23 @@ TEST_F(AuditionLifecycleTest, PendingStartsCannotCrossRuntimeOrProjectSessions)
     ASSERT_TRUE(serviceUntilCurrentWorldReady(engine));
     EXPECT_FLOAT_EQ(pump(64), 0.0f);
     EXPECT_EQ(started, 0);
+    EXPECT_EQ(audition.activeAuditionCount(), 0);
+}
+
+TEST_F(AuditionLifecycleTest, ClosingAProjectEndsWhatItPlays)
+{
+    auto* playMusic = projects.createActionTargeting(
+        music("Battle", 2), harken::studio::VActionStep::Type::Play, QStringLiteral("PlayBattle"));
+    harken::studio::ProjectManager::syncProjectToRuntime(projects.currentProject());
+    ASSERT_TRUE(serviceUntilCurrentWorldReady(engine));
+    ASSERT_NE(audition.playItem(*playMusic), 0u);
+    EXPECT_GT(pump(64), 0.05f);
+    ASSERT_TRUE(projects.closeProject());
+    for (int block = 0; block < 64; ++block) {
+        QCoreApplication::processEvents();
+        pump(1);
+    }
+    EXPECT_FALSE(projects.isClosing());
     EXPECT_EQ(audition.activeAuditionCount(), 0);
 }
 

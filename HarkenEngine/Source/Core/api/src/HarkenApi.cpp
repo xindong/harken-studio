@@ -563,8 +563,7 @@ VnResult Vn_ControlMusicAction(const VnMusicActionControlV1* desc,
         if (!desc || !outStatus || desc->structSize != sizeof(*desc) ||
             outStatus->structSize != sizeof(*outStatus) || !desc->firing ||
             desc->command > VN_MUSIC_ACTION_SEEK ||
-            (desc->command != VN_MUSIC_ACTION_SEEK && desc->positionFrame) ||
-            desc->positionFrame > INT64_MAX) {
+            (desc->command != VN_MUSIC_ACTION_SEEK && desc->positionFrame)) {
             if (engine) harken::detail::TraceQuery(engine, call).MarkUnreplayable();
             return VN_INVALID_ARG;
         }
@@ -575,7 +574,8 @@ VnResult Vn_ControlMusicAction(const VnMusicActionControlV1* desc,
         auto trace = query ? harken::detail::TraceQuery(engine, call)
                            : harken_api::TraceStateful(engine, call);
         const auto blocks = trace.JournaledBlocksOr(engine->mixer.BlocksRendered());
-        trace.U32(1).U64(desc->firing).U32(desc->command).U64(desc->positionFrame);
+        trace.U32(1).U64(desc->firing).U32(desc->command)
+            .U64(static_cast<std::uint64_t>(desc->positionFrame));
         const auto result = [&]() -> VnResult {
             if (engine->runtimeRecreateRequired) return VN_DEVICE_ERROR;
             if (harken::detail::CanonicalSetMutationBlocked()) return VN_IN_USE;
@@ -590,7 +590,8 @@ VnResult Vn_ControlMusicAction(const VnMusicActionControlV1* desc,
             // Acceptance and the observed transport outcome can differ.
             trace.U64(outStatus->firing).U32(outStatus->state)
                 .U32(static_cast<std::uint32_t>(outStatus->result))
-                .U64(outStatus->transportGeneration).U64(outStatus->positionFrame)
+                .U64(outStatus->transportGeneration)
+                .U64(static_cast<std::uint64_t>(outStatus->positionFrame))
                 .U64(outStatus->effectiveMixFrame).U32(outStatus->rootCount)
                 .U32(outStatus->mixRate);
             if (!query) harken::detail::ArmTimelineWorker();
@@ -776,6 +777,11 @@ VnResult Vn_SetEmitterValues(VnEmitterHandle emitter, const VnVariableBatchDescV
 
 VnResult Vn_PostAction(const VnPostActionDesc* desc, VnActionFiringHandle* outFiring) {
     return harken_api::ActionControl::PostAction(desc, outFiring);
+}
+
+VnResult Vn_PostActionAtPosition(const VnPostActionDesc* desc, int64_t positionFrame,
+                                  VnActionFiringHandle* outFiring) {
+    return harken_api::ActionControl::PostAction(desc, outFiring, &positionFrame);
 }
 
 VnResult Vn_PostNamedResidentActionV1(const VnNamedResidentPostV1* desc, uint64_t* outFiring) {

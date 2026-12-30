@@ -94,6 +94,7 @@ const TypeFacts* factsOrNull(ProjectItem::Type type);
 const std::array<ProjectItem::Type, 11>& allTypes();
 
 QString displayName(ProjectItem::Type type);
+QString displayName(const std::vector<ProjectItem::Type>& types);
 QString canonicalName(ProjectItem::Type type);
 QString ipcName(ProjectItem::Type type);
 QString blueprintChainName(ProjectItem::Type type);

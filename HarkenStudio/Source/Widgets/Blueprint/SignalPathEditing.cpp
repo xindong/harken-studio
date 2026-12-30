@@ -97,6 +97,11 @@ bool stageBusOutput(SignalPathConnectPlan& plan, const ProjectItem& bus, const Q
     });
 }
 
+bool canInheritRouting(const ProjectItem& item)
+{
+    return item.type != ProjectItemType::Bus && item.parent();
+}
+
 bool busSendStatesMatch(const std::vector<BusSendState>& states)
 {
     for (const auto& expected : states) {
@@ -118,6 +123,26 @@ bool applyBusSendStates(const std::vector<BusSendState>& states)
         manager.notifyBusChanged(item->guid(), QStringLiteral("send"));
     }
     return true;
+}
+
+// Whether both hold the same rows in the same order. The numbers behind them may differ: undoing a later step
+// closes gaps in the order and does not give back the ordinals that the step used up.
+bool sameLists(const SelectionData& a, const SelectionData& b)
+{
+    const auto sameTable = [&](const SelectionTable& first, const SelectionTable& second) {
+        return first.occurrenceRows() == second.occurrenceRows() && first.matchRows == second.matchRows
+            && first.mixing(a.blendAxes).toJson() == second.mixing(b.blendAxes).toJson();
+    };
+    const auto sameMode = [&](const SelectionModeTables& first, const SelectionModeTables& second) {
+        return sameTable(first.shared, second.shared)
+            && std::equal(first.platforms.begin(), first.platforms.end(), second.platforms.begin(), second.platforms.end(),
+                [&](const auto& left, const auto& right) {
+                    return left.first == right.first && sameTable(left.second, right.second);
+                });
+    };
+    return a.matchAxes == b.matchAxes && a.blendAxes == b.blendAxes
+        && sameMode(a.random, b.random) && sameMode(a.sequence, b.sequence)
+        && sameMode(a.match, b.match) && sameMode(a.blend, b.blend);
 }
 
 UndoWriteSet signalPathWriteSet(const SignalPathConnectPlan& plan)
@@ -182,7 +207,7 @@ protected:
             const auto* owner = manager.findItemByGuid(snapshot.owner);
             const auto* selection = owner ? owner->comp<VSelection>() : nullptr;
             if (!selection || selection->mode != snapshot.mode
-                || selection->selections != (redo ? snapshot.selections : appliedSelections_[index].first)
+                || !sameLists(selection->selections, redo ? snapshot.selections : appliedSelections_[index].first)
                 || selection->behavior != (redo ? snapshot.behavior : appliedSelections_[index].second)) return false;
         }
         for (const auto& move : plan_.moves) {
@@ -345,7 +370,7 @@ protected:
             const auto* owner = manager.findItemByGuid(snapshot.owner);
             const auto* selection = owner ? owner->comp<VSelection>() : nullptr;
             if (!selection || selection->mode != snapshot.mode
-                || selection->selections != (redo ? snapshot.selections : appliedSelections_[index].first)
+                || !sameLists(selection->selections, redo ? snapshot.selections : appliedSelections_[index].first)
                 || selection->behavior != (redo ? snapshot.behavior : appliedSelections_[index].second))
                 return false;
         }
@@ -639,10 +664,28 @@ SignalPathConnectPlan prepareSignalPathConnect(const SignalPathGraph& graph,
     return plan;
 }
 
+SignalPathConnectPlan prepareSignalPathConnect(const SignalPathGraph& graph,
+    const std::vector<SignalPathEndpoint>& sources, SignalPathEndpoint bus, bool addSend)
+{
+    return prepareObjectConnections(graph, sources, bus, addSend, false);
+}
+
 SignalPathConnectPlan prepareSignalPathNodeDrop(const SignalPathGraph& graph,
     const std::vector<SignalPathEndpoint>& sources, SignalPathEndpoint target)
 {
     return prepareObjectConnections(graph, sources, target, false, true);
+}
+
+bool signalPathEdgeDeletable(const SignalPathGraph& graph, size_t edgeIndex)
+{
+    if (edgeIndex >= graph.edges.size()) return false;
+    const auto& edge = graph.edges[edgeIndex];
+    const auto& manager = ProjectManager::instance();
+    if (edge.kind != SignalPathEdgeKind::Output
+        || graph.nodes[edge.to.occurrenceIndex].key.objectGuid != manager.masterBusGuid()) return true;
+    const auto* definition = edge.routingSource
+        ? manager.findItemByGuid(edge.routingSource->objectGuid) : nullptr;
+    return definition && canInheritRouting(*definition);
 }
 
 SignalPathConnectPlan prepareSignalPathDisconnect(const SignalPathGraph& graph,
@@ -702,7 +745,7 @@ SignalPathConnectPlan prepareSignalPathDisconnect(const SignalPathGraph& graph,
         }
         if (to->type != ProjectItemType::Bus)
             return fail(QObject::tr("The routing connection is unavailable"));
-        if (edge.kind == SignalPathEdgeKind::Output && to == master)
+        if (!signalPathEdgeDeletable(graph, index))
             return fail(QObject::tr("Output to Master cannot be deleted"));
         if (from->type == ProjectItemType::Bus) {
             if (edge.kind == SignalPathEdgeKind::Output) {
@@ -776,7 +819,9 @@ SignalPathConnectPlan prepareSignalPathDisconnect(const SignalPathGraph& graph,
     for (const auto& [guid, output] : resetOutputs) {
         const auto* provider = manager.findItemByGuid(guid);
         if (!provider) return fail(QObject::tr("The routing configuration source no longer exists"));
-        candidates.try_emplace(guid, provider->fieldGroups).first->second.output.shared = {FieldGroupMode::Local, output};
+        auto& shared = candidates.try_emplace(guid, provider->fieldGroups).first->second.output.shared;
+        if (canInheritRouting(*provider)) shared.mode = FieldGroupMode::Inherit;
+        else shared = {FieldGroupMode::Local, output};
     }
     for (const auto& [guid, targets] : removedSends) {
         const auto* provider = manager.findItemByGuid(guid);
@@ -805,6 +850,10 @@ SignalPathConnectPlan prepareSignalPathDisconnect(const SignalPathGraph& graph,
                     kept.push_back(rows[index]);
             }
             if (kept.size() == rows.size()) return true;
+            if (kept.empty() && canInheritRouting(*provider)) {
+                authored.shared.mode = FieldGroupMode::Inherit;
+                return true;
+            }
             rows = std::move(kept);
             authored.shared = {FieldGroupMode::Local, std::move(payload)};
             return true;

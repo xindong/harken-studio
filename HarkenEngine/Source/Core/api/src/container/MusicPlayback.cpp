@@ -1541,6 +1541,8 @@ bool PrepareImmediateActionSingleLeafPlay(
     }
     auto context = MakeActionContainerPreparationContext(plan, plannedStepIndex);
     ActionContainerPreparationOperations operations{plan, plannedStepIndex, context};
+    if (plan.startPosition && instanceKind == harken::PlayableKind::Sound)
+        context.soundStartFrame = static_cast<std::uint64_t>(*plan.startPosition);
     return PrepareContainerSingleLeaf(context, operations, scratch, root, selectedOrdinals, selectionCount, instanceKind, enablePendingImmediate, retainOriginalQueueCurrentSource);
 }
 

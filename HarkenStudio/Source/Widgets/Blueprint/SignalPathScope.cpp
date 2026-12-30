@@ -2,7 +2,6 @@
 #include "SignalPathScope.h"
 
 #include "Core/Components/VTrack.h"
-#include "Core/ItemTypeCatalog.h"
 #include "Core/FieldGroupProjectAdapter.h"
 #include "Core/PlaybackReferenceValidation.h"
 
@@ -89,23 +88,23 @@ std::vector<Occurrences> ancestorOccurrences(const ProjectItem& item, const Occu
 
 }
 
+std::vector<SignalPathIdentity> projectSignalPathSources(const ProjectData& project, PlatformScope scope)
+{
+    std::vector<SignalPathIdentity> sources;
+    for (const auto& binding : project.layers())
+        if (binding.rootItem) collectPaths(*binding.rootItem, {}, sources, scope);
+    return sources;
+}
+
 SignalPathGraph buildProjectSignalPathGraph(const ProjectData& project, FieldGroupScope platform,
     std::shared_ptr<const FieldGroupEffectiveSnapshot> groups)
 {
     const PlatformScope scope = platform ? PlatformScope{fromFieldGroupGuid(*platform)} : std::nullopt;
-    std::vector<SignalPathIdentity> sources;
     std::vector<QUuid> busRoots;
-    for (const auto* binding : project.allFileBindings()) {
-        const auto* root = binding->rootItem.get();
-        if (!root) continue;
-        const auto bucket = ItemTypeCatalog::bucketOf(root->type);
-        if (bucket == ItemTypeCatalog::Bucket::Layers) {
-            collectPaths(*root, {}, sources, scope);
-        } else if (bucket == ItemTypeCatalog::Bucket::Busses) {
-            busRoots.push_back(root->guid());
-        }
-    }
-    return buildSignalPathGraph(project, sources, platform, busRoots, std::move(groups));
+    for (const auto& binding : project.busses())
+        if (binding.rootItem) busRoots.push_back(binding.rootItem->guid());
+    return buildSignalPathGraph(project, projectSignalPathSources(project, scope), platform, busRoots,
+                                std::move(groups));
 }
 
 SignalPathGraph buildSignalPathGraphForScope(

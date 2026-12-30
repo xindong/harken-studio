@@ -6,6 +6,7 @@
 
 #include "BlueprintEdgeKind.h"
 #include "BlueprintDetailLevel.h"
+#include "BlueprintPainting.h"
 #include "NodeItem.h"
 #include "Core/ThemeSnapshot.h"
 
@@ -40,7 +41,7 @@ public:
     QColor displayColor() const;
     void setPlaybackActive(bool active);
     bool playbackActive() const { return playbackActive_; }
-    void setFocusDimmed(bool dimmed) { setOpacity(dimmed ? 0.35 : 1.0); }
+    void setFocusDimmed(bool dimmed) { setOpacity(dimmed ? Blueprint::kUnrelatedOpacity : 1.0); }
 
     void setLabel(const QString& label);
     void setDetailLevel(BlueprintDetailLevel level);

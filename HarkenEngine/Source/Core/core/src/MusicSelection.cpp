@@ -169,6 +169,18 @@ VnResult ReadGrid(const ReadContext& read, const ResolvedNode& node, std::vector
     return VN_OK;
 }
 
+SelectionTicket Ticket(const Identity& id, U64 start, InstanceId instance) noexcept {
+    SelectionTicket ticket;
+    ticket.sequence = id.commitSequence;
+    ticket.ordinal = id.executionOrdinal;
+    ticket.instance = instance;
+    ticket.attempt.op.root = id.root;
+    ticket.attempt.transport = id.transport;
+    ticket.start = start;
+    ticket.mixFrame = start + std::min(forever - start, id.mixOffset);
+    return ticket;
+}
+
 bool Earlier(const SelectionTicket& a, const SelectionTicket& b) noexcept {
     if (OrderAt(a) != OrderAt(b)) return OrderAt(a) < OrderAt(b);
     return std::tie(a.attempt.op.root, a.instance) < std::tie(b.attempt.op.root, b.instance);
@@ -179,25 +191,87 @@ bool SameSelectionInterval(const SelectionHistory& history, const SelectionTicke
     return PreviousReset(history, a.proposed.key, a) == PreviousReset(history, a.proposed.key, b);
 }
 
+// Earliest logical frame with the same selection inputs as this onset.
+// A reset and a draw at the same mix frame still obey command order.
+U64 SelectionWindowStart(const TreePlan& plan, const SelectionHistory& history, const SelectionKey& key,
+                         U64 onset) noexcept {
+    const auto& id = plan.origin.identity;
+    const auto at = Ticket(id, onset, plan.nextInstance);
+    U64 first = 0;
+    if (const auto* reset = PreviousReset(history, key, at)) {
+        first = reset->mixFrame;
+        if (std::tie(reset->commitSequence, reset->executionOrdinal) >= std::tie(at.sequence, at.ordinal)) ++first;
+    }
+    auto sameFrame = at;
+    const auto include = [&](const auto& draws) {
+        for (const auto& draw : draws) {
+            if (draw.proposed.key != key || !Earlier(draw, at)) continue;
+            auto frame = draw.mixFrame == forever ? draw.start : draw.mixFrame;
+            if (frame < first) continue;
+            sameFrame.mixFrame = frame;
+            first = frame + !Earlier(draw, sameFrame);
+        }
+    };
+    include(history.pending);
+    include(plan.selections);
+    return first - std::min(first, id.mixOffset);
+}
+
 U64 RevisionFor(const SelectionHistory& history, const SelectionKey& key) noexcept {
     const auto stamp = StateFor(history.revisions, key);
     return stamp == history.revisions.end() ? 0 : stamp->value;
 }
 
+// An outstanding reservation survives a reset scheduled after its start.
+// A new draw takes precedence over later reservations from other roots.
+static const SelectionTicket* Predecessor(const SelectionHistory& history, const SelectionKey& key,
+                                          const SelectionTicket& at, const TreePlan* plan) noexcept {
+    const auto precedes = [&](const SelectionTicket& t) {
+        return t.proposed.key == key && Earlier(t, at) && SameSelectionInterval(history, t, at);
+    };
+    const auto last = std::find_if(history.pending.rbegin(), history.pending.rend(), precedes);
+    const auto* previous = last == history.pending.rend() ? nullptr : &*last;
+    if (!plan) return previous;
+    const auto committed = StateFor(history.committed, key);
+    const auto base = committed == history.committed.end() || PreviousReset(history, key, at)
+                    ? 0 : committed->version;
+    const auto revision = RevisionFor(history, key);
+    const SelectionTicket* local = nullptr;
+    for (const auto& draw : plan->selections) {
+        if (!precedes(draw) || (local && !Earlier(*local, draw))) continue;
+        const auto instance = std::lower_bound(plan->instances.begin(), plan->instances.end(), draw.instance,
+            [](const auto& i, InstanceId id) { return i.id < id; });
+        if (instance == plan->instances.end() || instance->id != draw.instance || instance->actualStart != forever)
+            continue;
+        // Rebuilding assigns a new instance ID. Within a tie, only a current
+        // stamp or an actual reservation can establish the preceding order.
+        if (draw.revision != revision && (OrderAt(draw) == OrderAt(at) ||
+            draw.expectedVersion != (local ? local->proposed.version : base))) continue;
+        local = &draw;
+    }
+    if (!previous || (local && Earlier(*previous, *local))) return local;
+    if (local && previous->attempt.op.root != at.attempt.op.root &&
+        std::none_of(history.pending.begin(), history.pending.end(), [&](const auto& t) {
+            return SameTicket(t, *local);
+        })) return local;
+    return previous;
+}
+
+const SelectionState* PriorSelection(const SelectionHistory& history, const SelectionKey& key,
+                                     const SelectionTicket& at, const TreePlan* plan) noexcept {
+    if (const auto* prior = Predecessor(history, key, at, plan)) return &prior->proposed;
+    const auto committed = StateFor(history.committed, key);
+    if (committed == history.committed.end() || PreviousReset(history, key, at)) return nullptr;
+    return &*committed;
+}
+
 SelectionState Project(const Identity& id, const ResolvedNode& node, const SelectionHistory& history,
-                       const SelectionTicket& at) {
+                       const SelectionTicket& at, const TreePlan* plan) {
     const auto& config = node.program->containers[node.handle->detail];
     const auto key = SelectionKeyFor(id, node);
-    const auto* reset = PreviousReset(history, key, at);
-    auto committed = StateFor(history.committed, key);
     SelectionState state;
     state.key = key;
-    if (!reset && committed != history.committed.end()) state = *committed;
-    for (const auto& ticket : history.pending) {
-        if (ticket.proposed.key == key && !SameTicket(ticket, at) && Earlier(ticket, at) &&
-            (!reset || OrderAt(ticket) > OrderAt(*reset)) &&
-            ticket.expectedVersion == state.version) state = ticket.proposed;
-    }
+    if (const auto* prior = PriorSelection(history, key, at, plan)) state = *prior;
     if (!state.draws) state.cursor = config.initialCursor;
     return state;
 }
@@ -275,37 +349,85 @@ bool detail::StaleChoice(const TreePlan& plan, const SelectionHistory& history,
         return true;
     if (instance->actualStart != forever) return false;
     const auto& key = t.proposed.key;
-    const SelectionTicket* previous = nullptr;
-    auto check = [&](const auto& candidate) {
-        if (candidate.proposed.key == key && Earlier(candidate, t) && SameSelectionInterval(history, candidate, t) &&
-            (!previous || Earlier(*previous, candidate))) previous = &candidate;
-    };
+    bool reserved = false;
     for (const auto& other : history.pending) {
-        if (SameTicket(other, t))
-            return other.revision != t.revision || other.row != t.row || other.proposed.key != key ||
-                   other.start != t.start || OrderAt(other) != OrderAt(t) || other.expectedVersion != t.expectedVersion;
-        check(other);
+        if (SameTicket(other, t)) {
+            if (other.revision != t.revision || other.row != t.row || other.proposed.key != key ||
+                other.start != t.start || OrderAt(other) != OrderAt(t) || other.expectedVersion != t.expectedVersion)
+                return true;
+            // A later request can insert an earlier draw in this same root.
+            reserved = true;
+        }
     }
-    if (RevisionFor(history, key) != t.revision) return true;
+    if (!reserved && RevisionFor(history, key) != t.revision) return true;
     const auto committed = StateFor(history.committed, key);
     auto version = committed == history.committed.end() || PreviousReset(history, key, t) ? 0 : committed->version;
-    for (const auto& other : plan.selections)
-        if (other.proposed.version > version && other.revision == t.revision) check(other);
-    if (previous) version = previous->proposed.version;
+    if (const auto* previous = Predecessor(history, key, t, &plan)) {
+        // Equal draw counts can still carry different random avoidance histories.
+        if (reserved) {
+            const auto* original = Predecessor(history, key, t, nullptr);
+            if (!original || original->proposed != previous->proposed) return true;
+        }
+        version = previous->proposed.version;
+    }
     return t.expectedVersion != version;
 }
 
 bool SelectionNeedsRefresh(const TreePlan& plan, const SelectionHistory& history, U64 through) noexcept {
     through = std::max(through, plan.origin.service.through);
-    return std::any_of(plan.selections.begin(), plan.selections.end(), [&](const auto& t) {
-        return t.start < through && detail::StaleChoice(plan, history, t);
-    });
+    return detail::PendingSelectionChanged(plan, history) ||
+        std::any_of(plan.selections.begin(), plan.selections.end(), [&](const auto& t) {
+            return t.start < through && detail::StaleChoice(plan, history, t);
+        });
 }
 
-VnResult ReserveSelections(const TreePlan& plan, SelectionHistory& history) noexcept try {
+static void AbandonMatching(SelectionHistory& history, const auto& matches) noexcept {
+    // Every proposal behind a withdrawn draw needs a fresh projection.
+    auto& pending = history.pending;
+    std::size_t index = 0;
+    while (index < pending.size()) {
+        if (!matches(pending[index])) {
+            ++index;
+            continue;
+        }
+        const auto key = pending[index].proposed.key;
+        const auto at = OrderAt(pending[index]);
+        const auto next = std::find_if(history.pendingResets.begin(), history.pendingResets.end(),
+            [&](const auto& reset) { return reset.key == key && OrderAt(reset) > at; });
+        const auto stamp = StateFor(history.revisions, key);
+        if (stamp != history.revisions.end() && stamp->value != forever) ++stamp->value;
+        pending.erase(std::remove_if(pending.begin() + index, pending.end(), [&](const auto& t) {
+            return t.proposed.key == key && (next == history.pendingResets.end() || OrderAt(t) < OrderAt(*next));
+        }), pending.end());
+    }
+}
+
+// A single operation can own several clips. Retain each reservation by
+// its start instance, even when a sibling is replaced under the same owner.
+// Planning and publication must invalidate exactly the same dependent draws.
+const SelectionHistory& detail::ActiveHistory(const TreePlan& plan, const SelectionHistory& history,
+                                              std::optional<SelectionHistory>& trial) {
+    const auto removed = [&](const SelectionTicket& ticket) {
+        return ticket.attempt.op.root == plan.origin.identity.root &&
+               ticket.attempt.transport == plan.origin.identity.transport &&
+               std::none_of(plan.selections.begin(), plan.selections.end(),
+                   [&](const auto& t) { return SameTicket(t, ticket); });
+    };
+    if (std::none_of(history.pending.begin(), history.pending.end(), removed)) return history;
+    trial = history;
+    AbandonMatching(*trial, removed);
+    return *trial;
+}
+
+VnResult ReserveSelections(const TreePlan& plan, SelectionHistory& published) noexcept try {
     if (plan.paused || plan.moreWork) return VN_BACKPRESSURE;
-    if (plan.selections.empty()) return VN_OK;
-    auto pending = history.pending;
+    std::optional<SelectionHistory> trial;
+    const auto& history = detail::ActiveHistory(plan, published, trial);
+    if (plan.selections.empty()) {
+        if (trial) published = std::move(*trial);
+        return VN_OK;
+    }
+    auto pending = trial ? std::move(trial->pending) : history.pending;
     auto revisions = history.revisions;
     for (const auto& ticket : plan.selections) {
         if (ticket.start >= plan.origin.service.through) continue;
@@ -359,30 +481,15 @@ VnResult ReserveSelections(const TreePlan& plan, SelectionHistory& history) noex
         if (it->expectedVersion != version || version == forever || it->proposed.version != version + 1)
             return VN_STALE_HANDLE;
     }
-    history.pending.swap(pending);
-    history.revisions.swap(revisions);
+    published.pending.swap(pending);
+    published.revisions.swap(revisions);
     return VN_OK;
 } catch (...) { return VN_OUT_OF_MEMORY; }
 
 void AbandonSelections(const Attempt& attempt, SelectionHistory& history, U64 atOrAfter) noexcept {
-    // Every proposal behind a withdrawn draw needs a fresh projection.
-    auto& pending = history.pending;
-    std::size_t index = 0;
-    while (index < pending.size()) {
-        if (pending[index].attempt != attempt || std::get<0>(OrderAt(pending[index])) < atOrAfter) {
-            ++index;
-            continue;
-        }
-        const auto key = pending[index].proposed.key;
-        const auto at = OrderAt(pending[index]);
-        const auto next = std::find_if(history.pendingResets.begin(), history.pendingResets.end(),
-            [&](const auto& reset) { return reset.key == key && OrderAt(reset) > at; });
-        const auto stamp = StateFor(history.revisions, key);
-        if (stamp != history.revisions.end() && stamp->value != forever) ++stamp->value;
-        pending.erase(std::remove_if(pending.begin() + index, pending.end(), [&](const auto& t) {
-            return t.proposed.key == key && (next == history.pendingResets.end() || OrderAt(t) < OrderAt(*next));
-        }), pending.end());
-    }
+    AbandonMatching(history, [&](const auto& t) {
+        return t.attempt == attempt && std::get<0>(OrderAt(t)) >= atOrAfter;
+    });
 }
 
 VnResult ResetSelection(const SelectionKey& oldKey, SelectionHistory& history) noexcept try {

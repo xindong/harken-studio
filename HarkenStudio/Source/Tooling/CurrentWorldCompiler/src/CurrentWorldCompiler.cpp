@@ -2,6 +2,7 @@
 #include "harken_studio_build/BindingMaterialization.h"
 #include "harken_studio_build/EffectEncoding.h"
 
+#include <harken_studio_build/PackFormatV2.h>
 #include <harken_studio_build/WorldValidation.h>
 
 #include <algorithm>
@@ -280,6 +281,18 @@ void OwningCurrentWorldV1::Refresh() noexcept {
     view_.signalReceiverCount = static_cast<std::uint32_t>(signalReceivers_.size());
 }
 
+bool OwningCurrentWorldV1::AttachMusic(const harken::studio::build::MusicDefinitions& definitions,
+                                       harken::studio::types::ObjectId* relatedId) {
+    if (!harken::studio::build::BuildMusicProgram(definitions, propertyViews_, &music_, relatedId))
+        return false;
+    view_.musicProgram = &music_;
+    view_.identity.capabilityMask =
+        harken::studio::build::detail::ComputeCurrentWorldLocalCapabilityMaskV1(view_);
+    view_.identity.runtimeSemanticFingerprint =
+        harken::studio::build::ComputeCurrentWorldBodyFingerprint(view_);
+    return true;
+}
+
 CompileResultV1 CompileCurrentWorldV1(
     const harken::studio::project_schema::CanonicalProject& project,
     const std::vector<harken::studio::build::VariableDefinitionV1>& variables,
@@ -292,8 +305,10 @@ CompileResultV1 CompileCurrentWorldV1(
     CompileCapacityModeV1 capacityMode,
     const std::map<harken::studio::types::ObjectId, std::uint32_t>& propertyAuthoredOrders,
     const std::set<std::uint32_t>& reservedPropertyAuthoredOrders,
-    const std::vector<DuckingSendAuthoringV1>& duckingSends, bool emitEmptySignalTables) {
+    const std::vector<DuckingSendAuthoringV1>& duckingSends, bool emitEmptySignalTables,
+    CompileProgramsV1 programs) {
     CompileResultV1 result{};
+    const bool preview = programs == CompileProgramsV1::Preview;
     std::set<std::uint32_t> occupiedPropertyOrders;
     for (const auto& [id, order] : propertyAuthoredOrders) {
         if (id == harken::studio::types::ObjectId{} || !occupiedPropertyOrders.insert(order).second) {
@@ -578,28 +593,19 @@ CompileResultV1 CompileCurrentWorldV1(
         result.status = CompileStatusV1::Capacity;
         return result;
     }
-    std::uint64_t nextPropertyOrder = 0;
-    for (std::size_t i = 0; i < world->properties_.size(); ++i) {
-        auto& row = world->properties_[i].view;
-        if (propertyAuthoredOrders.empty() && reservedPropertyAuthoredOrders.empty()) {
-            row.authoredStableOrder = static_cast<std::uint32_t>(i);
-            continue;
-        }
+    // The order only has to be unique among the objects a game loads. Taking it from the id keeps a Pack
+    // unchanged when other objects come and go.
+    for (auto& property : world->properties_) {
+        auto& row = property.view;
         const auto previous = propertyAuthoredOrders.find(row.stableId);
         if (previous != propertyAuthoredOrders.end()) {
             row.authoredStableOrder = previous->second;
             continue;
         }
-        while (nextPropertyOrder <= UINT32_MAX &&
-               occupiedPropertyOrders.contains(static_cast<std::uint32_t>(nextPropertyOrder)))
-            ++nextPropertyOrder;
-        if (nextPropertyOrder > UINT32_MAX) {
-            result.status = CompileStatusV1::Capacity;
-            result.relatedStableId = row.stableId;
-            return result;
-        }
-        row.authoredStableOrder = static_cast<std::uint32_t>(nextPropertyOrder++);
-        occupiedPropertyOrders.insert(row.authoredStableOrder);
+        const auto id = harken::studio::types::ObjectIdBytes(row.stableId);
+        auto order = static_cast<std::uint32_t>(harken::studio::build::Fnv1a64(id.data(), id.size()));
+        while (!occupiedPropertyOrders.insert(order).second) ++order;
+        row.authoredStableOrder = order;
     }
     world->Refresh();
     std::map<std::pair<std::uint32_t, harken::studio::types::ObjectId>, std::size_t> propertyIndex;
@@ -748,7 +754,7 @@ CompileResultV1 CompileCurrentWorldV1(
               });
 
     for (const auto& object : project.objects) {
-        if (object.kind != harken::studio::project_schema::ContentKind::Track) continue;
+        if (!preview || object.kind != harken::studio::project_schema::ContentKind::Track) continue;
         const auto* root = propertyFor(object.kind, object.chassis().id);
         if (root == nullptr || object.track.clips.size() > UINT32_MAX) {
             result.status = CompileStatusV1::InvalidProject;
@@ -813,7 +819,7 @@ CompileResultV1 CompileCurrentWorldV1(
     };
 
     for (const auto& object : project.objects) {
-        if (object.kind != harken::studio::project_schema::ContentKind::Segment) continue;
+        if (!preview || object.kind != harken::studio::project_schema::ContentKind::Segment) continue;
         const auto* root = propertyFor(object.kind, object.chassis().id);
         if (root == nullptr || object.segment.tracks.size() > UINT32_MAX ||
             object.segment.markers.size() > UINT32_MAX) {
@@ -883,7 +889,7 @@ CompileResultV1 CompileCurrentWorldV1(
 
     std::set<harken::studio::types::ObjectId> consumedAuthoring;
     for (const auto& object : project.objects) {
-        if (object.kind != harken::studio::project_schema::ContentKind::Container) continue;
+        if (!preview || object.kind != harken::studio::project_schema::ContentKind::Container) continue;
         const auto authored = std::find_if(
             authoredContainers.begin(), authoredContainers.end(),
             [&](const ContainerAuthoringV1& row) {
@@ -1765,6 +1771,12 @@ CompileResultV1 CompileCurrentWorldV1(
             [](const auto& a, const auto& b) { return a.stableId < b.stableId; });
         for (const auto& [id, receiver] : receivers) world->signalReceivers_.push_back(receiver);
         world->Refresh();
+    }
+    if (!preview) {
+        world->view_.sourceBodyVintage = harken::studio::build::kContentPartitionBodyVintage;
+        result.status = CompileStatusV1::Ok;
+        result.world = std::move(world);
+        return result;
     }
     world->view_.identity.capabilityMask =
         harken::studio::build::detail::ComputeCurrentWorldLocalCapabilityMaskV1(world->view_);

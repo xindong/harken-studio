@@ -25,14 +25,16 @@ Explorer 的 Assets 包含 Layers、Busses、Actions、Variables，Shared 包含
 | Layers 根及其 Folder | Folder、Sound、Container、Track、Segment、Layer | — |
 | Layer | Sound、Container、Track、Segment、Layer | Layer |
 | Sound | — | Container、Track、Layer |
-| Container | Sound、Container、Track、Segment | Container、Track、Layer |
+| Container | Sound、Container、Track、Segment | Container、Track、Segment、Layer |
 | Track | Sound、Container、Segment | Container、Segment、Layer |
-| Segment | Track | Container、Track、Layer |
+| Segment | Track、Container | Container、Track、Layer |
 | Busses 根 | Bus，挂在 Master Bus 下 | — |
 | Bus | Bus | Bus |
 | Actions、Variables、Attenuations、Effects、Conversions 根及其 Folder | Folder 和对应类型的对象。Variable 可选 Smooth / Step，Effect 可选 Limiter | — |
 
-Folder 用于组织文件。New Child 限单目标，New Parent 要求选中对象同父且可整体移入，根对象或跨父级选择禁用。Container 可选 Random、Sequence、Match、Blend。Random 和 Sequence 默认 Single，也可切换为 Queue。
+Folder 用于组织文件。New Child 限单目标，New Parent 要求选中对象同父且可整体移入，根对象或跨父级选择禁用。Container 可选 Random、Sequence、Match、Blend。Random 和 Sequence 默认 Single，也可切换为 Queue。New Parent 建出的 Container 已列入选中的对象，Match 每个对象一行，Blend 用一行包含全部。
+
+Segment 内的 Track 只能以 Container 为新父级，Container 可选 Container 或 Track。在 Segment 内的 Container 下新建或移入 Sound、Segment、Queue 时，外面自动包一层 Track。
 
 ## 命令与结果
 
@@ -63,7 +65,8 @@ Folder 用于组织文件。New Child 限单目标，New Parent 要求选中对�
 | 删除目标 | 保留与清理 |
 |---|---|
 | Variable | 移除关联绑定、曲线及 Match 条件列，Blend 行保留并清空变量 |
-| Match 的 Child | 行与条件保留，Child 留空 |
+| Match 的 Child | 行与条件保留，Child 变为 None，命中时不播放 |
+| Transition 规则的 Source / Target | 移除指向该对象的规则，移走子对象时同样处理 |
 | Action 的引用目标 | 步骤保留，清空相应目标或时序引用 |
 | Effect | 移除引用该对象的槽位，保留 Custom |
 | Conversion | 清空对象和平台默认转换中的对应引用 |

@@ -44,7 +44,10 @@ HarkenStudioCLI 的 `commands <命令名>` 显示参数与限制。连接运行�
 | 批量导入 | `import_audio_resources` 导入文件资源。`import_audio_files` 通过 `parent_id` 指定容器、Sound 或输出 Bus，省略则导入根，并可传 `ids` 预指定新建对象 GUID。Sound 目标可用 `language` 指定组，`entry_id` 指定具体引用行并确定语言组。部分失败时结果仍含成功项 |
 | 恢复文件 | `relink_audio_resource` 用 `source_id` 和 `file` 写回原路径；`batch_replace_media` 按 `source_id` 整批原子替换源文件（任一项失败则全部不改动），两者均支持撤销、保存与放弃回滚。`restore_audio_resource` 用已有 `source_id` 改名恢复 `missing_id` 并重定向缺失引用 |
 | 转换与比较 | `convert`（主对象 `id`）生成转换产物，`set_object_conversion` 使用 `id` 与 `conversion_id`，`get_conversion_results` 只读已有结果。`compare_files` 按字节比较两个文件，返回长度是否相同、比较字节数和差异字节数 |
-| 时间线 | `move_track_clips` 的 `moves` 每项指定 `source_track_id`、`destination_track_id`、`clip_id` 和目标起点。跨轨限同一 Segment，保留片段 GUID，一批一次撤销。音乐时间用 tick，绝对时间用纳秒 |
+| 时间线 | `move_track_clips` 的 `moves` 每项指定 `source_track_id`、`destination_track_id`、`clip_id` 和目标起点。跨轨限同一 Segment，保留片段 GUID，一批一次撤销。片段与标记的位置从 Entry 数起，可为负，Time Base 为 Musical 的 Segment 用 tick，其余用纳秒。片段长度始终用纳秒 |
+| 速度与起止 | Segment 的 `time` 接受 `tempo`、`timeSignature`、`base`（Absolute / Musical）中的一项或多项。`markers` 写入 Entry 与 Exit，写入其他 Entry 位置等于移动 0 点，改动 Exit 后不再跟随内容，`exitFollowsContent` 恢复。Segment 内的 Track 没有标记，写入返回 `PART_HAS_NO_MARKERS` |
+| 交接规则 | `transitions` 整表替换，`source` 与 `target` 为 `Any`、`None` 或子对象 GUID，省略 `exitAt` 表示随所在位置取默认值。不使用规则表的 Container 返回 `TRANSITIONS_UNUSED`，改动固定或用不上的字段返回 `TRANSITION_FIELD_LOCKED`。`get_item_info` 的 `effective_transitions` 给出生效值，`locked` 与 `unused` 列出对应字段 |
+| 声部 | `get_item_info` 对 Segment 内的 Track 与 Container 返回 `owning_segment_id`。对象进出 Segment 的换算与界面相同 |
 
 ### 播放与异步结果
 
@@ -52,8 +55,9 @@ HarkenStudioCLI 的 `commands <命令名>` 显示参数与限制。连接运行�
 |---|---|
 | 试听上下文 | `set_preview_context` 可单独设置 `platform_id`、`language` 或 `media_mode`（Original / Converted）。未传项保持不变，返回完整选择 |
 | 发起播放或重置 | 工程尚未同步，或目标的转换声音尚未就绪时返回 `RUNTIME_SYNC_PENDING`，操作未提交。CLI 等待就绪，等待中工程切换则失败。已有实例的停止与定位不受此限制 |
-| 试听定位 | `audition_set_position` 使用 `audition_id` 和采样位置 `sample_position`。按 `audition_seek_request_id` 查询最终 applied / failed，保留最近 128 条已完成请求 |
-| Action 定位 | `seek_action` 使用 `action_handle` 和毫秒位置 `position`。`is_relative` 为真时按有符号偏移量定位。用 `seek_operation_id` 查询完成状态，结束后释放记录 |
+| 试听起点 | `audition_play` 的 `sample_position` 指定从哪里开始，只用于 Segment 与 Track。声部不单独试听，返回 `PLAY_FAILED` 与所属 Segment 的 `segment_id` |
+| 试听定位 | `audition_set_position` 使用 `audition_id` 和采样位置 `sample_position`。音乐从 Entry 数起，弱起为负，Sound 按源文件位置计算。按 `audition_seek_request_id` 查询最终 applied / failed，保留最近 128 条已完成请求 |
+| Action 定位 | `seek_action` 使用 `action_handle` 和毫秒位置 `position`，起算点与试听定位相同。`is_relative` 为真时按有符号偏移量定位。用 `seek_operation_id` 查询完成状态，结束后释放记录 |
 | 停止试听 | 省略 `audition_id` 会停止全部非原文件试听。stopping 表示仍在停止，stop_failed 时实例保留，可重试。用 `audition_get_state` 确认目标实例消失 |
 | 执行错误 | `get_exec_errors` 读取后保留记录。`clear_exec_errors` 才会清除，两者均可用 `domain` 限定范围 |
 | 加载已发布包 | 仅在未打开工程的会话中可用。先加载 Init 再加载内容包，卸载 Init 会卸载整个集合 |

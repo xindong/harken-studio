@@ -3734,7 +3734,7 @@ TABLE_JSON = r'''
         ],
         [
           "positionFrame",
-          "u64"
+          "i64"
         ]
       ]
     },
@@ -3758,7 +3758,7 @@ TABLE_JSON = r'''
         ],
         [
           "positionFrame",
-          "u64"
+          "i64"
         ],
         [
           "effectiveMixFrame",
@@ -12304,6 +12304,23 @@ TABLE_JSON = r'''
       ]
     },
     {
+      "name": "VnPreview_QueryPlayableFiring",
+      "note": "Development preview; process-local, no remote opcode.",
+      "returnType": "VnPreviewResult",
+      "params": [
+        {
+          "name": "handle",
+          "ctype": "VnPreviewPlayableHandle",
+          "wire": "u64"
+        },
+        {
+          "name": "outFiring",
+          "ctype": "VnActionFiringHandle*",
+          "wire": "out"
+        }
+      ]
+    },
+    {
       "name": "VnPreview_ResetPlayable",
       "note": "Development preview; process-local, no remote opcode.",
       "returnType": "VnPreviewResult",
@@ -13043,6 +13060,52 @@ TABLE_JSON = r'''
         {
           "name": "outHandle",
           "ctype": "VnPreviewProjectHandle*",
+          "wire": "out"
+        }
+      ]
+    },
+    {
+      "opcode": 200,
+      "name": "Vn_PostActionAtPosition",
+      "policy": "mirror",
+      "params": [
+        {
+          "name": "desc",
+          "ctype": "const VnPostActionDesc*",
+          "wire": "postactiondesc",
+          "type": "VnPostActionDesc"
+        },
+        {
+          "name": "positionFrame",
+          "ctype": "int64_t",
+          "wire": "i64"
+        },
+        {
+          "name": "outFiring",
+          "ctype": "VnActionFiringHandle*",
+          "wire": "out"
+        }
+      ]
+    },
+    {
+      "name": "VnPreview_PlayPlayableAtPosition",
+      "note": "Development preview; process-local, no remote opcode.",
+      "returnType": "VnPreviewResult",
+      "params": [
+        {
+          "name": "desc",
+          "ctype": "const VnPreviewPlayPlayableDescV2*",
+          "wire": "desc",
+          "type": "VnPreviewPlayPlayableDescV2"
+        },
+        {
+          "name": "positionFrame",
+          "ctype": "int64_t",
+          "wire": "i64"
+        },
+        {
+          "name": "outHandle",
+          "ctype": "VnPreviewPlayableHandle*",
           "wire": "out"
         }
       ]

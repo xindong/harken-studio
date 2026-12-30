@@ -3,6 +3,8 @@
 
 #include <QHashFunctions>
 #include <QMetaType>
+#include <QObject>
+#include <QString>
 #include <QUuid>
 #include <cstdint>
 
@@ -26,6 +28,11 @@ struct RefId
     explicit operator bool() const { return !isNull(); }
     bool operator==(const RefId&) const = default;
 };
+
+inline QString noneLabel(const QString& typeName)
+{
+    return QObject::tr("None (%1)").arg(typeName);
+}
 
 inline size_t qHash(const RefId& id, size_t seed = 0) noexcept
 {

@@ -168,17 +168,14 @@ ThemeSnapshot createBuiltinDarkTheme()
 
     auto& qtAds = theme.thirdParty.qtAds;
     qtAds.activeTabAccentOpacity = 0.35;
-    qtAds.dropOverlayOpacity = 0.08;
 
     auto& domains = theme.domains;
     domains.timeline.border = colors.tableBorder;
 
 
-    auto& meterInteractionColors = domains.meter.interaction.colors;
-    meterInteractionColors.accentGuide = QColor(0xFF, 0x88, 0x00);
-
     auto& peakColors = domains.meter.peakMeter.colors;
     peakColors.holdLine = QColor(0xE0, 0xE0, 0xE0, 0xEA);
+    peakColors.grid = QColor("#24262A");
 
     auto& peakMetrics = domains.meter.peakMeter.metrics;
     peakMetrics.gradientErrorStop = 6.0 / 102.0;
@@ -203,18 +200,16 @@ ThemeSnapshot createBuiltinDarkTheme()
     spectrogramColors.gradientHigh = QColor("#FFCC44");
 
     domains.waveform.trimHandle = QColor(0x3E, 0x8E, 0xF7);
-    domains.waveform.loopHandle = QColor(0x4A, 0xBD, 0x80);
     domains.waveform.fadeHandle = QColor(0x4A, 0xBD, 0x80);
     domains.waveform.staticMode.quiet = QColor(60, 140, 255, 180);
     domains.waveform.staticMode.peak = QColor(60, 255, 255, 180);
     domains.waveform.staticMode.accentQuietAlpha = 100;
     domains.waveform.staticMode.accentPeakAlpha = 255;
-    domains.waveform.colorMapMode.offset = {0.4f, 0.0f, 0.67f, 0.10f};
-    domains.waveform.colorMapMode.slope = {0.6f, 0.27f, -0.34f, 0.75f};
 
     auto& curveColors = domains.curve.colors;
     curveColors.attenuationVolume = QColor("#E8B568");
     curveColors.attenuationPitch = QColor(0x4A, 0x9D, 0xE0);
+    curveColors.filterResponse = QColor("#00F0FF");
     domains.meter.interaction.colors.crosshair = colors.borderTick;
     curveColors.crosshair = colors.borderTick;
 
@@ -229,28 +224,20 @@ ThemeSnapshot createBuiltinDarkTheme()
     domains.blueprint.nodeShellBackground = QColor("#151B27");
     domains.blueprint.nodePortBackground = colors.activated;
     domains.blueprint.nodePortForeground = colors.activatedText;
+    domains.blueprint.gridDot = QColor("#3F4449");
     domains.blueprint.connection = QColor("#646464");
     domains.blueprint.selected = colors.selectedBackground;
     domains.blueprint.shadow = QColor("#3C000000");
 
     domains.timeline.entry = QColor(0xFF, 0xCA, 0x28);
+    domains.timeline.rulerMajorBackground = QColor("#1B1D20");
+    domains.timeline.rulerMinorBackground = QColor("#1B1D20");
     domains.timeline.exit = colors.error;
     domains.timeline.clip = QColor(54, 105, 168);
     domains.timeline.emergenceMarker = QColor(255, 190, 64);
-    domains.timeline.unavailableOverlay = QColor(128, 128, 128, 28);
-    domains.timeline.unavailableText = QColor(255, 255, 255, 70);
-    domains.timeline.outOfSpanVeil = QColor(0x0B, 0x0E, 0x14, 0x66);
 
     domains.music.beatGridMajor = QColor(0xFF, 0xFF, 0xFF, 0x30);
     domains.music.beatGridMinor = QColor(0xFF, 0xFF, 0xFF, 0x12);
-
-    domains.log.debug = QColor(0x80, 0x80, 0x80);
-    domains.log.info = QColor(0xBB, 0xBB, 0xBB);
-    domains.log.warning = QColor(0xFF, 0xB7, 0x4D);
-    domains.log.error = QColor(0xFF, 0x44, 0x44);
-    domains.log.critical = QColor(0xFF, 0x00, 0x00);
-
-    domains.ai.brandAccent = QColor(0x00, 0xF0, 0xFF);
 
     deriveThemeMetrics(theme);
 
@@ -297,7 +284,7 @@ ThemeSnapshot createBuiltinLightTheme()
     colors.inputBorder = QColor("#8D9EAF");
     colors.dropdownBorder = colors.inputBorder;
     colors.tableBorder = colors.inputBorder;
-    colors.borderTick = QColor("#B9C5D1");
+    colors.borderTick = QColor("#939FAB");
     colors.scrollbarThumb = colors.borderPanel;
     colors.scrollbarTrack = Qt::transparent;
     colors.sliderTrack = QColor("#D3DBE4");
@@ -335,35 +322,31 @@ ThemeSnapshot createBuiltinLightTheme()
 
     auto& qtAds = theme.thirdParty.qtAds;
     qtAds.activeTabAccentOpacity = 0.16;
-    qtAds.dropOverlayOpacity = 0.10;
 
     auto& domains = theme.domains;
     domains.timeline.border = colors.tableBorder;
 
     auto& meter = domains.meter;
-    meter.interaction.colors.accentGuide = QColor("#A76400");
 
     auto& peak = meter.peakMeter.colors;
     peak.holdLine = QColor("#E0334557");
+    peak.grid = QColor("#B9C5D1");
 
     auto& spectrum = meter.spectrumMeter.colors;
     spectrum.peakLine = QColor("#A0506174");
 
     auto& waveform = domains.waveform;
     waveform.trimHandle = QColor("#326EB4");
-    waveform.loopHandle = QColor("#278250");
     waveform.fadeHandle = QColor("#278250");
     waveform.staticMode.quiet = QColor("#B43078AD");
     waveform.staticMode.peak = QColor("#C0007E8A");
-    waveform.colorMapMode.offset = {0.05f, 0.25f, 0.50f, 0.18f};
-    waveform.colorMapMode.slope = {0.0f, 0.35f, 0.15f, 0.75f};
-    waveform.splitStereo.divider = QColor("#AEBCCA");
 
     auto& curve = domains.curve.colors;
     curve.attenuationVolume = QColor("#915A18");
     curve.attenuationPitch = QColor("#326EB4");
-    meter.interaction.colors.crosshair = colors.borderTick;
-    curve.crosshair = colors.borderTick;
+    curve.filterResponse = QColor("#007B8B");
+    curve.crosshair = QColor("#B9C5D1");
+    meter.interaction.colors.crosshair = curve.crosshair;
 
 
     auto& node = domains.nodeGraphNode;
@@ -375,29 +358,21 @@ ThemeSnapshot createBuiltinLightTheme()
     blueprint.nodeShellBackground = QColor("#C8D3E1");
     blueprint.nodePortBackground = colors.activated;
     blueprint.nodePortForeground = colors.activatedText;
+    blueprint.gridDot = QColor("#B9C5D1");
     blueprint.connection = QColor("#74859A");
     blueprint.selected = colors.selectedBackground;
     blueprint.shadow = QColor("#22304458");
 
     auto& timeline = domains.timeline;
     timeline.entry = QColor("#A88214");
+    timeline.rulerMajorBackground = QColor("#F4F7FA");
+    timeline.rulerMinorBackground = QColor("#D3DCE6");
     timeline.exit = colors.error;
     timeline.clip = QColor("#C6DDF0");
     timeline.emergenceMarker = QColor("#AF7915");
-    timeline.unavailableOverlay = QColor("#30758595");
-    timeline.unavailableText = QColor("#90607080");
-    timeline.outOfSpanVeil = QColor("#80EDF2F7");
 
     domains.music.beatGridMajor = QColor("#40506174");
     domains.music.beatGridMinor = QColor("#20506174");
-
-    domains.log.debug = colors.textSecondary;
-    domains.log.info = colors.textPrimary;
-    domains.log.warning = colors.warning;
-    domains.log.error = colors.error;
-    domains.log.critical = QColor("#A91930");
-
-    domains.ai.brandAccent = colors.activated;
 
     resolveThemeColors(theme, studioDefaultColorRoles(), studioDefaultRoleColors(theme));
     return theme;

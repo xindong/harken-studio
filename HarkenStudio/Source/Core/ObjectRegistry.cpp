@@ -30,6 +30,13 @@ namespace harken::studio {
 
 namespace {
 
+const MarkerLedger* markersOf(const ProjectItem& item)
+{
+    if (const auto* segment = item.comp<VSegment>()) return &segment->markers;
+    const auto* track = item.comp<VTrack>();
+    return track ? &track->markers : nullptr;
+}
+
 std::atomic<quint64> gNextRegistryInstanceId{1};
 
 quint64 nextRegistryInstanceId()
@@ -665,8 +672,8 @@ bool scrubSelectionMemberItem(ProjectItem& item, const RefDeleteContext& ctx,
     }
     TransitionTableDef nextTransitions = selection->transitions;
     std::erase_if(nextTransitions.rules, [&](const TransitionRuleDef& rule) {
-        return (rule.source && ctx.deletedGuids.contains(*rule.source))
-            || (rule.target && ctx.deletedGuids.contains(*rule.target));
+        return (rule.source.isChild() && ctx.deletedGuids.contains(rule.source.child))
+            || (rule.target.isChild() && ctx.deletedGuids.contains(rule.target.child));
     });
     if (nextTransitions.rules.size() != selection->transitions.rules.size()) {
         log.transitions.push_back({item.guid(), selection->transitions});
@@ -738,6 +745,8 @@ void restoreClipTargetLog(const DeletedSubtreeRefLog& log, const RefRestoreConte
         const int index = std::clamp(
             ref.originalIndex, 0, static_cast<int>(timeline->clips.items.size()));
         timeline->clips.items.insert(timeline->clips.items.begin() + index, ref.clip);
+        timeline->clips.occurrenceOrdinalHighWater = std::max(
+            timeline->clips.occurrenceOrdinalHighWater, uint64_t(ref.clip.stableOccurrenceOrdinal) + 1);
         changedTrackGuids.insert(ref.ownerGuid);
     }
     for (const QUuid& trackGuid : changedTrackGuids) {
@@ -1251,8 +1260,8 @@ void extractSelectionMember(const ProjectItem& node,
             emitItemRef(node, {}, RefRole::SelectionMember, row.target, visitor);
     }
     for (const auto& rule : selection->transitions.rules) {
-        if (rule.source) emitItemRef(node, {}, RefRole::SelectionMember, *rule.source, visitor);
-        if (rule.target) emitItemRef(node, {}, RefRole::SelectionMember, *rule.target, visitor);
+        for (const auto* endpoint : {&rule.source, &rule.target})
+            if (endpoint->isChild()) emitItemRef(node, {}, RefRole::SelectionMember, endpoint->child, visitor);
     }
 }
 
@@ -1628,8 +1637,8 @@ QString ObjectRegistry::displayName(const QUuid& guid) const
         }
         return owner->name();
     case ObjectKind::Marker:
-        if (const auto* timeline = owner->comp<VSegment>()) {
-            for (const auto& marker : timeline->markers.items) {
+        if (const auto* markers = markersOf(*owner)) {
+            for (const auto& marker : markers->items) {
                 if (marker.markerGuid == guid)
                     return owner->name() + QStringLiteral(" / ") + marker.name;
             }
@@ -2215,8 +2224,8 @@ void ObjectRegistry::registerSubobjectsUnchecked(ProjectItem* item)
         for (const auto& clip : timeline->clips.items)
             addSub(clip.clipGuid, ObjectKind::Clip);
     }
-    if (const auto* timeline = item->comp<VSegment>()) {
-        for (const auto& marker : timeline->markers.items)
+    if (const auto* markers = markersOf(*item)) {
+        for (const auto& marker : markers->items)
             addSub(marker.markerGuid, ObjectKind::Marker);
     }
     if (!subobjects.isEmpty())
@@ -2633,8 +2642,8 @@ bool ObjectRegistry::loadFromProject(const ProjectData& project, QString* error,
                 subobjects.push_back(clip.clipGuid);
             }
         }
-        if (const auto* timeline = item->comp<VSegment>()) {
-            for (const auto& marker : timeline->markers.items) {
+        if (const auto* markers = markersOf(*item)) {
+            for (const auto& marker : markers->items) {
                 if (!claim(marker.markerGuid, ObjectKind::Marker, item, item->guid_))
                     return false;
                 subobjects.push_back(marker.markerGuid);

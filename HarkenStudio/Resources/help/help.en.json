@@ -11,15 +11,15 @@
     },
     "Container": {
       "title": "Container",
-      "body": "Selects or mixes child Sounds, Containers, Tracks, and Segments using Random, Sequence, Match, or Blend mode. Nest Containers to combine selection rules."
+      "body": "Selects or mixes child Sounds, Containers, Tracks, and Segments using Random, Sequence, Match, or Blend mode. Nest Containers to combine selection rules.\n\nInside a Segment, a Container chooses between parts of the same music: its children are Tracks and Containers, and they share the Segment's time and tempo. A Sound, Segment, or Queue placed there gets its own Track."
     },
     "Track": {
       "title": "Track",
-      "body": "Places Sound, Container, or Segment clips on one timeline using its parent Segment's time domain. Clip positions and durations use seconds or musical beats; overlapping clips play together."
+      "body": "Places Sound, Container, or Segment clips on one timeline; overlapping clips play together.\n\nOutside a Segment, a Track counts in seconds and has its own Entry and Exit. Inside a Segment, it is one part of that music: positions use the Segment's beats, and the Segment decides where it starts and ends."
     },
     "Segment": {
       "title": "Segment",
-      "body": "Aligns several Tracks on a shared musical timeline with Tempo and Time Signature. Time and Clock rulers are shown together; choose the primary axis to switch the grid and snapping between seconds and beats. New Segments start with a ten-second timeline, an Entry marker at the start, and an Exit marker at the end."
+      "body": "Lets several parts share one musical timeline. Zero is Entry, the first beat of the body; content before Entry is the pickup and content after Exit is the tail. Exit follows the end of the content until you move or remove it.\n\nTempo, Time Signature and Time Base are set in the top left corner of its Timeline; every Segment has its own."
     },
     "Layer": {
       "title": "Layer",
@@ -102,9 +102,9 @@
     },
     "audio.loopCount": {
       "title": "Loop",
-      "body": "Total playback passes: 1 plays once. Inf repeats until stopped. Set this on the object that should repeat.",
+      "body": "Total playback passes: 1 plays once. One step below 1 is Inf, which repeats until stopped. A Sound repeats its whole audio, end to start.",
       "byType": {
-        "Container": "For a Random or Sequence Queue, each pass is one complete round."
+        "Container": "How many times a Queue plays its whole list, including the Repeat of every row. To repeat a single entry, use that row's Repeat."
       }
     },
     "spatial.spatialPanning": {
@@ -125,7 +125,7 @@
     },
     "selection.mode": {
       "title": "Mode",
-      "body": "Random selects by weight; Sequence follows list order. Match selects one row using Variable conditions; Blend plays all configured members together and controls their gains with Variable curves."
+      "body": "Random selects by weight; Sequence follows list order. Match selects one row using Variable conditions, and plays nothing when no row or a None row matches. Blend mixes all configured members and controls their gains with Variable curves."
     },
     "bus.pan": {
       "title": "Pan",
@@ -169,7 +169,7 @@
     },
     "selection.selections": {
       "title": "Selections",
-      "body": "Waveform shows the active source a child Sound uses for the current platform and language.\n\nRandom uses Frequency to control draw chance (0 excludes an entry), or Order to bias shuffle order; Sequence follows list order. Match uses Variable conditions to choose one row.\n\nIn Blend, each mixing row gives its children independent 0–100% gain curves, without normalization; gain is 0% outside a curve's span, and a row without a Variable contributes 100%. All members play together, including at 0%; a child used in several rows shares one playback, with the row gains multiplied."
+      "body": "Waveform shows the active source a child Sound uses for the current platform and language.\n\nRandom uses Frequency to control draw chance (0 excludes an entry), or Order to bias shuffle order; Sequence follows list order. Repeat is how many times a row plays each time it is chosen, starting over each time; then a Single ends and a Queue moves on. Inf stays on that row until stopped. Repeats do not count as draws, so they do not affect Min Repeat Gap.\n\nMatch uses Variable conditions to choose one row. A None row matches like any other and plays nothing.\n\nIn Blend, each mixing row gives its children independent 0–100% gain curves, without normalization; gain is 0% outside a curve's span, and a row without a Variable contributes 100%. A child used in several rows shares one playback, with the row gains multiplied."
     },
     "selection.behavior": {
       "title": "Behavior",
@@ -189,7 +189,7 @@
     },
     "tracktimeline.clips": {
       "title": "Clips",
-      "body": "Schedules child playback at each clip's start time. The displayed width does not trim playback; length, loops, and fades follow the child. Overlaps play together without an automatic crossfade."
+      "body": "A clip says when a child starts and how long it takes. The child plays from its own Entry; a pickup before its Entry is not played in the clip. Overlaps play together without an automatic crossfade."
     },
     "attenuation.dimensions": {
       "title": "Dimensions",
@@ -209,15 +209,15 @@
     },
     "selection.resumeFromLast": {
       "title": "Resume From Last",
-      "body": "Start a queue from this Emitter's saved entry. When disabled, or no entry is saved, start a new round."
+      "body": "Start a queue from the row this Emitter stopped at, beginning with that row's first Repeat. When disabled, or no row is saved, start a new round."
     },
     "selection.variableResponse": {
       "title": "Variable Response",
-      "body": "Fixed holds the starting Match selection or Blend gains; Live updates them as Variables change during playback. This does not freeze property Bindings or keep completed content playing."
+      "body": "Fixed holds the starting Match selection or Blend gains and ends with its content. Live follows Variables during playback: when Match changes to another child, it hands over through Transitions, and it keeps waiting even while nothing plays, until it is stopped. This does not freeze property Bindings."
     },
     "selection.playType": {
       "title": "Play Type",
-      "body": "Single selects one entry per trigger; Queue plays a full round, with Loop setting the number of rounds. Random Queue shuffles the entries by Order weight and plays each once per round; Sequence Queue follows list order."
+      "body": "Random and Sequence: Single selects one entry per trigger and plays it as often as its Repeat says, joining Exit to Entry without using Transitions; Queue plays the whole list, handing over to the next entry through Transitions when one ends. Random Queue shuffles the rows by Order weight and draws each once per round; Sequence Queue follows list order.\n\nBlend: Simultaneous starts all children together, and Variables only change their gains. By Region starts a child from its Entry when the Variable enters that child's curve span, and stops it when the Variable leaves.\n\nContainers inside a Segment do not have this setting."
     }
   },
   "panels": {
@@ -251,7 +251,7 @@
     },
     "settings.appearance.typography": {
       "title": "Typography",
-      "body": "Edit the family, size in points, and weight for each text role. The theme can supply a font, use the system default, or request installed families in order of preference. Open Family to choose a font supplied by the theme. To use an installed font, choose Use Font in Current System... at the bottom of the menu. Search by family name, select a match, and click OK. Title weight also applies to emphasized text. Select a role and click Reset Selected to restore its family, size, and weight together. Reset All restores all four roles. These settings apply to every palette of this theme."
+      "body": "Edit the family, size in points, and weight for each text role. The theme can supply a font, use the system default, or request installed families in order of preference. Open Family to choose a font supplied by the theme. To use an installed font, choose Use Font in Current System... at the bottom of the menu. Search by family name, select a match, and click OK. Select a role and click Reset Selected to restore its family, size, and weight together. Reset All restores all four roles. These settings apply to every palette of this theme."
     },
     "settings.appearance.metrics": {
       "title": "Spacing & Sizing",
@@ -377,9 +377,17 @@
       "title": "Assistant",
       "body": "Ask questions about the project or request edits through the enabled tools; writes require approval."
     },
+    "blueprint.routeMode": {
+      "title": "Route Mode",
+      "body": "List objects by hierarchy and draw only the Output, Send, and Sidechain routes to Buses. The arrow of an outermost object cycles between collapsed, all objects inside with their own routing, and expanded. Drag an object onto another to move it into that object."
+    },
+    "blueprint.signalChainMode": {
+      "title": "Signal Chain Mode",
+      "body": "Show every object the signal passes on its way to the Master Bus, with the Volume and other properties each one contributes."
+    },
     "blueprint.select": {
       "title": "Select",
-      "body": "Click or box-select cards, drag them to move, and drag pins to connect objects."
+      "body": "Click or box-select objects, drag them to move, and drag pins to connect them."
     },
     "blueprint.pan": {
       "title": "Pan",
@@ -387,7 +395,7 @@
     },
     "blueprint.snap": {
       "title": "Snap to Grid",
-      "body": "Align cards to the grid when moving them."
+      "body": "Align cards to the grid when moving them. Only available in Signal Chain Mode, because Route Mode arranges cards automatically."
     },
     "blueprint.viewportFilter": {
       "title": "Viewport Filter",
@@ -395,15 +403,15 @@
     },
     "blueprint.viewportVisibility": {
       "title": "Viewport Visibility",
-      "body": "Choose which waveforms and properties appear on cards."
+      "body": "Choose which waveforms and properties appear in Blueprint."
     },
     "blueprint.resetLayout": {
       "title": "Reset Layout",
-      "body": "Reset manually placed cards to the automatic layout."
+      "body": "In Signal Chain Mode, return manually placed cards to the automatic layout. In Route Mode, collapse all objects, expand all Buses, and close their fields."
     },
     "blueprint.zoom": {
       "title": "Zoom",
-      "body": "Choose a zoom level or Zoom to Fit to frame the visible cards."
+      "body": "Choose a zoom level or Zoom to Fit to frame everything visible."
     },
     "list.add": {
       "title": "Add",
@@ -415,7 +423,7 @@
     },
     "audition.play": {
       "title": "Play",
-      "body": "Start a preview of the selected playable object or Action."
+      "body": "Start a preview of the selected playable object or Action. With a Track or Container inside a Segment selected, the whole Segment plays."
     },
     "audition.stop": {
       "title": "Stop",
@@ -424,6 +432,54 @@
     "audition.reset": {
       "title": "Reset Container Selection",
       "body": "Clear the selected Random or Sequence Container's preview selection memory, including queue progress."
+    },
+    "transition.fade": {
+      "title": "Fade",
+      "body": "The source's fade-out and the target's fade-in, each with its own start, duration, and curve relative to the sync point; a duration of 0 turns it off. While a fade-out continues past the sync point, the source keeps playing on; a fade-in that starts early makes the target start early. Fades that reach into a tail or pickup also need Post-Exit or Pre-Entry. Click to open the fade editor."
+    },
+    "transition.source": {
+      "title": "Source",
+      "body": "What leaves: a direct child, None (nothing is playing), or * (anything, including None). When several rules fit the same change, the more specific one wins, comparing Source first and then Target."
+    },
+    "transition.target": {
+      "title": "Target",
+      "body": "What enters: a direct child, None (nothing plays any more), or * (anything, including None). A change from None to None does not exist, so it has no rule."
+    },
+    "transition.exitAt": {
+      "title": "Exit At",
+      "body": "Where the source leaves, which is the sync point.\n\nImmediate starts the change at once; when the target has a pickup, it plays first. Next Beat and Next Measure wait for the next beat or bar line of the section that is playing; without a clock, or with no beat left to wait for, they act as Immediate. Exit Point waits for that section's Exit; without one, or once it has passed, it acts as Immediate.\n\nA Queue always uses Exit Point. Inside a Segment, beats and Exit are the Segment's own, and the default is Next Beat."
+    },
+    "transition.enterAt": {
+      "title": "Enter At",
+      "body": "Where in the target playback begins at the sync point.\n\nEntry Point starts at the target's Entry. Same Position continues from the position the source has reached, aligned by time; when nothing is playing, or that position is already at the target's Exit, it acts as Entry Point.\n\nA Queue always uses Entry Point; inside a Segment it is always Same Position."
+    },
+    "transition.postExit": {
+      "title": "Post-Exit",
+      "body": "Whether the source's content after its Exit may sound. When on, the tail rings out over the target, or fades with the fade-out; when off, the source stops at Exit. A source that leaves in the middle of its body never plays a tail it had not reached."
+    },
+    "transition.preEntry": {
+      "title": "Pre-Entry",
+      "body": "Whether the target's content before its Entry may sound. When on, the pickup starts early so that Entry lands on the sync point; when off, the target starts at Entry."
+    },
+    "transition.whenLate": {
+      "title": "When Late",
+      "body": "What happens when a change comes too late to play everything the target needs before the sync point.\n\nPostpone moves the sync point back, so the pickup and fade-in play in full. Stay on Time keeps the sync point: the part of the fade-in before it runs faster, and only the rest of the pickup is heard."
+    },
+    "timeline.ruler": {
+      "title": "Timeline Ruler",
+      "body": "Zero is Entry, the first beat of the body. Content before Entry has negative time, and bars count back from -1. Zoomed in, the bar scale labels every beat as bar.beat. Under Ruler, the menu in the corner shows seconds, bars, or both; the grid and snapping follow the main scale.\n\nDragging Entry leaves the content in place and moves zero. A hollow Exit handle follows the end of the content; moving it fixes its position, and Follow Content in its context menu makes it follow again. Content after Exit is the tail."
+    },
+    "timeline.tempo": {
+      "title": "Tempo, Time Signature and Time Base",
+      "body": "Tempo is the number of quarter notes per minute. Time Signature is the beats per bar and the note value of a beat; it sets the bar lines, snapping, and where Next Measure lands. Click the Time Signature to change it. Every Segment has its own values, shared by all platforms.\n\nTime Base, in the menu in the corner, decides what stays in place when the tempo changes. Absolute keeps clips and markers at their time and redraws the bars under them, which suits recordings. Musical keeps them on their beat, which suits hits placed by the bar. Clips never change length, so with Musical, back-to-back clips leave a gap at a slower tempo and overlap at a faster one. An Exit that follows the content stays at its end. Changing the Time Base or the Time Signature moves nothing."
+    },
+    "timeline.parts": {
+      "title": "Parts",
+      "body": "Each part of a Segment has its own row. A Container holds its parts inside one row, as tall as all of them together; drag the bottom edge of the Container's own cell to resize its parts in proportion. Under each part is the condition it plays under; Not used means no list row points to it.\n\nDrag the handle on the left to change the order within the same level, or Tab to a row and use Alt+Up and Alt+Down. Double-click a part to open it. The + button in the top left corner and the context menu add a Track, or a Container in the mode you pick. To group several parts into a Container, select them in the Explorer and pick a mode from New Parent's Container submenu; the parts go straight into its list.\n\nParts are not previewed on their own; the whole Segment always plays."
+    },
+    "timeline.clips": {
+      "title": "Timeline Clips",
+      "body": "Drop an object on a Track to place a clip where you let go; an object from elsewhere moves into the Track. Drop it on a Container's name or on empty space to add it as a new part: a Sound, Segment, or Queue gets its own Track, and the rows that will appear are shown before you let go.\n\nA clip plays its object from the object's Entry. A pickup before that Entry is not played in the clip; the tooltip says how long it is."
     }
   }
 }

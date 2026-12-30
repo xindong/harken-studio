@@ -84,6 +84,9 @@ add_executable(harken_studio_tests
     UnitTest/CurrentWorldProjectAdapterTest.cpp
     UnitTest/OutputSendExclusionTest.cpp
     UnitTest/SignalPathGraphTest.cpp
+    UnitTest/SignalPathEditingTest.cpp
+    UnitTest/RouteModelTest.cpp
+    UnitTest/RouteCanvasTest.cpp
     UnitTest/ActionIdentityTest.cpp
     UnitTest/ActionCatalogExportTest.cpp
     UnitTest/ActionStepEditingTest.cpp
@@ -101,6 +104,8 @@ add_executable(harken_studio_tests
     UnitTest/SourceEditorPanelTest.cpp
     UnitTest/FileViewerPcmSliceTest.cpp
     UnitTest/StandaloneEditorDispatchTest.cpp
+    UnitTest/MusicAuthoringTest.cpp
+    UnitTest/MusicPackTest.cpp
     UnitTest/TimelineEditorPanelTest.cpp
     UnitTest/ItemTypeIconAssetTest.cpp
     UnitTest/NewObjectNamingTest.cpp
@@ -172,7 +177,6 @@ endif()
 target_compile_definitions(harken_studio_tests PRIVATE
     HARKEN_PROJECT_INSTANCE_PROCESS_PATH="$<TARGET_FILE:harken_project_instance_process>")
 add_dependencies(harken_studio_tests harken_project_instance_process)
-harken_publish_studio_schema(harken_studio_tests)
 
 target_compile_definitions(harken_studio_tests PRIVATE
     HARKEN_STUDIO_CLI_PATH="$<TARGET_FILE:harken_studio_cli>")
@@ -192,7 +196,6 @@ target_link_libraries(harken_timeline_benchmark PRIVATE harken_editor_lib)
 target_compile_definitions(harken_timeline_benchmark PRIVATE
     HARKEN_BENCHMARK_CONFIGURATION="$<CONFIG>")
 add_dependencies(harken_timeline_benchmark harken_studio)
-harken_publish_studio_schema(harken_timeline_benchmark)
 if(TARGET Qt6::QOffscreenIntegrationPlugin)
     add_custom_command(TARGET harken_timeline_benchmark POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E make_directory
@@ -216,7 +219,6 @@ if(WIN32)
     target_link_libraries(harken_project_scale_benchmark PRIVATE psapi)
 endif()
 add_dependencies(harken_project_scale_benchmark harken_studio)
-harken_publish_studio_schema(harken_project_scale_benchmark)
 if(TARGET Qt6::QOffscreenIntegrationPlugin)
     add_custom_command(TARGET harken_project_scale_benchmark POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E make_directory

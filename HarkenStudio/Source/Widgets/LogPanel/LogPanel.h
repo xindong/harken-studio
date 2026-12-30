@@ -13,7 +13,6 @@
 #include <cstdint>
 #include <deque>
 #include <vector>
-#include "../../Core/AppSettings.h"
 #include "../../Core/LogService.h"
 
 namespace harken::studio {
@@ -34,7 +33,6 @@ protected:
 
 private:
     bool autoScroll_ = true;
-    QTextCharFormat formatForLevel(LogEntry::Level level) const;
 };
 
 class LogPanel : public QWidget
@@ -82,7 +80,6 @@ private slots:
     void onCategoryChanged(int index);
     void onSearchTextChanged(const QString& text);
     void onFlushTimer();
-    void onFontSettingsChanged(PanelId panelId, int size);
 
 private:
     void setupUI();

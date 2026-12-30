@@ -105,7 +105,7 @@ bool PrepareContainerSingleLeaf(
         engine, cut, voiceLease, true, finalTarget, &capturedVoice,
         music || context.endFrame == UINT64_MAX ? UINT64_MAX :
             context.endFrame > context.startFrame ? context.endFrame - context.startFrame : 0,
-        context.sourceOffsetFrames, false, music);
+        context.sourceOffsetFrames, false, music, context.soundStartFrame);
     if (voiceStatus != harken::PlayableStartStatus::Accepted) {
         if (context.directFailure != nullptr) *context.directFailure = voiceStatus;
         if ((scratch->packLeaseOwned || scratch->packLeaseBorrowed)) {
@@ -642,7 +642,9 @@ bool PrepareContainerSingleLeaf(
     if (directQueueSource && retainedVoice.Input().facts->streamed) context.directQueueFixedStart = false;
     const bool directResident = directQueueSource && !retainedVoice.Input().facts->streamed &&
         (context.directQueueSignalOnlyNoOverlap || context.directQueueFixedStart);
-    const bool publishOnInstallation = (scheduledHandoff || directResident) && !admissionGroup.Valid() &&
+    // The music gate already owns the fixed onset. Publish its prepared
+    // leaf on installation so a sparse control tick cannot miss that onset.
+    const bool publishOnInstallation = (music || scheduledHandoff || directResident) && !admissionGroup.Valid() &&
         !pendingImmediateEntry && !row->pendingDirectStartBinding && !retainOriginalQueueCurrentSource;
     // The native Queue entry owns only the Start operation; SourceTerminal
     // retains the Sound lifetime after that entry releases its timeline page.

@@ -5,6 +5,7 @@
 #include <QWidget>
 
 class QAction;
+class QActionGroup;
 class QLabel;
 class QToolButton;
 
@@ -23,8 +24,8 @@ public:
     void refresh();
     int timeRulerHeight() const;
     QRect timeAxisRect() const;
-    static QSize cursorHandleSize();
     QRect cursorHandleRect() const;
+    QRect axisModeRect() const;
     TimelineMarkerRuler* markerLane() const { return markerLane_; }
 
 protected:
@@ -48,6 +49,7 @@ private:
     void updateHover(const QPoint& position);
     void showCursorValue();
     void syncGeometry();
+    int secondaryAxisHeight() const;
 
     TimelineEditorPanel* panel_ = nullptr;
     DragMode dragMode_ = DragMode::None;
@@ -55,10 +57,9 @@ private:
     QLabel* cursorValue_ = nullptr;
     TimelineMarkerRuler* markerLane_ = nullptr;
     QToolButton* axisModeButton_ = nullptr;
-    QAction* secondsAction_ = nullptr;
-    QAction* measureBeatsAction_ = nullptr;
-    QAction* secondsWithMeasureBeatsAction_ = nullptr;
-    QAction* measureBeatsWithSecondsAction_ = nullptr;
+    QActionGroup* axisModes_ = nullptr;
+    QActionGroup* timeBases_ = nullptr;
+    QAction* timeBaseSection_ = nullptr;
 };
 
 }

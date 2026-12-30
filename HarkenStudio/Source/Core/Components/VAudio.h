@@ -2,7 +2,6 @@
 #pragma once
 
 #include "../Component.h"
-#include "../NumericFormat.h"
 #include "../PropertyDescriptor.h"
 #include "../ProjectTypes.h"
 #include <harken_pack/PackProperties.h>
@@ -58,12 +57,7 @@ inline const PropertySchema& VAudio::schema()
     static const PropertySchema s = withOwner<VAudio>({
         { .field="loopCount", .type=PropType::Int, .label="Loop", .section=PropertySection::Playback,
           .min=HK_PACK_PROPERTY_LOOP_COUNT_MIN, .max=HK_PACK_PROPERTY_LOOP_COUNT_MAX, .def=1.0,
-          .flags={ .segmented=true },
-          .segments={
-              { .value=1, .numeric=true, .numericMin=1,
-                .numericMax=std::numeric_limits<int>::max() },
-              { .text=kPositiveInfinityText, .value=0 },
-          },
+          .flags={ .endless=true },
           .aliases={"loopcount"},
           .get=[](const harken::studio::IComponent* c) { return QVariant::fromValue(
               static_cast<qulonglong>(static_cast<const VAudio*>(c)->loopCount)); },

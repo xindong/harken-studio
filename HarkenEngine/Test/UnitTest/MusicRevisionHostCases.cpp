@@ -220,6 +220,70 @@ TEST(MusicRevisionHost, ReparentedContainerDoesNotLeakItsNewGainIntoTheOldPath) 
     ASSERT_NO_FATAL_FAILURE(host.Stop());
 }
 
+TEST(MusicRevisionHost, LegacySeekPreservesQueriedPositionWhenPickupGrows) {
+    RevisionHost host;
+    auto& f = host.pack;
+    f.MakeSegment(f.Stereo(2 * rate, .25f, 0));
+    std::fill(f.samples.begin() + rate / 2, f.samples.begin() + 2 * rate, .625f);
+    auto& clip = f.music.clips.front();
+    f.music.segments.front().ticks = {-960, 1920, 1920};
+    clip.start = -960;
+    clip.duration = 2880;
+    harkentest::EngineSession session(HostConfig());
+    ASSERT_EQ(VN_OK, session.InitResult());
+    ASSERT_NO_FATAL_FAILURE(host.Launch());
+    f.music.segments.front().ticks.contentStart = -1920;
+    clip.start = -1920;
+    clip.duration = 3840;
+    ASSERT_NO_FATAL_FAILURE(host.Replace());
+    ASSERT_NO_FATAL_FAILURE(host.Render(16));
+
+    VnMusicActionControlV1 query{sizeof(query), VN_MUSIC_ACTION_QUERY, host.firing, 0};
+    VnMusicActionStatusV1 status{sizeof(status)};
+    ASSERT_EQ(VN_OK, Vn_ControlMusicAction(&query, &status));
+    ASSERT_LT(status.positionFrame, 0);
+    VnMusicActionControlV1 seek{sizeof(seek), VN_MUSIC_ACTION_SEEK, host.firing, status.positionFrame};
+    ASSERT_EQ(VN_OK, Vn_ControlMusicAction(&seek, &status));
+    const auto cut = status.effectiveMixFrame;
+    ASSERT_NO_FATAL_FAILURE(host.Render(24));
+    // Entry has moved in the new source. The same musical position is now
+    // in the second half of its pickup, not the newly added first half.
+    Sample(host, cut, .625f, 0);
+    ASSERT_EQ(VN_OK, Vn_ControlMusicAction(&query, &status));
+    EXPECT_EQ(seek.positionFrame + static_cast<std::int64_t>(host.pcm.size() - cut), status.positionFrame);
+    seek.positionFrame = -36000;
+    ASSERT_EQ(VN_OK, Vn_ControlMusicAction(&seek, &status));
+    ASSERT_NO_FATAL_FAILURE(host.Render(24));
+    Sample(host, status.effectiveMixFrame, .25f, 0);
+    ASSERT_NO_FATAL_FAILURE(host.Stop());
+}
+
+TEST(MusicRevisionHost, EntrySeekUsesBoundsOfReplacementScore) {
+    for (bool track : {false, true}) {
+        SCOPED_TRACE(track);
+        RevisionHost host;
+        auto& f = host.pack;
+        f.MakeSegment(f.Stereo(2 * rate, .25f, 0));
+        f.music.segments.front().ticks = {0, 1920, 1920};
+        f.music.clips.front().duration = 1920;
+        if (track) f.steps.push_back(Fixture::Play(f.music.nodes[1].self));
+        harkentest::EngineSession session(HostConfig());
+        ASSERT_EQ(VN_OK, session.InitResult());
+        ASSERT_NO_FATAL_FAILURE(host.Launch());
+        f.music.segments.front().ticks = {0, 3840, 3840};
+        f.music.clips.front().duration = 3840;
+        std::fill(f.samples.begin() + rate, f.samples.begin() + 2 * rate, .625f);
+        ASSERT_NO_FATAL_FAILURE(host.Replace());
+        ASSERT_NO_FATAL_FAILURE(host.Render(16));
+        VnMusicActionControlV1 seek{sizeof(seek), VN_MUSIC_ACTION_SEEK, host.firing, rate * 3 / 2};
+        VnMusicActionStatusV1 status{sizeof(status)};
+        ASSERT_EQ(VN_OK, Vn_ControlMusicAction(&seek, &status));
+        ASSERT_NO_FATAL_FAILURE(host.Render(24));
+        Sample(host, status.effectiveMixFrame, .625f, 0);
+        ASSERT_NO_FATAL_FAILURE(host.Stop());
+    }
+}
+
 TEST(MusicRevisionHost, SegmentRootKeepsActiveClipAndAdoptsNextMediaRevision) {
     RevisionHost host;
     auto& f = host.pack;

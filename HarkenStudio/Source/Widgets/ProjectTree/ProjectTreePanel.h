@@ -163,7 +163,7 @@ private slots:
     void onItemCollapsed(QTreeWidgetItem* item);
     void onSearchTextChanged(const QString& text);
     void onSelectionChanged();
-    void onFontSettingsChanged(PanelId panelId, int size);
+    void applyFont();
 
     void onSelectAll();
     void onSelectNone();
@@ -175,7 +175,7 @@ private slots:
 
     void onExternalFilesDropped(const QStringList& filePaths, QTreeWidgetItem* targetItem, const QString& bucketKey);
 
-    void onNewParent(ProjectItem::Type containerType);
+    void onNewParent(ProjectItem::Type type, SelectionMode mode = SelectionMode::Random);
 
 private:
     struct TreeViewState {

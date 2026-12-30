@@ -130,7 +130,6 @@ DiscreteGridResult evalDiscreteGrid(const DiscreteGridDef& grid,
     DiscreteGridResult result;
     const int axisCount = static_cast<int>(grid.axes.size());
     for (int r = 0; r < static_cast<int>(grid.rows.size()); ++r) {
-        if (grid.rows[r].target.isNull()) continue;
         bool hit = true;
         for (int a = 0; a < axisCount; ++a) {
             const auto cell = grid.cellAt(r, a);
@@ -166,12 +165,7 @@ std::vector<GridLintFinding> lintDiscreteGrid(const DiscreteGridDef& grid)
     std::vector<GridLintFinding> findings;
     const int axisCount = static_cast<int>(grid.axes.size());
     for (int r = 0; r < static_cast<int>(grid.rows.size()); ++r) {
-        if (grid.rows[r].target.isNull()) {
-            findings.push_back({r, -1, GridLintKind::UnassignedRow});
-            continue;
-        }
         for (int earlier = 0; earlier < r; ++earlier) {
-            if (grid.rows[earlier].target.isNull()) continue;
             bool identical = true;
             for (int a = 0; a < axisCount; ++a) {
                 if (grid.cellAt(earlier, a) != grid.cellAt(r, a)) {

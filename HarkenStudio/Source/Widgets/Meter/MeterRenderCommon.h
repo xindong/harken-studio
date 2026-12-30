@@ -6,7 +6,6 @@
 #include <QColor>
 #include <QFont>
 #include <QImage>
-#include <QLineF>
 #include <QPointF>
 #include <QRect>
 #include <QRectF>
@@ -42,7 +41,6 @@ struct MeterInteractionOverlay
     bool visible = false;
     QRectF plotBounds;
     QPointF position;
-    QVector<QLineF> accentGuides;
     QString text;
     QFont font;
 };

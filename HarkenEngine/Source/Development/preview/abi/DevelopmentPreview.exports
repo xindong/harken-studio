@@ -32,6 +32,7 @@ EXPORTS
     VnPreview_HasPlayableConsumers
     VnPreview_HasWorldGeneration
     VnPreview_PlayPlayable
+    VnPreview_PlayPlayableAtPosition
     VnPreview_PlayVoiceRaw
     VnPreview_PrepareProject
     VnPreview_PrepareProjectV2
@@ -42,6 +43,7 @@ EXPORTS
     VnPreview_PumpNullMixer
     VnPreview_QueryOwnerRevision
     VnPreview_QueryPlayable
+    VnPreview_QueryPlayableFiring
     VnPreview_QueryVoiceWorldGeneration
     VnPreview_RefreshVoiceBindings
     VnPreview_RegisterPcm

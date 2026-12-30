@@ -519,9 +519,7 @@ void TimelineServiceCoordinator::Service() {
             const std::uint64_t startFrame = harken::AnchoredFrame(
                 occurrence.schedule.entryAnchorFrame,
                 occurrence.schedule.events[0].frameOffsetFromEntry);
-            if (startFrame < desiredCutoff) {
-                blockingFrame = std::min(blockingFrame, startFrame);
-            }
+            blockingFrame = std::min(blockingFrame, startFrame);
         }
     }
     const std::uint32_t ordinaryBudget =
@@ -702,6 +700,7 @@ void TimelineServiceCoordinator::Service() {
         }
     }
     if (!engine_.runtimeTransportResetActive && !checkedCompletions) refreshOpeningPlays();
+    desiredCutoff = IncludeCommittedMusicStart(engine_, desiredCutoff);
     const std::uint64_t rollingBlocker =
         engine_.runtimeTransportResetActive
             ? UINT64_MAX

@@ -293,6 +293,9 @@ struct TreePlan {
     std::shared_ptr<const Continuation> continuation;
 };
 
+// Entry-relative bounds of a Segment or Track, without resolving its Clips.
+VnResult TimelineBounds(const ResolvedNode& node, U32 rate, I64& start, I64& end) noexcept;
+
 // These functions prepare a private candidate. On refusal the input plan
 // and committed history remain valid. Only ApplyReceipt commits a draw.
 VnResult LocateAt(const ReadContext&, const Locate&, const SelectionHistory&, TreePlan&) noexcept;
@@ -301,8 +304,8 @@ VnResult Advance(const ReadContext&, const TreePlan&, Service, const SelectionHi
 VnResult AdvanceSource(const ReadContext&, const TreePlan&, const Motive&, const SelectionHistory&, TreePlan&) noexcept;
 VnResult Reconcile(const ReadContext&, const TreePlan&, const Motive&, const SelectionHistory&, TreePlan&) noexcept;
 enum class Withdrawal { EntireChange, UnheardTarget };
-VnResult WithdrawUnstarted(const TreePlan&, const Attempt&, U64 at, TreePlan&,
-                           Withdrawal = Withdrawal::EntireChange) noexcept;
+VnResult WithdrawUnstarted(const ReadContext&, const TreePlan&, const Attempt&, U64 at,
+                           const SelectionHistory&, TreePlan&, Withdrawal = Withdrawal::EntireChange) noexcept;
 VnResult ReconcileRevision(const ReadContext&, const TreePlan&, Service, const SelectionHistory&, TreePlan&) noexcept;
 struct MediaDeadline {
     // Logical frames. Decide by the earliest audible action before the
@@ -328,6 +331,7 @@ VnResult Seek(const ReadContext&, const TreePlan&, I64 position, Service,
 VnResult Pause(const TreePlan&, U64 now, TreePlan&) noexcept;
 VnResult Resume(const TreePlan&, U64 now, TreePlan&) noexcept;
 VnResult Stop(const TreePlan&, U64 now, TreePlan&) noexcept;
+// Atomically replace this root's reservations for the same transport.
 VnResult ReserveSelections(const TreePlan&, SelectionHistory&) noexcept;
 bool SelectionNeedsRefresh(const TreePlan&, const SelectionHistory&, U64 through = 0) noexcept;
 VnResult RefreshSelections(const ReadContext&, const TreePlan&, Service,
