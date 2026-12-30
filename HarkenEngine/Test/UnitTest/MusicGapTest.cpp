@@ -104,6 +104,7 @@ TEST(MusicGaps, EmptyRepeatHandsOffToTheNextAudibleRow) {
     score.music.segments.back().ticks.exit = 0;
     const auto single = score.Group({inner, empty}, {}, {});
     score.music.containers.back().mode = m::Mode::Single;
+    score.music.containers.back().sequenceEnd = harken::SequenceEndPolicyV1::StopAtEnd;
     const m::Fade fade{.enabled = 1, .offsetNs = -1500000000, .durationNs = 1500000000};
     host.pack.rootId = score.Group({single, score.Sound(1, 0, .25f)}, {},
         {{.from = firstChild, .to = secondChild, .fadeOut = fade}, {}}).stableId;

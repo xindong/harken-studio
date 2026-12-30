@@ -37,8 +37,8 @@ auto AppliedAt(const SelectionRevision& stamp) noexcept {
     return std::tuple{stamp.appliedFrame, stamp.appliedSequence, stamp.appliedOrdinal};
 }
 
-const SelectionReset* PreviousReset(const SelectionHistory& h, const SelectionKey& key,
-                                    const SelectionTicket& t) noexcept {
+const SelectionHistory::PendingReset* PreviousReset(const SelectionHistory& h, const SelectionKey& key,
+                                                    const SelectionTicket& t) noexcept {
     const auto prior = std::find_if(h.pendingResets.rbegin(), h.pendingResets.rend(), [&](const auto& r) {
         return r.key == key && OrderAt(r) < OrderAt(t);
     });
@@ -272,21 +272,32 @@ SelectionState Project(const Identity& id, const ResolvedNode& node, const Selec
     SelectionState state;
     state.key = key;
     if (const auto* prior = PriorSelection(history, key, at, plan)) state = *prior;
+    else if (const auto* reset = PreviousReset(history, key, at)) state.resetInterval = reset->interval;
     if (!state.draws) state.cursor = config.initialCursor;
     return state;
 }
 
-VnResult Pick(const Identity& id, const ResolvedNode& node, RowsView<MusicPathStep> path,
-              RowsView<U32> excluded, SelectionState& state, U32& row) {
+VnResult PickRandom(const Identity& id, const ResolvedNode& node, RowsView<MusicPathStep> path,
+                    RowsView<U32> sortedExcluded, SelectionState& state, U32& row) {
     const auto& config = node.program->containers[node.handle->detail];
     row = absent;
-    std::vector<SelectionChildV1> eligible;
+    if (sortedExcluded.size() >= config.rows.count) return VN_OK;
     const bool rotation = config.discipline == RandomDisciplineV1::Rotation;
+    auto excluded = [&](U32 ordinal) { return std::ranges::binary_search(sortedExcluded, ordinal); };
+    // With no avoidance window the saved permutation already has the
+    // correct weighted order for this selection fingerprint.
+    if (rotation && state.recent.empty()) {
+        const auto next = std::find_if_not(state.remaining.begin(), state.remaining.end(), excluded);
+        if (next != state.remaining.end()) {
+            row = *next;
+            return VN_OK;
+        }
+    }
+    std::vector<SelectionChildV1> eligible;
+    eligible.reserve(config.rows.count - sortedExcluded.size());
     for (const auto& candidate : node.program->Rows(config)) {
         const U32 ordinal = candidate.stableRowOrdinal;
-        if (std::find(excluded.begin(), excluded.end(), ordinal) != excluded.end()) continue;
-        if (config.order == Order::Random && !(rotation ? candidate.orderWeight : candidate.frequencyWeight))
-            continue;
+        if (excluded(ordinal) || !(rotation ? candidate.orderWeight : candidate.frequencyWeight)) continue;
         eligible.push_back({ordinal, candidate.authoredOrder, rotation ? 0 : candidate.frequencyWeight,
                             rotation ? candidate.orderWeight : 0});
     }
@@ -295,20 +306,8 @@ VnResult Pick(const Identity& id, const ResolvedNode& node, RowsView<MusicPathSt
     std::sort(eligible.begin(), eligible.end(), [](const auto& a, const auto& b) {
         return a.stableChildOrdinal < b.stableChildOrdinal;
     });
-    if (config.order == Order::Sequence) {
-        SequenceSelectionV1 next{};
-        const auto rc = SelectSequenceV1(eligible.data(), n, state.cursor, state.stopped, config.sequenceEnd, &next);
-        if (rc == SelectionStatusV1::SequenceComplete) return VN_OK;
-        if (rc != SelectionStatusV1::Ok) return VN_INVALID_ARG;
-        state.cursor = next.nextCursor;
-        state.stopped = next.stopped;
-        row = next.selectedChildOrdinal;
-        return VN_OK;
-    }
     auto contains = [&](U32 ordinal) {
-        return std::any_of(eligible.begin(), eligible.end(), [&](const auto& child) {
-            return child.stableChildOrdinal == ordinal;
-        });
+        return std::ranges::binary_search(eligible, ordinal, {}, &SelectionChildV1::stableChildOrdinal);
     };
     std::vector<U32> recent;
     for (auto ordinal : state.recent) if (contains(ordinal)) recent.push_back(ordinal);
@@ -323,10 +322,23 @@ VnResult Pick(const Identity& id, const ResolvedNode& node, RowsView<MusicPathSt
         if (BuildRandomRotationV1(eligible.data(), n, recent.data(), avoid, &rng,
             scratch.data(), n, state.remaining.data(), n) != SelectionStatusV1::Ok) return VN_INVALID_ARG;
     }
-    const auto pick = std::find_if(state.remaining.begin(), state.remaining.end(), contains);
-    if (pick == state.remaining.end()) return VN_INVALID_ARG;
-    row = *pick;
-    return VN_OK;
+    // A skipped row consumes no history. The order computed when the bag
+    // was built may now expose a recent row before an unblocked one.
+    const auto pick = std::find_if(state.remaining.begin(), state.remaining.end(), [&](U32 ordinal) {
+        return contains(ordinal) && std::find(recent.begin(), recent.end(), ordinal) == recent.end();
+    });
+    if (pick != state.remaining.end()) {
+        row = *pick;
+        return VN_OK;
+    }
+    // All remaining candidates are recent. Relax the oldest restriction first.
+    for (auto ordinal : recent) {
+        if (std::find(state.remaining.begin(), state.remaining.end(), ordinal) != state.remaining.end()) {
+            row = ordinal;
+            return VN_OK;
+        }
+    }
+    return VN_INVALID_ARG;
 }
 
 void Record(const Container& config, U32 row, SelectionState& state) {
@@ -510,6 +522,7 @@ VnResult ResetSelection(const SelectionKey& oldKey, SelectionHistory& history) n
     const auto version = state->version;
     *state = {};
     state->version = version + 1;
+    state->resetInterval = stamp->value;
     state->key = key;
     std::erase_if(history.pending, [&](const auto& t) { return t.proposed.key == key; });
     return VN_OK;
@@ -532,7 +545,7 @@ VnResult ReserveSelectionReset(const SelectionReset& requested, SelectionHistory
     }
     const auto pos = std::upper_bound(pending.begin(), pending.end(), reset,
         [](const auto& a, const auto& b) { return OrderAt(a) < OrderAt(b); });
-    pending.insert(pos, reset);
+    pending.insert(pos, SelectionHistory::PendingReset{reset, stamp->value + 1});
     ++stamp->value;
     InvalidateAfter(reset, history);
     return VN_OK;
@@ -550,8 +563,9 @@ VnResult ApplySelectionReset(const SelectionReset& requested, SelectionHistory& 
             return t.proposed.key == reset.key && OrderAt(t) < OrderAt(reset);
         })) return VN_BACKPRESSURE;
     auto state = StateFor(history.committed, reset.key);
-    if (state == history.committed.end()) history.committed.push_back({reset.key});
-    else *state = SelectionState{reset.key};
+    SelectionState fresh{.key = reset.key, .resetInterval = it->interval};
+    if (state == history.committed.end()) history.committed.push_back(std::move(fresh));
+    else *state = std::move(fresh);
     std::tie(stamp->appliedFrame, stamp->appliedSequence, stamp->appliedOrdinal) = OrderAt(reset);
     pending.erase(it);
     return VN_OK;

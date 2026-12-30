@@ -138,6 +138,8 @@ struct SelectionKey {
 struct SelectionState {
     SelectionKey key{};
     U64 version = 0, draws = 0;
+    // Stable across draws and reservation churn within one reset interval.
+    U64 resetInterval = 0;
     U32 cursor = 0, lastRow = absent;
     std::vector<U32> recent, remaining;
     bool stopped = false;
@@ -169,7 +171,10 @@ struct SelectionHistory {
     std::vector<SelectionTicket> pending;
     // One invalidation stamp per key, independent of committed draw counts.
     std::vector<SelectionRevision> revisions;
-    std::vector<SelectionReset> pendingResets;
+    // The reservation owns the interval ID. Applying it keeps the same
+    // identity that earlier forecasts observed, even after other resets.
+    struct PendingReset : SelectionReset { U64 interval = 0; };
+    std::vector<PendingReset> pendingResets;
 };
 
 enum class GainKind : U32 { Constant, FadeIn, FadeOut, Restore, Region };
