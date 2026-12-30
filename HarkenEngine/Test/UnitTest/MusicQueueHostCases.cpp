@@ -821,6 +821,8 @@ TEST(MusicQueueHost, DynamicStreamReturnsRespectAnAcceptedQueueSeam) {
         ASSERT_NO_FATAL_FAILURE(host.CheckEnd(VN_ACTION_OUTCOME_SUCCEEDED));
         host.firing = firing;
         ASSERT_NO_FATAL_FAILURE(host.Stop());
+        // The reader returns a stopped stream's slot once its last read ends.
+        harkentest::ElapseHostFrames(block);
         EXPECT_EQ(slots, engine.streams.FreeSlotCount());
     }
 }
@@ -905,6 +907,7 @@ TEST(MusicQueueHost, DynamicBatchCannotSpendItsOwnQueueSuccessor) {
         ASSERT_NO_FATAL_FAILURE(host.Render(10, true));
         EXPECT_EQ(-.0625f, host.right.back());
         ASSERT_NO_FATAL_FAILURE(host.Stop());
+        harkentest::ElapseHostFrames(block);
         EXPECT_EQ(logical, engine.voices.AvailableSlotCount());
         EXPECT_EQ(1u, engine.streams.FreeSlotCount());
     }
