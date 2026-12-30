@@ -192,7 +192,7 @@ struct Draft {
     U32 row = absent;
     bool omitted = false, fixed = false, enterRule = false, deferred = false;
     bool schedulesRows = false;
-    bool retained = false, exitByParent = false, deferredExit = false, pickupOnly = false;
+    bool retained = false, exitByParent = false, deferredExit = false;
 };
 struct Work {
     std::size_t index = 0, child = SIZE_MAX, previous = SIZE_MAX;

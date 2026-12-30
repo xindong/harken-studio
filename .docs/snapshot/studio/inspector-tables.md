@@ -4,8 +4,8 @@
 
 | 对象 | 位置 | 内容与操作 |
 |---|---|---|
-| Sound | Basic → Source | Name、Waveform、Original、Active。按语言分组，组内排序与切换激活音频源 |
-| Container | Basic → Selection | Mode 与当前平台的 Selections 预览，列表在 Selection Editor 编辑 |
+| Sound | Basic → Source | Name、Waveform、Original、Active。按语言分组，组内排序与切换激活音频源。Loop 为播放总次数，可设为 Inf |
+| Container | Basic → Selection | Mode、Variable Response、Play Type 与当前平台的 Selections 预览，列表在 Selection Editor 编辑。Queue 另有 Resume From Last 与 Loop |
 | Track | Basic → Clip | Clips 按行引用 Child，移动行保留片段时间，起止位置在时间线上编辑 |
 | Action | Basic → Step | Type、Target、Delay，展开编辑详情。支持 Play、Stop、Set Variable、Post Action、Reset |
 | Attenuation | Basic → Dimension | 按 Property 编辑衰减曲线 |
@@ -51,7 +51,7 @@ Send 与 Sidechain 音量范围为 −96 至 +24 dB。同一目标可分别配�
 | 范围 | 规则 |
 |---|---|
 | 父级继承 | Sound、Container、Layer、Track、Segment 可继承输出、发送、侧链、空间属性、效果、转换和媒体加载。根对象直接编辑，Bus 不继承效果链 |
-| 有效值 | 继承时显示生效值并只读。效果链整体继承，不叠加。关闭继承时恢复本地配置，首次关闭复制有效值 |
+| 有效值 | 继承时显示生效值并只读。效果链整体继承，不叠加。关闭继承时恢复本地配置，首次关闭复制有效值。在 Blueprint 中删除子对象自己的 Output，或自己的最后一条 Send、Sidechain，等同于重新开启继承 |
 | Rebuild Local | 重新开启继承会保留本地配置。单对象可用当前生效值重建本地配置，替换原本地值 |
 | 平台标记 | 单击对比各平台值，继承时显示来源的值。右键 Override on Current Platform 复制当前生效值。已有覆盖时只改当前平台，否则改共享值 |
 | 覆盖单位 | Effect 整条链、Filter 全部参数、当前 Selection 模式整张列表分别整体建立或移除覆盖。Inherit 跨平台共享 |

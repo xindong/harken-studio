@@ -3703,7 +3703,7 @@
         ],
         [
           "positionFrame",
-          "u64"
+          "i64"
         ]
       ]
     },
@@ -3727,7 +3727,7 @@
         ],
         [
           "positionFrame",
-          "u64"
+          "i64"
         ],
         [
           "effectiveMixFrame",
@@ -9097,70 +9097,6 @@
           }
         ]
       ]
-    },
-    "VnMusicActionControlV2": {
-      "fields": [
-        [
-          "structSize",
-          "u32"
-        ],
-        [
-          "command",
-          "u32"
-        ],
-        [
-          "firing",
-          "u64"
-        ],
-        [
-          "positionFrame",
-          "i64"
-        ]
-      ]
-    },
-    "VnMusicActionStatusV2": {
-      "fields": [
-        [
-          "structSize",
-          "u32"
-        ],
-        [
-          "state",
-          "u32"
-        ],
-        [
-          "firing",
-          "u64"
-        ],
-        [
-          "transportGeneration",
-          "u64"
-        ],
-        [
-          "positionFrame",
-          "i64"
-        ],
-        [
-          "effectiveMixFrame",
-          "u64"
-        ],
-        [
-          "rootCount",
-          "u32"
-        ],
-        [
-          "mixRate",
-          "u32"
-        ],
-        [
-          "result",
-          "i32"
-        ],
-        [
-          "reserved0",
-          "u32"
-        ]
-      ]
     }
   },
   "functions": [
@@ -12994,25 +12930,6 @@
           "name": "outFiring",
           "ctype": "VnActionFiringHandle*",
           "wire": "out"
-        }
-      ]
-    },
-    {
-      "opcode": 201,
-      "name": "Vn_ControlMusicActionV2",
-      "policy": "mirror",
-      "params": [
-        {
-          "name": "desc",
-          "ctype": "const VnMusicActionControlV2*",
-          "wire": "desc",
-          "type": "VnMusicActionControlV2"
-        },
-        {
-          "name": "outStatus",
-          "ctype": "VnMusicActionStatusV2*",
-          "wire": "outstruct",
-          "type": "VnMusicActionStatusV2"
         }
       ]
     },

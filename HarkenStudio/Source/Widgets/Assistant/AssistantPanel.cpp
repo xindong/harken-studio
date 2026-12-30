@@ -3,7 +3,6 @@
 #include "Core/ThemeLayout.h"
 #include "../../Core/AI/AIAssistantService.h"
 #include "../../Core/AI/AIMarkdownRenderer.h"
-#include "../../Core/AppSettings.h"
 #include "../../Core/ThemeManager.h"
 #include "../../Core/QtControlSkin.h"
 #include "../../Core/FontManager.h"
@@ -39,18 +38,19 @@ QString messageHtml(const QString& text, const QColor& border)
 {
     const auto& fonts = FontManager::instance();
     const auto theme = ThemeManager::instance().snapshot();
-    return QStringLiteral("<style>code, pre { %1 } b, strong { font-weight: %2; } "
-                          "h1, h2, h3, h4, h5, h6 { %3 }</style>%4")
-        .arg(fonts.styleSheet(theme, FontRole::Mono))
-        .arg(int(fonts.getFont(theme, FontRole::Body, FontEmphasis::Strong).weight()))
-        .arg(fonts.styleSheet(theme, FontRole::Title), AIMarkdownRenderer::renderToHtml(text, border));
+    return QStringLiteral("<style>code, pre { %1 } h2, h3, h4 { %2 } b, th { font-weight: %3; } "
+                          "h2 b, h3 b, h4 b { font-weight: %4; }</style>%5")
+        .arg(fonts.styleSheet(theme, FontRole::Mono), fonts.styleSheet(theme, FontRole::Title),
+             QString::number(fonts.getFont(theme, FontRole::Body, FontEmphasis::Strong).weight()),
+             QString::number(fonts.getFont(theme, FontRole::Title, FontEmphasis::Strong).weight()),
+             AIMarkdownRenderer::renderToHtml(text, border));
 }
 
-void applyMessageLabelStyle(QLabel* label, bool user, int fontSize)
+void applyMessageLabelStyle(QLabel* label, bool user)
 {
     const int selectionStart = label->selectionStart();
     const int selectionLength = label->selectedText().size();
-    const QFont font = FontManager::instance().getFont(FontRole::Body, fontSize);
+    const QFont font = FontManager::instance().getFont(FontRole::Body);
     label->setFont(font);
     label->setObjectName(user ? QStringLiteral("aiUserMessageContent")
                               : QStringLiteral("aiMessageContent"));
@@ -62,7 +62,7 @@ class AIConfirmationWidget : public QWidget
 {
 public:
     AIConfirmationWidget(const QJsonObject& command,
-                         std::function<void(bool)> resolve, int fontSize,
+                         std::function<void(bool)> resolve,
                          QWidget* parent = nullptr)
         : QWidget(parent)
     {
@@ -80,7 +80,7 @@ public:
         label_->setTextFormat(Qt::PlainText);
         label_->setWordWrap(true);
         label_->setTextInteractionFlags(Qt::TextSelectableByMouse);
-        setFontSize(fontSize);
+        applyFont();
         layout->addWidget(label_);
 
         QHBoxLayout* buttons = new QHBoxLayout();
@@ -106,9 +106,9 @@ public:
                 [resolveOnce]() { resolveOnce(false); });
     }
 
-    void setFontSize(int fontSize)
+    void applyFont()
     {
-        label_->setFont(FontManager::instance().getFont(FontRole::Body, fontSize));
+        label_->setFont(FontManager::instance().getFont(FontRole::Body));
     }
 
 private:
@@ -117,11 +117,11 @@ private:
 
 }
 
-AIMessageWidget::AIMessageWidget(const QString& text, int fontSize, QWidget* parent)
-    : QWidget(parent), fontSize_(fontSize)
+AIMessageWidget::AIMessageWidget(const QString& text, QWidget* parent)
+    : QWidget(parent)
 {
     setObjectName("AIMessageWidget");
-    setupUI(text, fontSize);
+    setupUI(text);
     connect(&ThemeManager::instance(), &ThemeManager::appearanceChanged, this,
         [this, text, snapshot = ThemeManager::instance().snapshot()](ThemeSnapshotPtr next) mutable {
             if (snapshot->ui.typography == next->ui.typography
@@ -139,7 +139,7 @@ AIMessageWidget::AIMessageWidget(const QString& text, int fontSize, QWidget* par
         });
 }
 
-void AIMessageWidget::setupUI(const QString& text, int fontSize)
+void AIMessageWidget::setupUI(const QString& text)
 {
     QVBoxLayout* mainLayout = new QVBoxLayout(this);
     ThemeLayout::margins(mainLayout, ThemeLayout::Space::Panel, ThemeLayout::Space::Panel, ThemeLayout::Space::Panel, ThemeLayout::Space::Panel);
@@ -152,7 +152,7 @@ void AIMessageWidget::setupUI(const QString& text, int fontSize)
     contentLabel_->setWordWrap(true);
     contentLabel_->setTextInteractionFlags(Qt::TextSelectableByMouse);
     contentLabel_->setOpenExternalLinks(false);
-    applyMessageLabelStyle(contentLabel_, false, fontSize);
+    applyMessageLabelStyle(contentLabel_, false);
     mainLayout->addWidget(contentLabel_);
 
     QFrame* separator = new QFrame();
@@ -183,17 +183,16 @@ QSize AIMessageWidget::sizeHint() const
     return QSize(w, heightForContentWidth(w));
 }
 
-void AIMessageWidget::setFontSize(int fontSize)
+void AIMessageWidget::applyFont()
 {
-    fontSize_ = fontSize;
-    applyMessageLabelStyle(contentLabel_, false, fontSize);
+    applyMessageLabelStyle(contentLabel_, false);
 }
 
-UserMessageWidget::UserMessageWidget(const QString& text, int fontSize, QWidget* parent)
-    : QWidget(parent), fontSize_(fontSize)
+UserMessageWidget::UserMessageWidget(const QString& text, QWidget* parent)
+    : QWidget(parent)
 {
     setObjectName("UserMessageWidget");
-    setupUI(text, fontSize);
+    setupUI(text);
 }
 
 namespace {
@@ -211,11 +210,12 @@ int userBubbleFrameMaxWidth(int rowWidth)
 }
 int userBubbleLabelWidth(int rowWidth)
 {
-    return qMax(1, userBubbleFrameMaxWidth(rowWidth) - ThemeManager::instance().metrics().spacingMedium * 2);
+    const auto& metrics = ThemeManager::instance().metrics();
+    return qMax(1, userBubbleFrameMaxWidth(rowWidth) - (metrics.spacingMedium + metrics.borderWidth) * 2);
 }
 } // namespace
 
-void UserMessageWidget::setupUI(const QString& text, int fontSize)
+void UserMessageWidget::setupUI(const QString& text)
 {
     QHBoxLayout* mainLayout = new QHBoxLayout(this);
     ThemeLayout::margins(mainLayout, ThemeLayout::Space::Panel);
@@ -237,7 +237,7 @@ void UserMessageWidget::setupUI(const QString& text, int fontSize)
     labelPolicy.setHeightForWidth(true);
     contentLabel_->setSizePolicy(labelPolicy);
 
-    applyMessageLabelStyle(contentLabel_, true, fontSize);
+    applyMessageLabelStyle(contentLabel_, true);
 
     frameLayout->addWidget(contentLabel_);
     mainLayout->addWidget(bubbleFrame_);
@@ -290,7 +290,8 @@ int UserMessageWidget::heightForContentWidth(int width) const
     const int slack = QFontMetrics(font).lineSpacing();
     const auto margins = layout()->contentsMargins();
     const auto padding = bubbleFrame_->layout()->contentsMargins();
-    return textHeight + slack + margins.top() + margins.bottom() + padding.top() + padding.bottom();
+    const int outline = ThemeManager::instance().metrics().borderWidth * 2;
+    return textHeight + slack + outline + margins.top() + margins.bottom() + padding.top() + padding.bottom();
 }
 
 QSize UserMessageWidget::sizeHint() const
@@ -300,18 +301,16 @@ QSize UserMessageWidget::sizeHint() const
     return QSize(w, heightForContentWidth(w));
 }
 
-void UserMessageWidget::setFontSize(int fontSize)
+void UserMessageWidget::applyFont()
 {
-    fontSize_ = fontSize;
-    applyMessageLabelStyle(contentLabel_, true, fontSize);
+    applyMessageLabelStyle(contentLabel_, true);
 }
 
 AssistantPanel::AssistantPanel(QWidget* parent)
     : QWidget(parent)
 {
     setObjectName("AssistantPanel");
-    currentFontSize_ = AppSettings::instance().panelFontSize(PanelId::Assistant);
-    
+
     setupUI();
     statusClearTimer_ = new QTimer(this);
     statusClearTimer_->setSingleShot(true);
@@ -319,13 +318,9 @@ AssistantPanel::AssistantPanel(QWidget* parent)
         clearStepStatus(stepStatusLabel_ ? stepStatusLabel_->text() : QString());
     });
     
-    connect(&AppSettings::instance(), &AppSettings::fontSizeChanged,
-            this, &AssistantPanel::onFontSettingsChanged);
-
     connect(&FontManager::instance(), &FontManager::fontChanged,
             this, [this]() {
-                currentFontSize_ = AppSettings::instance().panelFontSize(PanelId::Assistant);
-                applyFontSettings();
+                applyFonts();
                 update();
             });
     connect(&ThemeManager::instance(), &ThemeManager::appearanceChanged,
@@ -450,7 +445,7 @@ void AssistantPanel::setupUI()
     inputLayout->addStretch();
     mainLayout->addLayout(inputLayout);
 
-    applyFontSettings();
+    applyFonts();
     updateInputFrameStyle(false);
     applyAppearance();
     setTurnActive(false);
@@ -540,11 +535,11 @@ void AssistantPanel::addMessage(const QString& text, bool isUser)
     int widgetHeight = 60;
 
     if (isUser) {
-        UserMessageWidget* userWidget = new UserMessageWidget(text, currentFontSize_);
+        UserMessageWidget* userWidget = new UserMessageWidget(text);
         messageWidget = userWidget;
         widgetHeight = userWidget->heightForContentWidth(viewportWidth);
     } else {
-        AIMessageWidget* aiWidget = new AIMessageWidget(text, currentFontSize_);
+        AIMessageWidget* aiWidget = new AIMessageWidget(text);
         messageWidget = aiWidget;
         widgetHeight = aiWidget->heightForContentWidth(viewportWidth);
     }
@@ -850,7 +845,7 @@ void AssistantPanel::renderConfirmationCard(const QString& requestId,
         [this, requestId](bool approved) {
             resolveConfirmation(requestId, approved);
         },
-        currentFontSize_, chatList_);
+        chatList_);
     item->setSizeHint(QSize(chatList_->viewport()->width(), card->sizeHint().height()));
     chatList_->setItemWidget(item, card);
 }
@@ -906,29 +901,20 @@ void AssistantPanel::onConfirmationRequired(const QString& requestId,
     chatList_->scrollToBottom();
 }
 
-void AssistantPanel::onFontSettingsChanged(PanelId panelId, int size)
+void AssistantPanel::applyFonts()
 {
-    if (panelId == PanelId::Assistant)
-    {
-        currentFontSize_ = size;
-        applyFontSettings();
-    }
-}
-
-void AssistantPanel::applyFontSettings()
-{
-    const QFont inputFont = FontManager::instance().getFont(FontRole::Body, currentFontSize_);
+    const QFont inputFont = FontManager::instance().getFont(FontRole::Body);
     inputEdit_->ensurePolished();
     inputEdit_->setFont(inputFont);
 
     for (int index = 0; index < chatList_->count(); ++index) {
         auto* widget = chatList_->itemWidget(chatList_->item(index));
         if (auto* message = qobject_cast<AIMessageWidget*>(widget))
-            message->setFontSize(currentFontSize_);
+            message->applyFont();
         else if (auto* message = qobject_cast<UserMessageWidget*>(widget))
-            message->setFontSize(currentFontSize_);
+            message->applyFont();
         else if (auto* confirmation = dynamic_cast<AIConfirmationWidget*>(widget))
-            confirmation->setFontSize(currentFontSize_);
+            confirmation->applyFont();
     }
     QTimer::singleShot(0, this, &AssistantPanel::relayoutMessages);
 }

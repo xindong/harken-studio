@@ -21,6 +21,7 @@ TimelineAudition::TimelineAudition(TimelineEditorPanel& panel, AuditionManager& 
         follow();
     });
     connect(&panel_, &TimelineEditorPanel::editCursorPlaced, this, [this] { cursorPlaced_ = true; });
+    if (auditions_.hasActiveNonRawAudition()) timer_.start();
 }
 
 int64_t TimelineAudition::sampleAt(int64_t coordinate)

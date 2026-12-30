@@ -328,10 +328,10 @@ TEST_F(PreviewProjectTransaction, MusicRootsWithoutActionsRetireBeforeReturningT
         VnActionFiringHandle borrowed = 0;
         ASSERT_EQ(VN_PREVIEW_OK, VnPreview_QueryPlayableFiring(instance, &borrowed));
         if (item.kind != Kind::Sound) {
-            VnMusicActionControlV2 query{sizeof(query), VN_MUSIC_ACTION_QUERY, borrowed, 0};
-            VnMusicActionStatusV2 state{};
+            VnMusicActionControlV1 query{sizeof(query), VN_MUSIC_ACTION_QUERY, borrowed, 0};
+            VnMusicActionStatusV1 state{};
             state.structSize = sizeof(state);
-            ASSERT_EQ(VN_OK, Vn_ControlMusicActionV2(&query, &state));
+            ASSERT_EQ(VN_OK, Vn_ControlMusicAction(&query, &state));
             EXPECT_EQ(rate / 4, state.positionFrame);
         }
         ASSERT_NE(0u, instance);

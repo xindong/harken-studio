@@ -2110,10 +2110,10 @@ TEST(MusicQueueHost, EntrySeekUsesTheNewSelectionForBothLongerAndShorterQueues) 
         ASSERT_EQ(VN_OK, session.InitResult());
         ASSERT_NO_FATAL_FAILURE(host.ActivateAndPlay());
         ASSERT_NO_FATAL_FAILURE(host.RenderTo(Frames(.125)));
-        VnMusicActionStatusV2 status{sizeof(status)};
+        VnMusicActionStatusV1 status{sizeof(status)};
         auto control = [&](VnMusicActionCommand op, std::int64_t position = 0) {
-            VnMusicActionControlV2 command{sizeof(command), op, host.firing, position};
-            return Vn_ControlMusicActionV2(&command, &status);
+            VnMusicActionControlV1 command{sizeof(command), op, host.firing, position};
+            return Vn_ControlMusicAction(&command, &status);
         };
         if (pause) ASSERT_EQ(VN_OK, control(VN_MUSIC_ACTION_PAUSE));
         ASSERT_EQ(VN_OK, Vn_SetValue(host.pack.variableId, 1));
@@ -2132,7 +2132,7 @@ TEST(MusicQueueHost, EntrySeekUsesTheNewSelectionForBothLongerAndShorterQueues) 
     }
 }
 
-TEST(MusicQueueHost, ReplacingThePickupKeepsV1AndV2OnTheSameFrame) {
+TEST(MusicQueueHost, SeekClampsToTheNewPickupAndKeepsEntryTimeAcrossRepeats) {
     Host host;
     QueueScore score{host.pack};
     const auto zone = score.Match({score.Part(1, 0, 0, .125f, 0), score.Part(1, .25, 0, .25f, 0)});
@@ -2145,30 +2145,20 @@ TEST(MusicQueueHost, ReplacingThePickupKeepsV1AndV2OnTheSameFrame) {
     ASSERT_EQ(VN_OK, Vn_SetValue(host.pack.variableId, 1));
     ASSERT_NO_FATAL_FAILURE(host.RenderTo(Frames(.25)));
 
-    VnMusicActionControlV2 command{sizeof(command), VN_MUSIC_ACTION_SEEK, host.firing, -12001};
-    VnMusicActionStatusV2 current{sizeof(current)};
-    ASSERT_EQ(VN_INVALID_ARG, Vn_ControlMusicActionV2(&command, &current));
-    command.positionFrame = -12000;
-    ASSERT_EQ(VN_OK, Vn_ControlMusicActionV2(&command, &current));
-    ASSERT_NO_FATAL_FAILURE(host.RenderTo(Frames(.375)));
-    command = {sizeof(command), VN_MUSIC_ACTION_QUERY, host.firing, 0};
-    ASSERT_EQ(VN_OK, Vn_ControlMusicActionV2(&command, &current));
-    ASSERT_LT(current.positionFrame, 0);
+    VnMusicActionStatusV1 status{sizeof(status)};
     VnMusicActionControlV1 query{sizeof(query), VN_MUSIC_ACTION_QUERY, host.firing, 0};
-    VnMusicActionStatusV1 prior{sizeof(prior)};
-    ASSERT_EQ(VN_OK, Vn_ControlMusicAction(&query, &prior));
-    EXPECT_EQ(current.transportGeneration, prior.transportGeneration);
-    EXPECT_EQ(static_cast<std::uint64_t>(12000 + current.positionFrame), prior.positionFrame);
-    CheckSample(host, host.pcm.size() - 1, .25f, 0);
-
-    command = {sizeof(command), VN_MUSIC_ACTION_SEEK, host.firing, 102000};
-    ASSERT_EQ(VN_OK, Vn_ControlMusicActionV2(&command, &current));
-    ASSERT_NO_FATAL_FAILURE(host.RenderTo(Frames(.5)));
-    command = {sizeof(command), VN_MUSIC_ACTION_QUERY, host.firing, 0};
-    ASSERT_EQ(VN_OK, Vn_ControlMusicActionV2(&command, &current));
-    ASSERT_GE(current.positionFrame, 102000);
-    ASSERT_EQ(VN_OK, Vn_ControlMusicAction(&query, &prior));
-    EXPECT_EQ(static_cast<std::uint64_t>(12000 + current.positionFrame), prior.positionFrame);
+    for (const auto position : {-12001, -12000, -6000, 102000}) {
+        SCOPED_TRACE(position);
+        VnMusicActionControlV1 seek{sizeof(seek), VN_MUSIC_ACTION_SEEK, host.firing, position};
+        ASSERT_EQ(VN_OK, Vn_ControlMusicAction(&seek, &status));
+        const auto cut = status.effectiveMixFrame;
+        ASSERT_NO_FATAL_FAILURE(host.Render(16));
+        ASSERT_LT(cut, host.pcm.size());
+        CheckSample(host, cut, .25f, 0);
+        ASSERT_EQ(VN_OK, Vn_ControlMusicAction(&query, &status));
+        EXPECT_EQ(std::max(position, -12000) + static_cast<std::int64_t>(host.pcm.size() - cut),
+                  status.positionFrame);
+    }
     ASSERT_NO_FATAL_FAILURE(host.Stop());
 }
 

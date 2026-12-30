@@ -10,10 +10,10 @@ Resources 是 Explorer 的原始音频文件树，Sources 是 Sound 的音频引
 | 对象树或 Blueprint 的 Sound | 在当前语言组恢复同名缺失文件，否则追加引用 |
 | Inspector 的 Original 引用框 | 只接受单个工程内音频，替换该行引用。拒绝时不转为导入 |
 | Sources 行、组标题或组尾 | 写入落点所属组，具体行可用于区分同名缺失项。公共表头和组外空白使用工具栏当前语言 |
-| Layer、Container、Track | 每个文件创建一个子 Sound |
+| Layer、Container、Track | 每个文件创建一个子 Sound。落点是 Segment 内的 Container 时，每个文件新建一条 Track 并放入其中 |
 | Layers 分类根或可导入的画布、树空白 | 每个文件创建一个根 Sound |
 | Blueprint 的 Bus | 创建根 Sound 并输出至该 Bus |
-| 层级树的 Bus、工程对象 Folder | 拒绝导入 |
+| Segment、层级树的 Bus、工程对象 Folder | 拒绝导入 |
 
 外部文件夹可拖至 Resources、对象树或 Blueprint，递归导入音频，不保留来件目录层级。
 
@@ -74,7 +74,7 @@ Resources 是 Explorer 的原始音频文件树，Sources 是 Sound 的音频引
 | 操作 | 结果 |
 |---|---|
 | External Editor 编辑波形 | 裁剪、循环与淡入淡出属于单条引用，不改写共享文件。拖动松手提交，Esc 取消 |
-| Fade In / Fade Out | 初始时长均为 0，默认曲线分别为 Quadratic Ease-Out / Ease-In。可拖动锚点、编辑时长与贝塞尔曲线 |
+| Fade In / Fade Out | 初始时长均为 0，默认曲线分别为 Quadratic Ease-Out / Ease-In。拖动波形区上角的手柄或输入数值设置时长，拖动曲线与贝塞尔控制点改变形状，右键手柄可选预设 |
 | 缩短片段 | 两侧淡变不重叠。总时长超过裁剪后长度时按比例缩短，保留曲线形状 |
 
 ## 转换与试听

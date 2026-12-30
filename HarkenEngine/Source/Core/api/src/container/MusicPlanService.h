@@ -21,8 +21,8 @@ namespace harken_api {
 struct ContainerPreparationContext;
 struct ImmediateActionPlan;
 
-VnResult ControlMusicAction(harken::Engine& engine, const VnMusicActionControlV2& desc,
-    VnMusicActionStatusV2& status, std::uint64_t blocks, bool fromEntry) noexcept;
+VnResult ControlMusicAction(harken::Engine& engine, const VnMusicActionControlV1& desc,
+    VnMusicActionStatusV1& status, std::uint64_t blocks) noexcept;
 
 VnResult ReserveInitialMusicAudio(ImmediateActionPlan& plan) noexcept;
 void CommitInitialMusicAudio(ImmediateActionPlan& plan) noexcept;

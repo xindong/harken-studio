@@ -639,19 +639,13 @@ namespace Harken.Test
                 return false;
             }
             var missing = new ActionFiring(ulong.MaxValue);
-            result = missing.ControlMusic(VnMusicActionCommand.VN_MUSIC_ACTION_QUERY, out var music);
+            result = missing.ControlMusic(VnMusicActionCommand.VN_MUSIC_ACTION_SEEK, out var music, -1);
             if (result != VnResult.VN_STALE_HANDLE || music.structSize != Marshal.SizeOf<VnMusicActionStatusV1>() ||
-                missing.ControlMusic(VnMusicActionCommand.VN_MUSIC_ACTION_PAUSE, out _, 1) != VnResult.VN_INVALID_ARG)
-            {
-                Console.WriteLine("[Action] FAIL: music command or status layout mismatch, result " + result);
-                return false;
-            }
-            result = missing.ControlMusicAtEntry(VnMusicActionCommand.VN_MUSIC_ACTION_SEEK, out var signed, -1);
-            if (result != VnResult.VN_STALE_HANDLE || signed.structSize != Marshal.SizeOf<VnMusicActionStatusV2>() ||
-                missing.ControlMusicAtEntry(VnMusicActionCommand.VN_MUSIC_ACTION_QUERY, out _, -1) != VnResult.VN_INVALID_ARG ||
+                missing.ControlMusic(VnMusicActionCommand.VN_MUSIC_ACTION_QUERY, out _) != VnResult.VN_STALE_HANDLE ||
+                missing.ControlMusic(VnMusicActionCommand.VN_MUSIC_ACTION_PAUSE, out _, -1) != VnResult.VN_INVALID_ARG ||
                 Actions.PostAtPosition(default, default, -1, out _) != VnResult.VN_INVALID_ARG)
             {
-                Console.WriteLine("[Action] FAIL: signed music timeline contract mismatch, result " + result);
+                Console.WriteLine("[Action] FAIL: music timeline contract mismatch, result " + result);
                 return false;
             }
             Console.WriteLine("[Action] stale firing state contract PASS.");

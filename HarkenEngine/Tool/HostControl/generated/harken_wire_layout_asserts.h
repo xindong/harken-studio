@@ -4269,40 +4269,6 @@ static_assert(offsetof(VnMediaSourceResolverV1, resolve) == 16,
 static_assert(offsetof(VnMediaSourceResolverV1, release) == 24,
               "wire table offset drift: VnMediaSourceResolverV1.release");
 
-static_assert(sizeof(VnMusicActionControlV2) == 24,
-              "wire table size drift: VnMusicActionControlV2");
-static_assert(offsetof(VnMusicActionControlV2, structSize) == 0,
-              "wire table offset drift: VnMusicActionControlV2.structSize");
-static_assert(offsetof(VnMusicActionControlV2, command) == 4,
-              "wire table offset drift: VnMusicActionControlV2.command");
-static_assert(offsetof(VnMusicActionControlV2, firing) == 8,
-              "wire table offset drift: VnMusicActionControlV2.firing");
-static_assert(offsetof(VnMusicActionControlV2, positionFrame) == 16,
-              "wire table offset drift: VnMusicActionControlV2.positionFrame");
-
-static_assert(sizeof(VnMusicActionStatusV2) == 56,
-              "wire table size drift: VnMusicActionStatusV2");
-static_assert(offsetof(VnMusicActionStatusV2, structSize) == 0,
-              "wire table offset drift: VnMusicActionStatusV2.structSize");
-static_assert(offsetof(VnMusicActionStatusV2, state) == 4,
-              "wire table offset drift: VnMusicActionStatusV2.state");
-static_assert(offsetof(VnMusicActionStatusV2, firing) == 8,
-              "wire table offset drift: VnMusicActionStatusV2.firing");
-static_assert(offsetof(VnMusicActionStatusV2, transportGeneration) == 16,
-              "wire table offset drift: VnMusicActionStatusV2.transportGeneration");
-static_assert(offsetof(VnMusicActionStatusV2, positionFrame) == 24,
-              "wire table offset drift: VnMusicActionStatusV2.positionFrame");
-static_assert(offsetof(VnMusicActionStatusV2, effectiveMixFrame) == 32,
-              "wire table offset drift: VnMusicActionStatusV2.effectiveMixFrame");
-static_assert(offsetof(VnMusicActionStatusV2, rootCount) == 40,
-              "wire table offset drift: VnMusicActionStatusV2.rootCount");
-static_assert(offsetof(VnMusicActionStatusV2, mixRate) == 44,
-              "wire table offset drift: VnMusicActionStatusV2.mixRate");
-static_assert(offsetof(VnMusicActionStatusV2, result) == 48,
-              "wire table offset drift: VnMusicActionStatusV2.result");
-static_assert(offsetof(VnMusicActionStatusV2, reserved0) == 52,
-              "wire table offset drift: VnMusicActionStatusV2.reserved0");
-
 } // namespace harkenremote
 
 #endif // HARKEN_REMOTE_WIRE_LAYOUT_ASSERTS_H

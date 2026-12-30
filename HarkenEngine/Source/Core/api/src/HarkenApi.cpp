@@ -556,8 +556,7 @@ VnResult Vn_ControlMusicAction(const VnMusicActionControlV1* desc,
         if (!desc || !outStatus || desc->structSize != sizeof(*desc) ||
             outStatus->structSize != sizeof(*outStatus) || !desc->firing ||
             desc->command > VN_MUSIC_ACTION_SEEK ||
-            (desc->command != VN_MUSIC_ACTION_SEEK && desc->positionFrame) ||
-            desc->positionFrame > INT64_MAX) {
+            (desc->command != VN_MUSIC_ACTION_SEEK && desc->positionFrame)) {
             if (engine) harken::detail::TraceQuery(engine, call).MarkUnreplayable();
             return VN_INVALID_ARG;
         }
@@ -568,20 +567,12 @@ VnResult Vn_ControlMusicAction(const VnMusicActionControlV1* desc,
         auto trace = query ? harken::detail::TraceQuery(engine, call)
                            : harken_api::TraceStateful(engine, call);
         const auto blocks = trace.JournaledBlocksOr(engine->mixer.BlocksRendered());
-        trace.U32(1).U64(desc->firing).U32(desc->command).U64(desc->positionFrame);
+        trace.U32(1).U64(desc->firing).U32(desc->command)
+            .U64(static_cast<std::uint64_t>(desc->positionFrame));
         const auto result = [&]() -> VnResult {
             if (engine->runtimeRecreateRequired) return VN_DEVICE_ERROR;
             if (harken::detail::CanonicalSetMutationBlocked()) return VN_IN_USE;
-            VnMusicActionControlV2 command{sizeof(command), desc->command, desc->firing,
-                static_cast<int64_t>(desc->positionFrame)};
-            VnMusicActionStatusV2 status{sizeof(status)};
-            const auto rc = harken_api::ControlMusicAction(*engine, command, status, blocks, false);
-            if (rc == VN_OK) {
-                *outStatus = {sizeof(*outStatus), status.state, status.firing, status.transportGeneration,
-                    static_cast<uint64_t>(status.positionFrame), status.effectiveMixFrame,
-                    status.rootCount, status.mixRate, status.result, 0};
-            }
-            return rc;
+            return harken_api::ControlMusicAction(*engine, *desc, *outStatus, blocks);
         }();
         // Generation zero is never issued by PostAction. Preserve the failed
         // call for diagnostics without creating a replay identity for it.
@@ -592,35 +583,12 @@ VnResult Vn_ControlMusicAction(const VnMusicActionControlV1* desc,
             // Acceptance and the observed transport outcome can differ.
             trace.U64(outStatus->firing).U32(outStatus->state)
                 .U32(static_cast<std::uint32_t>(outStatus->result))
-                .U64(outStatus->transportGeneration).U64(outStatus->positionFrame)
+                .U64(outStatus->transportGeneration)
+                .U64(static_cast<std::uint64_t>(outStatus->positionFrame))
                 .U64(outStatus->effectiveMixFrame).U32(outStatus->rootCount)
                 .U32(outStatus->mixRate);
             if (!query) harken::detail::ArmTimelineWorker();
         }
-        return result;
-    });
-}
-
-VnResult Vn_ControlMusicActionV2(const VnMusicActionControlV2* desc,
-                                 VnMusicActionStatusV2* outStatus) {
-    return harken::detail::InvokeApi([&]() -> VnResult {
-        if (!desc || !outStatus || desc->structSize != sizeof(*desc) ||
-            outStatus->structSize != sizeof(*outStatus) || !desc->firing ||
-            desc->command > VN_MUSIC_ACTION_SEEK ||
-            (desc->command != VN_MUSIC_ACTION_SEEK && desc->positionFrame)) return VN_INVALID_ARG;
-        *outStatus = {};
-        outStatus->structSize = sizeof(*outStatus);
-        auto* engine = harken::detail::EngineForCurrentOperation();
-        if (!engine || engine->callbackFatalSticky) return VN_NOT_INITIALIZED;
-        if (engine->runtimeRecreateRequired) return VN_DEVICE_ERROR;
-        if (harken::detail::CanonicalSetMutationBlocked()) return VN_IN_USE;
-        const bool query = desc->command == VN_MUSIC_ACTION_QUERY;
-        auto trace = query ? harken::detail::TraceQuery(engine, harken::kTraceCallControlMusicAction)
-                           : harken_api::TraceStateful(engine, harken::kTraceCallControlMusicAction);
-        trace.MarkUnreplayable();
-        const auto result = harken_api::ControlMusicAction(*engine, *desc, *outStatus,
-            engine->mixer.BlocksRendered(), true);
-        if (result == VN_OK && !query) harken::detail::ArmTimelineWorker();
         return result;
     });
 }

@@ -26,32 +26,27 @@ void PositionedMusic(Kind kind, std::int64_t position) {
     ASSERT_EQ(VN_OK, session.InitResult());
     ASSERT_NO_FATAL_FAILURE(ActivateScore(host));
     ASSERT_EQ(VN_OK, PostAt(host, position));
-    VnMusicActionControlV2 control{sizeof(control), VN_MUSIC_ACTION_QUERY, host.firing, 0};
-    VnMusicActionStatusV2 status{};
+    VnMusicActionControlV1 control{sizeof(control), VN_MUSIC_ACTION_QUERY, host.firing, 0};
+    VnMusicActionStatusV1 status{};
     status.structSize = sizeof(status);
-    ASSERT_EQ(VN_OK, Vn_ControlMusicActionV2(&control, &status));
+    ASSERT_EQ(VN_OK, Vn_ControlMusicAction(&control, &status));
     EXPECT_EQ(position, status.positionFrame);
-    VnMusicActionControlV1 legacy{sizeof(legacy), VN_MUSIC_ACTION_QUERY, host.firing, 0};
-    VnMusicActionStatusV1 prior{};
-    prior.structSize = sizeof(prior);
-    ASSERT_EQ(VN_OK, Vn_ControlMusicAction(&legacy, &prior));
-    EXPECT_EQ(position + 24000, prior.positionFrame);
     ASSERT_NO_FATAL_FAILURE(host.Render(16));
     const auto start = host.Onset();
     ASSERT_LT(start, host.pcm.size());
     EXPECT_FLOAT_EQ(host.pack.samples[static_cast<std::size_t>(position + 24000)], host.pcm[start]);
-    ASSERT_EQ(VN_OK, Vn_ControlMusicActionV2(&control, &status));
+    ASSERT_EQ(VN_OK, Vn_ControlMusicAction(&control, &status));
     EXPECT_EQ(position + static_cast<std::int64_t>(host.pcm.size() - start), status.positionFrame);
     control.command = VN_MUSIC_ACTION_SEEK;
     control.positionFrame = -12000;
-    ASSERT_EQ(VN_OK, Vn_ControlMusicActionV2(&control, &status));
+    ASSERT_EQ(VN_OK, Vn_ControlMusicAction(&control, &status));
     const auto cut = status.effectiveMixFrame;
     ASSERT_NO_FATAL_FAILURE(host.Render(24));
     ASSERT_LT(cut, host.pcm.size());
     Sample(host, cut, .125f, 0);
     control.command = VN_MUSIC_ACTION_QUERY;
     control.positionFrame = 0;
-    ASSERT_EQ(VN_OK, Vn_ControlMusicActionV2(&control, &status));
+    ASSERT_EQ(VN_OK, Vn_ControlMusicAction(&control, &status));
     EXPECT_EQ(-12000 + static_cast<std::int64_t>(host.pcm.size() - cut), status.positionFrame);
     ASSERT_NO_FATAL_FAILURE(host.Stop());
 }
@@ -64,6 +59,64 @@ TEST(MusicEntryPosition, TrackStartsInPickup) {
 }
 TEST(MusicEntryPosition, TailIsPartOfTheTimeline) {
     PositionedMusic(Kind::Segment, 120000);
+}
+
+TEST(MusicEntryPosition, SeekingBeforeTheContentGoesToItsStartAndBehindItIsRefused) {
+    Host host;
+    ScoreBuilder score(host.pack);
+    host.pack.rootId = score.Part(.25f, 0, 2, true, 1, true).stableId;
+    harkentest::EngineSession session(HostConfig());
+    ASSERT_EQ(VN_OK, session.InitResult());
+    ASSERT_NO_FATAL_FAILURE(ActivateScore(host));
+    ASSERT_EQ(VN_OK, PostAt(host, 48000));
+    ASSERT_NO_FATAL_FAILURE(host.Render(24));
+    VnMusicActionControlV1 control{sizeof(control), VN_MUSIC_ACTION_SEEK, host.firing, 0};
+    VnMusicActionStatusV1 status{};
+    status.structSize = sizeof(status);
+    for (auto position : std::array<std::int64_t, 2>{144000, INT64_MAX}) {
+        control.positionFrame = position;
+        EXPECT_EQ(VN_INVALID_ARG, Vn_ControlMusicAction(&control, &status));
+        status.structSize = sizeof(status);
+    }
+    const auto before = host.Onset();
+    ASSERT_NO_FATAL_FAILURE(host.Render(24));
+    Sample(host, host.pcm.size() - 1, host.pack.samples[72000 + host.pcm.size() - 1 - before], 0);
+    for (auto position : std::array<std::int64_t, 3>{-24000, -24001, INT64_MIN}) {
+        SCOPED_TRACE(position);
+        control.positionFrame = position;
+        ASSERT_EQ(VN_OK, Vn_ControlMusicAction(&control, &status));
+        const auto cut = status.effectiveMixFrame;
+        ASSERT_NO_FATAL_FAILURE(host.Render(24));
+        ASSERT_LT(cut, host.pcm.size());
+        Sample(host, cut, host.pack.samples[0], 0);
+        VnMusicActionControlV1 query{sizeof(query), VN_MUSIC_ACTION_QUERY, host.firing, 0};
+        ASSERT_EQ(VN_OK, Vn_ControlMusicAction(&query, &status));
+        EXPECT_EQ(-24000 + static_cast<std::int64_t>(host.pcm.size() - cut), status.positionFrame);
+    }
+    ASSERT_NO_FATAL_FAILURE(host.Stop());
+}
+
+TEST(MusicEntryPosition, AContainerIsAsLongAsWhatItPlaysNow) {
+    Host host;
+    ScoreBuilder score(host.pack);
+    const auto brief = score.Part(.25f, 0, 2);
+    const auto extended = score.Part(0, .25f, 10, false, 0, true);
+    host.pack.rootId = score.Group({brief, extended}, host.pack.variableId,
+                                   {{.stableRuleOrdinal = 1, .exitAt = m::ExitAt::Immediate}}).stableId;
+    harkentest::EngineSession session(HostConfig());
+    ASSERT_EQ(VN_OK, session.InitResult());
+    ASSERT_NO_FATAL_FAILURE(host.ActivateAndPlay());
+    ASSERT_NO_FATAL_FAILURE(host.Render(24));
+    ASSERT_EQ(VN_OK, Vn_SetValue(host.pack.variableId, 1));
+    ASSERT_NO_FATAL_FAILURE(host.Render(48));
+    ASSERT_GT(host.right.back(), .1f);
+    VnMusicActionControlV1 control{sizeof(control), VN_MUSIC_ACTION_SEEK, host.firing, 6 * rate};
+    VnMusicActionStatusV1 status{};
+    status.structSize = sizeof(status);
+    ASSERT_EQ(VN_OK, Vn_ControlMusicAction(&control, &status));
+    ASSERT_NO_FATAL_FAILURE(host.Render(24));
+    Sample(host, status.effectiveMixFrame, 0, .25f * 1.375f);
+    ASSERT_NO_FATAL_FAILURE(host.Stop());
 }
 
 TEST(MusicEntryPosition, SkippedExternalClipDoesNotNeedAnAvailableSource) {

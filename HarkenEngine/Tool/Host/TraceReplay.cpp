@@ -2902,11 +2902,10 @@ int ExecuteCall(std::uint16_t callId, ByteReader& r, BlobStore& blobs,
         VnMusicActionControlV1 desc{};
         desc.structSize = sizeof(desc);
         desc.command = r.U32();
-        desc.positionFrame = r.U64();
+        desc.positionFrame = static_cast<std::int64_t>(r.U64());
         const auto expected = static_cast<VnResult>(static_cast<std::int32_t>(r.U32()));
         if (r.failed || !recordedFiring || desc.command > VN_MUSIC_ACTION_SEEK ||
             (desc.command != VN_MUSIC_ACTION_SEEK && desc.positionFrame) ||
-            desc.positionFrame > INT64_MAX ||
             !TryRemapActionFiringHandle(actionFiringHandles, recordedFiring, &desc.firing)) {
             return 1;
         }
@@ -2919,7 +2918,8 @@ int ExecuteCall(std::uint16_t callId, ByteReader& r, BlobStore& blobs,
             if (!TryRemapActionFiringHandle(actionFiringHandles, r.U64(), &firing) ||
                 firing != status.firing || r.U32() != status.state ||
                 r.U32() != static_cast<std::uint32_t>(status.result) ||
-                r.U64() != status.transportGeneration || r.U64() != status.positionFrame ||
+                r.U64() != status.transportGeneration ||
+                static_cast<std::int64_t>(r.U64()) != status.positionFrame ||
                 r.U64() != status.effectiveMixFrame || r.U32() != status.rootCount ||
                 r.U32() != status.mixRate || r.failed) {
                 std::fprintf(stderr, "trace-replay: music action status mismatch\n");

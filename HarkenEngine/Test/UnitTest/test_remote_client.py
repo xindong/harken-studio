@@ -72,7 +72,7 @@ class OutputStructTest(unittest.TestCase):
         self.assertEqual(rows[0]["actionId"], {"high": 17, "low": 23})
         self.assertEqual(rows[0]["livePlayableCount"], 1)
         transport.data = struct.pack("<IIQQqQIIiI", 56, 0, 7, 4, -12000, 22000, 1, 48000, 0, 0)
-        _, rows = remote_client.RemoteClient.call(transport, "Vn_ControlMusicActionV2", ({"firing": 7}, {}))
+        _, rows = remote_client.RemoteClient.call(transport, "Vn_ControlMusicAction", ({"firing": 7}, {}))
         self.assertEqual(rows[0]["positionFrame"], -12000)
 
 

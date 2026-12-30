@@ -5421,7 +5421,7 @@ TEST(MusicSelection, FutureClipReplacesTheProvisionalDrawWithoutCommittingIt) {
     EXPECT_EQ(1u, history.committed.front().draws);
 }
 
-TEST(MusicLocate, ASkippedConditionalPickupUsesItsActualSelectionWithoutOpeningOldMedia) {
+TEST(MusicLocate, SeekingPastEntrySkipsExpiredConditionalPickupMedia) {
     Score s;
     const auto zone = s.Group(Mode::Match, {s.Sound(.25)}, {}, Response::Fixed);
     const auto pickup = s.Lane(zone, -.25, .25, 0, true);
@@ -5432,15 +5432,50 @@ TEST(MusicLocate, ASkippedConditionalPickupUsesItsActualSelectionWithoutOpeningO
         auto request = s.Start(root, 1);
         TreePlan direct, seek;
         ASSERT_EQ(VN_OK, LocateAt(s.Read(), request, {}, direct));
-        EXPECT_EQ(matched ? -static_cast<I64>(At(.25)) : 0, direct.contentStart);
+        ASSERT_FALSE(direct.instances.empty());
+        EXPECT_EQ(matched ? static_cast<I64>(At(.25)) : 0, direct.instances.front().entry);
         request.mode = StartMode::Position;
         request.position = At(.5);
         s.soundReads = 0;
         ASSERT_EQ(VN_OK, LocateAt(s.Read(), request, {}, seek));
-        EXPECT_EQ(direct.contentStart, seek.contentStart);
+        EXPECT_EQ(request.position, seek.origin.position);
         EXPECT_EQ(1u, s.soundReads);
         ASSERT_EQ(1u, seek.leaves.size());
         EXPECT_EQ(At(.5), seek.leaves.front().need.source.sourceStartFrame);
+    }
+}
+
+TEST(MusicLocate, ContainerSeekClampsToTheAudiblePickupAtTheFadeBoundary) {
+    for (int frames : {5999, 6000, 6001, 12000}) {
+        SCOPED_TRACE(frames);
+        Score s;
+        const auto pickup = s.Lane(s.Sound(frames / 48000.), -.25, .25, 0, true);
+        const auto body = s.Lane(s.Sound(2), 0, 2, 0, true);
+        Rule enter{};
+        enter.preEntry = 1;
+        enter.fadeIn = {1, absent, Ns(-.125), 125000000};
+        const auto root = s.Group(Mode::Queue, {s.Section(2, {pickup, body}, .25)}, {enter});
+        auto request = s.Start(root, 1);
+        TreePlan plan;
+        ASSERT_EQ(VN_OK, LocateAt(s.Read(), request, {}, plan));
+        ASSERT_FALSE(plan.instances.empty());
+        const I64 first = frames <= 6000 ? 0 : -6000;
+        EXPECT_EQ(-first, plan.instances.front().entry);
+        request.mode = StartMode::Position;
+        for (I64 position : std::array<I64, 4>{INT64_MIN, -6000, -3000, 24000}) {
+            SCOPED_TRACE(position);
+            request.position = position;
+            s.soundReads = 0;
+            ASSERT_EQ(VN_OK, LocateAt(s.Read(), request, {}, plan));
+            ASSERT_FALSE(plan.instances.empty());
+            EXPECT_EQ(std::max(position, first), plan.origin.position);
+            EXPECT_EQ(-plan.origin.position, plan.instances.front().entry);
+            if (position >= 0) {
+                EXPECT_EQ(1u, s.soundReads);
+                ASSERT_EQ(1u, plan.leaves.size());
+                EXPECT_EQ(position, plan.leaves.front().need.source.sourceStartFrame);
+            }
+        }
     }
 }
 

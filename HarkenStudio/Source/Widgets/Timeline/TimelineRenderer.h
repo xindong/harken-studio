@@ -30,7 +30,6 @@ struct TimelineStyleView
 {
     QColor canvasBackground;
     QColor canvasBorder;
-    QColor placeholderText;
     QColor axisText;
     QColor accent;
     QColor textPrimary;
@@ -66,21 +65,6 @@ struct TimelineGridLine
     bool major = false;
 };
 
-enum class TimelineSemanticBandKind : uint8_t
-{
-    Nominal = 0,
-    Pickup,
-    Tail,
-    Unavailable
-};
-
-struct TimelineSemanticBand
-{
-    TimelineSemanticBandKind kind = TimelineSemanticBandKind::Nominal;
-    QRect rect;
-    QString label;
-};
-
 enum class TimelineClipVisualState : uint8_t
 {
     Normal = 0,
@@ -95,8 +79,6 @@ struct TimelineClipItem
     QIcon typeIcon;
     QColor objectColor;
     TimelineClipVisualState state = TimelineClipVisualState::Normal;
-    bool muted = false;
-    bool residual = false;
     int clipIndex = -1;
     QUuid guid;
     std::optional<int> emergencePixel;
@@ -137,12 +119,6 @@ struct TimelineMarker
     bool selected = false;
     bool hovered = false;
     bool outlined = false;
-};
-
-struct TimelineNominalBar
-{
-    bool visible = false;
-    QRect rect;
 };
 
 struct TimelineCursor
@@ -187,11 +163,9 @@ struct TimelineRenderData
     TimeAxisTicks timeAxis;
     bool frameless = false;
     bool markerStrip = false;
-    QVector<TimelineSemanticBand> semanticBands;
     QVector<TimelineClipItem> clipItems;
     QVector<TimelineCrossfadeRegion> crossfadeRegions;
     QVector<TimelineMarker> markers;
-    TimelineNominalBar nominalBar;
     TimelineCursor editCursor;
     TimelinePlayhead playhead;
     TimelineDropIndicator dropIndicator;

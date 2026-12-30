@@ -18,7 +18,7 @@ public:
 
     struct Views
     {
-        BlueprintCanvasWidget* blueprintCanvas = nullptr;
+        BlueprintPanel* blueprint = nullptr;
         ads::CDockWidget* blueprintDock = nullptr;
     };
     void setViews(const Views& v);
@@ -36,7 +36,7 @@ public:
 private:
     MainWindow* host_ = nullptr;
 
-    BlueprintCanvasWidget* blueprintCanvas_ = nullptr;
+    BlueprintPanel* blueprint_ = nullptr;
     ads::CDockWidget* blueprintDock_ = nullptr;
 
     QUuid selectedBusGuid_;

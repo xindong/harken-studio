@@ -200,7 +200,7 @@ void ConversionSizeSplits::updateGeometryForLimits()
     const int minimumWidth = (count - 1) * minimumSpan_ + minimumBlockWidth;
     axisWidth_ = std::max(width() - minimumWidth, metrics.control.fieldMinimumWidth);
     canvasWidth_ = minimumWidth + axisWidth_;
-    const int scaleHeight = std::max({font.height(), caption.height(), qCeil(theme.snapshot()->domains.curve.metrics.readoutHeight)});
+    const int scaleHeight = std::max(caption.height(), qCeil(theme.snapshot()->domains.curve.metrics.readoutHeight));
     scaleBand_ = QRect(0, 0, canvasWidth_, scaleHeight);
     barTop_ = scaleHeight + metrics.layout.tightGap;
     const int markerTop = barTop_ + barHeight() + metrics.layout.tightGap;
@@ -276,7 +276,7 @@ int ConversionSizeSplits::rangeAt(int x) const
 
 QVector<ConversionSizeSplits::TickLabel> ConversionSizeSplits::visibleTicks() const
 {
-    const auto font = fontMetrics();
+    const QFontMetrics font(FontManager::instance().getFont(FontRole::Caption), viewport());
     const auto& layout = ThemeManager::instance().metrics().layout;
     const auto labelRect = [this](int left, int width) { return QRect(left, scaleBand_.top(), width, scaleBand_.height()); };
     const int count = static_cast<int>(limits_.size());
@@ -440,6 +440,7 @@ void ConversionSizeSplits::paintEvent(QPaintEvent*)
     }
     const int active = activeBoundary();
     if (isEnabled() && active >= 0) painter.fillRect(boundaryRect(active), colors.activated);
+    painter.setFont(FontManager::instance().getFont(FontRole::Caption));
     painter.setPen(colors.textSecondary);
     for (const auto& tick : visibleTicks()) {
         painter.drawText(tick.rect, Qt::AlignCenter, tick.text);

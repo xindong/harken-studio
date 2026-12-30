@@ -555,13 +555,6 @@ QString QtControlSkin::applicationStyleSheet() const
     colorToken(QStringLiteral("alternateBase"), palette.alternateBase);
     colorToken(QStringLiteral("nodeContentLabel"), snapshot_->domains.nodeGraphNode.contentLabel);
     colorToken(QStringLiteral("nodeContentValue"), snapshot_->domains.nodeGraphNode.contentValue);
-    colorToken(QStringLiteral("logDebug"), snapshot_->domains.log.debug);
-    colorToken(QStringLiteral("logInfo"), snapshot_->domains.log.info);
-    colorToken(QStringLiteral("logWarning"), snapshot_->domains.log.warning);
-    colorToken(QStringLiteral("logError"), snapshot_->domains.log.error);
-    colorToken(QStringLiteral("logCritical"), snapshot_->domains.log.critical);
-    colorToken(QStringLiteral("aiBrandAccent"), snapshot_->domains.ai.brandAccent);
-    replace(QStringLiteral("@aiBrandAccentSoft@"), soft(snapshot_->domains.ai.brandAccent));
     replace(QStringLiteral("@borderWidth@"), QString::number(metrics().borderWidth));
     replace(QStringLiteral("@accentBorderWidth@"), QString::number(metrics().accentBorderWidth));
     replace(QStringLiteral("@radiusCompact@"), QString::number(metrics().radiusCompact));

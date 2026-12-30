@@ -3382,7 +3382,7 @@ void RecordMusicTake(const std::string& path, MusicTake take,
         }
     };
     VnMusicActionStatusV1 status{};
-    const auto control = [&](VnMusicActionCommand command, std::uint64_t frame = 0) {
+    const auto control = [&](VnMusicActionCommand command, std::int64_t frame = 0) {
         const VnMusicActionControlV1 desc{sizeof(desc), command, host.firing, frame};
         status.structSize = sizeof(status);
         return Vn_ControlMusicAction(&desc, &status);
@@ -3653,7 +3653,7 @@ TEST(TraceReplayE2E, MusicReplayUsesPublishedClockAndReleasedFiringIdentity) {
                 snapshots.EndWrite();
             }
             desc.command = command;
-            desc.positionFrame = command == VN_MUSIC_ACTION_SEEK ? 16000 : 0;
+            desc.positionFrame = command == VN_MUSIC_ACTION_SEEK ? -16000 : 0;
             const auto expected = (published.blocksRendered + engine->timelinePool.PublishLeadQuanta())
                 * config.blockFrames;
             ASSERT_LT(engine->timelinePool.PublishCutoffFrame(), expected);

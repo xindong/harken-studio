@@ -4,7 +4,6 @@
 #include "InspectorPanel_p.h"
 #include "VariableRangeDialog.h"
 #include "Core/ActionManager.h"
-#include "Core/AppSettings.h"
 #include "Core/ItemTypeCatalog.h"
 #include "Core/ProjectTypes.h"
 #include "Core/UndoCommands.h"
@@ -83,15 +82,8 @@ InspectorPanel::InspectorPanel(QWidget* parent)
     setObjectName("InspectorPanel");
     d->setupUI();
 
-    connect(&AppSettings::instance(), &AppSettings::fontSizeChanged,
-            this, &InspectorPanel::onFontSettingsChanged);
-
-    connect(&FontManager::instance(), &FontManager::fontChanged, this, [this] {
-        onFontSettingsChanged(PanelId::Inspector, AppSettings::instance().panelFontSize(PanelId::Inspector));
-    });
-    int fontSize = AppSettings::instance().panelFontSize(PanelId::Inspector);
-    QFont font = FontManager::instance().getFont(FontRole::Body, fontSize);
-    setFont(font);
+    connect(&FontManager::instance(), &FontManager::fontChanged, this, &InspectorPanel::applyFont);
+    applyFont();
 
     connect(&ThemeManager::instance(), &ThemeManager::appearanceChanged,
             this, &InspectorPanel::applyTheme);
@@ -880,13 +872,9 @@ void InspectorPanel::reapplySearchFilter()
     onSearchTextChanged(d->searchBox_->text());
 }
 
-void InspectorPanel::onFontSettingsChanged(PanelId panelId, int size)
+void InspectorPanel::applyFont()
 {
-    if (panelId == PanelId::Inspector)
-    {
-        QFont font = FontManager::instance().getFont(FontRole::Body, size);
-        setFont(font);
-    }
+    setFont(FontManager::instance().getFont(FontRole::Body));
 }
 
 void InspectorPanel::applyTheme()

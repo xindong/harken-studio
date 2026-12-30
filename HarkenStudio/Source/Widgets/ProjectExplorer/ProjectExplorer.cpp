@@ -105,22 +105,11 @@ ProjectExplorer::ProjectExplorer(QWidget* parent)
             row->setIcon(0, folderIcon);
         resourcesTree_->viewport()->update();
     });
-    connect(&AppSettings::instance(), &AppSettings::fontSizeChanged, this,
-            [this](PanelId panelId, int size) {
-                if (panelId != PanelId::Explorer || !resourcesTree_)
-                    return;
-                QFont font = FontManager::instance().getFont(FontRole::Body, size);
-                resourcesTree_->setFont(font);
-            });
     connect(&FontManager::instance(), &FontManager::fontChanged, this, [this] {
-        resourcesTree_->setFont(FontManager::instance().getFont(
-            FontRole::Body, AppSettings::instance().panelFontSize(PanelId::Explorer)));
+        resourcesTree_->setFont(FontManager::instance().getFont(FontRole::Body));
     });
-    if (resourcesTree_) {
-        QFont font = FontManager::instance().getFont(
-            FontRole::Body, AppSettings::instance().panelFontSize(PanelId::Explorer));
-        resourcesTree_->setFont(font);
-    }
+    if (resourcesTree_)
+        resourcesTree_->setFont(FontManager::instance().getFont(FontRole::Body));
 
     rebuildResourcesTree();
 }

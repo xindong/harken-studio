@@ -68,6 +68,7 @@ namespace harken::studio {
     class LogPanel;
     class PublisherPanel;
     class BlueprintCanvasWidget;
+    class BlueprintPanel;
     class AssistantPanel;
     class AIAssistantService;
     class IPCServer;
@@ -184,7 +185,7 @@ public:
     ProjectItem* auditionTarget() const;
     std::optional<int64_t> auditionStart(const ProjectItem& item) const;
 
-    BlueprintCanvasWidget* blueprintCanvas() const { return blueprintCanvas_; }
+    BlueprintCanvasWidget* blueprintCanvas() const;
 
     struct StandaloneEditorTypeInfo {
         QString label;
@@ -380,7 +381,7 @@ private:
     
     ads::CDockWidget* blueprintDock_ = nullptr;
 
-    BlueprintCanvasWidget* blueprintCanvas_ = nullptr;
+    BlueprintPanel* blueprintPanel_ = nullptr;
 
     ads::CDockManager* dockManager_ = nullptr;
 

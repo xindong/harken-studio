@@ -405,8 +405,7 @@ void SourceEditorWaveformView::paintTimeline(QPainter& painter)
         };
         const int left = edge(previewSource_.trimStartFrame);
         const int right = edge(previewSource_.trimEndFrame.value_or(totalFrames()));
-        QColor muted = waveStyle.canvasBackground;
-        muted.setAlphaF(muted.alphaF() * 175 / 255.0);
+        const QColor muted = trimmedRangeFill(waveStyle.canvasBackground);
         painter.fillRect(QRect(plot.left(), plot.top(), left - plot.left(), plot.height()), muted);
         painter.fillRect(QRect(right, plot.top(), plot.right() - right + 1, plot.height()), muted);
         paintFadeGrips(painter);

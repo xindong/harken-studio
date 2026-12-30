@@ -398,7 +398,7 @@ TEST(Trace, MusicQueryPreservesTraceOriginAndSeekKeepsWidePosition) {
     ASSERT_EQ(VN_OK, Vn_TraceStart(path.c_str()));
     ASSERT_EQ(VN_STALE_HANDLE, Vn_ControlMusicAction(&desc, &status));
     desc.command = VN_MUSIC_ACTION_SEEK;
-    desc.positionFrame = (1ULL << 32) + 16000;
+    desc.positionFrame = -((INT64_C(1) << 32) + 16000);
     ASSERT_EQ(VN_STALE_HANDLE, Vn_ControlMusicAction(&desc, &status));
     ASSERT_EQ(VN_OK, Vn_TraceStop());
 
@@ -408,7 +408,8 @@ TEST(Trace, MusicQueryPreservesTraceOriginAndSeekKeepsWidePosition) {
         ASSERT_EQ(32u, record.payload.size());
         const auto* data = record.payload.data();
         std::uint32_t version, command, result;
-        std::uint64_t firing, position;
+        std::uint64_t firing;
+        std::int64_t position;
         std::memcpy(&version, data + 4, 4);
         std::memcpy(&firing, data + 8, 8);
         std::memcpy(&command, data + 16, 4);

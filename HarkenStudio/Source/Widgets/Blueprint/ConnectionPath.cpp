@@ -1,5 +1,6 @@
 
 #include "ConnectionPath.h"
+#include "BlueprintPainting.h"
 #include "NodeItem.h"
 #include "Core/FontManager.h"
 #include "Core/ThemeManager.h"
@@ -203,16 +204,8 @@ QPainterPath ConnectionPath::strokeArea(const QTransform& transform) const
 
 QPen ConnectionPath::strokePen(const QTransform& transform) const
 {
-    const auto& geometry = theme_->ui.metrics;
-    qreal width = geometry.connection.lineWidth
-        + (playbackActive_ ? geometry.borderWidth : 0) + (isSelected() ? geometry.borderWidth : 0);
-    if (detailLevel_ != BlueprintDetailLevel::Full) {
-        const qreal scale = std::hypot(transform.m11(), transform.m12());
-        const qreal minimumWidth = geometry.connection.lineWidth * (playbackActive_ || isSelected() ? 0.6 : 0.4)
-            * ThemeManager::instance().snapshot()->uiScale;
-        if (scale > 0.0) width = std::max(width, std::min(geometry.connection.maximumOverviewWidth, minimumWidth / scale));
-    }
-    QPen pen(displayColor(), width);
+    const qreal zoom = std::hypot(transform.m11(), transform.m12()) / ThemeManager::instance().snapshot()->uiScale;
+    QPen pen(displayColor(), Blueprint::lineWidth(theme_->ui.metrics, zoom, isSelected(), playbackActive_));
     if (blueprintKind_.has_value()) {
         switch (*blueprintKind_) {
         case BlueprintEdgeKind::Through:

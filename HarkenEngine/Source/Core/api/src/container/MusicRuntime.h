@@ -153,7 +153,6 @@ struct DeferredMusicClock {
     std::uint64_t offset = 0, frozenAt = music::forever, controlAt = 0;
     std::uint64_t generation = 1;
     std::int64_t position = 0;
-    bool fromEntry = false;
 };
 
 struct EngineMusicTree : EngineMusicSource {
@@ -245,7 +244,6 @@ struct MusicSeekRoot {
 struct MusicSeekAction {
     VnActionFiringHandle firing{};
     std::int64_t position = 0;
-    bool fromEntry = false;
     std::vector<MusicSeekRoot> roots;
     VnResult admission = VN_OK;
 };

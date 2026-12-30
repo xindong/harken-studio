@@ -379,7 +379,7 @@ VnResult Initialize(const ReadContext& latest, const Identity& id, const Selecti
     work.initialized = true;
     if (d.ref.kind == Kind::Sound) {
         // An occupancy probe needs no media, duration or voice reservation.
-        if (layout.probing || d.pickupOnly) { Continuous(d); return VN_OK; }
+        if (layout.probing) { Continuous(d); return VN_OK; }
         if (!read.sound) return VN_INVALID_ARG;
         auto& facts = d.sound.emplace();
         const auto status = read.sound(read.context, d.ref, layout.path, facts);
@@ -487,7 +487,6 @@ VnResult ChildAt(Layout& layout, U32 ordinal, U32 occurrence, Draft& child) {
     child.parent = work.index;
     child.edge = {d.ref.kind, d.ref.stableId, ordinal, occurrence, {}, d.resourceClosureToken};
     child.retained = d.retained;
-    child.pickupOnly = d.pickupOnly;
     child.floor = d.floor;
     child.limit = d.limit;
     child.entry = d.entry;
@@ -604,8 +603,8 @@ VnResult NextChild(const ReadContext& read, const Identity& id, const SelectionH
                    Draft& child, const Work* probeOwner, const TreePlan* plan) {
     auto& w = layout.stack.back();
     auto& d = layout.nodes[w.index];
-    if (d.ref.kind == Kind::Sound || (layout.probing && (d.ref.kind != Kind::Container ||
-        d.role == Role::Stem || d.end == EndKind::Continuous))) return VN_OK;
+    if (d.sound || (layout.probing && (d.ref.kind != Kind::Container || d.role == Role::Stem ||
+                                     d.end == EndKind::Continuous))) return VN_OK;
     const auto& view = *d.node.program;
     const auto& node = *d.node.handle;
     if (d.ref.kind == Kind::Segment) {
@@ -634,13 +633,7 @@ VnResult NextChild(const ReadContext& read, const Identity& id, const SelectionH
             if (!Stamp(d.entry, clip.start, read.mixRate, clock, first) ||
                 !Stamp(d.entry, clip.start + clip.duration, read.mixRate, clock, last) ||
                 first.frame >= last.frame) return VN_INVALID_ARG;
-            if (last.frame <= d.floor || first.frame >= d.limit) continue;
-            // A past pickup can still set the V1 clock of a container seek.
-            // Resolve its selectors on the normal stack without opening
-            // media, projecting draws or mounting any part of the old clip.
-            const bool elapsed = last.frame <= layout.first;
-            if (elapsed && !(layout.seeking && first.frame < 0 &&
-                layout.nodes.front().ref.kind == Kind::Container)) continue;
+            if (last.frame <= std::max(layout.first, d.floor) || first.frame >= d.limit) continue;
             if (layout.pickup && first.frame >= layout.through) continue;
             if (!w.index && first.frame < layout.clipFrom) continue;
             // A later clip may own the draw that determines an earlier fade.
@@ -659,7 +652,6 @@ VnResult NextChild(const ReadContext& read, const Identity& id, const SelectionH
             }
             const auto rc = ChildAt(layout, clip.childOrdinal, clip.occurrenceOrdinal, child);
             if (rc != VN_OK) return rc;
-            child.pickupOnly |= elapsed;
             child.entry = first;
             child.floor = std::max(child.floor, first.frame);
             child.limit = std::min(child.limit, last.frame);
@@ -1432,7 +1424,7 @@ VnResult LayoutTree(const ReadContext& read, const Identity& id, const Selection
         }
         if (!layout.stack.back().initialized) {
             const auto& node = layout.nodes[layout.stack.back().index];
-            if (!layout.probing && !node.pickupOnly && node.ref.kind == Kind::Sound && layout.leaves >= service.leaves)
+            if (!layout.probing && node.ref.kind == Kind::Sound && layout.leaves >= service.leaves)
                 return service.capacityResult;
             auto reader = read;
             // A private layout and a caller tracking media retries both
@@ -1477,7 +1469,7 @@ VnResult LayoutTree(const ReadContext& read, const Identity& id, const Selection
             if (status != VN_OK) return status;
             if (index < layout.nodes.size()) {
                 const auto& child = layout.nodes[index];
-                if (child.proposal && !child.pickupOnly && !child.omitted && child.end != EndKind::Empty &&
+                if (child.proposal && !child.omitted && child.end != EndKind::Empty &&
                     child.tail.frame > std::max(child.floor, layout.first)) {
                     ProjectDraw(layout, id, plan, index, *child.proposal, layout.projections);
                 }
@@ -1691,7 +1683,7 @@ VnResult Mount(const ReadContext& read, const SelectionHistory& history, const L
         const auto& d = nodes[k];
         auto& placed = positions[k];
         const auto& parent = k == 0 ? outer : positions[d.parent];
-        if (d.pickupOnly || d.omitted || (k && !parent.id)) continue;
+        if (d.omitted || (k && !parent.id)) continue;
         placed = parent;
         placed.id = 0;
         if (options.replaceOwner && (!k || (k == 1 && options.previous))) {
@@ -1991,7 +1983,11 @@ static VnResult Finalize(TreePlan& p, std::shared_ptr<Continuation> c, const Sel
 
 static VnResult BeginLocate(const Locate& request, Layout& layout) {
     layout.now = request.service.now;
-    layout.seeking = request.mode == StartMode::Position;
+    // A container's pickup depends on the current selection, media duration
+    // and entrance fade. Lay it out like a direct start only for negative
+    // seeks. At or after Entry, expired clips can be skipped altogether.
+    layout.seeking = request.mode == StartMode::Position &&
+                     (request.root.kind != Kind::Container || request.position >= 0);
     layout.first = layout.seeking ? request.position : request.mode == StartMode::Fixed ? 0 : INT64_MIN;
     const auto start = layout.seeking ? request.position : 0;
     if (!Translate({start}, Limit(request.service.through - request.service.now), layout.through))
@@ -2034,8 +2030,10 @@ VnResult CompleteLocate(const ReadContext& read, const SelectionHistory& history
     c->locateUntil = layout.now + std::min(forever - layout.now, layout.validFor);
     if (request.service.work != forever) c->draft.emplace(read, request.identity);
     p.continuation = c;
-    p.contentStart = std::min<I64>(0, layout.nodes.front().start.frame);
-    const auto position = request.mode == StartMode::Direct ? p.contentStart
+    const auto first = std::min<I64>(0, layout.nodes.front().start.frame);
+    if (request.mode == StartMode::Position && request.root.kind == Kind::Container)
+        p.origin.position = std::max(request.position, first);
+    const auto position = request.mode == StartMode::Direct ? first
                         : request.mode == StartMode::Position ? request.position : 0;
     MountOptions options;
     options.window = {request.service.now, request.hardEnd};
@@ -2044,7 +2042,7 @@ VnResult CompleteLocate(const ReadContext& read, const SelectionHistory& history
     if (const auto rc = Mount(read, history, layout, options, p, *c, root); rc != VN_OK) return rc;
     // A resumed Locate uses relative coordinates. Cover any additional
     // service time from the mounted cursors using only the remaining budget.
-    const auto start = request.mode == StartMode::Position ? request.position : 0;
+    const auto start = layout.seeking ? request.position : 0;
     if (layout.through - start < Limit(request.service.through - request.service.now)) {
         if (const auto rc = Grow(read, history, p, *c, budget, true); rc != VN_OK) return rc;
     }

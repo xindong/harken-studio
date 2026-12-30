@@ -1865,16 +1865,6 @@
         "wire": "out"
       }
     ],
-    "Vn_ControlMusicActionV2": [
-      {
-        "wire": "desc",
-        "type": "VnMusicActionControlV2"
-      },
-      {
-        "wire": "outstruct",
-        "type": "VnMusicActionStatusV2"
-      }
-    ],
     "VnPreview_PlayPlayableAtPosition": [
       {
         "wire": "desc",
