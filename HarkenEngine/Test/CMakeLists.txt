@@ -532,6 +532,7 @@ add_executable(harken_release_runtime_tests
     UnitTest/EffectParamTargetStoreTest.cpp
     UnitTest/EffectRecycleCleanTest.cpp
     UnitTest/EffectTypeStatsSeamTest.cpp
+    UnitTest/ElapsedVoiceTest.cpp
     UnitTest/FloatModeTest.cpp
     UnitTest/GainEffectTest.cpp
     UnitTest/HostOptionsTest.cpp
@@ -649,6 +650,7 @@ add_executable(harken_release_runtime_tests
     UnitTest/VariableWorldTest.cpp
     UnitTest/VoiceCapacityTest.cpp
     UnitTest/VoiceLedgerTest.cpp
+    UnitTest/VoiceLimitTest.cpp
     UnitTest/VoiceManagerTest.cpp
     UnitTest/VoicePoolTest.cpp
     UnitTest/VoiceRampGoldenTest.cpp

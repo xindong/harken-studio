@@ -369,7 +369,7 @@ TEST(DynamicVoice, VacantSeatsStartEveryResidentTransientAtItsAuthoredFrame) {
             }
             ASSERT_EQ(VN_OK, Vn_Update());
             for (unsigned i = 0; i < n; ++i) ASSERT_EQ(VN_OK, Vn_ReleaseActionFiring(firings[i]));
-            EXPECT_EQ(0u, engine->vorbis.states.ActiveCount());
+            EXPECT_EQ(0u, engine->vorbis.states.ActiveBytes());
             EXPECT_EQ(0u, engine->voices.ActiveCount());
             EXPECT_EQ(0u, engine->voices.ReturnTimeouts());
         };
@@ -427,14 +427,20 @@ TEST(DynamicVoice, ACompressedBurstPreparesAtMostFourNewDecodersPerCompletedBloc
     for (auto id : handles) engine->params.SetAttenuationSlot(id, harken::kTargetVoiceVolume, -80.f);
     ASSERT_EQ(VN_OK, Vn_Update());
     PumpFiring(engine, 12, out);
-    EXPECT_EQ(0u, engine->vorbis.states.ActiveCount());
+    EXPECT_EQ(0u, engine->vorbis.states.ActiveBytes());
     for (auto id : handles) engine->params.ClearAttenuationSlot(id, harken::kTargetVoiceVolume);
+    // Every voice uses the same resident source, so each decoder has the same footprint.
+    const auto* voice = engine->voices.Resolve(handles.front());
+    ASSERT_NE(nullptr, voice);
+    const auto* resident = dynamic_cast<const harken::VorbisResident*>(voice->pcm.encoded);
+    ASSERT_NE(nullptr, resident);
+    const auto decoderBytes = harken::VorbisStatePool::RequiredBytes(resident->Settings());
     for (auto count : {4u, 8u, 10u}) {
         const auto block = engine->mixer.BlocksRendered();
         for (unsigned i = 0; i < 5; ++i) {
             ASSERT_EQ(VN_OK, Vn_Update());
             EXPECT_EQ(block, engine->mixer.BlocksRendered());
-            EXPECT_EQ(count, engine->vorbis.states.ActiveCount());
+            EXPECT_EQ(count * decoderBytes, engine->vorbis.states.ActiveBytes());
         }
         harkentest::PumpAndCapture(engine, 1, out);
         EXPECT_EQ(count, engine->voices.ActiveCount());
@@ -444,7 +450,7 @@ TEST(DynamicVoice, ACompressedBurstPreparesAtMostFourNewDecodersPerCompletedBloc
     ASSERT_EQ(VN_OK, Vn_StopAll(0));
     PumpFiring(engine, 12, out);
     for (const auto& clip : clips) EXPECT_EQ(VN_OK, Vn_ReleaseActionFiring(clip.firing));
-    EXPECT_EQ(0u, engine->vorbis.states.ActiveCount());
+    EXPECT_EQ(0u, engine->vorbis.states.ActiveBytes());
     EXPECT_EQ(0u, engine->voices.ActiveCount());
     EXPECT_EQ(renders, engine->voices.HighWaterVoices());
 }
@@ -2046,7 +2052,7 @@ void CheckFailedReturnDoesNotCompleteAnActionSuccessfullyOrReuseTheFailedRing(bo
         EXPECT_EQ(0u, engine->voices.StreamWaitCount());
         EXPECT_EQ(0u, engine->streams.ReservedReturnCount());
         EXPECT_EQ(1u, engine->streams.FreeSlotCount());
-        EXPECT_EQ(0u, engine->vorbis.states.ActiveCount());
+        EXPECT_EQ(0u, engine->vorbis.states.ActiveBytes());
         RunningSound next;
         harkentest::Capture replay;
         ASSERT_NO_FATAL_FAILURE(next.StartAndLocate(engine, false, replay));
