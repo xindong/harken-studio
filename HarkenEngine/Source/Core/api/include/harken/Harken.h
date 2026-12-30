@@ -276,16 +276,16 @@ typedef struct VnConfig {
                                      * are not Virtual Voices. */
     uint32_t voiceStealPolicy;      /* 0 = refuse (default), 1 = steal-quietest,
                                      * 2 = steal-oldest */
-    uint32_t audibilityParkEnabled; /* 0 = off (default), 1 = park eligible
+    uint32_t audibilityParkEnabled; /* 0 = automatic or off, 1 = park eligible
                                      * inaudible voices. The metric combines
                                      * per-voice gain, Variable bindings and
                                      * attenuation, excluding bus gain and
                                      * metering. Return threshold = park
-                                     * threshold + 6 dB. By default resident PCM
+                                     * threshold + 6 dB. In manual mode resident PCM
                                      * can yield a slot. Its detached distance
                                      * model ignores isolated cone changes.
                                      * See elapsedVoiceParkEnabled for retained
-                                     * sources and opt-in stream parking.
+                                     * sources and automatic stream parking.
                                      * VN_NOTIFY_VOICE_PARKED and
                                      * VN_NOTIFY_VOICE_RETURNED are advisory. */
     float parkThresholdDb;          /* park below this level; 0 selects the
@@ -450,27 +450,33 @@ typedef struct VnConfig {
     uint64_t maxTransactionSpanFrames;      /* longest scheduled transaction,
                                              * including transition fades;
                                              * 0 = 8192 */
-    /* Optional elapsed-time parking for seekable PCM and Vorbis sources.
-     * Both this flag and audibilityParkEnabled must be 1. Eligible voices
+    /* Current-size callers with maxVoices, maxParkedVoices, maxLogicalVoices,
+     * voiceStealPolicy, both parking flags and streamReturnWindowFrames all
+     * zero get dynamic scheduling with an 8192-frame stream return window.
+     * Render and stream capacities still grow on demand when unspecified.
+     * Explicit settings and shorter layouts retain manual policy selection.
+     *
+     * Manual elapsed-time parking for seekable PCM and Vorbis sources:
+     * both this flag and audibilityParkEnabled must be 1. Eligible voices
      * keep their identities and reserve render capacity even if they start
      * inaudible. Streams also reserve return capacity after retiring their
      * active ring. The source clock advances at pitch. Pressure waits and
      * synchronized playback keep their existing scheduling rules.
      * Older callers default to off. */
-    uint32_t elapsedVoiceParkEnabled;       /* 0 = off, 1 = on */
+    uint32_t elapsedVoiceParkEnabled;       /* 0 = automatic or off, 1 = on */
     uint32_t streamReturnWindowFrames;      /* mixed frames to rejoin a stream
-                                             * after audibility returns; 0 keeps
+                                             * after audibility returns; manual 0 keeps
                                              * streams live. Pauses stop the clock.
                                              * A missed window ends the voice. */
-    /* Optional dynamic scheduling of ordinary seekable Sound sources.
+    /* Manual dynamic scheduling of ordinary seekable Sound sources.
      * Requires explicit maxVoices (R), both parking flags, zero maxParkedVoices
      * and zero voiceStealPolicy. All logical sources can be virtual, including
      * at startup. maxStreams = 0 uses the smaller of maxVoices
      * and 4096. A nonzero streamReturnWindowFrames enables dynamic streams.
      * Authored concurrency limits still count previously audible voices.
-     * A zero limit or a shorter config preserves the previous reservation
+     * In manual mode a zero logical limit preserves the previous reservation
      * semantics. The host must service Vn_Update for resource changes. */
-    uint32_t maxLogicalVoices;             /* 0 = off, otherwise (R, R + 16384] */
+    uint32_t maxLogicalVoices;             /* 0 = automatic or off, else (R, R + 16384] */
     uint32_t reserved14;                    /* must be 0 */
 } VnConfig;
 

@@ -650,7 +650,6 @@ int RunPackPlay(int argc, char** argv) {
     config.sampleRate = kSampleRate;
     config.blockFrames = kBlockFrames;
     config.deviceMode = options.nullMode ? VN_DEVICE_NULL : VN_DEVICE_REAL;
-    config.maxVoices = 16;
     config.maxPacks = 8;
     config.maxActions = 64;
     config.maxCatalogEntries = inspection.recommendedMaxCatalogEntries;

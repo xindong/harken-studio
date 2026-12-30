@@ -1556,6 +1556,7 @@ private:
     VoiceLimits m_limits;
     std::uint32_t m_renderCapacity = 0;
     bool m_dynamicScheduling = false;
+    float m_parkThresholdGain = 0.0f;
     std::uint32_t m_plannedOccupied = 0;
     struct {
         std::uint32_t nextRow = 0;

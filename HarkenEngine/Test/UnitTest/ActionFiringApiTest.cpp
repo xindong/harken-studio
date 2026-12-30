@@ -18833,7 +18833,8 @@ TEST(ActionFiringApi,
     const std::uint64_t windowEndBefore =
         engine->timelinePool.WindowEndFrame();
     const auto originalRender = engine->playableServices[0].renderHandle;
-    const auto voiceCountBefore = engine->voices.ActiveCount();
+    // A new lane owns its logical source before the next scheduling update.
+    const auto availableBefore = engine->voices.AvailableSlotCount();
 
     VnActionFiringHandle secondFiring = 0;
     ASSERT_EQ(VN_OK, Vn_PostAction(&desc, &secondFiring));
@@ -18843,7 +18844,7 @@ TEST(ActionFiringApi,
     EXPECT_LT(engine->timelinePool.WindowEndFrame(),
               engine->mixer.BlocksRendered() * engine->config.blockFrames);
     EXPECT_NE(nullptr, engine->voices.Resolve(originalRender));
-    EXPECT_EQ(voiceCountBefore + 1u, engine->voices.ActiveCount());
+    EXPECT_EQ(availableBefore, engine->voices.AvailableSlotCount() + 1u);
     const auto secondIt = std::find_if(engine->playableServices.begin(),
         engine->playableServices.end(), [secondFiring](const auto& candidate) {
             return candidate.InvocationValid() &&
@@ -18852,6 +18853,8 @@ TEST(ActionFiringApi,
     ASSERT_NE(engine->playableServices.end(), secondIt);
     auto* secondRow = &*secondIt;
     ASSERT_TRUE(secondRow->pendingImmediateEntry);
+    ASSERT_NE(originalRender, secondRow->renderHandle);
+    ASSERT_NE(nullptr, engine->voices.Resolve(secondRow->renderHandle));
     const auto secondArm = secondRow->arm;
     engine->nullBackend.Pump(1);
     ASSERT_EQ(VN_OK, Vn_Update());
