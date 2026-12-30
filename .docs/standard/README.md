@@ -11,4 +11,6 @@
 
 ## 其他规范清单
 
-[产品边界和依赖规范](product-boundary.md) 规定 Engine、Studio、Integration 与 Hub 的职责、允许的依赖方向、格式归属与兼容性要求，并列出跨产品违规示例。
+[产品边界和依赖规范](product-boundary.md) 规定 Engine、Studio、Integration 与 Hub 的职责、允许的依赖方向，和跨产品行为约束。
+
+[版本变更规范](schema-change.md) 规定开发或发布期间如何规范自己的行动范围，凡涉及版本变化、公开接口调整、数据合同变更，动手前必须阅读。
