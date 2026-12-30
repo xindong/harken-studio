@@ -55,6 +55,8 @@ harken_add_python_regen_target(
     --generate-code "${HARKEN_SCHEMA_GENERATED_CORE_DIR}"
     --publish "${HARKEN_SCHEMA_PUBLISHED_DIR}")
 
+# For harken_studio_cli and harken_studio only. Everything else in bin/ builds after the CLI and finds the snapshot there;
+# another copy of this step could run at the same time and fail, because both replace the same folder.
 function(harken_publish_studio_schema target)
     add_custom_command(TARGET ${target} POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E rm -rf "$<TARGET_FILE_DIR:${target}>/schema"
