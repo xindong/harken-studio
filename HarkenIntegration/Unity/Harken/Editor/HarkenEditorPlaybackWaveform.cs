@@ -167,6 +167,7 @@ namespace Harken.Unity.Editor
         public sealed partial class Scope
         {
             /// <summary>The one source actually started for this firing. Unavailable after loss, stop, refresh or ambiguity.</summary>
+            [Obsolete("Use HarkenEditorCatalog.GetSourceWaveforms.")]
             public VnResult GetPlayingWaveform(ActionFiring firing, HarkenEditorCatalog catalog,
                 out HarkenActionWaveform waveform, out string diagnostic)
             {

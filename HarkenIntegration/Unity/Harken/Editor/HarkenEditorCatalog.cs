@@ -214,6 +214,7 @@ namespace Harken.Unity.Editor
             if (result == VnResult.VN_OK) pack = new HarkenEditorPack(snapshot.Actions[name]);
             return result;
         }
+        [Obsolete("Use the source durations of GetSourceWaveforms.")]
         public VnResult GetDuration(string name, out HarkenActionDuration duration, out string diagnostic)
         {
             duration = null;
@@ -221,6 +222,7 @@ namespace Harken.Unity.Editor
             if (result == VnResult.VN_OK) { duration = new HarkenActionDuration(snapshot.Actions[name], Revision); diagnostic = duration.Reason; }
             return result;
         }
+        [Obsolete("Use GetSourceWaveforms.")]
         public VnResult GetWaveform(string name, out float[] samples, out double? durationSeconds, out string diagnostic)
         {
             samples = Array.Empty<float>(); durationSeconds = null;

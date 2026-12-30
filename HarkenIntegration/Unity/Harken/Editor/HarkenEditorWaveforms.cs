@@ -96,7 +96,10 @@ namespace Harken.Unity.Editor
             return WaveformResult;
         }
 
-        /// <summary>All source media in the parent Pack, including embedded Action media. Not a mixed output.</summary>
+        /// <summary>
+        /// Waveforms that Studio exported for the Sounds in this Action's Pack, including embedded Actions.
+        /// Unavailable when the Pack was exported without waveforms. They show the source files, not how the Action plays.
+        /// </summary>
         public VnResult GetSourceWaveforms(string name, out IReadOnlyList<HarkenSourceWaveform> sources, out string diagnostic)
         {
             sources = Array.Empty<HarkenSourceWaveform>();
@@ -110,27 +113,22 @@ namespace Harken.Unity.Editor
             try
             {
                 var entry = snapshot.Actions[name];
-                var references = References(entry);
                 var rows = new List<HarkenSourceWaveform>();
                 long resultBytes = 0;
-                foreach (var media in entry.Media)
+                foreach (WaveReference reference in References(entry).Values)
                 {
-                    if (!references.TryGetValue(media.soundId, out WaveReference reference))
-                    {
-                        rows.Add(new HarkenSourceWaveform(media.soundId, null, 0, 0, null, "No waveform reference for this media."));
-                        continue;
-                    }
                     try
                     {
                         var envelope = Envelope(entry, reference, 1, 0);
                         if (resultBytes + EnvelopeBytes(envelope) > CacheBudget / 2) throw new IOException("Source collection exceeds its display budget.");
                         resultBytes += EnvelopeBytes(envelope);
-                        rows.Add(new HarkenSourceWaveform(media.soundId, reference.File, reference.Start, reference.End, envelope, string.Empty));
+                        rows.Add(new HarkenSourceWaveform(reference.Sound, reference.File, reference.Start, reference.End, envelope, string.Empty));
                     }
-                    catch (Exception ex) { rows.Add(new HarkenSourceWaveform(media.soundId, reference.File, reference.Start, reference.End, null, ex.Message)); }
+                    catch (Exception ex) { rows.Add(new HarkenSourceWaveform(reference.Sound, reference.File, reference.Start, reference.End, null, ex.Message)); }
                 }
                 sources = rows.AsReadOnly();
-                bool complete = rows.Count != 0 && rows.TrueForAll(row => row.Source != null);
+                if (rows.Count == 0) return WaveFailure("No waveforms were exported for this Action.", out diagnostic);
+                bool complete = rows.TrueForAll(row => row.Source != null);
                 if (complete) { Reserve(resultBytes); collectionCache[name] = sources; }
                 diagnostic = complete ? string.Empty : "Some source waveforms are unavailable; inspect each source diagnostic.";
                 WaveformDiagnostic = diagnostic;
@@ -140,6 +138,7 @@ namespace Harken.Unity.Editor
             catch (Exception ex) { sources = Array.Empty<HarkenSourceWaveform>(); return WaveFailure(ex.Message, out diagnostic); }
         }
 
+        [Obsolete("Use GetSourceWaveforms.")]
         public VnResult GetActionPreview(string name, out HarkenActionPreview preview, out string diagnostic)
         {
             preview = null;
@@ -184,6 +183,7 @@ namespace Harken.Unity.Editor
             catch (Exception ex) { preview = null; return WaveFailure(ex.Message, out diagnostic); }
         }
 
+        [Obsolete("Use GetSourceWaveforms.")]
         public VnResult GetActionWaveform(string name, out HarkenActionWaveform waveform, out string diagnostic)
         {
             waveform = null;

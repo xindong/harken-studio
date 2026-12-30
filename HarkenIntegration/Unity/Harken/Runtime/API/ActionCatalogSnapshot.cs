@@ -18,7 +18,6 @@ namespace Harken
             internal ulong?[] ExternalMedia = Array.Empty<ulong?>();
             internal ulong MediaRevision;
             internal VnPackOccurrenceFactV1[] Occurrences;
-            internal VnPackMediaFactV1[] Media;
             internal string Path => (Input.Names.Language.Length == 0 ? "" : Input.Names.Language + "/") + Input.Names.Name;
         }
 
@@ -61,7 +60,7 @@ namespace Harken
                         next.Names.ContainsKey(input.Facts.packStableId) || !roots.Add(input.Names.RootId))
                     { diagnostic = "Duplicate Pack or Action identity: " + name; return VnResult.VN_BAD_PACK; }
                     var entry = new Entry { Input = input, ByteCount = input.ByteCount,
-                        Digest = input.Bytes == null ? null : Hash(input.Bytes), Occurrences = occurrences, Media = media };
+                        Digest = input.Bytes == null ? null : Hash(input.Bytes), Occurrences = occurrences };
                     if (input.ContainmentRoot != null && media.Any(row => row.sampleRate == 0) &&
                         HarkenEngine.TryGetAbi(out var abi) && abi.IsAtLeast(2, 0))
                     {
