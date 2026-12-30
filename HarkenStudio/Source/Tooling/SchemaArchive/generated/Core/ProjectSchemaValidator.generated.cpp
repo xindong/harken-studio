@@ -23613,7 +23613,7 @@ void validateNode2604(const QJsonValue& value, ValidationContext& context, const
 void validateNode2605(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     if (!context.requireTypes(value, {JsonType::String}, path)) return;
-    context.requireEnum(value, QJsonArray{QJsonValue(QStringLiteral("Immediate")), QJsonValue(QStringLiteral("NextBeat")), QJsonValue(QStringLiteral("NextMeasure")), QJsonValue(QStringLiteral("ExitPoint"))}, path);
+    context.requireEnum(value, QJsonArray{QJsonValue(QStringLiteral("Immediate")), QJsonValue(QStringLiteral("NextBeat")), QJsonValue(QStringLiteral("NextBar")), QJsonValue(QStringLiteral("ExitPoint"))}, path);
 }
 
 void validateNode2606(const QJsonValue& value, ValidationContext& context, const QString& path)

@@ -526,7 +526,7 @@ TEST(MusicPack, ReplaceKeepsScheduledRuleAndPlayingSamplesUntilReleased) {
     Fixture f;
     f.MakeMatch(f.Stereo(12288, .25f, 0));
     f.steps = {f.Play(f.music.children.front().target)};
-    f.music.rules.push_back({.stableRuleOrdinal = 6, .exitAt = m::ExitAt::NextMeasure});
+    f.music.rules.push_back({.stableRuleOrdinal = 6, .exitAt = m::ExitAt::NextBar});
     f.music.containers.front().rules = {0, 1};
     ASSERT_TRUE(f.Build());
     auto config = harkentest::MakeNullConfig(8, 256, 48000);
@@ -547,7 +547,7 @@ TEST(MusicPack, ReplaceKeepsScheduledRuleAndPlayingSamplesUntilReleased) {
     const m::Endpoint sound{m::EndpointKind::Child, 0}, none{m::EndpointKind::None};
     m::RuleHandle scheduled;
     ASSERT_EQ(VN_OK, ResolveMusicRule(before, sound, none, scheduled));
-    ASSERT_EQ(m::ExitAt::NextMeasure, scheduled.rule->exitAt);
+    ASSERT_EQ(m::ExitAt::NextBar, scheduled.rule->exitAt);
 
     VnPostActionDesc play{};
     play.structSize = sizeof(play);
@@ -588,7 +588,7 @@ TEST(MusicPack, ReplaceKeepsScheduledRuleAndPlayingSamplesUntilReleased) {
     ASSERT_EQ(VN_OK, ResolveMusicNode(successor.view, successor.ref, &after));
     m::RuleHandle next;
     ASSERT_EQ(VN_OK, ResolveMusicRule(after, sound, none, next));
-    EXPECT_EQ(m::ExitAt::NextMeasure, scheduled.rule->exitAt);
+    EXPECT_EQ(m::ExitAt::NextBar, scheduled.rule->exitAt);
     EXPECT_EQ(m::ExitAt::Immediate, next.rule->exitAt);
     EXPECT_NE(next.ruleRevision, scheduled.ruleRevision);
     EXPECT_EQ(before.selectionFingerprint, after.selectionFingerprint);

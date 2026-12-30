@@ -1005,7 +1005,7 @@
           "VnMusicExitAt": [
             "VN_MUSIC_EXIT_IMMEDIATE",
             "VN_MUSIC_EXIT_NEXT_BEAT",
-            "VN_MUSIC_EXIT_NEXT_MEASURE",
+            "VN_MUSIC_EXIT_NEXT_BAR",
             "VN_MUSIC_EXIT_EXIT_POINT"
           ],
           "VnMusicTransitionReason": [
@@ -3147,8 +3147,8 @@
           "values": {
             "VN_MUSIC_EXIT_EXIT_POINT": 3,
             "VN_MUSIC_EXIT_IMMEDIATE": 0,
-            "VN_MUSIC_EXIT_NEXT_BEAT": 1,
-            "VN_MUSIC_EXIT_NEXT_MEASURE": 2
+            "VN_MUSIC_EXIT_NEXT_BAR": 2,
+            "VN_MUSIC_EXIT_NEXT_BEAT": 1
           }
         },
         "VnMusicTransitionReason": {
@@ -29153,7 +29153,7 @@
       }
     }
   },
-  "contractSha256": "02f94824577a6db2a877e1ef96f1aae0ca2c1a24cfa136c8c256640d98c513a5",
+  "contractSha256": "af953f226695f3943e29ca5e20b31449ccea6130f966d9e73e0ae2f5f02a0a40",
   "kind": "harken-contract-suite-manifest",
   "schemaVersion": 1
 }

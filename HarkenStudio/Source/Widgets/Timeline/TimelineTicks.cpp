@@ -114,7 +114,7 @@ TimelineAxis buildSecondsAxis(const SegmentTimeSpec& spec, const NanosecondPosit
     return axis;
 }
 
-TimelineAxis buildMeasuresAxis(const SegmentTimeSpec& spec, const NanosecondPosition& start,
+TimelineAxis buildBarsAxis(const SegmentTimeSpec& spec, const NanosecondPosition& start,
                                double span, int width, const QFontMetrics& font,
                                ThemeMetrics::Timeline metrics)
 {
@@ -190,7 +190,7 @@ TimelineAxes buildTimelineAxes(const SegmentTimeSpec& spec, const NanosecondPosi
                                const ThemeMetrics::Timeline& metrics)
 {
     return {buildSecondsAxis(spec, start, span, width, font),
-            buildMeasuresAxis(spec, start, span, width, font, metrics)};
+            buildBarsAxis(spec, start, span, width, font, metrics)};
 }
 
 }

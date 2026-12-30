@@ -841,10 +841,10 @@ TEST_F(MusicAuthoringTest, GoingIntoASegmentAndOutAgainKeepsSelectionRowsAndRule
     ASSERT_TRUE(selections.setMatchGrid(grid));
     ASSERT_TRUE(set(lead, "selections", selections.toJson()).success);
     TransitionTableDef table = canonicalTransitionTable();
-    table.rules.front().exitAt = TransitionExitAt::NextMeasure;
+    table.rules.front().exitAt = TransitionExitAt::NextBar;
     TransitionRuleDef silence = canonicalTransitionRule();
     silence.target = TransitionEndpoint::none();
-    silence.exitAt = TransitionExitAt::NextMeasure;
+    silence.exitAt = TransitionExitAt::NextBar;
     silence.fadeOut.durationSeconds = 0.2f;
     ASSERT_TRUE(table.addRule(silence));
     ASSERT_TRUE(set(lead, "transitions", table.toJson()).success);
@@ -1204,7 +1204,7 @@ TEST_F(MusicAuthoringTest, OnlyEditableTransitionFieldsAcceptEdits)
     }
     using Edit = std::pair<const char*, std::function<void(TransitionRuleDef&)>>;
     const std::vector<Edit> edits{
-        {"exitAt", [](auto& rule) { rule.exitAt = TransitionExitAt::NextMeasure; }},
+        {"exitAt", [](auto& rule) { rule.exitAt = TransitionExitAt::NextBar; }},
         {"enterAt", [](auto& rule) { rule.enterAt = TransitionEnterAt::SamePosition; }},
         {"fadeOut", [](auto& rule) { rule.fadeOut.durationSeconds = 1.0f; }},
         {"fadeIn", [](auto& rule) { rule.fadeIn.durationSeconds = 1.0f; }},
@@ -1289,7 +1289,7 @@ TEST_F(MusicAuthoringTest, TransitionsFollowTheirLayerModeAndChildren)
     TransitionRuleDef rule = canonicalTransitionRule();
     rule.source = TransitionEndpoint::of(forest->guid());
     rule.target = TransitionEndpoint::none();
-    rule.exitAt = TransitionExitAt::NextMeasure;
+    rule.exitAt = TransitionExitAt::NextBar;
     ASSERT_TRUE(table.addRule(rule));
     rule.source = TransitionEndpoint::of(cave->guid());
     rule.exitAt.reset();
@@ -1302,12 +1302,12 @@ TEST_F(MusicAuthoringTest, TransitionsFollowTheirLayerModeAndChildren)
         return result;
     };
     using Exit = TransitionExitAt;
-    EXPECT_EQ(exits(), (std::vector{Exit::ExitPoint, Exit::NextMeasure, Exit::ExitPoint}));
+    EXPECT_EQ(exits(), (std::vector{Exit::ExitPoint, Exit::NextBar, Exit::ExitPoint}));
 
     auto* battle = create(nullptr, "Battle", Type::Segment);
     expectReversible("enter a Segment", [&] { ASSERT_TRUE(manager().moveItem(places, battle)); });
     EXPECT_EQ(selection.transitions, table);
-    EXPECT_EQ(exits(), (std::vector{Exit::NextBeat, Exit::NextMeasure, Exit::NextBeat}));
+    EXPECT_EQ(exits(), (std::vector{Exit::NextBeat, Exit::NextBar, Exit::NextBeat}));
 
     ASSERT_TRUE(set(places, "variableResponse", 0).success);
     EXPECT_FALSE(set(places, "transitions", canonicalTransitionTable().toJson()).success);

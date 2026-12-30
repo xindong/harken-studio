@@ -61,7 +61,7 @@ struct Scene : Host {
     }
 #endif
 
-    void World(m::Rule enter = {.exitAt = Exit::NextMeasure, .fadeOut = beatOut},
+    void World(m::Rule enter = {.exitAt = Exit::NextBar, .fadeOut = beatOut},
                Exit leave = Exit::ExitPoint, bool pickup = true) {
         const auto explore = score.Loop(score.Part(.25f, 0, 16, false, 2));
         const auto battle = score.Loop(score.Part(0, .25f, 16, pickup, 1));
@@ -284,9 +284,9 @@ TEST(MusicLiveHost, StopAndSeekCancelOnlyUnsyncedTransitions) {
     }
 }
 
-TEST(MusicLiveHost, ResidentSwitchUsesTheLastWritableBeatAndMeasure) {
+TEST(MusicLiveHost, ResidentSwitchUsesTheLastWritableBeatAndBar) {
     enum class Write { InTime, AtExit, PastCutoff, TargetPitch };
-    for (const auto exit : {Exit::NextBeat, Exit::NextMeasure}) for (const auto write :
+    for (const auto exit : {Exit::NextBeat, Exit::NextBar}) for (const auto write :
             {Write::InTime, Write::AtExit, Write::PastCutoff, Write::TargetPitch}) {
         SCOPED_TRACE(static_cast<unsigned>(write));
         SCOPED_TRACE(static_cast<unsigned>(exit));
@@ -326,7 +326,7 @@ TEST(MusicLiveHost, ResidentSwitchUsesTheLastWritableBeatAndMeasure) {
 }
 
 TEST(MusicLiveHost, LastWritableGridSurvivesReselectionAndAClipEndingInsideTheLead) {
-    for (const auto exit : {Exit::NextBeat, Exit::NextMeasure}) for (bool clipped : {false, true}) {
+    for (const auto exit : {Exit::NextBeat, Exit::NextBar}) for (bool clipped : {false, true}) {
         SCOPED_TRACE(static_cast<unsigned>(exit));
         SCOPED_TRACE(clipped);
         Scene host;
@@ -403,7 +403,7 @@ TEST(MusicLiveHost, ImmediatePickupReportsOnlyThePerformedSourceWhenPostExitIsOf
 }
 #endif
 
-TEST(MusicLiveHost, Case5PickupMeetsTheMeasureAndReturnUsesTheSecondBattleExit) {
+TEST(MusicLiveHost, Case5PickupMeetsTheBarAndReturnUsesTheSecondBattleExit) {
     for (const bool late : {false, true}) {
         SCOPED_TRACE(late);
         Scene host;
@@ -430,7 +430,7 @@ TEST(MusicLiveHost, Case5OnlyAudiblePickupRequiresLeadTimeAndLoopGridContinues) 
         SCOPED_TRACE(i);
         Scene host;
         const bool beat = i == 3 || i == 4;
-        const m::Rule rule{.exitAt = beat ? Exit::NextBeat : Exit::NextMeasure,
+        const m::Rule rule{.exitAt = beat ? Exit::NextBeat : Exit::NextBar,
             .whenLate = i == 1 ? Late::StayOnTime : Late::Postpone,
             .fadeOut = beat ? oneSecond : beatOut, .fadeIn = i == 3 ? oneSecond : m::Fade{}};
         ASSERT_NO_FATAL_FAILURE(host.World(rule, Exit::ExitPoint, i != 2));
@@ -480,10 +480,10 @@ TEST(MusicLiveHost, Case5ExitPointPermitsThePickupToExtendPastTheLastBeat) {
 }
 
 TEST(MusicLiveHost, Case6CancelBeforePickupButReverseAfterAudibleLock) {
-    for (const auto reverse : {Exit::ExitPoint, Exit::NextMeasure}) {
+    for (const auto reverse : {Exit::ExitPoint, Exit::NextBar}) {
         SCOPED_TRACE(static_cast<unsigned>(reverse));
         Scene host;
-        ASSERT_NO_FATAL_FAILURE(host.World({.exitAt = Exit::NextMeasure, .fadeOut = beatOut}, reverse));
+        ASSERT_NO_FATAL_FAILURE(host.World({.exitAt = Exit::NextBar, .fadeOut = beatOut}, reverse));
         ASSERT_NO_FATAL_FAILURE(host.Change(4.25, 1));
         ASSERT_NO_FATAL_FAILURE(host.Change(4.5, 0));
         ASSERT_NO_FATAL_FAILURE(host.Change(5, 1));
@@ -491,7 +491,7 @@ TEST(MusicLiveHost, Case6CancelBeforePickupButReverseAfterAudibleLock) {
         ASSERT_NO_FATAL_FAILURE(host.Through(24));
         host.Check(5.5, .25f, .125f);
         host.Check(5.75, .125f, .125f);
-        if (reverse == Exit::NextMeasure) {
+        if (reverse == Exit::NextBar) {
             host.Check(6, .25f, 0);
             host.Check(7, .25f, 0);
         } else {
@@ -501,7 +501,7 @@ TEST(MusicLiveHost, Case6CancelBeforePickupButReverseAfterAudibleLock) {
         }
         // An early return has already looped at 22 s. Its own two-second
         // exploration tail overlaps the next pass.
-        host.Check(23, reverse == Exit::NextMeasure ? .5f : .25f, 0);
+        host.Check(23, reverse == Exit::NextBar ? .5f : .25f, 0);
 #if HARKEN_ENGINE_DEV
         const auto log = host.Journal();
         EXPECT_TRUE(std::any_of(log.begin(), log.end(), [](const auto& r) {
@@ -526,7 +526,7 @@ TEST(MusicLiveHost, Case7VictoryResolvesSpecificRuleAndDoesNotRetriggerFromAnAli
         const auto victory = s.Part(0, .25f, 8, false, 3);
         const auto world = s.Group({explore, battle, victory}, host.pack.variableId, {
             {.to = thirdChild, .exitAt = Exit::NextBeat, .fadeOut = halfSecond},
-            {.from = firstChild, .to = thirdChild, .exitAt = Exit::NextMeasure, .fadeOut = halfSecond}, {}});
+            {.from = firstChild, .to = thirdChild, .exitAt = Exit::NextBar, .fadeOut = halfSecond}, {}});
         s.ExtraCondition(3, 2);
         ASSERT_NO_FATAL_FAILURE(host.Start(world));
         ASSERT_NO_FATAL_FAILURE(host.Change(2.25, 2));
@@ -655,8 +655,8 @@ TEST(MusicLiveHost, Case10LatestLineReplacesAnUnheardLineAndSilenceCanWakeAtThir
 }
 
 TEST(MusicLiveHost, Case11TwoRowsForTheSameTownDoNotReenterButItsStemStillListens) {
-    enum class Town { Default, Measure, Stem };
-    for (const auto style : {Town::Default, Town::Measure, Town::Stem}) {
+    enum class Town { Default, Bar, Stem };
+    for (const auto style : {Town::Default, Town::Bar, Town::Stem}) {
         SCOPED_TRACE(static_cast<int>(style));
         Scene host;
         auto& s = host.score;
@@ -675,7 +675,7 @@ TEST(MusicLiveHost, Case11TwoRowsForTheSameTownDoNotReenterButItsStemStillListen
         }
         const auto town = s.Loop(segment);
         const auto field = s.Loop(s.Part(0, .25f, 8));
-        const auto exit = style == Town::Measure ? Exit::NextMeasure : Exit::ExitPoint;
+        const auto exit = style == Town::Bar ? Exit::NextBar : Exit::ExitPoint;
         const auto root = s.Group({town, field}, host.pack.variableId, {{.exitAt = exit}});
         auto& shop = s.music.rows.back();
         shop.childOrdinal = shop.occurrenceOrdinal = 0;
@@ -687,7 +687,7 @@ TEST(MusicLiveHost, Case11TwoRowsForTheSameTownDoNotReenterButItsStemStillListen
         host.Check(2.5, .125f * 1.125f, 0, -1);
         host.Check(2.5, style == Town::Stem ? .25f : .125f * 1.125f, 0);
         host.Check(4.5, style == Town::Stem ? .25f : .125f * 1.25f, 0);
-        const double sync = style == Town::Measure ? 6 : 8;
+        const double sync = style == Town::Bar ? 6 : 8;
         EXPECT_EQ(host.start + frame(sync), host.FirstRight());
         host.Check(sync, 0, .25f);
 #if HARKEN_ENGINE_DEV
@@ -713,7 +713,7 @@ TEST(MusicLiveHost, Case12OuterQueueFinishesTheSongButLiveLeavesTheCurrentSectio
         const auto song = s.Group({intro, verse, chorus}, jukebox ? s.inner : VnObjectId{}, {});
         if (scenario == 5 || scenario == 6) s.music.containers.back().queueLoop = {0, 1};
         const auto outro = s.Part(0, .25f, 4);
-        const auto exit = scenario == 2 ? Exit::NextMeasure : scenario == 3 ? Exit::NextBeat :
+        const auto exit = scenario == 2 ? Exit::NextBar : scenario == 3 ? Exit::NextBeat :
             scenario == 4 ? Exit::Immediate : Exit::ExitPoint;
         const auto root = s.Group({song, outro}, show ? VnVariableId{} : host.pack.variableId, {{.exitAt = exit}});
         ASSERT_NO_FATAL_FAILURE(host.Start(root));
@@ -862,7 +862,7 @@ TEST(MusicLiveHost, SourceWildcardOutranksTargetWildcardAndPreEntryCanSuppressTh
         const auto b = s.Part(0, .25f, 4, true);
         const auto match = s.Group({a, b}, host.pack.variableId, {
             {.to = secondChild, .exitAt = Exit::NextBeat},
-            {.from = firstChild, .exitAt = Exit::NextMeasure, .preEntry = pre ? 1u : 0u}, {}});
+            {.from = firstChild, .exitAt = Exit::NextBar, .preEntry = pre ? 1u : 0u}, {}});
         ASSERT_NO_FATAL_FAILURE(host.Start(match));
         ASSERT_NO_FATAL_FAILURE(host.Change(2.25, 1));
         ASSERT_NO_FATAL_FAILURE(host.Through(4.5));
@@ -949,7 +949,7 @@ TEST(MusicLiveHost, AnUnheardTargetCanBeWithdrawnDuringFadeOrReplacedAtTheSameLe
         const auto b = s.Part(0, .25f, 8);
         const auto c = s.Part(0, .125f, 8);
         const auto root = s.Group({a, b, c}, host.pack.variableId, {
-            {.from = firstChild, .to = secondChild, .exitAt = Exit::NextMeasure,
+            {.from = firstChild, .to = secondChild, .exitAt = Exit::NextBar,
              .fadeOut = {.enabled = 1, .offsetNs = -1000000000, .durationNs = 1000000000}},
             {.from = firstChild, .to = thirdChild, .exitAt = Exit::Immediate, .fadeOut = oneSecond}, {}});
         ASSERT_NO_FATAL_FAILURE(host.Start(root));
@@ -1045,7 +1045,7 @@ TEST(MusicLiveHost, ChangingTheUnheardInnerSelectionDoesNotApplyTwoSourceFades) 
     const auto battle = s.Group({low, high}, s.inner, {});
     s.music.containers.back().response = m::Response::Fixed;
     const auto world = s.Group({exploring, battle}, host.pack.variableId, {
-        {.from = firstChild, .to = secondChild, .exitAt = Exit::NextMeasure,
+        {.from = firstChild, .to = secondChild, .exitAt = Exit::NextBar,
          .fadeOut = {.enabled = 1, .offsetNs = -1000000000, .durationNs = 1000000000}}, {}});
     ASSERT_NO_FATAL_FAILURE(host.Start(world));
     ASSERT_NO_FATAL_FAILURE(host.Change(4.25, 1));
@@ -1133,7 +1133,7 @@ TEST(MusicLiveHost, RepetitionBodyContinuesThroughFadeEvenWhenTailIsForbidden) {
 }
 
 TEST(MusicLiveHost, OuterChangeDuringPickupFollowsTheAlreadyCommittedInnerClock) {
-    for (const auto exit : {Exit::ExitPoint, Exit::NextMeasure}) {
+    for (const auto exit : {Exit::ExitPoint, Exit::NextBar}) {
         Scene host;
         auto& s = host.score;
         const auto a = s.Part(.125f, 0, 10);
@@ -1324,7 +1324,7 @@ TEST(MusicLiveHost, ANewExitDuringRecoveryStartsAtTheCurrentSourceLevel) {
     const auto b = s.Part(0, .25f, 8);
     const auto c = s.Part(0, .125f, 8);
     const auto root = s.Group({a, b, c}, host.pack.variableId, {
-        {.from = firstChild, .to = secondChild, .exitAt = Exit::NextMeasure,
+        {.from = firstChild, .to = secondChild, .exitAt = Exit::NextBar,
          .fadeOut = {.enabled = 1, .offsetNs = -1000000000, .durationNs = 1000000000}},
         {.from = firstChild, .to = thirdChild, .exitAt = Exit::Immediate, .fadeOut = oneSecond}, {}});
     ASSERT_NO_FATAL_FAILURE(host.Start(root));
@@ -1346,7 +1346,7 @@ TEST(MusicLiveHost, ANewExitDuringRecoveryStartsAtTheCurrentSourceLevel) {
     host.Stop();
 }
 
-constexpr m::Fade beforeMeasure{.enabled = 1, .offsetNs = -1000000000, .durationNs = 1000000000};
+constexpr m::Fade beforeBar{.enabled = 1, .offsetNs = -1000000000, .durationNs = 1000000000};
 
 void CheckReversedExit(const Scene& host, double withdrawn, std::uint64_t end) {
     const auto begin = host.start + frame(3);
@@ -1369,7 +1369,7 @@ void StartInnerExit(Scene& host, m::Fade fade) {
     const auto b = s.Group({s.Part(0, .125f, 4), s.Part(0, .25f, 4)}, s.inner, {});
     s.music.containers.back().response = m::Response::Fixed;
     ASSERT_NO_FATAL_FAILURE(host.Start(s.Group({a, b}, host.pack.variableId,
-        {{.from = firstChild, .to = secondChild, .exitAt = Exit::NextMeasure, .fadeOut = fade}, {}})));
+        {{.from = firstChild, .to = secondChild, .exitAt = Exit::NextBar, .fadeOut = fade}, {}})));
     ASSERT_NO_FATAL_FAILURE(host.Change(2.25, 1));
 }
 
@@ -1380,7 +1380,7 @@ TEST(MusicLiveHost, InnerReselectionKeepsThePhaseWithinAFlatPartOfTheExitCurve) 
     p.handles = {{.0625f, .875f, .1875f, .625f}, {.375f, .5f, .625f, .5f},
                  {.8125f, .375f, .9375f, .125f}};
     p.curves.push_back({7, {0, 4}, {0, 3}});
-    auto fade = beforeMeasure;
+    auto fade = beforeBar;
     fade.curve = 0;
     ASSERT_NO_FATAL_FAILURE(StartInnerExit(host, fade));
     ASSERT_NO_FATAL_FAILURE(WriteAt(host, host.start + frame(3.5), host.score.inner, 1));
@@ -1397,7 +1397,7 @@ TEST(MusicLiveHost, InnerReselectionKeepsThePhaseWithinAFlatPartOfTheExitCurve) 
 
 TEST(MusicLiveHost, WithdrawingAnInnerReselectionRecoversTheEntireOriginalExit) {
     Scene host;
-    ASSERT_NO_FATAL_FAILURE(StartInnerExit(host, beforeMeasure));
+    ASSERT_NO_FATAL_FAILURE(StartInnerExit(host, beforeBar));
     ASSERT_NO_FATAL_FAILURE(WriteAt(host, host.start + frame(3.25), host.score.inner, 1));
     ASSERT_NO_FATAL_FAILURE(host.Change(3.5, 0));
     ASSERT_NO_FATAL_FAILURE(host.Through(4.25));
@@ -1413,8 +1413,8 @@ TEST(MusicLiveHost, WithdrawingAFutureExitLeavesThePreviousRecoveryIntact) {
     const auto b = s.Part(0, .25f, 4);
     const auto c = s.Part(0, .125f, 4);
     ASSERT_NO_FATAL_FAILURE(host.Start(s.Group({a, b, c}, host.pack.variableId, {
-        {.from = firstChild, .to = secondChild, .exitAt = Exit::NextMeasure, .fadeOut = beforeMeasure},
-        {.from = firstChild, .to = thirdChild, .exitAt = Exit::NextMeasure,
+        {.from = firstChild, .to = secondChild, .exitAt = Exit::NextBar, .fadeOut = beforeBar},
+        {.from = firstChild, .to = thirdChild, .exitAt = Exit::NextBar,
          .fadeOut = {.enabled = 1, .offsetNs = -400000000, .durationNs = 400000000}}, {}})));
     ASSERT_NO_FATAL_FAILURE(host.Change(2.25, 1));
     ASSERT_NO_FATAL_FAILURE(host.Change(3.375, 0));
@@ -1441,7 +1441,7 @@ TEST(MusicLiveHost, AnExitTakesOverTheRecoveryOnANewClipWithoutMultiplyingItTwic
     const auto b = s.Part(0, .25f, 4);
     const auto c = s.Part(0, .125f, 4);
     ASSERT_NO_FATAL_FAILURE(host.Start(s.Group({a, b, c}, host.pack.variableId, {
-        {.from = firstChild, .to = secondChild, .exitAt = Exit::NextMeasure, .fadeOut = beforeMeasure},
+        {.from = firstChild, .to = secondChild, .exitAt = Exit::NextBar, .fadeOut = beforeBar},
         {.from = firstChild, .to = thirdChild, .exitAt = Exit::Immediate, .fadeOut = oneSecond}, {}})));
     ASSERT_NO_FATAL_FAILURE(host.Change(2.25, 1));
     ASSERT_NO_FATAL_FAILURE(host.Change(3.375, 0));
@@ -1470,8 +1470,8 @@ TEST(MusicLiveHost, InnerReselectionDuringTwoEnvelopesPreservesBothSourceCurves)
         const auto c = s.Group({s.Part(0, .125f, 4), s.Part(0, .25f, 4)}, s.inner, {});
         s.music.containers.back().response = m::Response::Fixed;
         ASSERT_NO_FATAL_FAILURE(host.Start(s.Group({a, b, c}, host.pack.variableId, {
-            {.from = firstChild, .to = secondChild, .exitAt = Exit::NextMeasure, .fadeOut = beforeMeasure},
-            {.from = firstChild, .to = thirdChild, .exitAt = Exit::NextMeasure,
+            {.from = firstChild, .to = secondChild, .exitAt = Exit::NextBar, .fadeOut = beforeBar},
+            {.from = firstChild, .to = thirdChild, .exitAt = Exit::NextBar,
              .fadeOut = {.enabled = 1, .offsetNs = -400000000, .durationNs = 400000000}}, {}})));
         ASSERT_NO_FATAL_FAILURE(host.Change(2.25, 1));
         ASSERT_NO_FATAL_FAILURE(host.Change(3.375, 0));

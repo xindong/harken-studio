@@ -5,6 +5,7 @@
 #include "Core/QtControlSkin.h"
 #include "Core/ThemeManager.h"
 
+#include <QFocusEvent>
 #include <QFontMetrics>
 #include <QPainter>
 
@@ -99,6 +100,20 @@ bool TimelineLaneCell::isOnHandle(const QPoint& point) const
     return handle_->geometry().contains(point);
 }
 
+void TimelineLaneCell::focusInEvent(QFocusEvent* event)
+{
+    if (event->reason() == Qt::TabFocusReason || event->reason() == Qt::BacktabFocusReason) framed_ = true;
+    emit focused();
+    QWidget::focusInEvent(event);
+}
+
+void TimelineLaneCell::mousePressEvent(QMouseEvent* event)
+{
+    framed_ = false;
+    update();
+    QWidget::mousePressEvent(event);
+}
+
 void TimelineLaneCell::paintEvent(QPaintEvent*)
 {
     const auto theme = ThemeManager::instance().snapshot();
@@ -106,6 +121,7 @@ void TimelineLaneCell::paintEvent(QPaintEvent*)
     const int border = theme->ui.metrics.borderWidth;
     QPainter painter(this);
     painter.fillRect(rect(), theme->domains.timeline.trackHeaderBackground);
+    if (states_.testFlag(State::Selected)) painter.fillRect(rect(), theme->domains.timeline.trackSelected);
     if (states_.testFlag(State::DropTarget)) painter.fillRect(rect(), colors.dropTargetOverlay);
     paintTimelineLane(painter, rect(), layout_, icon_, name_, divided_);
     if (!layout_.condition.isEmpty()) {
@@ -116,7 +132,7 @@ void TimelineLaneCell::paintEvent(QPaintEvent*)
     }
     if (states_.testFlag(State::Lifted))
         painter.fillRect(0, 0, width(), border, theme->domains.timeline.border);
-    if (hasFocus()) {
+    if (hasFocus() && framed_) {
         painter.setPen(QPen(colors.activated, border));
         painter.drawRect(rect().adjusted(0, 0, -border, -border));
     }

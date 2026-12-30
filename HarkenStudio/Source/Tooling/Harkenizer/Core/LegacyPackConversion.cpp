@@ -67,7 +67,7 @@ std::optional<QString> ruleLimitation(const VSelection& selection, bool contentP
         switch (effective.exitAt.value) {
         case TransitionExitAt::Immediate: break;
         case TransitionExitAt::NextBeat: return unsupported("Exit At Next Beat");
-        case TransitionExitAt::NextMeasure: return unsupported("Exit At Next Measure");
+        case TransitionExitAt::NextBar: return unsupported("Exit At Next Bar");
         case TransitionExitAt::ExitPoint:
             if (contentPastExit) return unsupported("transitions at an Exit Point before the end of the content");
             break;

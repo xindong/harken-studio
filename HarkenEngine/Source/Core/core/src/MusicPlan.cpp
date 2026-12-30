@@ -210,11 +210,11 @@ struct SourceGrid {
 
     VnResult Next(Section& section, U64 after, Change& change, bool& found) const {
         found = false;
-        const auto measure = change.requestedExit == ExitAt::NextMeasure;
+        const auto bar = change.requestedExit == ExitAt::NextBar;
         auto active = section;
         while (active.clock) {
             Instant next;
-            if (NextGrid(*active.clock, active.ticks, active.entry, read.mixRate, Limit(after), measure, next) &&
+            if (NextGrid(*active.clock, active.ticks, active.entry, read.mixRate, Limit(after), bar, next) &&
                 Nonnegative(next.frame) <= active.through) {
                 found = true;
                 section = active;
@@ -558,7 +558,7 @@ VnResult Schedule(const SourceGrid& grid, Section& section, TargetWindow& target
         if (change.sync == previous) return VN_INVALID_ARG;
         previous = change.sync;
         if (change.actualExit != ExitAt::Immediate) change.timingReason = Reason::Postponed;
-        if (section.clock && (change.actualExit == ExitAt::NextBeat || change.actualExit == ExitAt::NextMeasure)) {
+        if (section.clock && (change.actualExit == ExitAt::NextBeat || change.actualExit == ExitAt::NextBar)) {
             bool found = false;
             const auto rc = grid.Next(section, change.sync, change, found);
             if (rc != VN_OK) return rc;
@@ -605,7 +605,7 @@ VnResult Schedule(const SourceGrid& grid, Section& section, TargetWindow& target
         const bool stopAtExit = change.actualExit == ExitAt::ExitPoint || section.exhausted;
         if (!rule.postExit && stopAtExit) cut = std::min(cut, end);
         if (!out && rule.postExit) cut = stopAtExit ? end : std::max(cut, end);
-        // On a beat or measure seam the next repetition still contributes
+        // On a beat or bar seam the next repetition still contributes
         // body audio. Cut handles Post-Exit separately for each old row.
         if (out && stopAtExit) cut = std::min(cut, end);
     }
@@ -1613,14 +1613,14 @@ bool HasWritableGridPoint(const ReadContext& read, const TreePlan& plan, const C
     if (RuleFor(read, owner.resourceClosureToken, owner.node, from, target, rule, Retained(c, owner.id)) != VN_OK)
         return false;
     const auto exit = rule.rule->exitAt;
-    if (exit != ExitAt::NextBeat && exit != ExitAt::NextMeasure) return false;
+    if (exit != ExitAt::NextBeat && exit != ExitAt::NextBar) return false;
     Section section;
     std::vector<InstanceId> locks;
     if (ResolveSection(plan, c, owner, id, first, section, locks) != VN_OK || !section.clock) return false;
     Instant point;
     const auto after = std::max(motive.due, first ? first - 1 : 0);
     return NextGrid(*section.clock, section.ticks, section.entry, read.mixRate, Limit(after),
-                    exit == ExitAt::NextMeasure, point) &&
+                    exit == ExitAt::NextBar, point) &&
            owner.window.Contains(Nonnegative(point.frame)) && Nonnegative(point.frame) <= section.through &&
            Nonnegative(point.frame) < motive.immutableThroughExclusive;
 }

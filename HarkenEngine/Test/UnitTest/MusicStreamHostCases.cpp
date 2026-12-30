@@ -1834,7 +1834,7 @@ void CheckFadeReselection(FadeRead mode) {
     const auto inner = score.Group({x, y}, score.inner, {});
     f.music.containers.back().response = m::Response::Fixed;
     f.rootId = score.Group({old, inner}, f.variableId, {
-        {.from = firstChild, .to = secondChild, .exitAt = m::ExitAt::NextMeasure,
+        {.from = firstChild, .to = secondChild, .exitAt = m::ExitAt::NextBar,
          .fadeOut = {.enabled = 1, .offsetNs = -1000000000, .durationNs = 1000000000}}, {}}).stableId;
     f.additionalMedia[0].stream = mode != FadeRead::ResidentToStream;
     f.additionalMedia.back().stream = mode != FadeRead::StreamToResident;

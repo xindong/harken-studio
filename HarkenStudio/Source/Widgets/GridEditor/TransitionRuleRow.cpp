@@ -63,7 +63,7 @@ TransitionRuleRow::TransitionRuleRow(TableWidget* table, int index)
     exitAt_ = buildChoice(TransitionColumn::ExitAt, QStringLiteral("transitionExitAt"),
         QStringLiteral("transition.exitAt"),
         std::array{TransitionExitAt::Immediate, TransitionExitAt::NextBeat,
-                   TransitionExitAt::NextMeasure, TransitionExitAt::ExitPoint},
+                   TransitionExitAt::NextBar, TransitionExitAt::ExitPoint},
         std::function([](TransitionRuleDef& rule, TransitionExitAt value) { rule.exitAt = value; }),
         tr("Set Transition Exit At"));
     enterAt_ = buildChoice(TransitionColumn::EnterAt, QStringLiteral("transitionEnterAt"),

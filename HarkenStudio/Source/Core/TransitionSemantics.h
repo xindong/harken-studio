@@ -20,7 +20,7 @@ enum class TransitionExitAt : uint8_t
 {
     Immediate = 0,
     NextBeat,
-    NextMeasure,
+    NextBar,
     ExitPoint
 };
 

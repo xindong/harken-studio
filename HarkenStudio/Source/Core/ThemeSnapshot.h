@@ -819,6 +819,7 @@ struct DomainColors
         QColor grid;
         QColor trackHeaderBackground;
         QColor trackBackground;
+        QColor trackSelected;
         QColor exit;
         QColor clip;
         QColor emergenceMarker;

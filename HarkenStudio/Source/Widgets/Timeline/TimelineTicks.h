@@ -39,7 +39,7 @@ struct TimelineAxis
 struct TimelineAxes
 {
     TimelineAxis seconds;
-    TimelineAxis measures;
+    TimelineAxis bars;
 };
 
 QString formatTimelineBar(int64_t ticks, const SegmentTimeSpec& spec);
@@ -53,7 +53,7 @@ TimelineTickSet buildTimelineTicks(const SegmentTimeSpec& spec,
                                    const ThemeMetrics::Timeline& metrics,
                                    int pixelOrigin = 0);
 
-// Both axes place their ticks in nanoseconds; the measures grid counts in ticks.
+// Both axes place their ticks in nanoseconds; the bars grid counts in ticks.
 TimelineAxes buildTimelineAxes(const SegmentTimeSpec& spec, const NanosecondPosition& start,
                                double span, int width, const QFontMetrics& font,
                                const ThemeMetrics::Timeline& metrics);

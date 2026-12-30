@@ -80,10 +80,10 @@ bool Scale(Instant span, U64 count, Instant& out) noexcept {
 }
 
 bool NextGrid(const Clock& clock, I64 exitTick, Instant entry, U32 rate,
-              I64 after, bool measure, Instant& out) noexcept {
+              I64 after, bool bar, Instant& out) noexcept {
     if (clock.numerator == 0 || clock.denominator == 0 || 3840 % clock.denominator ||
         exitTick < 0) return false;
-    const I64 interval = I64{3840} / clock.denominator * (measure ? clock.numerator : 1u);
+    const I64 interval = I64{3840} / clock.denominator * (bar ? clock.numerator : 1u);
     auto point = [&](I64 tick, Instant& result) {
         return ToInstant(tick, rate, &clock, result) && Add(entry, result, result);
     };

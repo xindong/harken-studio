@@ -545,6 +545,11 @@ const QVector<ThemeColorRole>& studioDefaultColorRoles()
          {
              {QStringLiteral("timeline.trackBackground"), std::nullopt},
          }},
+        {QStringLiteral("local.timeline.track.selected"),
+         QStringLiteral("Header and body rows of the selected timeline track."),
+         {
+             {QStringLiteral("timeline.trackSelected"), std::nullopt},
+         }},
         {QStringLiteral("local.timeline.clip.background"),
          QStringLiteral("Base color of timeline clips without an assigned object color."),
          {

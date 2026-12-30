@@ -53,6 +53,6 @@ Preferences → Shortcuts 为每个命令保存一个键序列。macOS 列为默
 | 可排序表格行 | Alt+↑ / ↓ | 上移或下移所选行 |
 | Transition | Delete | 删除所选可删除规则 |
 | Timeline 编辑游标可见时 | Home / End | 移到内容开头或结尾 |
-| Timeline 左侧轨道，按 Tab 选中 | F2、Alt+↑ / ↓ | 重命名，在同一层内上移或下移 |
+| Timeline 中有选中的轨道时 | F2、Alt+↑ / ↓ | 重命名，在同一层内上移或下移 |
 | Timeline 拖动、框选、放置预览 | Esc | 取消当前操作 |
 | 分段数值编辑 | Return、Enter 或失焦 / Esc | 提交 / 取消 |

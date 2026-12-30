@@ -31,6 +31,7 @@ public:
     void rebuildCells();
     void arrangeCells();
     void refreshTexts();
+    void showSelection();
     int laneAt(const QPoint& point) const;
     int laneOffset(int lane) const;
     bool isLifted(int lane) const;
@@ -70,7 +71,6 @@ private:
     void placeEditor();
     void lift(int lane);
     void followPointer();
-    int focusedLane() const;
     void acceptDrag(QDropEvent* event, bool commit);
     void setDropTarget(int lane);
     void paintAmplitudeRuler(QPainter& painter) const;

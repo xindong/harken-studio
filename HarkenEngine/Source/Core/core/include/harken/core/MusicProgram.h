@@ -109,7 +109,7 @@ struct Endpoint {
     U32 childOrdinal = absent;
     bool operator==(const Endpoint&) const = default;
 };
-enum class ExitAt : U32 { Immediate = 0, NextBeat = 1, NextMeasure = 2, ExitPoint = 3 };
+enum class ExitAt : U32 { Immediate = 0, NextBeat = 1, NextBar = 2, ExitPoint = 3 };
 enum class EnterAt : U32 { EntryPoint = 0, SamePosition = 1 };
 enum class Late : U32 { Postpone = 0, StayOnTime = 1 };
 struct GainCurve {

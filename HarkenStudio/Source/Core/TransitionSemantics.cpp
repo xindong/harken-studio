@@ -54,7 +54,7 @@ struct Named
 constexpr std::array kExitAt{
     Named{TransitionExitAt::Immediate, "Immediate"},
     Named{TransitionExitAt::NextBeat, "NextBeat"},
-    Named{TransitionExitAt::NextMeasure, "NextMeasure"},
+    Named{TransitionExitAt::NextBar, "NextBar"},
     Named{TransitionExitAt::ExitPoint, "ExitPoint"}};
 constexpr std::array kEnterAt{
     Named{TransitionEnterAt::EntryPoint, "EntryPoint"},

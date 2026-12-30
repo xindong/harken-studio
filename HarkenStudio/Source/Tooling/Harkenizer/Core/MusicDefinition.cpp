@@ -497,7 +497,7 @@ private:
 
 static_assert(static_cast<unsigned>(TransitionExitAt::Immediate) == HK_PACK_MUSIC_EXIT_IMMEDIATE);
 static_assert(static_cast<unsigned>(TransitionExitAt::NextBeat) == HK_PACK_MUSIC_EXIT_NEXT_BEAT);
-static_assert(static_cast<unsigned>(TransitionExitAt::NextMeasure) == HK_PACK_MUSIC_EXIT_NEXT_MEASURE);
+static_assert(static_cast<unsigned>(TransitionExitAt::NextBar) == HK_PACK_MUSIC_EXIT_NEXT_BAR);
 static_assert(static_cast<unsigned>(TransitionExitAt::ExitPoint) == HK_PACK_MUSIC_EXIT_POINT);
 static_assert(static_cast<unsigned>(TransitionEnterAt::EntryPoint) == HK_PACK_MUSIC_ENTER_ENTRY_POINT);
 static_assert(static_cast<unsigned>(TransitionEnterAt::SamePosition) == HK_PACK_MUSIC_ENTER_SAME_POSITION);

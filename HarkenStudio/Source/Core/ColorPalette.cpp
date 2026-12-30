@@ -173,6 +173,7 @@ static ColorPalette createDarkPalette(const ThemeSnapshot& base)
         {"local.timeline.ruler.background.minor", "#1B1D20"},
         {"local.timeline.track.background.header", "#15171A"},
         {"local.timeline.track.background.body", "#101215"},
+        {"local.timeline.track.selected", "#22252A"},
         {"local.timeline.clip.background", "#2A7FD4"},
         {"local.timeline.marker.entry", "#C9AF45"},
         {"local.timeline.marker.exit", "#F0524F"},

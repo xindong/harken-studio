@@ -56,11 +56,11 @@ TimelineRuler::TimelineRuler(TimelineEditorPanel* panel, QWidget* parent)
     menu->addSection(tr("Ruler"));
     axisModes_ = new QActionGroup(menu);
     addChoice(axisModes_, tr("Seconds"), "timelineAxisSeconds", int(AxisMode::Seconds));
-    addChoice(axisModes_, tr("Measure-Beats"), "timelineAxisMeasureBeats", int(AxisMode::MeasureBeats));
-    addChoice(axisModes_, tr("Seconds with Measure-Beats"), "timelineAxisSecondsWithMeasureBeats",
-              int(AxisMode::SecondsWithMeasureBeats));
-    addChoice(axisModes_, tr("Measure-Beats with Seconds"), "timelineAxisMeasureBeatsWithSeconds",
-              int(AxisMode::MeasureBeatsWithSeconds));
+    addChoice(axisModes_, tr("Bars-Beats"), "timelineAxisBarsBeats", int(AxisMode::BarsBeats));
+    addChoice(axisModes_, tr("Seconds with Bars-Beats"), "timelineAxisSecondsWithBarsBeats",
+              int(AxisMode::SecondsWithBarsBeats));
+    addChoice(axisModes_, tr("Bars-Beats with Seconds"), "timelineAxisBarsBeatsWithSeconds",
+              int(AxisMode::BarsBeatsWithSeconds));
     timeBaseSection_ = menu->addSection(tr("Time Base"));
     timeBases_ = new QActionGroup(menu);
     addChoice(timeBases_, tr("Absolute"), "timelineTimeBaseAbsolute", int(TimeBase::Absolute))

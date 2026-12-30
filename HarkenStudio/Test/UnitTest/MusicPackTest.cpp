@@ -404,7 +404,7 @@ TEST_F(MusicPackTest, PhrasesKeepTheirPickupsTailsAndFades)
     repeat(battle, fight, 0);
     match(world, threat, {explore, battle}, true);
     auto toBattle = rule(TransitionEndpoint::of(explore->guid()), TransitionEndpoint::of(battle->guid()),
-                         TransitionExitAt::NextMeasure);
+                         TransitionExitAt::NextBar);
     toBattle.fadeOut = fade(0.5f, -0.5f);
     rules(world, {toBattle});
     const auto* action = play(world);
@@ -430,7 +430,7 @@ TEST_F(MusicPackTest, PartsFollowTheirSegment)
     match(lead, intensity, {low, high, nullptr}, true);
     auto change = rule(TransitionEndpoint::any(), TransitionEndpoint::any());
     change.fadeOut = change.fadeIn = fade(0.2f);
-    rules(lead, {change, rule(TransitionEndpoint::any(), TransitionEndpoint::none(), TransitionExitAt::NextMeasure)});
+    rules(lead, {change, rule(TransitionEndpoint::any(), TransitionEndpoint::none(), TransitionExitAt::NextBar)});
     const auto* all = play(music);
     const auto* alone = play(high);
     const auto result = exportPacks();
@@ -506,7 +506,7 @@ TEST_F(MusicPackTest, AnAuditionMovesToAnyPosition)
     auto* tense = queue(music, "Tense", 0);
     auto* chase = phrase(tense, "Chase", 0, 4, 0);
     match(music, mood, {tense, calm}, true);
-    rules(music, {rule(TransitionEndpoint::any(), TransitionEndpoint::any(), TransitionExitAt::NextMeasure)});
+    rules(music, {rule(TransitionEndpoint::any(), TransitionEndpoint::any(), TransitionExitAt::NextBar)});
     place(score, music, nanoseconds(2), nanoseconds(8));
     moveMarker(scene, MarkerKind::Exit, nanoseconds(12));
     const auto expected = mix({{chase, -1, 0, 1}, {rest, 1, 0, 3}}, 4);

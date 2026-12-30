@@ -72,6 +72,8 @@ void drawViewport(QPainter& painter,
     for (const TimelineLaneRect& lane : data.laneRects) {
         background -= lane.rect;
         painter.fillRect(lane.rect, style.timeline.trackBackground);
+        if (lane.selected)
+            painter.fillRect(lane.rect, style.timeline.trackSelected);
         if (lane.dropTarget)
             painter.fillRect(lane.rect, style.dropTarget);
         if (lane.accent.isValid())
@@ -205,6 +207,8 @@ void drawClipItem(QPainter& painter,
     const QRect title(item.rect.topLeft(), QSize(item.rect.width(),
         std::min(item.rect.height(), titleHeight)));
     painter.fillRect(title, style.timeline.trackBackground);
+    if (item.trackSelected)
+        painter.fillRect(title, style.timeline.trackSelected);
     painter.fillRect(title, clipTitleFill(item, style));
     drawClipChrome(painter, item, style, labelRect, metrics);
     painter.restore();

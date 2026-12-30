@@ -27,7 +27,6 @@
 #include <QMouseEvent>
 #include <QPaintEvent>
 #include <QPainter>
-#include <QShortcut>
 #include <QShowEvent>
 #include <QTimer>
 #include <QUuid>
@@ -61,13 +60,6 @@ TimelineHeaderColumn::TimelineHeaderColumn(TimelineEditorPanel* panel, QWidget* 
         panel_->setVerticalScroll(panel_->verticalScroll() + panel_->verticalEdgeScrollStep(grab_->pointer));
         followPointer();
     });
-    for (const auto& [key, direction] : {std::pair{Qt::Key_Up, -1}, std::pair{Qt::Key_Down, 1}}) {
-        auto* shortcut = new QShortcut(QKeySequence(Qt::ALT | key), this);
-        shortcut->setContext(Qt::WidgetWithChildrenShortcut);
-        connect(shortcut, &QShortcut::activated, this, [this, step = direction] {
-            panel_->stepLane(focusedLane(), step);
-        });
-    }
 }
 
 TimelineHeaderGrid TimelineHeaderColumn::grid(int levels) const
@@ -80,6 +72,7 @@ TimelineHeaderGrid TimelineHeaderColumn::grid(int levels) const
 TimelineLaneCell* TimelineHeaderColumn::createCell(const QUuid& guid)
 {
     auto* cell = new TimelineLaneCell(guid, this);
+    connect(cell, &TimelineLaneCell::focused, this, [this, guid] { panel_->selectLane(panel_->laneIndex(guid)); });
     cell->show();
     return cell;
 }
@@ -102,6 +95,13 @@ void TimelineHeaderColumn::rebuildCells()
     qDeleteAll(previous);
     for (size_t cell = 1; cell < cells_.size(); ++cell) setTabOrder(cells_[cell - 1], cells_[cell]);
     refreshTexts();
+    showSelection();
+}
+
+void TimelineHeaderColumn::showSelection()
+{
+    for (int lane = 0; lane < std::ssize(cells_); ++lane)
+        cells_[lane]->setState(TimelineLaneCell::State::Selected, panel_->isLaneSelected(lane));
 }
 
 void TimelineHeaderColumn::refreshTexts()
@@ -126,13 +126,6 @@ int TimelineHeaderColumn::laneAt(const QPoint& point) const
 {
     const auto cell = std::find_if(cells_.begin(), cells_.end(),
         [&point](const TimelineLaneCell* candidate) { return candidate->geometry().contains(point); });
-    return cell == cells_.end() ? -1 : static_cast<int>(cell - cells_.begin());
-}
-
-int TimelineHeaderColumn::focusedLane() const
-{
-    const auto cell = std::find_if(cells_.begin(), cells_.end(),
-        [](const TimelineLaneCell* candidate) { return candidate->hasFocus(); });
     return cell == cells_.end() ? -1 : static_cast<int>(cell - cells_.begin());
 }
 
@@ -183,8 +176,13 @@ void TimelineHeaderColumn::cancelReorder()
 void TimelineHeaderColumn::mousePressEvent(QMouseEvent* event)
 {
     const QPoint point = event->position().toPoint();
-    const int lane = event->button() == Qt::LeftButton && !reorder_->isActive() ? laneAt(point) : -1;
-    if (lane < 0 || !cells_[lane]->isOnHandle(cells_[lane]->mapFromParent(point))) {
+    const int lane = laneAt(point);
+    if (!reorder_->isActive()) {
+        panel_->selectLane(lane);
+        if (lane >= 0) cells_[lane]->setFocus(Qt::MouseFocusReason);
+    }
+    if (event->button() != Qt::LeftButton || reorder_->isActive() || lane < 0
+        || !cells_[lane]->isOnHandle(cells_[lane]->mapFromParent(point))) {
         QWidget::mousePressEvent(event);
         return;
     }
@@ -230,7 +228,7 @@ void TimelineHeaderColumn::mouseDoubleClickEvent(QMouseEvent* event)
 
 void TimelineHeaderColumn::keyPressEvent(QKeyEvent* event)
 {
-    if (event->key() == Qt::Key_F2 && focusedLane() >= 0) renameLane(panel_->laneGuid(focusedLane()));
+    if (event->key() == Qt::Key_F2 && panel_->selectedLane() >= 0) panel_->renameSelectedLane();
     else QWidget::keyPressEvent(event);
 }
 
@@ -425,6 +423,7 @@ void TimelineHeaderColumn::contextMenuEvent(QContextMenuEvent* event)
         return;
     }
     const int lane = laneAt(event->pos());
+    panel_->selectLane(lane);
     QMenu* menu = lane < 0 ? new QMenu(this) : createLaneMenu(lane);
     if (lane < 0) panel_->addPartActions(*menu, panel_->boundItem());
     menu->exec(event->globalPos());
