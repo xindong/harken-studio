@@ -22,6 +22,8 @@
 #include "ProjectManager.h"
 #include "Tooling/Harkenizer/Core/CurrentWorldProjectAdapter.h"
 #include "UndoCommands.h"
+#include "Widgets/Blueprint/SignalPathEditing.h"
+#include "Widgets/Blueprint/SignalPathScope.h"
 #include "Widgets/Common/CountSpinBox.h"
 #include "Widgets/Common/ListFooter.h"
 #include "Widgets/GridEditor/DiscreteGridWidget.h"
@@ -212,6 +214,20 @@ protected:
         ASSERT_TRUE(undo.redo());
         ASSERT_EQ(snapshot(), after);
         expectSettled();
+    }
+
+    static bool dropInBlueprint(const std::vector<ProjectItem*>& items, const ProjectItem* target)
+    {
+        const auto graph = buildProjectSignalPathGraph(*manager().currentProject(), {});
+        const auto endpoint = [&graph](const ProjectItem* item) {
+            const auto node = std::find_if(graph.nodes.begin(), graph.nodes.end(),
+                [item](const auto& candidate) { return candidate.key.objectGuid == item->guid(); });
+            return SignalPathEndpoint{static_cast<size_t>(node - graph.nodes.begin()), 0};
+        };
+        std::vector<SignalPathEndpoint> sources;
+        for (const ProjectItem* item : items) sources.push_back(endpoint(item));
+        auto plan = prepareSignalPathNodeDrop(graph, sources, endpoint(target));
+        return plan.ok() && applySignalPathConnect(std::move(plan));
     }
 
     static void expectIndexed()
@@ -674,6 +690,45 @@ TEST_F(MusicAuthoringTest, EnteringASegmentWrapsContentAndKeepsReferences)
     expectReversible("delete a referenced child", [&] { ASSERT_TRUE(manager().deleteItem(lead->children().front().get())); });
     EXPECT_TRUE(lead->comp<VSelection>()->matchGrid().rows.front().target.isNull());
     EXPECT_EQ(lead->comp<VSelection>()->matchGrid().rows.size(), 4u);
+}
+
+TEST_F(MusicAuthoringTest, DropsInTheBlueprintAreOneStepWhereverTheyLand)
+{
+    auto* battle = create(nullptr, "Battle", Type::Segment);
+    auto* layers = create(battle, "Layers", Type::Container);
+    auto* inner = create(layers, "Inner", Type::Container);
+    auto* list = create(nullptr, "List", Type::Container);
+    ASSERT_TRUE(battle && layers && inner && list);
+    for (ProjectItem* target : {layers, inner, battle, list}) {
+        SCOPED_TRACE(target->name().toStdString());
+        auto* hit = create(nullptr, "Hit", Type::Sound);
+        auto* fills = create(nullptr, "Fills", Type::Container);
+        auto* bass = create(nullptr, "Bass", Type::Track);
+        ASSERT_TRUE(hit && fills && bass && create(fills, "Fill", Type::Sound));
+        ASSERT_TRUE(set(fills, "playType", 1).success);
+        if (target != battle)
+            expectReversible("a Sound", [&] { ASSERT_TRUE(dropInBlueprint({hit}, target)); });
+        expectReversible("a Queue and a Track", [&] { ASSERT_TRUE(dropInBlueprint({fills, bass}, target)); });
+    }
+}
+
+TEST_F(MusicAuthoringTest, ADropInTheBlueprintIsUndoneOnceLaterEditsAre)
+{
+    auto& undo = UndoRedoManager::instance();
+    auto* list = create(nullptr, "List", Type::Container);
+    auto* other = create(nullptr, "Other", Type::Container);
+    create(list, "One", Type::Sound);
+    auto* two = create(list, "Two", Type::Sound);
+    create(list, "Three", Type::Sound);
+    undo.clear();
+    const std::string before = snapshot();
+    ASSERT_TRUE(dropInBlueprint({two}, other));
+    const std::string dropped = snapshot();
+    ASSERT_EQ(manager().duplicateItems({list->children().front().get()}).size(), 1u);
+    ASSERT_TRUE(undo.undo());
+    ASSERT_EQ(snapshot(), dropped);
+    ASSERT_TRUE(undo.undo());
+    EXPECT_EQ(snapshot(), before);
 }
 
 TEST_F(MusicAuthoringTest, MovingTracksBetweenLayersKeepsTheirTiming)
@@ -1869,7 +1924,7 @@ TEST_F(MusicAuthoringTest, RandomEditsStaySettledReversibleAndSaveable)
             ProjectItem* item = pick(items);
             ProjectItem* other = pick(items);
             const int entries = UndoRedoManager::instance().undoStack()->index();
-            switch (random.bounded(10)) {
+            switch (random.bounded(11)) {
             case 0: case 1: manager().createItem(item, QStringLiteral("New"), types[random.bounded(4)]); break;
             case 2: manager().moveItem(item, other); break;
             case 3:
@@ -1903,6 +1958,7 @@ TEST_F(MusicAuthoringTest, RandomEditsStaySettledReversibleAndSaveable)
                 else if (item->type == Type::Segment)
                     set(item, "time", QJsonObject{{QStringLiteral("tempo"), 60 + int(random.bounded(3)) * 60}});
                 break;
+            case 10: dropInBlueprint({item}, other); break;
             }
             expectSettled();
             if (step % 5 == 0) {
