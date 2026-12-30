@@ -209,9 +209,9 @@ protected:
     }
 
     // Without a sound device only the peak of each block can be read, and playback may start anywhere in a block.
-    // With a position, the audition moves there as soon as it plays. It has to be silent until then.
+    // With a `position` the audition moves there as soon as it plays, and it has to be silent until then.
     void expectAuditionPlays(const ProjectItem& item, const std::vector<Change>& changes, const std::vector<double>& expected,
-                             std::optional<double> position = std::nullopt)
+                             std::optional<double> position = std::nullopt, std::optional<double> start = std::nullopt)
     {
         SCOPED_TRACE("auditioning " + item.name().toStdString());
         auto& engine = AudioEngine::instance();
@@ -256,13 +256,15 @@ protected:
         };
         peak();
         AuditionManager audition(&engine);
-        const uint32_t playing = audition.playItem(item);
+        const uint32_t playing = audition.playItem(item, 0, start ? std::optional(frames(*start)) : std::nullopt);
         ASSERT_NE(0u, playing) << audition.lastPlayReason().toStdString();
         if (position) {
             waiting.restart();
             while (!seek && waiting.elapsed() < 5000) {
                 service();
-                seek = engine.seekAction(audition.getAudition(playing).playbackHandle, {}, *position * 1000, false).operationId;
+                const auto handle = audition.getAudition(playing).playbackHandle;
+                seek = (item.type == Type::Action ? engine.seekAction(handle, {}, *position * 1000, false)
+                                                  : engine.seekPreviewPlayable(handle, *position * 1000)).operationId;
             }
             ASSERT_NE(0u, seek);
             peak();
@@ -505,7 +507,32 @@ TEST_F(MusicPackTest, AnAuditionMovesToAnyPosition)
     rules(music, {rule(TransitionEndpoint::any(), TransitionEndpoint::any(), TransitionExitAt::NextMeasure)});
     place(score, music, nanoseconds(2), nanoseconds(8));
     moveMarker(scene, MarkerKind::Exit, nanoseconds(12));
-    expectAuditionPlays(*play(scene), {{0.5, mood, 1}}, mix({{chase, -1, 0, 1}, {rest, 1, 0, 3}}, 4), 7);
+    const auto expected = mix({{chase, -1, 0, 1}, {rest, 1, 0, 3}}, 4);
+    expectAuditionPlays(*play(scene), {{0.5, mood, 1}}, expected, 7);
+    expectAuditionPlays(*scene, {{0.5, mood, 1}}, expected, 7);
+    expectAuditionPlays(*scene, {{0.5, mood, 1}}, expected, std::nullopt, 7);
+}
+
+// The pickup lies before the Entry Point and the tail after the Exit Point. Both are part of the timeline, which begins
+// with two silent seconds here.
+TEST_F(MusicPackTest, AnAuditionReachesThePickupAndTheTail)
+{
+    auto* scene = create(nullptr, "Scene", Type::Segment);
+    auto* score = create(scene, "Score", Type::Track);
+    place(score, create(score, "Rest", Type::Container), -nanoseconds(4), nanoseconds(2));
+    auto* theme = sound(score, "Theme", 8);
+    place(score, theme, -nanoseconds(2), nanoseconds(8));
+    moveMarker(scene, MarkerKind::Exit, nanoseconds(4));
+    auto* solo = track(nullptr, "Solo", 1, 2);
+    const auto* action = play(scene);
+    for (const double position : {-1.25, 1.5, 4.5}) {
+        SCOPED_TRACE(position);
+        const auto expected = mix({{theme, -2 - position, 0, 6 - position}}, 3);
+        expectAuditionPlays(*action, {}, expected, position);
+        expectAuditionPlays(*scene, {}, expected, position);
+        expectAuditionPlays(*scene, {}, expected, std::nullopt, position);
+    }
+    expectAuditionPlays(*solo, {}, mix({{solo, -0.75, 0, 2.25}}, 3), std::nullopt, -0.25);
 }
 
 TEST_F(MusicPackTest, ListsPassOverWhatHasNothingToPlay)

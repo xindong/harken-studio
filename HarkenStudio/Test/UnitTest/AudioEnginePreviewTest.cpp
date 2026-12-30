@@ -20,7 +20,10 @@
 #include "Widgets/EffectEditor/EffectEditorPanel.h"
 #include "Widgets/Common/ParameterSlider.h"
 #include "Widgets/Common/ParameterBinding.h"
+#include "Widgets/Timeline/TimelineAudition.h"
+#include "Widgets/Timeline/TimelineEditorPanel.h"
 #include "Components/VAudio.h"
+#include "Core/Timeline/TimelineCoordinates.h"
 #include "IPC/IPCServer.h"
 #include "ObjectRegistry.h"
 #include "PlaybackReadiness.h"
@@ -1102,6 +1105,87 @@ TEST_F(AuditionLifecycleTest, PartsAreRefusedInFavorOfTheirSegment)
     audition.stopAll(0);
     pump(64);
     EXPECT_EQ(audition.activeAuditionCount(), 0);
+}
+
+TEST_F(AuditionLifecycleTest, CommandsPlaceMusicOnItsTimeline)
+{
+    using namespace harken::studio;
+    auto& actions = ActionManager::instance();
+    const auto reset = qScopeGuard([&] { actions.clearAllForTesting(); });
+    registerAuditionActions(actions, &audition, &engine);
+    auto* segment = music("Battle", 1);
+    ProjectManager::syncProjectToRuntime(projects.currentProject());
+    ASSERT_TRUE(serviceUntilCurrentWorldReady(engine));
+    const auto run = [&](const char* command, const QJsonObject& args) {
+        return actions.execute(QString::fromLatin1(command), args, ActionSource::Internal);
+    };
+    const auto play = [&](const ProjectItem* item, const QJsonValue& position) {
+        return run("audition_play", {{QStringLiteral("id"), item->guid().toString(QUuid::WithoutBraces)},
+                                     {QStringLiteral("sample_position"), position}});
+    };
+    for (const auto* item : {sounds[0], layer, action}) EXPECT_FALSE(play(item, 0).success) << item->name().toStdString();
+    for (const QJsonValue& position : {QJsonValue(0.5), QJsonValue(-4800), QJsonValue(1e12)})
+        EXPECT_FALSE(play(segment, position).success) << position.toDouble();
+    EXPECT_EQ(audition.activeAuditionCount(), 0);
+
+    const auto playing = play(segment, 4800);
+    ASSERT_TRUE(playing.success) << playing.errorMessage.toStdString();
+    EXPECT_GT(pump(64), 0.05f);
+    int moved = 0;
+    QObject::connect(&audition, &AuditionManager::auditionSeekFinished, &audition,
+                     [&](uint32_t, quint64, int32_t result, bool applied) { moved += applied && result == bridge::kEngineOk; });
+    const auto move = run("audition_set_position", {{QStringLiteral("audition_id"), playing.data.value(QStringLiteral("audition_id"))},
+                                                    {QStringLiteral("sample_position"), 9600}});
+    ASSERT_TRUE(move.success) << move.errorMessage.toStdString();
+    pump(200);
+    EXPECT_EQ(moved, 1);
+}
+
+TEST_F(AuditionLifecycleTest, ATimelineKeepsInStepWithTheAuditionOfItsObject)
+{
+    using namespace harken::studio;
+    auto* segment = music("Battle", 1);
+    auto* other = music("Other", 1);
+    TimelineEditorPanel panel;
+    panel.bindItem(segment);
+    ASSERT_TRUE(panel.moveMarker(panel.markerGuid(1), 10 * TimelineCoordinates::kNanosecondsPerSecond, true));
+    ProjectManager::syncProjectToRuntime(projects.currentProject());
+    ASSERT_TRUE(serviceUntilCurrentWorldReady(engine));
+    auto* link = new TimelineAudition(panel, audition);
+    const auto follow = [&] { EXPECT_TRUE(QMetaObject::invokeMethod(link, "follow", Qt::DirectConnection)); };
+    const auto playheadAfter = [&](double seconds) {
+        follow();
+        for (int step = 0; step < 10; ++step) {
+            pump(static_cast<uint32_t>(seconds * 48000 / 64 / 10));
+            follow();
+        }
+        const auto playhead = panel.playheadCoordinate();
+        return playhead ? static_cast<double>(*playhead) / TimelineCoordinates::kNanosecondsPerSecond : -1000;
+    };
+    const auto place = [&](double seconds) {
+        panel.setEditCursor(std::llround(seconds * TimelineCoordinates::kNanosecondsPerSecond), true);
+    };
+    ASSERT_NE(audition.playItem(*other), 0u);
+    EXPECT_EQ(playheadAfter(0.1), -1000);
+
+    place(3);
+    ASSERT_NE(audition.playItem(*segment), 0u);
+    EXPECT_NEAR(playheadAfter(0.5), 0.5, 0.05) << "the cursor was put there before";
+    place(4);
+    EXPECT_NEAR(playheadAfter(0.5), 4.5, 0.05);
+    place(1);
+    follow();
+    place(6);
+    EXPECT_NEAR(playheadAfter(0.5), 6.45, 0.05) << "the later of two moves in a row";
+    place(1000);
+    EXPECT_NEAR(playheadAfter(0.5), 6.95, 0.05) << "there is nothing behind the content";
+    ASSERT_TRUE(panel.moveMarker(panel.markerGuid(0), TimelineCoordinates::kNanosecondsPerSecond, true));
+    QCoreApplication::processEvents();
+    EXPECT_NEAR(playheadAfter(0.1), 6.05, 0.05) << "the Entry Point has moved by a second";
+    place(2);
+    EXPECT_NEAR(playheadAfter(0.5), 2.5, 0.05);
+    audition.stopAll(0);
+    EXPECT_EQ(playheadAfter(0.1), -1000);
 }
 
 TEST_F(AuditionLifecycleTest, MissingAudioOnlyStopsTheMusicThatUsesIt)

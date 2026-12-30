@@ -360,6 +360,7 @@ TimelineRenderData TimelineCanvas::buildRenderData(const QRect& exposed, bool li
 {
     TimelineRenderData data;
     data.viewport = lifted ? exposed : rect();
+    data.exposed = exposed;
     data.frameless = panel_->viewKind() == TimelineEditorPanel::ViewKind::Track;
     if (data.frameless)
         data.amplitudeTicks = TimelineRenderer::amplitudeTicks(panel_->trackWaveformRect(),

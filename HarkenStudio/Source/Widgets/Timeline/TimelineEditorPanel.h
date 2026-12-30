@@ -139,6 +139,8 @@ public:
     TimelineSpan contentExtent() const;
     std::optional<TimelineSpan> clipExtent() const;
     int64_t editCursor() const { return editCursor_; }
+    // Where on the content the cursor is. Left of the content counts as its beginning, and behind it there is nothing.
+    std::optional<int64_t> cursorOnContent() const;
     bool isEditCursorVisible() const { return editCursorVisible_ && hasTimeline(); }
     void setEditCursorVisible(bool visible);
     bool isCursorDragActive() const { return cursorDrag_.has_value(); }
@@ -170,6 +172,8 @@ public:
     std::optional<int64_t> emergenceCoordinate(int laneIndex, int clipIndex) const;
     SegmentTimeSpec timeSpec() const;
     const TimelineBounds* bounds() const;
+    // How far the Entry Point has moved since bounds()->originShift was `origin`.
+    int64_t originShiftSince(int64_t origin) const;
     bool exitFollowsContent() const;
     bool setExitFollowsContent(bool follows);
     int markerCount() const;
@@ -272,6 +276,8 @@ public slots:
 signals:
     void markerDragFinished();
     void cursorDragFinished();
+    // By the user, at the end of a drag or in one step. Not sent while the cursor only moves along with the content.
+    void editCursorPlaced();
     void panelFocused(int panelId);
     void pinToggled(bool pinned);
     void inspectionRequested(ProjectItem* item, const PlacementContext& context);
@@ -342,7 +348,6 @@ private:
     void followOrigin();
     void followTempo();
     int64_t storedPosition(int64_t coordinate) const;
-    int64_t originShiftSince(int64_t origin) const;
     std::vector<TimelineLane> currentLanes() const;
     void setLanes(std::vector<TimelineLane> lanes);
     void revealLane(int index);
@@ -353,6 +358,7 @@ private:
     void applyMarkerDrag();
     void scrollMarkerDrag();
     void showMarkerValue();
+    void moveEditCursor(int64_t coordinate, bool disableSnap);
     void applyCursorDrag();
     void scrollCursorDrag();
     void rebuild();

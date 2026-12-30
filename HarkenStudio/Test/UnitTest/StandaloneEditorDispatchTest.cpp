@@ -8,6 +8,7 @@
 #include "Core/PlayablePropertyAuthoringV1.h"
 #include "Core/SelectionRouter.h"
 #include "Core/ThemeManager.h"
+#include "Core/Timeline/TimelineCoordinates.h"
 #include "Core/ToolTip.h"
 #include "Core/UndoCommands.h"
 #include "Components/VTrack.h"
@@ -24,6 +25,7 @@
 #include "Widgets/ControlPanel/ControlPanel.h"
 #include "Widgets/Hierarchy/Hierarchy.h"
 #include "Widgets/Inspector/InspectorPanel.h"
+#include "Widgets/MainToolBar/PlaybackControls.h"
 #include "Widgets/ProjectExplorer/ProjectExplorer.h"
 #include "Widgets/Publisher/PublisherPanel.h"
 #include "Widgets/Timeline/TimelineCanvas.h"
@@ -1369,6 +1371,37 @@ TEST_F(EditorDockLayoutTest, TheAuditionTargetFollowsTheTimelineIntoANestedSegme
     ASSERT_TRUE(timeline->drillBack());
     EXPECT_EQ(timeline->boundItem(), outer);
     EXPECT_EQ(window_->auditionTarget(), outer);
+}
+
+TEST_F(EditorDockLayoutTest, PlayStartsAtTheCursorOfTheTimelineInView)
+{
+    using namespace harken::studio;
+    using Type = ProjectItem::Type;
+    auto& manager = ProjectManager::instance();
+    auto* scene = manager.createItem(nullptr, QStringLiteral("Scene"), Type::Segment);
+    auto* track = manager.createItem(scene, QStringLiteral("Track"), Type::Track);
+    ASSERT_NE(manager.createItem(track, QStringLiteral("Rest"), Type::Container), nullptr);
+    window_->findChild<SelectionRouter*>()->selectItem(scene, false);
+    auto* timeline = qobject_cast<TimelineEditorPanel*>(
+        window_->openStandaloneEditor(QStringLiteral("TimelineEditor"), scene));
+    ASSERT_NE(timeline, nullptr);
+    window_->dockOfPanel(timeline)->setAsCurrentTab();
+    drainEvents();
+    auto* auditions = window_->auditionManager();
+    const auto startOfNextPlay = [&]() -> std::optional<int64_t> {
+        const auto before = auditions->getActiveAuditions().size();
+        emit window_->findChild<PlaybackControls*>()->playClicked();
+        const auto playing = auditions->getActiveAuditions();
+        EXPECT_EQ(playing.size(), before + 1);
+        return playing.isEmpty() ? std::nullopt : playing.back().startSample;
+    };
+    EXPECT_EQ(startOfNextPlay(), std::nullopt);
+    timeline->setEditCursor(TimelineCoordinates::kNanosecondsPerSecond / 2, true);
+    EXPECT_EQ(startOfNextPlay(), AudioEngine::instance().actualSampleRate() / 2);
+    EXPECT_TRUE(TestSupport::spinUntil([&] { return timeline->playheadCoordinate().has_value(); }, 3000));
+    window_->dockOfPanel(timeline)->toggleView(false);
+    drainEvents();
+    EXPECT_EQ(startOfNextPlay(), std::nullopt);
 }
 
 TEST_F(EditorDockLayoutTest, EventIdentityIndexSurvivesObjectEdits)

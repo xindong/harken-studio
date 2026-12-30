@@ -179,6 +179,7 @@ struct TimelineLasso
 struct TimelineRenderData
 {
     QRect viewport;
+    QRect exposed; // The part that is painted. Empty means all of it.
     double viewOffset = 0;
     QVector<TimelineLaneRect> laneRects;
     QVector<TimelineGridLine> gridLines;

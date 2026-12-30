@@ -1016,7 +1016,7 @@ void TimelineEditorPanel::resetView()
     followedTime_ = timeSpec();
     if (cursorValueEditor_) cursorValueEditor_->reject();
     endCursorDrag();
-    editCursor_ = 0;
+    editCursor_ = contentExtent().start;
     playhead_.reset();
     zoomPercent_ = 100.0;
     viewStart_ = {viewOriginCoordinate()};
@@ -1301,9 +1301,25 @@ void TimelineEditorPanel::setEditCursorVisible(bool visible)
 
 void TimelineEditorPanel::setEditCursor(int64_t coordinate, bool disableSnap)
 {
+    moveEditCursor(coordinate, disableSnap);
+    emit editCursorPlaced();
+}
+
+void TimelineEditorPanel::moveEditCursor(int64_t coordinate, bool disableSnap)
+{
     editCursor_ = std::max(viewOriginCoordinate(), snapCoordinate(0, coordinate, disableSnap));
     refreshTimelinePaint();
     refreshStatusBar();
+}
+
+std::optional<int64_t> TimelineEditorPanel::cursorOnContent() const
+{
+    // The engine rounds the end of the content down to a whole sample.
+    constexpr int64_t kSample = TimelineCoordinates::kNanosecondsPerSecond / 8000;
+    const TimelineSpan content = contentExtent();
+    if (!isEditCursorVisible() || editCursor_ > content.end - kSample)
+        return std::nullopt;
+    return std::max(editCursor_, content.start);
 }
 
 bool TimelineEditorPanel::hitsEditCursor(int viewportX) const
@@ -1389,7 +1405,7 @@ void TimelineEditorPanel::applyCursorDrag()
     const int x = std::clamp(intendedX, 0, std::max(1, timelineViewportWidth()) - 1);
     const int64_t coordinate = snapCoordinate(0,
         coordinateAtViewportPixel(0, x), cursorDrag_->disableSnap);
-    setEditCursor(std::clamp(coordinate, viewOriginCoordinate(), contentEndCoordinate()), true);
+    moveEditCursor(std::clamp(coordinate, viewOriginCoordinate(), contentEndCoordinate()), true);
     if (edgeScrollStep(intendedX) == 0)
         cursorEdgeScroll_->stop();
     else if (!cursorEdgeScroll_->isActive())
@@ -1411,16 +1427,23 @@ void TimelineEditorPanel::endCursorDrag(bool cancel)
     cursorDrag_.reset();
     cursorHovered_ = false;
     emit cursorDragFinished();
-    if (cancel)
-        setEditCursor(original, true);
-    else
+    if (cancel) {
+        moveEditCursor(original, true);
+    } else {
         refreshTimelinePaint();
+        emit editCursorPlaced();
+    }
 }
 
 void TimelineEditorPanel::setPlayhead(std::optional<int64_t> coordinate)
 {
+    const auto repaint = [this] {
+        if (playhead_)
+            canvas_->update(viewportPixelAtCoordinate(0, *playhead_) - 2, 0, 5, canvas_->height());
+    };
+    repaint();
     playhead_ = coordinate;
-    refreshTimelinePaint();
+    repaint();
 }
 
 void TimelineEditorPanel::editCursorValue()
@@ -1561,7 +1584,7 @@ void TimelineEditorPanel::restoreViewport(const QVariantMap& state)
             (state.value(QStringLiteral("horizontalScroll")).toDouble() - 8) / scale * unit);
     }
     refreshHorizontalRange();
-    setEditCursor(state.value(QStringLiteral("cursor")).toLongLong(), true);
+    moveEditCursor(state.value(QStringLiteral("cursor")).toLongLong(), true);
     QSet<QUuid> clips;
     for (const auto& value : state.value(QStringLiteral("selectedClips")).toList())
         clips.insert(QUuid::fromString(value.toString()));

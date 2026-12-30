@@ -116,6 +116,8 @@ uint64_t runtimePlayByName(const QString& name, bool spatialized,
 ActionSeekStartResult runtimeSeekAction(uint64_t playbackHandle,
                                         const QString& expectedActionName,
                                         double positionMs, bool relative);
+ActionSeekStartResult runtimeSeekPreview(uint64_t previewHandle, double positionMs);
+std::optional<int64_t> runtimePreviewPosition(uint64_t previewHandle);
 EngineResult runtimeQueryActionSeek(uint64_t operationId,
                                     ActionSeekInfo& outInfo);
 EngineResult runtimeReleaseActionSeek(uint64_t operationId);

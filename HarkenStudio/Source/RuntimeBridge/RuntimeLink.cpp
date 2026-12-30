@@ -294,15 +294,32 @@ bool hasAcceptedActionSeek()
 }
 
 VnResult controlMusic(VnActionFiringHandle firing, VnMusicActionCommand command,
-                      uint64_t positionFrame, VnMusicActionStatusV1& status)
+                      int64_t positionFrame, VnMusicActionStatusV2& status)
 {
-    VnMusicActionControlV1 control{};
+    VnMusicActionControlV2 control{};
     control.structSize = sizeof(control);
     control.command = command;
     control.firing = firing;
     control.positionFrame = positionFrame;
     status = {};
     status.structSize = sizeof(status);
+    return Vn_ControlMusicActionV2(&control, &status);
+}
+
+// A step back ends at the start of the content, which is where the first version counts from.
+VnResult stepMusic(VnActionFiringHandle firing, double frames)
+{
+    VnMusicActionControlV1 control{};
+    control.structSize = sizeof(control);
+    control.firing = firing;
+    VnMusicActionStatusV1 status{};
+    status.structSize = sizeof(status);
+    const VnResult result = Vn_ControlMusicAction(&control, &status);
+    if (result != VN_OK)
+        return result;
+    control.command = VN_MUSIC_ACTION_SEEK;
+    control.positionFrame = static_cast<uint64_t>(std::llround(
+        std::max(0.0, static_cast<double>(status.positionFrame) + frames)));
     return Vn_ControlMusicAction(&control, &status);
 }
 
@@ -311,7 +328,7 @@ void serviceMusicSeek(RuntimeActionSeek& operation)
     ActionSeekInfo& info = operation.info;
     if (info.state != ActionSeekState::Accepted)
         return;
-    VnMusicActionStatusV1 status;
+    VnMusicActionStatusV2 status;
     const VnResult queryResult =
         controlMusic(operation.music, VN_MUSIC_ACTION_QUERY, 0, status);
     if (queryResult == VN_OK && status.state == VN_MUSIC_ACTION_SEEKING)
@@ -1929,6 +1946,71 @@ uint64_t runtimePlayByName(const QString& name, bool spatialized,
     return playbackHandle;
 }
 
+static ActionSeekStartResult startSeek(VnActionFiringHandle firing, double positionMs,
+                                       bool relative, uint64_t playbackHandle = 0,
+                                       const QString& actionName = {})
+{
+    ActionSeekStartResult result;
+    if (g_runtime.actionSeeks.size() >= 256u)
+    {
+        result.result = static_cast<EngineResult>(VN_BACKPRESSURE);
+        return result;
+    }
+    RuntimeActionSeek operation;
+    VnMusicActionStatusV2 music;
+    VnResult nativeResult = controlMusic(firing, VN_MUSIC_ACTION_QUERY, 0, music);
+    if (nativeResult == VN_OK)
+    {
+        const double frames = positionMs * music.mixRate / 1000.0;
+        operation.music = firing;
+        operation.info.targetCount = music.rootCount;
+        nativeResult = relative ? stepMusic(firing, frames)
+            : controlMusic(firing, VN_MUSIC_ACTION_SEEK, std::llround(frames), music);
+    }
+    else
+    {
+        VnActionSeekDescV1 desc{};
+        desc.structSize = sizeof(desc);
+        desc.firing = firing;
+        desc.positionMs = positionMs;
+        desc.mode = relative ? VN_ACTION_SEEK_RELATIVE : VN_ACTION_SEEK_ABSOLUTE;
+        nativeResult = Vn_SeekActionFiring(&desc, &operation.nativeTicket);
+    }
+    result.result = static_cast<EngineResult>(nativeResult);
+    if (nativeResult != VN_OK)
+        return result;
+
+    result.operationId = allocateActionSeekOperationId();
+    operation.info.playbackHandle = playbackHandle;
+    operation.info.actionName = actionName;
+    g_runtime.actionSeeks.emplace(result.operationId, std::move(operation));
+    return result;
+}
+
+ActionSeekStartResult runtimeSeekPreview(uint64_t previewHandle, double positionMs)
+{
+    if (!g_runtime.initialized)
+        return {0, static_cast<EngineResult>(VN_NOT_INITIALIZED)};
+    VnActionFiringHandle firing = 0;
+    const VnPreviewResult result = VnPreview_QueryPlayableFiring(
+        static_cast<VnPreviewPlayableHandle>(previewHandle), &firing);
+    if (result != VN_PREVIEW_OK)
+        return {0, static_cast<EngineResult>(result == VN_PREVIEW_NOT_SUPPORTED
+            ? VN_CAPABILITY_UNAVAILABLE : VN_STALE_HANDLE)};
+    return startSeek(firing, positionMs, false);
+}
+
+std::optional<int64_t> runtimePreviewPosition(uint64_t previewHandle)
+{
+    VnActionFiringHandle firing = 0;
+    VnMusicActionStatusV2 status;
+    if (!g_runtime.initialized
+        || VnPreview_QueryPlayableFiring(static_cast<VnPreviewPlayableHandle>(previewHandle), &firing) != VN_PREVIEW_OK
+        || controlMusic(firing, VN_MUSIC_ACTION_QUERY, 0, status) != VN_OK)
+        return std::nullopt;
+    return status.positionFrame;
+}
+
 ActionSeekStartResult runtimeSeekAction(uint64_t playbackHandle,
                                         const QString& expectedActionName,
                                         double positionMs, bool relative)
@@ -1937,11 +2019,6 @@ ActionSeekStartResult runtimeSeekAction(uint64_t playbackHandle,
     if (!g_runtime.initialized)
     {
         result.result = static_cast<EngineResult>(VN_NOT_INITIALIZED);
-        return result;
-    }
-    if (g_runtime.actionSeeks.size() >= 256u)
-    {
-        result.result = static_cast<EngineResult>(VN_BACKPRESSURE);
         return result;
     }
     const auto playback = g_runtime.playbacks.find(playbackHandle);
@@ -1962,39 +2039,8 @@ ActionSeekStartResult runtimeSeekAction(uint64_t playbackHandle,
         return result;
     }
 
-    const auto firing = static_cast<VnActionFiringHandle>(
-        playback->second.nativeHandle);
-    RuntimeActionSeek operation;
-    VnMusicActionStatusV1 music;
-    VnResult nativeResult = controlMusic(firing, VN_MUSIC_ACTION_QUERY, 0, music);
-    if (nativeResult == VN_OK)
-    {
-        const double offset = positionMs * music.mixRate / 1000.0;
-        const double target = relative
-            ? std::max(0.0, static_cast<double>(music.positionFrame) + offset) : offset;
-        operation.music = firing;
-        operation.info.targetCount = music.rootCount;
-        nativeResult = controlMusic(firing, VN_MUSIC_ACTION_SEEK,
-                                    static_cast<uint64_t>(std::llround(target)), music);
-    }
-    else
-    {
-        VnActionSeekDescV1 desc{};
-        desc.structSize = sizeof(desc);
-        desc.firing = firing;
-        desc.positionMs = positionMs;
-        desc.mode = relative ? VN_ACTION_SEEK_RELATIVE : VN_ACTION_SEEK_ABSOLUTE;
-        nativeResult = Vn_SeekActionFiring(&desc, &operation.nativeTicket);
-    }
-    result.result = static_cast<EngineResult>(nativeResult);
-    if (nativeResult != VN_OK)
-        return result;
-
-    result.operationId = allocateActionSeekOperationId();
-    operation.info.playbackHandle = playbackHandle;
-    operation.info.actionName = playback->second.actionName;
-    g_runtime.actionSeeks.emplace(result.operationId, std::move(operation));
-    return result;
+    return startSeek(static_cast<VnActionFiringHandle>(playback->second.nativeHandle),
+                     positionMs, relative, playbackHandle, playback->second.actionName);
 }
 
 EngineResult runtimeQueryActionSeek(uint64_t operationId,

@@ -13,14 +13,26 @@ static_assert(kPreviewPlayableSegment == VN_PREVIEW_PLAYABLE_KIND_SEGMENT);
 static_assert(kPreviewBackpressure == VN_PREVIEW_BACKPRESSURE);
 
 int32_t playPreviewPlayable(uint32_t kind, harken::studio::types::ObjectId id,
-                            uint64_t emitter, uint64_t& handle)
+                            uint64_t emitter, uint64_t& handle,
+                            std::optional<int64_t> startFrame)
 {
     VnPreviewPlayPlayableDescV2 desc{};
     desc.structSize = sizeof(desc);
     desc.playableKind = kind;
     desc.stableId = toNative(id);
     desc.emitterHandle = emitter;
-    return VnPreview_PlayPlayable(&desc, &handle);
+    return startFrame ? VnPreview_PlayPlayableAtPosition(&desc, *startFrame, &handle)
+                      : VnPreview_PlayPlayable(&desc, &handle);
+}
+
+ActionSeekStartResult seekPreviewPlayable(uint64_t handle, double positionMs)
+{
+    return Detail::runtimeSeekPreview(handle, positionMs);
+}
+
+std::optional<int64_t> previewPlayablePosition(uint64_t handle)
+{
+    return Detail::runtimePreviewPosition(handle);
 }
 
 int32_t resetPreviewPlayable(uint32_t kind, harken::studio::types::ObjectId id, uint64_t emitter)

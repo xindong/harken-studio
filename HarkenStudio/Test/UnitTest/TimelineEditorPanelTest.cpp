@@ -158,6 +158,61 @@ TEST_F(TimelineEditorPanelTest, DeletingBoundItemClearsBinding)
     EXPECT_EQ(panel.boundItem(), nullptr);
 }
 
+TEST_F(TimelineEditorPanelTest, TheCursorPointsAtAPlaceOnTheContent)
+{
+    auto& clips = track_->comp<harken::studio::VTrack>()->clips.items;
+    harken::studio::TimelineEditorPanel panel;
+    panel.bindItem(track_);
+    ASSERT_TRUE(panel.placeItem(sound_, 0, 0, true));
+    clips.front().start = -seconds(1);
+    clips.front().duration = seconds(30);
+    panel.bindItem(segment_);
+    panel.bindItem(track_);
+    EXPECT_EQ(panel.editCursor(), -seconds(1));
+    for (const int64_t position : {-seconds(1), -seconds(0.5), int64_t{0}, seconds(28.5)}) {
+        panel.setEditCursor(position, true);
+        EXPECT_EQ(panel.cursorOnContent(), position);
+    }
+    panel.setEditCursor(-seconds(1.1), true);
+    ASSERT_LT(panel.editCursor(), -seconds(1));
+    EXPECT_EQ(panel.cursorOnContent(), -seconds(1));
+    for (const int64_t position : {seconds(29), seconds(29.2)}) {
+        panel.setEditCursor(position, true);
+        EXPECT_EQ(panel.cursorOnContent(), std::nullopt) << position;
+    }
+}
+
+TEST_F(TimelineEditorPanelTest, OnlyTheUserPlacesTheCursor)
+{
+    harken::studio::TimelineEditorPanel panel;
+    panel.resize(900, 300);
+    panel.show();
+    QApplication::processEvents();
+    panel.bindItem(track_);
+    ASSERT_TRUE(panel.placeItem(sound_, 0, 0, true));
+    int placed = 0;
+    QObject::connect(&panel, &harken::studio::TimelineEditorPanel::editCursorPlaced, &panel, [&placed] { ++placed; });
+    panel.setEditCursor(seconds(2), true);
+    EXPECT_EQ(placed, 1);
+    const int x = panel.viewportPixelAtCoordinate(0, panel.editCursor());
+    panel.beginCursorDrag(x + 20, true, true);
+    panel.updateCursorDrag(x + 60, true);
+    EXPECT_EQ(placed, 1);
+    panel.endCursorDrag();
+    EXPECT_EQ(placed, 2);
+    const int64_t left = panel.editCursor();
+    EXPECT_GT(left, seconds(2));
+
+    panel.beginCursorDrag(x, true, true);
+    panel.endCursorDrag(true);
+    EXPECT_EQ(panel.editCursor(), left);
+    panel.restoreState(panel.snapshotState());
+    ASSERT_TRUE(panel.moveMarker(panel.markerGuid(0), seconds(0.5), true));
+    QApplication::processEvents();
+    EXPECT_EQ(panel.editCursor(), left - seconds(0.5));
+    EXPECT_EQ(placed, 2);
+}
+
 TEST_F(TimelineEditorPanelTest, BatchCommitFailureRollsBackWithoutUndoStep)
 {
     harken::studio::TimelineEditorPanel panel;

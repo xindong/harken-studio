@@ -276,8 +276,10 @@ void drawClips(QPainter& painter,
     }
     painter.save();
     painter.setFont(font);
-    for (qsizetype i = 0; i < data.clipItems.size(); ++i)
-        drawClipItem(painter, style, data.clipItems[i], labels[i], metrics, titleHeight);
+    for (qsizetype i = 0; i < data.clipItems.size(); ++i) {
+        if (data.exposed.isEmpty() || data.exposed.intersects(data.clipItems[i].rect))
+            drawClipItem(painter, style, data.clipItems[i], labels[i], metrics, titleHeight);
+    }
     painter.restore();
 }
 

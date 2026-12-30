@@ -81,6 +81,7 @@
 #include "Widgets/ConversionEditor/ConversionEditorPanel.h"
 #include "Widgets/GridEditor/GridEditorPanel.h"
 #include "Widgets/GridEditor/GridEditorWidget.h"
+#include "Widgets/Timeline/TimelineAudition.h"
 #include "Widgets/Timeline/TimelineEditorPanel.h"
 #include "Widgets/Information/InformationPanel.h"
 #include "Widgets/LogPanel/LogPanel.h"
@@ -782,6 +783,7 @@ void MainWindow::initializeStructure(
         info.createConfigured = [this](int id) -> QWidget* {
             auto* editor = new TimelineEditorPanel(this);
             editor->setPanelId(id);
+            new TimelineAudition(*editor, *auditionManager_);
             connect(editor, &TimelineEditorPanel::panelFocused, this, [this](int panelId) {
                 panelRegistry_->setLastFocusedPanelId(QStringLiteral("TimelineEditor"), panelId);
             });
@@ -4907,7 +4909,7 @@ void MainWindow::onPlayRequested()
 
     if (ItemTypeCatalog::isAuditionable(selectedItem->type))
     {
-        uint32_t id = auditionManager_->playItem(*selectedItem);
+        uint32_t id = auditionManager_->playItem(*selectedItem, 0, auditionStart(*selectedItem));
         if (id != 0)
         {
             const auto audition = auditionManager_->getAudition(id);
@@ -5006,6 +5008,23 @@ ProjectItem* auditionOwner(ProjectItem* item)
 ProjectItem* MainWindow::auditionTarget() const
 {
     return ProjectManager::instance().findItemByGuid(auditionTargetGuid_);
+}
+
+// Playback starts at the cursor of the timeline that shows the object.
+std::optional<int64_t> MainWindow::auditionStart(const ProjectItem& item) const
+{
+    const QString type = QStringLiteral("TimelineEditor");
+    const TimelineEditorPanel* timeline = nullptr;
+    for (const auto& [id, widget] : panelRegistry_->instances(type)) {
+        const auto* panel = qobject_cast<const TimelineEditorPanel*>(widget);
+        if (panel && panel->isVisible() && panel->boundItem() == &item
+            && (!timeline || id == panelRegistry_->lastFocusedPanelId(type)))
+            timeline = panel;
+    }
+    if (!timeline || timeline->editCursor() <= timeline->contentExtent().start) return std::nullopt;
+    const auto cursor = timeline->cursorOnContent();
+    if (!cursor) return std::nullopt;
+    return TimelineAudition::sampleAt(*cursor);
 }
 
 void MainWindow::requestAuditionTarget(ProjectItem* item)

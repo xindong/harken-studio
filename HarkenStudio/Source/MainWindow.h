@@ -182,6 +182,7 @@ public:
 
     harken::studio::AuditionManager* auditionManager() const { return auditionManager_; }
     ProjectItem* auditionTarget() const;
+    std::optional<int64_t> auditionStart(const ProjectItem& item) const;
 
     BlueprintCanvasWidget* blueprintCanvas() const { return blueprintCanvas_; }
 

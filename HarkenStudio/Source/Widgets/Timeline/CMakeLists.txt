@@ -1,6 +1,8 @@
 add_library(harken_editor_timeline STATIC
     TimelineArrivalPreview.cpp
     TimelineArrivalPreview.h
+    TimelineAudition.cpp
+    TimelineAudition.h
     TimelineCanvas.cpp
     TimelineCanvas.h
     TimelineClipCanvas.cpp
