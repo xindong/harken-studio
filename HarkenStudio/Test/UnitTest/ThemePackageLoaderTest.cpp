@@ -519,6 +519,45 @@ TEST(ThemePackageLoader, OlderColorTokensAndBindingsRespectExplicitDomainValues)
     }
 }
 
+TEST(ThemePackageLoader, PackagesUsingRetiredVisualKeysStillLoad)
+{
+    QTemporaryDir root;
+    ASSERT_TRUE(root.isValid());
+    const QString id = QStringLiteral("theme.retired");
+    ASSERT_TRUE(writeColorPackage(root.path(), id, harken::studio::builtinThemeId(), {}));
+    const QDir package(root.filePath(id));
+    QFile manifestFile(package.filePath(QStringLiteral("manifest.json")));
+    ASSERT_TRUE(manifestFile.open(QIODevice::ReadOnly));
+    QJsonObject manifest = QJsonDocument::fromJson(manifestFile.readAll()).object();
+    manifestFile.close();
+    QJsonObject entries = manifest.value(QStringLiteral("entries")).toObject();
+    QJsonObject visuals = entries.value(QStringLiteral("visuals")).toObject();
+    for (const auto& name : {QStringLiteral("timeline"), QStringLiteral("log"), QStringLiteral("ai")})
+        visuals.insert(name, QStringLiteral("visuals/%1.json").arg(name));
+    entries.insert(QStringLiteral("visuals"), visuals);
+    manifest.insert(QStringLiteral("entries"), entries);
+    ASSERT_TRUE(writeFile(manifestFile.fileName(), QJsonDocument(manifest).toJson()));
+    const auto writeVisual = [&](const QString& name, const QByteArray& json) {
+        return writeFile(package.filePath(QStringLiteral("visuals/%1.json").arg(name)), json);
+    };
+    ASSERT_TRUE(writeVisual(QStringLiteral("meter"), R"json({"colors":{"meter.interaction.accentGuide":"#123456"}})json"));
+    ASSERT_TRUE(writeVisual(QStringLiteral("waveform"), R"json({"colors":{"waveform.loopHandle":"#123456",
+        "waveform.splitStereo.divider":"#123456","waveform.splitStereo.label":"#123456"},
+        "metrics":{"waveform.colorMap.offset0":0.5,"waveform.colorMap.slope3":0.25}})json"));
+    ASSERT_TRUE(writeVisual(QStringLiteral("timeline"), R"json({"colors":{"timeline.unavailableOverlay":"#123456",
+        "timeline.unavailableText":"#123456","timeline.outOfSpanVeil":"#123456"}})json"));
+    ASSERT_TRUE(writeVisual(QStringLiteral("log"), R"json({"colors":{"log.debug":"#123456","log.info":"#123456",
+        "log.warning":"#123456","log.error":"#123456","log.critical":"#123456"}})json"));
+    ASSERT_TRUE(writeVisual(QStringLiteral("ai"), R"json({"colors":{"ai.brandAccent":"#123456"}})json"));
+    const auto loaded = harken::studio::loadThemePackageCandidate(root.path(), id);
+    for (const auto& issue : loaded.diagnostics)
+        ADD_FAILURE() << issue.path.toStdString() << ": " << issue.message.toStdString();
+    EXPECT_TRUE(loaded.ok());
+
+    ASSERT_TRUE(writeVisual(QStringLiteral("log"), R"json({"colors":{"log.unknown":"#123456"}})json"));
+    EXPECT_FALSE(harken::studio::loadThemePackageCandidate(root.path(), id).ok());
+}
+
 TEST(ThemePackageLoader, ExplicitPalettesRejectDirectAssignmentsToTheirBoundTargets)
 {
     const QList<std::pair<QString, QString>> assignments{

@@ -92,8 +92,7 @@ void SourceRangeThumb::paintPreview(QPainter& painter, const QRectF& bounds)
     const QRectF r = QRectF(inner);
     const uint64_t trimStart = source_.trimStartFrame;
     const uint64_t trimEnd = source_.trimEndFrame.value_or(total);
-    QColor dim = colors.inputBackground;
-    dim.setAlphaF(dim.alphaF() * 160 / 255.0);
+    const QColor dim = trimmedRangeFill(colors.inputBackground);
     const int trimStartX = frameX(trimStart, total, r);
     const int trimEndX = frameX(trimEnd, total, r);
     if (trimStartX > r.left())
@@ -104,12 +103,10 @@ void SourceRangeThumb::paintPreview(QPainter& painter, const QRectF& bounds)
     if (source_.loopRegion) {
         const int loopStartX = frameX(source_.loopRegion->startFrame, total, r);
         const int loopEndX = frameX(source_.loopRegion->endFrame, total, r);
-        QColor loopFill = style.loopHandle;
-        loopFill.setAlphaF(loopFill.alphaF() * 70 / 255.0);
         painter.fillRect(QRect(loopStartX, inner.top(),
                                std::max(1, loopEndX - loopStartX), inner.height()),
-                         loopFill);
-        painter.setPen(QPen(style.loopHandle, metrics.borderWidth));
+                         selectedRangeFill(style));
+        painter.setPen(QPen(style.trimHandle, metrics.borderWidth));
         painter.drawLine(loopStartX, inner.top(), loopStartX, inner.bottom());
         painter.drawLine(loopEndX, inner.top(), loopEndX, inner.bottom());
     }

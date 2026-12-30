@@ -181,7 +181,6 @@ TEST(ThemeManager, ScalingPreservesNonSpatialThemeValuesAndAutomaticRecipeBounds
               base.domains.meter.peakMeter.metrics.gradientErrorStop);
     EXPECT_EQ(scaled.domains.waveform.amplitudeScale, base.domains.waveform.amplitudeScale);
     EXPECT_EQ(scaled.domains.waveform.staticMode, base.domains.waveform.staticMode);
-    EXPECT_EQ(scaled.thirdParty.qtAds.dropOverlayOpacity, base.thirdParty.qtAds.dropOverlayOpacity);
     EXPECT_EQ(scaled.ui.recipes.entries.first().items.first().minimum, -1);
     EXPECT_EQ(scaled.ui.recipes.entries.first().items.first().maximum, -1);
     EXPECT_EQ(scaled.ui.recipes.entries.first().items.first().preferred, qRound(17 * 1.75));

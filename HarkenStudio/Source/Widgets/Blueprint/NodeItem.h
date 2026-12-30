@@ -13,6 +13,7 @@
 
 #include "../Common/WaveformRenderer.h"
 #include "BlueprintDetailLevel.h"
+#include "BlueprintPainting.h"
 #include "NodeContentInfo.h"
 #include "NodeContentEditor.h"
 #include "Core/AssetPipeline/WaveformCache.h"
@@ -141,7 +142,7 @@ public:
     DropFeedback dropFeedback() const { return dropFeedback_; }
     void setPlaybackActive(bool active) { if (playbackActive_ != active) { playbackActive_ = active; update(); } }
     bool playbackActive() const { return playbackActive_; }
-    void setFocusDimmed(bool dimmed) { setOpacity(dimmed ? 0.35 : 1.0); }
+    void setFocusDimmed(bool dimmed) { setOpacity(dimmed ? Blueprint::kUnrelatedOpacity : 1.0); }
 
     void           setSubtitle(const QString& s);
     const QString& subtitle() const { return subtitle_; }

@@ -13,6 +13,7 @@
 #include "MainWindow.h"
 #include "Support/AITestSupport.h"
 #include "Support/ProjectPlatformTestUtils.h"
+#include "Core/ThemeManager.h"
 #include "Widgets/Common/StatusTip.h"
 #include "Widgets/LogPanel/LogPanel.h"
 
@@ -33,10 +34,47 @@
 #include <QSet>
 #include <QStatusBar>
 #include <QTemporaryDir>
+#include <QTextBlock>
 
 #include <memory>
 
 using namespace harken::studio;
+
+TEST(LogTextEdit, ExistingEntriesFollowGlobalColorChanges)
+{
+    auto& theme = ThemeManager::instance();
+    const auto restore = qScopeGuard([&] { theme.cancelAppearancePreview(); });
+    LogTextEdit log;
+    const std::pair<LogEntry::Level, QString> levels[]{
+        {LogEntry::Trace, QStringLiteral("global.foreground.primary")},
+        {LogEntry::Debug, QStringLiteral("global.foreground.primary")},
+        {LogEntry::Info, QStringLiteral("global.foreground.primary")},
+        {LogEntry::Warning, QStringLiteral("global.state.warning")},
+        {LogEntry::Error, QStringLiteral("global.state.error")},
+        {LogEntry::Critical, QStringLiteral("global.state.error")}};
+    for (const auto& [level, role] : levels) {
+        LogEntry entry;
+        entry.level = level;
+        entry.message = QStringLiteral("message");
+        log.appendEntry(entry);
+    }
+
+    auto preview = theme.appearance();
+    auto& colors = preview.colors[preview.themeId][preview.paletteId];
+    colors.insert(QStringLiteral("global.foreground.primary"), QColor("#a1b2c3"));
+    colors.insert(QStringLiteral("global.state.warning"), QColor("#c3a112"));
+    colors.insert(QStringLiteral("global.state.error"), QColor("#c31245"));
+    ASSERT_TRUE(theme.previewAppearance(preview).ok());
+
+    int line = 0;
+    for (const auto& [level, role] : levels) {
+        SCOPED_TRACE(LogEntry::levelToString(level).toStdString());
+        const auto formats = log.document()->findBlockByNumber(line++).textFormats();
+        ASSERT_FALSE(formats.isEmpty());
+        EXPECT_EQ(formats.first().format.foreground().color(), colors.value(QStringLiteral("global.foreground.primary")));
+        EXPECT_EQ(formats.last().format.foreground().color(), colors.value(role));
+    }
+}
 
 TEST(EditorWorkspaceWindowContract, DescriptorsHaveUniqueIds)
 {

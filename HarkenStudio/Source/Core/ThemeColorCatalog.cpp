@@ -37,7 +37,6 @@ const QVector<ThemeColorRole>& studioDefaultColorRoles()
              {QStringLiteral("curve.handleLine"), 110},
              {QStringLiteral("curve.handleBorder"), std::nullopt},
              {QStringLiteral("waveform.dbScale.label"), std::nullopt},
-             {QStringLiteral("waveform.splitStereo.label"), std::nullopt},
              {QStringLiteral("meter.peakMeter.tickText"), std::nullopt},
              {QStringLiteral("meter.spectrum.axisText"), std::nullopt},
              {QStringLiteral("meter.spectrogram.axisText"), std::nullopt},
@@ -100,7 +99,7 @@ const QVector<ThemeColorRole>& studioDefaultColorRoles()
              {QStringLiteral("curve.plotBackground"), std::nullopt},
          }},
         {QStringLiteral("global.background.raised"),
-         QStringLiteral("Popup menus, tooltips, floating scale readouts and platform comparison popups."),
+         QStringLiteral("Popup menus, tooltips, floating scale readouts, platform comparison popups and your messages in Assistant."),
          {
              {QStringLiteral("popup.background"), std::nullopt},
              {QStringLiteral("qtPalette.toolTipBase"), std::nullopt},
@@ -199,7 +198,6 @@ const QVector<ThemeColorRole>& studioDefaultColorRoles()
              {QStringLiteral("curve.plotBorder"), std::nullopt},
              {QStringLiteral("timeline.border"), std::nullopt},
              {QStringLiteral("waveform.border"), std::nullopt},
-             {QStringLiteral("waveform.splitStereo.divider"), std::nullopt},
          }},
         {QStringLiteral("global.component.scrollbar.thumb"),
          QStringLiteral("Draggable thumbs of all scrollbars, in panels, canvases and controls."),
@@ -248,7 +246,7 @@ const QVector<ThemeColorRole>& studioDefaultColorRoles()
              {QStringLiteral("state.disabledOverlay"), std::nullopt},
          }},
         {QStringLiteral("global.overlay.drop"),
-         QStringLiteral("Tint over tree rows, section headers and graph nodes that accept a drop."),
+         QStringLiteral("Tint over tree rows, section headers, graph nodes and dock areas that accept a drop."),
          {
              {QStringLiteral("interaction.dropTarget"), std::nullopt},
          }},
@@ -425,7 +423,7 @@ const QVector<ThemeColorRole>& studioDefaultColorRoles()
              {QStringLiteral("waveform.static.peak"), std::nullopt},
          }},
         {QStringLiteral("local.waveform.trim"),
-         QStringLiteral("Trim boundaries, handles and source range thumbnails."),
+         QStringLiteral("Trim boundaries, handles, loop regions and source range thumbnails."),
          {
              {QStringLiteral("waveform.trimHandle"), std::nullopt},
          }},
@@ -539,7 +537,7 @@ const QVector<ThemeColorRole>& studioDefaultColorRoles()
              {QStringLiteral("timeline.clip"), std::nullopt},
          }},
         {QStringLiteral("local.timeline.marker.entry"),
-         QStringLiteral("Entry points and nominal span indicators."),
+         QStringLiteral("Entry points in the timeline."),
          {
              {QStringLiteral("timeline.entry"), std::nullopt},
          }},
@@ -547,6 +545,11 @@ const QVector<ThemeColorRole>& studioDefaultColorRoles()
          QStringLiteral("Exit points in the timeline."),
          {
              {QStringLiteral("timeline.exit"), std::nullopt},
+         }},
+        {QStringLiteral("local.timeline.offset"),
+         QStringLiteral("Line inside a clip where its Sound starts playing after the Offset of Start."),
+         {
+             {QStringLiteral("timeline.emergenceMarker"), std::nullopt},
          }},
         {QStringLiteral("local.timeline.cursor"),
          QStringLiteral("Playback and edit cursor in the timeline."),

@@ -210,7 +210,8 @@ int userBubbleFrameMaxWidth(int rowWidth)
 }
 int userBubbleLabelWidth(int rowWidth)
 {
-    return qMax(1, userBubbleFrameMaxWidth(rowWidth) - ThemeManager::instance().metrics().spacingMedium * 2);
+    const auto& metrics = ThemeManager::instance().metrics();
+    return qMax(1, userBubbleFrameMaxWidth(rowWidth) - (metrics.spacingMedium + metrics.borderWidth) * 2);
 }
 } // namespace
 
@@ -289,7 +290,8 @@ int UserMessageWidget::heightForContentWidth(int width) const
     const int slack = QFontMetrics(font).lineSpacing();
     const auto margins = layout()->contentsMargins();
     const auto padding = bubbleFrame_->layout()->contentsMargins();
-    return textHeight + slack + margins.top() + margins.bottom() + padding.top() + padding.bottom();
+    const int outline = ThemeManager::instance().metrics().borderWidth * 2;
+    return textHeight + slack + outline + margins.top() + margins.bottom() + padding.top() + padding.bottom();
 }
 
 QSize UserMessageWidget::sizeHint() const

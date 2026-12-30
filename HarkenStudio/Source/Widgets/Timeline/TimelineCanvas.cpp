@@ -471,7 +471,6 @@ TimelineRenderData TimelineCanvas::buildRenderData(const QRect& exposed) const
             continue;
         rect.highlighted = !data.frameless && ((dropVisible_ && dropLegal_ && dropLane_ == lane)
             || (dragMode_ == DragMode::Move && previewLane_ == lane));
-        rect.selected = false;
         ProjectItem* track = ProjectManager::instance().findItemByGuid(
             panel_->laneGuid(lane));
         if (!data.frameless && track && track->color != 0)
@@ -516,7 +515,6 @@ TimelineRenderData TimelineCanvas::buildRenderData(const QRect& exposed) const
             TimelineClipItem item;
             fillClipItem(item, clip.laneIndex, clipIndex, area, clip.guid, start,
                          clip.duration);
-            item.residual = false;
             item.state = TimelineClipVisualState::Selected;
             data.clipItems.append(item);
         }

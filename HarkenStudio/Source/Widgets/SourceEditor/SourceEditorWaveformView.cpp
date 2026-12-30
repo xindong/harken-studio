@@ -296,8 +296,7 @@ void SourceEditorWaveformView::paintEvent(QPaintEvent*)
         if (totalFrames() != 0) {
             const int trimStart = handlePosition(static_cast<int>(Handle::TrimStart));
             const int trimEnd = handlePosition(static_cast<int>(Handle::TrimEnd));
-            QColor trimmedColor = theme->domains.waveform.canvasBackground;
-            trimmedColor.setAlphaF(trimmedColor.alphaF() * 178 / 255.0);
+            const QColor trimmedColor = trimmedRangeFill(theme->domains.waveform.canvasBackground);
             if (trimStart > waveformRect.left())
                 painter.fillRect(QRect(waveformRect.left(), waveformRect.top(),
                                        trimStart - waveformRect.left(), waveformRect.height()),
@@ -310,11 +309,9 @@ void SourceEditorWaveformView::paintEvent(QPaintEvent*)
             if (previewSource_.loopRegion) {
                 const int loopStart = handlePosition(static_cast<int>(Handle::LoopStart));
                 const int loopEnd = handlePosition(static_cast<int>(Handle::LoopEnd));
-                QColor loopFill = theme->domains.waveform.loopHandle;
-                loopFill.setAlphaF(loopFill.alphaF() * 34 / 255.0);
                 painter.fillRect(QRect(loopStart, waveformRect.top(),
                                        std::max(1, loopEnd - loopStart),
-                                       waveformRect.height()), loopFill);
+                                       waveformRect.height()), selectedRangeFill(theme->domains.waveform));
             }
 
             const auto drawHandle = [&](Handle handle, const QColor& color) {
@@ -340,8 +337,8 @@ void SourceEditorWaveformView::paintEvent(QPaintEvent*)
             drawHandle(Handle::TrimStart, theme->domains.waveform.trimHandle);
             drawHandle(Handle::TrimEnd, theme->domains.waveform.trimHandle);
             if (previewSource_.loopRegion) {
-                drawHandle(Handle::LoopStart, theme->domains.waveform.loopHandle);
-                drawHandle(Handle::LoopEnd, theme->domains.waveform.loopHandle);
+                drawHandle(Handle::LoopStart, theme->domains.waveform.trimHandle);
+                drawHandle(Handle::LoopEnd, theme->domains.waveform.trimHandle);
             }
             const int playheadX = playheadPosition();
             if (playheadX >= 0) {
