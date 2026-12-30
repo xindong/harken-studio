@@ -3536,7 +3536,10 @@ bool MusicTreeFinished(harken::EnginePlayableServiceRow& row, std::uint64_t fram
     if (tree.plan.instances.empty()) return true;
     const auto& root = tree.plan.instances.front();
     const auto now = tree.transport.ToLogicalFrame(frame);
-    if (root.end == mu::EndKind::Unknown && row.childLiveCount == 0 && !tree.leaves.empty()) return true;
+    // A rolling queue also has an unknown end. A gap between clips cannot
+    // finish the tree while the planner still has a boundary to service.
+    if (root.end == mu::EndKind::Unknown && tree.plan.nextBoundary == mu::forever &&
+        row.childLiveCount == 0 && !tree.leaves.empty()) return true;
     return now >= root.window.last;
 }
 
@@ -3563,16 +3566,14 @@ VnResult PrepareMusicSeek(harken::Engine& engine, Tree& old, harken::MusicSeekRo
     tree.through = PreparationThrough(engine, at);
     tree.nextOrdinal = old.nextOrdinal;
     if (old.plan.origin.identity.transport == mu::forever) return VN_INVALID_ARG;
-    if (tree.root.handle->self.kind == harken::PlayableKindV1::Container) {
-        tree.contentStart = old.contentStart;
-        tree.contentEnd = old.contentEnd;
-    } else {
+    const bool container = tree.root.handle->self.kind == harken::PlayableKindV1::Container;
+    if (!container) {
         const auto rc = mu::TimelineBounds(tree.root, engine.config.mixRate.SampleRate(),
                                            tree.contentStart, tree.contentEnd);
         if (rc != VN_OK) return rc;
+        position = std::max(position, tree.contentStart);
+        if (position >= tree.contentEnd) return VN_INVALID_ARG;
     }
-    position = std::max(position, tree.contentStart);
-    if (position >= tree.contentEnd) return VN_INVALID_ARG;
     tree.plan.origin = old.plan.origin;
     auto& origin = tree.plan.origin;
     ++origin.identity.transport;
@@ -3614,6 +3615,10 @@ VnResult PrepareMusicSeek(harken::Engine& engine, Tree& old, harken::MusicSeekRo
         waiting = true;
         return VN_OK;
     }
+    // A container can gain or lose rows after Play. The completed layout
+    // maps the requested position to the cut, including intentional rests.
+    if (container && (proposed.plan.instances.empty() || !proposed.plan.instances.front().window.Contains(at)))
+        return VN_INVALID_ARG;
     result = ReserveMusicHistory(proposed.plan, history);
     if (result != VN_OK) return result;
     // A pending decoder keeps its original request until its receipt arrives.
