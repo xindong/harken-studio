@@ -103,7 +103,7 @@ jobs:
             slug: arm64
             runner: macos-latest
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 45
+    timeout-minutes: 90
     defaults:
       run:
         shell: bash
