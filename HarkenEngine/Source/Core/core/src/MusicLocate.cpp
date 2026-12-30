@@ -63,7 +63,7 @@ I64 AudibleStart(const Layout& layout, std::size_t root, I64 begin, I64 end,
     auto earliest = end;
     for (auto k = root; k < layout.nodes.size() && begin < earliest; ++k) {
         const auto& leaf = layout.nodes[k];
-        if (!leaf.sound || leaf.omitted) continue;
+        if (leaf.ref.kind != Kind::Sound || leaf.omitted) continue;
         auto low = std::max(begin, leaf.start.frame);
         auto high = std::min(earliest, leaf.tail.frame);
         auto trim = [&](const GainWindow& g) {
@@ -274,7 +274,7 @@ PickupScan::Reach& PickupScan::At(std::size_t index) {
 
 namespace {
 
-void QueueOrder(const ResolvedNode& node, Work& work) {
+void RowOrder(const ResolvedNode& node, Work& work) {
     const auto rows = node.program->Rows(*Config(node));
     work.order.resize(rows.size());
     std::iota(work.order.begin(), work.order.end(), 0u);
@@ -319,6 +319,52 @@ SelectionState ProjectChoice(const Identity& id, const ResolvedNode& node, const
     return initial;
 }
 
+void ExcludeRow(std::vector<U32>& excluded, U32 row) {
+    excluded.insert(std::lower_bound(excluded.begin(), excluded.end(), row), row);
+}
+
+VnResult SelectSingle(const Identity& id, Layout& layout, SelectionState state) {
+    auto& w = layout.stack.back();
+    auto& d = layout.nodes[w.index];
+    const auto& config = *Config(d.node);
+    const SelectionRow* row;
+    if (config.order == Order::Sequence) {
+        if (state.stopped || !config.rows.count) return VN_OK;
+        if (state.cursor >= config.rows.count) return VN_INVALID_ARG;
+        // Keep positions in authored order, just like a sequential queue.
+        // Mark each visit locally so a wrap cannot retry an empty row.
+        if (w.order.empty()) RowOrder(d.node, w);
+        auto& index = w.order[state.cursor];
+        if (index == absent) return VN_OK;
+        row = &d.node.program->Rows(config)[index];
+        index = absent;
+        if (state.cursor + 1 < config.rows.count) ++state.cursor;
+        else if (config.sequenceEnd == SequenceEndPolicyV1::Wrap) state.cursor = 0;
+        else state.stopped = true;
+    } else {
+        if (w.order.size() >= config.rows.count) return VN_OK;
+        U32 picked = absent;
+        const auto rc = PickRandom(id, d.node, layout.path, w.order, state, picked);
+        if (rc != VN_OK || picked == absent) return rc;
+        row = Row(d, picked);
+        if (!row) return VN_BAD_PACK;
+    }
+    const auto ordinal = row->stableRowOrdinal;
+    if (row->repeat.total != 1) {
+        if (d.role == Role::Stem) return VN_BAD_PACK;
+        // Once a body starts, pin this row for the rest of its repeats.
+        auto& q = w.queue.emplace();
+        q.row = ordinal;
+        q.hasInfiniteRepeat = row->repeat.infinite != 0;
+        q.lottery = std::move(state);
+        w.next = d.entry;
+    } else {
+        w.members.push_back({ordinal, row->childOrdinal, 1.0f});
+        w.single = std::move(state);
+    }
+    return VN_OK;
+}
+
 VnResult Initialize(const ReadContext& latest, const Identity& id, const SelectionHistory& history, Layout& layout,
                     const TreePlan* plan) {
     auto& work = layout.stack.back();
@@ -333,7 +379,7 @@ VnResult Initialize(const ReadContext& latest, const Identity& id, const Selecti
     work.initialized = true;
     if (d.ref.kind == Kind::Sound) {
         // An occupancy probe needs no media, duration or voice reservation.
-        if (layout.probing) { Continuous(d); return VN_OK; }
+        if (layout.probing || d.pickupOnly) { Continuous(d); return VN_OK; }
         if (!read.sound) return VN_INVALID_ARG;
         auto& facts = d.sound.emplace();
         const auto status = read.sound(read.context, d.ref, layout.path, facts);
@@ -400,27 +446,7 @@ VnResult Initialize(const ReadContext& latest, const Identity& id, const Selecti
         if (!Add(d.entry, {Limit(first) - Limit(entry)}, start)) return VN_INVALID_ARG;
         d.floor = std::max(d.floor, start.frame);
     }
-    if (config->mode == Mode::Single) {
-        U32 ordinal = absent;
-        const auto rc = Pick(id, d.node, layout.path, {}, initial, ordinal);
-        if (rc != VN_OK || ordinal == absent) return rc;
-        const auto* selected = Row(d, ordinal);
-        if (!selected) return VN_BAD_PACK;
-        if (selected->repeat.total != 1) {
-            if (d.role == Role::Stem) return VN_BAD_PACK;
-            // Reuse the row scheduler, but pin the one draw for this activation.
-            // There is no list traversal, loop override or second selection.
-            auto& q = work.queue.emplace();
-            q.row = ordinal;
-            q.hasInfiniteRepeat = selected->repeat.infinite != 0;
-            q.lottery = std::move(initial);
-            work.next = d.entry;
-        } else {
-            work.members.push_back({ordinal, selected->childOrdinal, 1.0f});
-            work.single = std::move(initial);
-        }
-        return VN_OK;
-    }
+    if (config->mode == Mode::Single) return SelectSingle(id, layout, std::move(initial));
     if (config->mode != Mode::Queue) return VN_BAD_PACK;
     auto& q = work.queue.emplace();
     q.lottery = std::move(initial);
@@ -432,7 +458,7 @@ VnResult Initialize(const ReadContext& latest, const Identity& id, const Selecti
     if (!q.loops.infinite && !q.loops.total) return VN_BAD_PACK;
     work.next = d.entry;
     const auto rows = view.Rows(*config);
-    QueueOrder(d.node, work);
+    RowOrder(d.node, work);
     if (config->order == Order::Sequence && !work.order.empty()) {
         if (config->initialCursor >= work.order.size()) return VN_BAD_PACK;
         q.index = config->initialCursor;
@@ -461,6 +487,7 @@ VnResult ChildAt(Layout& layout, U32 ordinal, U32 occurrence, Draft& child) {
     child.parent = work.index;
     child.edge = {d.ref.kind, d.ref.stableId, ordinal, occurrence, {}, d.resourceClosureToken};
     child.retained = d.retained;
+    child.pickupOnly = d.pickupOnly;
     child.floor = d.floor;
     child.limit = d.limit;
     child.entry = d.entry;
@@ -561,12 +588,24 @@ VnResult ScanPickup(const ReadContext& read, Layout& layout) {
     return VN_OK;
 }
 
+bool ShuffleQueue(const Container& config) noexcept {
+    return config.mode == Mode::Queue && config.order == Order::Random &&
+           config.discipline == RandomDisciplineV1::Rotation;
+}
+
+void ProjectLottery(Cursor& cursor, SelectionState state) {
+    // Resetting selection memory starts a new permutation at the next
+    // seam. It does not extend the number of slots left in this pass.
+    if (cursor.lottery.draws && !state.draws) cursor.excluded.clear();
+    cursor.lottery = std::move(state);
+}
+
 VnResult NextChild(const ReadContext& read, const Identity& id, const SelectionHistory& history, Layout& layout,
                    Draft& child, const Work* probeOwner, const TreePlan* plan) {
     auto& w = layout.stack.back();
     auto& d = layout.nodes[w.index];
-    if (d.sound || (layout.probing && (d.ref.kind != Kind::Container || d.role == Role::Stem ||
-                                     d.end == EndKind::Continuous))) return VN_OK;
+    if (d.ref.kind == Kind::Sound || (layout.probing && (d.ref.kind != Kind::Container ||
+        d.role == Role::Stem || d.end == EndKind::Continuous))) return VN_OK;
     const auto& view = *d.node.program;
     const auto& node = *d.node.handle;
     if (d.ref.kind == Kind::Segment) {
@@ -595,7 +634,13 @@ VnResult NextChild(const ReadContext& read, const Identity& id, const SelectionH
             if (!Stamp(d.entry, clip.start, read.mixRate, clock, first) ||
                 !Stamp(d.entry, clip.start + clip.duration, read.mixRate, clock, last) ||
                 first.frame >= last.frame) return VN_INVALID_ARG;
-            if (last.frame <= std::max(layout.first, d.floor) || first.frame >= d.limit) continue;
+            if (last.frame <= d.floor || first.frame >= d.limit) continue;
+            // A past pickup can still set the V1 clock of a container seek.
+            // Resolve its selectors on the normal stack without opening
+            // media, projecting draws or mounting any part of the old clip.
+            const bool elapsed = last.frame <= layout.first;
+            if (elapsed && !(layout.seeking && first.frame < 0 &&
+                layout.nodes.front().ref.kind == Kind::Container)) continue;
             if (layout.pickup && first.frame >= layout.through) continue;
             if (!w.index && first.frame < layout.clipFrom) continue;
             // A later clip may own the draw that determines an earlier fade.
@@ -614,6 +659,7 @@ VnResult NextChild(const ReadContext& read, const Identity& id, const SelectionH
             }
             const auto rc = ChildAt(layout, clip.childOrdinal, clip.occurrenceOrdinal, child);
             if (rc != VN_OK) return rc;
+            child.pickupOnly |= elapsed;
             child.entry = first;
             child.floor = std::max(child.floor, first.frame);
             child.limit = std::min(child.limit, last.frame);
@@ -653,12 +699,13 @@ VnResult NextChild(const ReadContext& read, const Identity& id, const SelectionH
                 // The first draw was projected at entry. Later draws and
                 // forecasts share the history at the next audible seam.
                 // A seek uses its private permutation only to locate a body.
-                if (!q.scan && q.excluded.empty() && (probeOwner || w.previous != SIZE_MAX)) {
+                if (!q.scan && (q.excluded.empty() || ShuffleQueue(config)) &&
+                    (probeOwner || w.previous != SIZE_MAX)) {
                     const auto instance = (plan ? plan->nextInstance : 1) + layout.nodes.size();
                     const auto at = Ticket(id, ChoiceFrame(layout, w.next.frame), instance);
-                    q.lottery = ProjectChoice(id, d.node, history, at, layout, plan);
+                    ProjectLottery(q, ProjectChoice(id, d.node, history, at, layout, plan));
                 }
-                const auto rc = Pick(id, d.node, layout.path, q.excluded, q.scan ? *q.scan : q.lottery, q.row);
+                const auto rc = PickRandom(id, d.node, layout.path, q.excluded, q.scan ? *q.scan : q.lottery, q.row);
                 if (rc != VN_OK || q.row == absent) return rc;
             }
         }
@@ -704,10 +751,6 @@ VnResult NextChild(const ReadContext& read, const Identity& id, const SelectionH
             gain.from = gain.to = weight.weight;
         } else {
             d.selected = ChildEnd(row->childOrdinal);
-            if (config.mode == Mode::Single) {
-                child.proposal = std::move(w.single);
-                Record(config, row->stableRowOrdinal, *child.proposal);
-            }
             if (config.mode == Mode::Single || !Live(&config)) {
                 child.enterRule = d.enterRule;
                 child.exitByParent = d.exitByParent;
@@ -835,6 +878,9 @@ void NextRow(Cursor& q, const Container& config) {
         q.terminal = true;
         return;
     }
+    // Every visited Shuffle row occupies one slot, even when it has
+    // no body. Its ordinal is ineligible until the next pass.
+    if (ShuffleQueue(config)) ExcludeRow(q.excluded, q.row);
     q.repeat = 0;
     q.recorded = false;
     q.row = absent;
@@ -851,20 +897,62 @@ void AdvanceRow(Cursor& cursor, const Container& config, const SelectionRow& row
     else ++cursor.repeat;
 }
 
+void DiscardEmptyChild(Layout& layout) {
+    auto& w = layout.stack.back();
+    auto& d = layout.nodes[w.index];
+    const auto& child = layout.nodes[w.child];
+    // Preserve the actual draw order, including hidden nested selectors.
+    // The cursor after the preceding body is still the pre-skip cursor.
+    auto& checks = w.previous == SIZE_MAX ? d.grids : layout.nodes[w.previous].after->skipped;
+    const auto before = checks.size();
+    for (auto i = w.child; i < layout.nodes.size(); ++i) {
+        auto& skipped = layout.nodes[i];
+        if (const auto* mode = Config(skipped.node); mode && mode->mode == Mode::Match)
+            checks.push_back({skipped.ref, skipped.resourceClosureToken, skipped.retained, skipped.selected});
+        for (auto& grid : skipped.grids) checks.push_back(std::move(grid));
+    }
+    if (checks.size() == before)
+        checks.push_back({child.ref, child.resourceClosureToken, child.retained, none, {}, true});
+    layout.leaves = w.priorLeaves;
+    layout.nodes.resize(w.child);
+}
+
+void IncludeBlendMember(EndKind& end, Instant& tail, EndKind member, Instant memberTail) noexcept {
+    // A tail can extend the mix without supplying a body of its own.
+    // Keep the body's end kind independent of the longest contributor.
+    tail = std::max(tail, memberTail);
+    if (end == EndKind::Empty || member == EndKind::Continuous ||
+        (member == EndKind::Unknown && end != EndKind::Continuous)) end = member;
+}
+
 VnResult Returned(const ReadContext& read, const Identity& id, Layout& layout) {
     auto& w = layout.stack.back();
     auto& d = layout.nodes[w.index];
     auto& child = layout.nodes[w.child];
     const auto* config = Config(d.node);
     if (!config) return VN_OK;
+    if (config->mode == Mode::Single && w.previous == SIZE_MAX && (!w.queue || !w.queue->repeat) &&
+        (child.end == EndKind::Empty || child.exit <= child.entry)) {
+        if (config->order == Order::Random) ExcludeRow(w.order, child.row);
+        DiscardEmptyChild(layout);
+        auto state = w.queue ? std::move(w.queue->lottery) : std::move(*w.single);
+        w.queue.reset();
+        w.single.reset();
+        w.members.clear();
+        w.position = 0;
+        d.selected = none;
+        return SelectSingle(id, layout, std::move(state));
+    }
     if (!w.queue) {
+        if (w.single) {
+            child.proposal = std::move(w.single);
+            Record(*config, child.row, *child.proposal);
+        }
         if (config->mode == Mode::Blend) {
             if (!Live(config)) {
                 d.deferred |= child.deferred;
-                if (child.tail > d.tail || child.end == EndKind::Continuous) {
-                    d.tail = d.exit = child.tail;
-                    d.end = child.end;
-                }
+                IncludeBlendMember(d.end, d.tail, child.end, child.tail);
+                d.exit = d.tail;
             }
         } else {
             if (!layout.probing && Live(config) && d.enterRule) {
@@ -912,22 +1000,12 @@ VnResult Returned(const ReadContext& read, const Identity& id, Layout& layout) {
         child.start < child.entry)
         w.passStart.reset();
     if (child.end == EndKind::Empty || child.exit <= child.entry) {
-        // Preserve the actual draw order, including hidden nested selectors.
-        // The cursor after the preceding body is still the pre-skip cursor.
-        auto& checks = w.previous == SIZE_MAX ? d.grids : layout.nodes[w.previous].after->skipped;
-        const auto before = checks.size();
-        for (auto i = w.child; i < layout.nodes.size(); ++i) {
-            auto& skipped = layout.nodes[i];
-            if (const auto* mode = Config(skipped.node); mode && mode->mode == Mode::Match)
-                checks.push_back({skipped.ref, skipped.resourceClosureToken, skipped.retained, skipped.selected});
-            for (auto& grid : skipped.grids) checks.push_back(std::move(grid));
-        }
-        if (checks.size() == before)
-            checks.push_back({child.ref, child.resourceClosureToken, child.retained, none, {}, true});
-        layout.leaves = w.priorLeaves;
-        layout.nodes.resize(w.child);
-        if (config->mode == Mode::Queue && config->order == Order::Random) {
-            q.excluded.push_back(q.row);
+        DiscardEmptyChild(layout);
+        if (config->mode == Mode::Queue && config->order == Order::Random &&
+            config->discipline == RandomDisciplineV1::Draw && !q.repeat) {
+            // Draw retries the same slot only if it has not started. An
+            // interrupted repeat has already consumed its slot.
+            ExcludeRow(q.excluded, q.row);
             q.row = absent;
             if (q.excluded.size() == config->rows.count) q.terminal = true;
         } else NextRow(q, *config);
@@ -988,7 +1066,12 @@ VnResult Returned(const ReadContext& read, const Identity& id, Layout& layout) {
                 q.recorded = true;
             }
         }
-        q.excluded.clear();
+        if (!ShuffleQueue(*config)) q.excluded.clear();
+    }
+    if (previous == SIZE_MAX && !q.repeat) {
+        // Keep the first occurrence's pickup even when jumping over repeats.
+        d.start = {std::max(child.start.frame, child.floor)};
+        d.selected = ChildEnd(child.edge.childOrdinal);
     }
     if (elapsed && !lastRepeat &&
         (child.ref.kind == Kind::Track || child.ref.kind == Kind::Segment || child.ref.kind == Kind::Sound)) {
@@ -1008,10 +1091,6 @@ VnResult Returned(const ReadContext& read, const Identity& id, Layout& layout) {
             layout.nodes.resize(w.child);
             return VN_OK;
         }
-    }
-    if (previous == SIZE_MAX) {
-        d.start = {std::max(child.start.frame, child.floor)};
-        d.selected = ChildEnd(child.edge.childOrdinal);
     }
     d.end = child.end;
     if (child.end != EndKind::Finite) d.tail = child.tail;
@@ -1194,17 +1273,20 @@ VnResult PrepareExit(const ReadContext& read, const Identity& id, const Selectio
         auto cursor = q;
         if (!layout.checkingExit) {
             cursor.occupied = true;
-            cursor.excluded.clear();
+            if (!ShuffleQueue(config)) cursor.excluded.clear();
             // The skipped permutation locates the current row. Beyond that
             // audible row, use the same selection history as playback.
             cursor.scan.reset();
+            // The occupied path is about to publish this draw. A reset
+            // before the next seam must also release its pass exclusion.
+            if (!cursor.recorded && ShuffleQueue(config)) Record(config, cursor.row, cursor.lottery);
             AdvanceRow(cursor, config, *row);
         }
         if (cursor.terminal) {
             if (const auto rc = ApplyExitLead(read, owner, source, none); rc != VN_OK) return rc;
             continue;
         }
-        if (parent.order.empty()) QueueOrder(owner.node, parent);
+        if (parent.order.empty()) RowOrder(owner.node, parent);
         layout.probe = std::make_shared<Layout>();
         layout.probeParent = i - 1;
         auto& probe = *layout.probe;
@@ -1227,11 +1309,11 @@ VnResult PrepareExit(const ReadContext& read, const Identity& id, const Selectio
                 const auto& child = layout.nodes[active.child];
                 if (child.proposal) {
                     ProjectDraw(layout, id, plan, active.child, *child.proposal, probe.projections);
-                } else if (active.queue && !active.queue->recorded) {
+                } else if (active.single || (active.queue && !active.queue->recorded)) {
                     const auto& mode = *Config(layout.nodes[active.index].node);
                     if (!UsesHistory(mode)) continue;
-                    auto draw = active.queue->lottery;
-                    Record(mode, active.queue->row, draw);
+                    auto draw = active.single ? *active.single : active.queue->lottery;
+                    Record(mode, child.row, draw);
                     ProjectDraw(layout, id, plan, active.child, draw, probe.projections);
                 }
             }
@@ -1350,7 +1432,7 @@ VnResult LayoutTree(const ReadContext& read, const Identity& id, const Selection
         }
         if (!layout.stack.back().initialized) {
             const auto& node = layout.nodes[layout.stack.back().index];
-            if (!layout.probing && node.ref.kind == Kind::Sound && layout.leaves >= service.leaves)
+            if (!layout.probing && !node.pickupOnly && node.ref.kind == Kind::Sound && layout.leaves >= service.leaves)
                 return service.capacityResult;
             auto reader = read;
             // A private layout and a caller tracking media retries both
@@ -1395,7 +1477,7 @@ VnResult LayoutTree(const ReadContext& read, const Identity& id, const Selection
             if (status != VN_OK) return status;
             if (index < layout.nodes.size()) {
                 const auto& child = layout.nodes[index];
-                if (child.proposal && !child.omitted && child.end != EndKind::Empty &&
+                if (child.proposal && !child.pickupOnly && !child.omitted && child.end != EndKind::Empty &&
                     child.tail.frame > std::max(child.floor, layout.first)) {
                     ProjectDraw(layout, id, plan, index, *child.proposal, layout.projections);
                 }
@@ -1609,7 +1691,7 @@ VnResult Mount(const ReadContext& read, const SelectionHistory& history, const L
         const auto& d = nodes[k];
         auto& placed = positions[k];
         const auto& parent = k == 0 ? outer : positions[d.parent];
-        if (d.omitted || (k && !parent.id)) continue;
+        if (d.pickupOnly || d.omitted || (k && !parent.id)) continue;
         placed = parent;
         placed.id = 0;
         if (options.replaceOwner && (!k || (k == 1 && options.previous))) {
@@ -1952,7 +2034,8 @@ VnResult CompleteLocate(const ReadContext& read, const SelectionHistory& history
     c->locateUntil = layout.now + std::min(forever - layout.now, layout.validFor);
     if (request.service.work != forever) c->draft.emplace(read, request.identity);
     p.continuation = c;
-    const auto position = request.mode == StartMode::Direct ? std::min<I64>(0, layout.nodes.front().start.frame)
+    p.contentStart = std::min<I64>(0, layout.nodes.front().start.frame);
+    const auto position = request.mode == StartMode::Direct ? p.contentStart
                         : request.mode == StartMode::Position ? request.position : 0;
     MountOptions options;
     options.window = {request.service.now, request.hardEnd};
@@ -2061,10 +2144,8 @@ void BoundOwner(TreePlan& plan, Continuation& c, InstanceId id, EndKind end, Ins
             // The parent queue can advance only once every simultaneous
             // child has a known end, including any audible tails.
             for (const auto& sibling : plan.instances) {
-                if (sibling.parent != id || sibling.end == EndKind::Empty) continue;
-                if (sibling.end == EndKind::Continuous) end = EndKind::Continuous;
-                else if (sibling.end == EndKind::Unknown && end != EndKind::Continuous) end = EndKind::Unknown;
-                else tail = std::max(tail, AudibleTail(c, sibling));
+                if (sibling.parent == id)
+                    IncludeBlendMember(end, tail, sibling.end, AudibleTail(c, sibling));
             }
             exit = tail;
         }
@@ -2257,14 +2338,14 @@ VnResult ExtendQueue(const ReadContext& read, const SelectionHistory& history, T
                 const auto start = ChoiceFrame(layout, w.next.frame);
                 root.projectedAt = start;
                 const auto at = Ticket(plan.origin.identity, start, plan.nextInstance);
-                w.queue->lottery = Project(plan.origin.identity, current.node, history, at, &plan);
+                ProjectLottery(*w.queue, Project(plan.origin.identity, current.node, history, at, &plan));
                 if (onset != forever) {
                     const auto first = SelectionWindowStart(plan, history, w.queue->lottery.key, start);
                     root.floor = std::max(root.floor, Limit(first));
                 }
                 if (incremental && service.work != forever) Observe(layout.inputs, history, w.queue->lottery.key);
             }
-            QueueOrder(current.node, w);
+            RowOrder(current.node, w);
         }
     }
     const auto work = LayoutTree(read, plan.origin.identity, history, layout, service, &plan);

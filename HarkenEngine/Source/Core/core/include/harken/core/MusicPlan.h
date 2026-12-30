@@ -283,6 +283,8 @@ struct Motive {
 
 struct TreePlan {
     Locate origin{};
+    // Entry-relative pickup origin, before a seek clips the mounted window.
+    I64 contentStart = 0;
     std::vector<Instance> instances;
     std::vector<PlannedLeaf> leaves;
     std::vector<Change> changes;

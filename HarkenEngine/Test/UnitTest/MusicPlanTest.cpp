@@ -318,6 +318,13 @@ struct Score {
         }
         return NodeRef(Kind::Container, static_cast<U32>(containers.size() - 1), inputs);
     }
+    PlayableRefV1 SingleWithEmptyEnd(PlayableRefV1 first) {
+        // Leave the next activation silent even when a wrapping sequence
+        // would skip the terminal empty row and play the first row again.
+        const auto ref = Group(Mode::Single, {first, Section(0, {})});
+        containers.back().sequenceEnd = harken::SequenceEndPolicyV1::StopAtEnd;
+        return ref;
+    }
     ReadContext Read() {
         view = {nodes, children, segments, tracks, bounds, clips, containers, rows, axes, cells, regions, rules};
         ReadContext read{this, hz, 55, revision, revision};
@@ -3474,7 +3481,7 @@ TEST(MusicSelection, EmptyLiveRegionFollowsWithdrawalWithoutRevivingAnExitedRegi
     for (bool exit : {false, true}) {
         SCOPED_TRACE(exit);
         Score s;
-        const auto single = s.Group(Mode::Single, {s.Sound(4), s.Section(0, {})});
+        const auto single = s.SingleWithEmptyEnd(s.Sound(4));
         const auto live = s.Group(Mode::Blend, {s.Sound(8), single});
         s.containers.back().blendPlay = BlendPlay::ByRegion;
         const auto root = s.Lane(live, 0, 2.75, 3, false);
@@ -3528,7 +3535,7 @@ TEST(MusicSelection, EmptyLiveRegionFollowsWithdrawalWithoutRevivingAnExitedRegi
 
 TEST(MusicSelection, EmptyClipTracksAnotherRootsWithdrawalAcrossPause) {
     Score s;
-    const auto single = s.Group(Mode::Single, {s.Sound(4), s.Section(0, {})});
+    const auto single = s.SingleWithEmptyEnd(s.Sound(4));
     const auto root = s.Lane(single, 1, 1.75, 3, false);
     s.clips.front().fadeIn = Ns(.25);
     SelectionHistory h;
@@ -3560,7 +3567,7 @@ TEST(MusicSelection, EmptyClipTracksAnotherRootsWithdrawalAcrossPause) {
 
 TEST(MusicSelection, AppliedResetKeepsAnEmptyNonzeroInitialRowStable) {
     Score s;
-    const auto single = s.Group(Mode::Single, {s.Sound(1), s.Section(0, {})});
+    const auto single = s.SingleWithEmptyEnd(s.Sound(1));
     s.containers.back().initialCursor = 1;
     const auto root = s.Lane(single, 1, 1, 2, false);
     auto request = s.Start(root, 2);
@@ -3587,7 +3594,7 @@ TEST(MusicSelection, SilentChildRestoresInsidePendingMatchAndAudibleFixedBlend) 
     for (auto path : {Match, Blend, Both}) {
         SCOPED_TRACE(path);
         Score s;
-        const auto single = s.Group(Mode::Single, {s.Sound(4), s.Section(0, {})});
+        const auto single = s.SingleWithEmptyEnd(s.Sound(4));
         auto target = single;
         if (path != Match) {
             target = s.Group(Mode::Blend, {s.Sound(4), single}, {}, Response::Fixed);
@@ -3645,7 +3652,7 @@ TEST(MusicSelection, WithdrawalReopensSkippedQueueRowsAtTheOriginalSeam) {
     for (auto at : {First, Middle, Last}) {
         SCOPED_TRACE(at);
         Score s;
-        const auto single = s.Group(Mode::Single, {s.Sound(1), s.Section(0, {})});
+        const auto single = s.SingleWithEmptyEnd(s.Sound(1));
         const auto root = at == First ? s.Lane(s.Group(Mode::Queue, {single, s.Sound(1)}), 1, 2.5, 4, false)
                         : at == Middle ? s.Group(Mode::Queue, {s.Sound(1), single, s.Sound(1)})
                                        : s.Group(Mode::Queue, {s.Sound(1), single});
@@ -3998,7 +4005,7 @@ TEST(MusicSelection, EarlyFadeUsesTheSelectionIntervalAtTheQueueHandoff) {
         const auto sound = s.Sound(.1);
         const auto inner = scenario.split ? s.Group(Mode::Queue, {sound, sound}) : s.Group(Mode::Queue, {sound});
         s.rows.front().repeat.total = scenario.longQueue ? 20000 : scenario.split ? 9 : 10;
-        const auto single = s.Group(Mode::Single, {s.Sound(1), s.Section(0, {})});
+        const auto single = s.SingleWithEmptyEnd(s.Sound(1));
         Rule fade;
         fade.from = {EndpointKind::Child, 0};
         fade.to = {EndpointKind::Child, 1};
@@ -4036,7 +4043,7 @@ TEST(MusicSelection, WithdrawingAnEarlierRegionRecomputesTheOtherQueuesEarlyFade
         Score s;
         const auto inner = s.Group(Mode::Queue, {s.Sound(.1)});
         s.rows.front().repeat.total = 10;
-        const auto single = s.Group(Mode::Single, {s.Sound(1), s.Section(0, {})});
+        const auto single = s.SingleWithEmptyEnd(s.Sound(1));
         Rule fade;
         fade.from = {EndpointKind::Child, 0};
         fade.to = {EndpointKind::Child, fadeTo};
@@ -4138,7 +4145,7 @@ TEST(MusicSelection, PublishedQueueReprojectsUnscheduledHandoff) {
     Score s;
     const auto inner = s.Group(Mode::Queue, {s.Sound(.1)});
     s.rows.back().repeat.total = 10;
-    const auto single = s.Group(Mode::Single, {s.Sound(1), s.Section(0, {})});
+    const auto single = s.SingleWithEmptyEnd(s.Sound(1));
     Rule fade;
     fade.from = {EndpointKind::Child, 0};
     fade.to = {EndpointKind::Child, 1};
@@ -4255,7 +4262,7 @@ TEST(MusicRevision, RunningNestedQueuePicksUpNewParentFade) {
 
 TEST(MusicSelection, NestedHandoffDoesNotCarryAnEarlierDrawAcrossAReset) {
     Score s;
-    const auto single = s.Group(Mode::Single, {s.Sound(1), s.Section(0, {})});
+    const auto single = s.SingleWithEmptyEnd(s.Sound(1));
     const auto inner = s.Group(Mode::Queue, {s.Sound(.1)});
     s.rows.back().repeat.total = 10;
     Rule fade;
@@ -4665,7 +4672,7 @@ TEST(MusicSelection, UnknownExitSeesTheDrawOnTheDelayedActivePath) {
     Score s;
     const auto inner = s.Group(Mode::Queue, {s.Sound(.1), s.Sound(.1)});
     s.rows.front().repeat.total = 9;
-    const auto single = s.Group(Mode::Single, {inner, s.Section(0, {})});
+    const auto single = s.SingleWithEmptyEnd(inner);
     Rule fade;
     fade.from = {EndpointKind::Child, 0};
     fade.to = {EndpointKind::Child, 1};
@@ -4689,7 +4696,8 @@ TEST(MusicSelection, EmptyRepeatUsesTheFollowingRowsFade) {
         Score s;
         const auto inner = s.Group(Mode::Queue, {s.Sound(.1)});
         s.rows.back().repeat.total = 10;
-        const auto single = s.Group(Mode::Single, {inner, repeat == Occupied ? s.Sound(1) : s.Section(0, {})});
+        const auto single = repeat == Occupied ? s.Group(Mode::Single, {inner, s.Sound(1)})
+                                               : s.SingleWithEmptyEnd(inner);
         Rule fade;
         fade.from = {EndpointKind::Child, 0};
         fade.to = {EndpointKind::Child, 1};
@@ -4883,7 +4891,7 @@ TEST(MusicSelection, SiblingDrawChangesTheFadeBeforeTheFirstWindowIsPublished) {
         Score s;
         const auto inner = s.Group(Mode::Queue, {s.Sound(.1), s.Sound(.1)});
         s.rows.front().repeat.total = 9;
-        const auto single = s.Group(Mode::Single, {s.Sound(.5), s.Section(0, {})});
+        const auto single = s.SingleWithEmptyEnd(s.Sound(.5));
         Rule fade;
         fade.from = {EndpointKind::Child, 0};
         fade.to = {EndpointKind::Child, shared ? 2u : 1u};
@@ -4927,7 +4935,7 @@ TEST(MusicSelection, RepeatedClipInAnotherProgramUsesTheSameFadeAsTheWholeWindow
     } s;
     const auto inner = s.Group(Mode::Queue, {s.Sound(.1), s.Sound(.1)});
     s.rows.front().repeat.total = 9;
-    const auto single = s.Group(Mode::Single, {s.Sound(.5), s.Section(0, {})});
+    const auto single = s.SingleWithEmptyEnd(s.Sound(.5));
     Rule fade;
     fade.from = {EndpointKind::Child, 0};
     fade.to = {EndpointKind::Child, 2};
@@ -4984,7 +4992,7 @@ TEST(MusicSelection, SiblingScanChargesEachCandidateAndSharesItsDescendantWalk) 
         Score s;
         const auto inner = s.Group(Mode::Queue, {s.Sound(.1), s.Sound(.1)});
         s.rows.front().repeat.total = 9;
-        const auto single = s.Group(Mode::Single, {s.Sound(.5), s.Section(0, {})});
+        const auto single = s.SingleWithEmptyEnd(s.Sound(.5));
         Rule fade;
         fade.from = {EndpointKind::Child, 0};
         fade.to = {EndpointKind::Child, 1};
@@ -5411,6 +5419,240 @@ TEST(MusicSelection, FutureClipReplacesTheProvisionalDrawWithoutCommittingIt) {
     StartedThrough(p, At(2.1), history);
     ASSERT_EQ(1u, history.committed.size());
     EXPECT_EQ(1u, history.committed.front().draws);
+}
+
+TEST(MusicLocate, ASkippedConditionalPickupUsesItsActualSelectionWithoutOpeningOldMedia) {
+    Score s;
+    const auto zone = s.Group(Mode::Match, {s.Sound(.25)}, {}, Response::Fixed);
+    const auto pickup = s.Lane(zone, -.25, .25, 0, true);
+    const auto body = s.Lane(s.Sound(2), 0, 2, 0, true);
+    const auto root = s.Group(Mode::Queue, {s.Section(2, {pickup, body}, .25)});
+    for (bool matched : {false, true}) {
+        s.values[0] = matched ? 0.f : 1.f;
+        auto request = s.Start(root, 1);
+        TreePlan direct, seek;
+        ASSERT_EQ(VN_OK, LocateAt(s.Read(), request, {}, direct));
+        EXPECT_EQ(matched ? -static_cast<I64>(At(.25)) : 0, direct.contentStart);
+        request.mode = StartMode::Position;
+        request.position = At(.5);
+        s.soundReads = 0;
+        ASSERT_EQ(VN_OK, LocateAt(s.Read(), request, {}, seek));
+        EXPECT_EQ(direct.contentStart, seek.contentStart);
+        EXPECT_EQ(1u, s.soundReads);
+        ASSERT_EQ(1u, seek.leaves.size());
+        EXPECT_EQ(At(.5), seek.leaves.front().need.source.sourceStartFrame);
+    }
+}
+
+TEST(MusicSelection, SingleFindsTheNextBodyWithoutCommittingAnEmptyChoice) {
+    enum Policy { Sequence, Shuffle, Draw };
+    for (auto policy : {Sequence, Shuffle, Draw}) {
+        SCOPED_TRACE(policy);
+        Score s;
+        const auto zone = s.Group(Mode::Match, {s.Sound(1)}, {}, Response::Fixed);
+        s.values[0] = 1;
+        const auto root = s.Group(Mode::Single, {s.Sound(1), zone, s.Sound(1)});
+        auto& c = s.containers.back();
+        if (policy != Sequence) {
+            c.order = Order::Random;
+            c.discipline = policy == Draw ? harken::RandomDisciplineV1::Draw : harken::RandomDisciplineV1::Rotation;
+            c.avoidLastN = 2;
+        }
+        SelectionHistory history;
+        U32 last = absent;
+        for (U64 play = 1; play <= 8; ++play) {
+            TreePlan p;
+            ASSERT_EQ(VN_OK, LocateAt(s.Read(), Firing(s, root, play), history, p));
+            ASSERT_EQ(1u, p.leaves.size());
+            ASSERT_EQ(1u, p.selections.size());
+            const auto row = p.selections.front().row;
+            EXPECT_NE(1u, row);
+            EXPECT_NE(last, row);
+            last = row;
+            ASSERT_EQ(VN_OK, ReserveSelections(p, history));
+            StartedThrough(p, 1, history);
+            ASSERT_EQ(1u, history.committed.size());
+            EXPECT_EQ(play, history.committed.front().draws);
+        }
+    }
+}
+
+TEST(MusicSelection, SingleSkipsEmptyRepeatsButHonorsTheAuthoredEnd) {
+    for (bool wrap : {false, true}) {
+        SCOPED_TRACE(wrap);
+        Score s;
+        const auto root = s.Group(Mode::Single, {s.Section(0, {}), s.Sound(1), s.Section(0, {}), s.Sound(1)});
+        if (!wrap) s.containers.back().sequenceEnd = harken::SequenceEndPolicyV1::StopAtEnd;
+        s.rows[0].repeat = {0, 1};
+        s.rows[1].repeat.total = 2;
+        s.rows[2].repeat.total = 3;
+        SelectionHistory history;
+        for (U64 serial = 1; serial <= 3; ++serial) {
+            auto request = Firing(s, root, serial);
+            request.service = {At(3) * (serial - 1), At(3) * serial, 1};
+            TreePlan p;
+            ASSERT_EQ(VN_OK, LocateAt(s.Read(), request, history, p));
+            for (int step = 0; p.moreWork && step < 32; ++step)
+                ASSERT_EQ(VN_OK, Advance(s.Read(), p, request.service, history, p));
+            ASSERT_FALSE(p.moreWork);
+            if (!wrap && serial == 3) {
+                EXPECT_TRUE(p.leaves.empty());
+                EXPECT_TRUE(p.selections.empty());
+                EXPECT_EQ(2u, history.committed.front().draws);
+                continue;
+            }
+            ASSERT_EQ(1u, p.selections.size());
+            EXPECT_EQ(serial == 2 ? 3u : 1u, p.selections.front().row);
+            EXPECT_EQ(serial == 2 ? 1u : 2u, p.leaves.size());
+            ASSERT_EQ(VN_OK, ReserveSelections(p, history));
+            StartedThrough(p, request.service.through, history);
+            ASSERT_EQ(1u, history.committed.size());
+            EXPECT_EQ(serial, history.committed.front().draws);
+        }
+    }
+}
+
+TEST(MusicSelection, AllEmptySingleRechecksEachCandidateOnlyOnceAndCommitsNothing) {
+    for (auto order : {Order::Sequence, Order::Random}) {
+        Score s;
+        const auto zone = s.Group(Mode::Match, {s.Sound(1)}, {}, Response::Fixed);
+        const auto root = s.Group(Mode::Single, {zone, s.Section(0, {}), s.Section(0, {})});
+        s.containers.back().order = order;
+        s.containers.back().discipline = harken::RandomDisciplineV1::Rotation;
+        s.values[0] = 1;
+        SelectionHistory history;
+        TreePlan p;
+        ASSERT_EQ(VN_OK, LocateAt(s.Read(), Firing(s, root, 1), history, p));
+        EXPECT_EQ(4u, s.nodeReads);
+        EXPECT_TRUE(p.leaves.empty());
+        EXPECT_TRUE(p.selections.empty());
+        ASSERT_EQ(VN_OK, ReserveSelections(p, history));
+        StartedThrough(p, 1, history);
+        EXPECT_TRUE(history.committed.empty());
+        s.values[0] = 0;
+        ASSERT_EQ(VN_OK, LocateAt(s.Read(), Firing(s, root, 2), history, p));
+        ASSERT_EQ(1u, p.leaves.size());
+        ASSERT_EQ(1u, p.selections.size());
+        EXPECT_EQ(0u, p.selections.front().row);
+    }
+}
+
+TEST(MusicSelection, ShuffleTraversesOnlyPlayableRowsOncePerPass) {
+    Score s;
+    const auto root = s.Group(Mode::Queue, {s.Sound(1), s.Section(0, {}), s.Sound(1)});
+    auto& c = s.containers.back();
+    c.order = Order::Random;
+    c.discipline = harken::RandomDisciplineV1::Rotation;
+    c.queueLoop = {2, 0};
+    s.rows[0].repeat = s.rows[2].repeat = {2, 0};
+    for (U64 seed = 1; seed <= 8; ++seed) {
+        auto request = s.Start(root, 13);
+        request.identity.callerSeed = seed;
+        TreePlan p;
+        ASSERT_EQ(VN_OK, LocateAt(s.Read(), request, {}, p));
+        ASSERT_EQ(4u, p.selections.size());
+        ASSERT_EQ(8u, p.leaves.size());
+        EXPECT_EQ(At(8), p.instances.front().window.last);
+        for (unsigned n : {0u, 2u}) EXPECT_NE(p.selections[n].row, p.selections[n + 1].row);
+        request.mode = StartMode::Position;
+        request.position = At(7.5);
+        ASSERT_EQ(VN_OK, LocateAt(s.Read(), request, {}, p));
+        ASSERT_EQ(1u, p.leaves.size());
+        EXPECT_EQ(At(.5), p.leaves.front().need.required.last);
+    }
+}
+
+TEST(MusicSelection, AvoidanceSurvivesSkippingAnEmptyShuffleCandidate) {
+    Score s;
+    const auto root = s.Group(Mode::Queue, {s.Sound(1), s.Section(0, {}), s.Sound(1)});
+    auto& c = s.containers.back();
+    c.order = Order::Random;
+    c.discipline = harken::RandomDisciplineV1::Rotation;
+    c.avoidLastN = 1;
+    SelectionHistory history;
+    U32 last = absent;
+    for (U64 serial = 1; serial <= 32; ++serial) {
+        auto request = Firing(s, root, serial);
+        request.service.now = At(4) * (serial - 1);
+        request.service.through = request.service.now + At(4);
+        TreePlan p;
+        ASSERT_EQ(VN_OK, LocateAt(s.Read(), request, history, p));
+        ASSERT_EQ(2u, p.selections.size());
+        for (const auto& selection : p.selections) {
+            ASSERT_NE(last, selection.row);
+            last = selection.row;
+        }
+        ASSERT_EQ(VN_OK, ReserveSelections(p, history));
+        StartedThrough(p, request.service.through, history);
+    }
+}
+
+TEST(MusicSelection, EmptyRepeatStartsAndRecordsTheReplacementAsANewRow) {
+    for (auto discipline : {harken::RandomDisciplineV1::Rotation, harken::RandomDisciplineV1::Draw}) {
+        Score s;
+        const auto zone = s.Group(Mode::Match, {s.Sound(1)}, {}, Response::Fixed);
+        const auto root = s.Group(Mode::Queue, {zone, s.Sound(1), s.Sound(1)});
+        auto& c = s.containers.back();
+        c.order = Order::Random;
+        c.discipline = discipline;
+        c.avoidLastN = c.resumeFromLast = 1;
+        for (U32 n = 0; n < 3; ++n) s.rows[c.rows.first + n].repeat = {2, 0};
+        auto request = s.Start(root, 8);
+        TreePlan p;
+        SelectionHistory history;
+        for (U64 seed = 1; seed <= 64; ++seed) {
+            request.identity.callerSeed = seed;
+            ASSERT_EQ(VN_OK, LocateAt(s.Read(), request, history, p));
+            ASSERT_FALSE(p.selections.empty());
+            if (p.selections.front().row == 0) break;
+        }
+        ASSERT_EQ(0u, p.selections.front().row);
+        ASSERT_EQ(VN_OK, ReserveSelections(p, history));
+        StartedThrough(p, 1, history);
+        s.values[0] = 1;
+        Motive m;
+        m.service = {At(.25), At(8)};
+        m.received = m.due = At(.25);
+        ASSERT_EQ(VN_OK, Reconcile(s.Read(), p, m, history, p));
+        ASSERT_EQ(5u, p.leaves.size());
+        EXPECT_EQ(p.leaves[1].need.leaf.sound, p.leaves[2].need.leaf.sound);
+        EXPECT_NE(p.leaves[1].need.leaf.sound, p.leaves[3].need.leaf.sound);
+        EXPECT_EQ(p.leaves[3].need.leaf.sound, p.leaves[4].need.leaf.sound);
+        ASSERT_EQ(VN_OK, ReserveSelections(p, history));
+        StartedThrough(p, At(1.25), history);
+        ASSERT_EQ(1u, history.committed.size());
+        EXPECT_EQ(2u, history.committed.front().draws);
+        EXPECT_NE(0u, history.committed.front().lastRow);
+        for (const auto& ticket : p.selections) AbandonSelections(ticket.attempt, history);
+        s.values[0] = 0;
+        auto again = Firing(s, root, 2);
+        again.service = {At(2), At(8)};
+        TreePlan restart;
+        ASSERT_EQ(VN_OK, LocateAt(s.Read(), again, history, restart));
+        ASSERT_FALSE(restart.leaves.empty());
+        EXPECT_EQ(p.leaves[1].need.leaf.sound, restart.leaves.front().need.leaf.sound);
+        EXPECT_EQ(0u, restart.leaves.front().need.source.sourceStartFrame);
+    }
+}
+
+TEST(MusicLocate, ZeroBodyTailCannotHideAnAudibleBlendMember) {
+    for (bool reverse : {false, true}) {
+        for (double tail : {1., 2.}) {
+            Score s;
+            const auto body = s.Sound(1);
+            const auto empty = s.Section(0, {}, 0, tail);
+            const auto blend = s.Group(Mode::Blend, {reverse ? empty : body, reverse ? body : empty}, {},
+                                       Response::Fixed);
+            s.regions[1] = s.regions[0];
+            const auto root = s.Group(Mode::Queue, {blend, s.Sound(1)});
+            TreePlan p;
+            ASSERT_EQ(VN_OK, LocateAt(s.Read(), s.Start(root, 5), {}, p));
+            ASSERT_EQ(2u, p.leaves.size());
+            EXPECT_EQ(body.stableId, p.leaves[0].need.leaf.sound);
+            EXPECT_EQ(0u, p.leaves[0].need.required.first);
+            EXPECT_EQ(At(tail), p.leaves[1].need.required.first);
+        }
+    }
 }
 
 TEST(MusicSelection, QueueSkippedRandomReplaysTheUncommittedDraw) {

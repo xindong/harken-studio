@@ -851,8 +851,7 @@ VnResult PrepareMusicTree(ContainerPreparationContext& context,
         if (status != VN_OK) return status;
         // Direct placement resolves the actual first section, including a
         // Container's entrance rules. A deferred Play inherits the public cursor.
-        if (!planned.instances.empty())
-            tree->contentStart = std::min<mu::I64>(0, static_cast<mu::I64>(tree->base) - planned.instances.front().entry);
+        tree->contentStart = planned.contentStart;
         if (!planned.instances.empty() && planned.instances.front().window.last != mu::forever) {
             const auto& root = planned.instances.front();
             tree->contentEnd = static_cast<mu::I64>(root.window.last - tree->base) + tree->contentStart;
@@ -3539,7 +3538,10 @@ bool MusicTreeFinished(harken::EnginePlayableServiceRow& row, std::uint64_t fram
     if (tree.plan.instances.empty()) return true;
     const auto& root = tree.plan.instances.front();
     const auto now = tree.transport.ToLogicalFrame(frame);
-    if (root.end == mu::EndKind::Unknown && row.childLiveCount == 0 && !tree.leaves.empty()) return true;
+    // A rolling queue also has an unknown end. A gap between clips cannot
+    // finish the tree while the planner still has a boundary to service.
+    if (root.end == mu::EndKind::Unknown && tree.plan.nextBoundary == mu::forever &&
+        row.childLiveCount == 0 && !tree.leaves.empty()) return true;
     return now >= root.window.last;
 }
 
@@ -3567,16 +3569,16 @@ VnResult PrepareMusicSeek(harken::Engine& engine, Tree& old, harken::MusicSeekRo
     tree.nextOrdinal = old.nextOrdinal;
     if (old.plan.origin.identity.transport == mu::forever) return VN_INVALID_ARG;
     // V1 offsets use the same pickup origin as Query on the active tree.
-    // Only entry-relative V2 seeks need the replacement score's bounds.
-    if (!fromEntry || tree.root.handle->self.kind == harken::PlayableKindV1::Container) {
+    const bool container = tree.root.handle->self.kind == harken::PlayableKindV1::Container;
+    if (!fromEntry) {
         tree.contentStart = old.contentStart;
         tree.contentEnd = old.contentEnd;
-    } else {
+    } else if (!container) {
         const auto rc = mu::TimelineBounds(tree.root, engine.config.mixRate.SampleRate(),
                                            tree.contentStart, tree.contentEnd);
         if (rc != VN_OK) return rc;
+        if (position < tree.contentStart || position >= tree.contentEnd) return VN_INVALID_ARG;
     }
-    if (fromEntry && (position < tree.contentStart || position >= tree.contentEnd)) return VN_INVALID_ARG;
     tree.plan.origin = old.plan.origin;
     auto& origin = tree.plan.origin;
     ++origin.identity.transport;
@@ -3617,6 +3619,16 @@ VnResult PrepareMusicSeek(harken::Engine& engine, Tree& old, harken::MusicSeekRo
         root.progress = std::move(proposed.plan);
         waiting = true;
         return VN_OK;
+    }
+    // A container can gain or lose rows after Play. The completed layout
+    // maps the requested position to the cut, including intentional rests.
+    if (fromEntry && container) {
+        if (proposed.plan.instances.empty()) return VN_INVALID_ARG;
+        const auto& current = proposed.plan.instances.front();
+        if (!current.window.Contains(at)) return VN_INVALID_ARG;
+        tree.contentStart = proposed.plan.contentStart;
+        tree.contentEnd = current.window.last == mu::forever ? INT64_MAX :
+            static_cast<mu::I64>(current.window.last) - current.entry;
     }
     result = ReserveMusicHistory(proposed.plan, history);
     if (result != VN_OK) return result;

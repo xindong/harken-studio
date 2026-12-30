@@ -12,8 +12,8 @@ namespace harken::music::detail {
 VnResult ReadGrid(const ReadContext&, const ResolvedNode&, std::vector<ContinuousGridWeight>&);
 SelectionState Project(const Identity&, const ResolvedNode&, const SelectionHistory&, const SelectionTicket&,
                        const TreePlan* plan = nullptr);
-VnResult Pick(const Identity&, const ResolvedNode&, RowsView<MusicPathStep>,
-              RowsView<U32> excluded, SelectionState&, U32& row);
+VnResult PickRandom(const Identity&, const ResolvedNode&, RowsView<MusicPathStep>,
+                    RowsView<U32> sortedExcluded, SelectionState&, U32& row);
 void Record(const Container&, U32 row, SelectionState&);
 SelectionTicket Ticket(const Identity&, U64 start, InstanceId instance) noexcept;
 bool Earlier(const SelectionTicket&, const SelectionTicket&) noexcept;

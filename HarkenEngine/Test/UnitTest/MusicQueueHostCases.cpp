@@ -2070,6 +2070,108 @@ TEST(MusicQueueHost, Case3LatchLidAndIndependentTrackReleaseAtExactFrames) {
     ASSERT_NO_FATAL_FAILURE(host.CheckEnd(VN_ACTION_OUTCOME_SUCCEEDED));
 }
 
+TEST(MusicQueueHost, GapBeforeTwoSuccessorsDoesNotFinishTheFiring) {
+    Host host;
+    QueueScore score{host.pack};
+    const auto first = score.Part(.125, 0, 0, .125f, 0);
+    host.pack.music.segments.front().ticks.exit = 960;
+    score.Queue({first, score.Tone(.125, .25f, 0), score.Tone(.125, .5f, 0)});
+    harkentest::EngineSession session(HostConfig());
+    ASSERT_EQ(VN_OK, session.InitResult());
+    ASSERT_NO_FATAL_FAILURE(host.ActivateAndPlay());
+    ASSERT_NO_FATAL_FAILURE(host.RenderTo(Frames(.25)));
+    VnActionFiringInfo info{};
+    info.structSize = sizeof(info);
+    ASSERT_EQ(VN_OK, Vn_QueryActionFiring(host.firing, &info));
+    EXPECT_EQ(VN_ACTION_OUTCOME_PENDING, info.outcome);
+    ASSERT_NO_FATAL_FAILURE(host.RenderTo(Frames(1)));
+    const auto firstFrame = host.Onset();
+    ASSERT_LT(firstFrame, Frames(.125));
+    CheckSample(host, firstFrame + Frames(.125), 0, 0);
+    CheckSample(host, firstFrame + Frames(.5) - 1, 0, 0);
+    CheckSample(host, firstFrame + Frames(.5), .25f, 0);
+    CheckSample(host, firstFrame + Frames(.625), .5f, 0);
+    EXPECT_EQ(Frames(.375), host.Audible());
+    host.CheckEnd(VN_ACTION_OUTCOME_SUCCEEDED);
+}
+
+TEST(MusicQueueHost, EntrySeekUsesTheNewSelectionForBothLongerAndShorterQueues) {
+    for (bool grow : {true, false})
+    for (bool pause : {false, true}) {
+        SCOPED_TRACE(grow);
+        SCOPED_TRACE(pause);
+        Host host;
+        QueueScore score{host.pack};
+        const auto intro = score.Tone(.5, .125f, 0);
+        const auto zone = score.Match({score.Tone(.5, .25f, 0)});
+        host.pack.music.matchCells.front().exact = grow ? 1 : 0;
+        score.Queue({intro, zone});
+        harkentest::EngineSession session(HostConfig());
+        ASSERT_EQ(VN_OK, session.InitResult());
+        ASSERT_NO_FATAL_FAILURE(host.ActivateAndPlay());
+        ASSERT_NO_FATAL_FAILURE(host.RenderTo(Frames(.125)));
+        VnMusicActionStatusV2 status{sizeof(status)};
+        auto control = [&](VnMusicActionCommand op, std::int64_t position = 0) {
+            VnMusicActionControlV2 command{sizeof(command), op, host.firing, position};
+            return Vn_ControlMusicActionV2(&command, &status);
+        };
+        if (pause) ASSERT_EQ(VN_OK, control(VN_MUSIC_ACTION_PAUSE));
+        ASSERT_EQ(VN_OK, Vn_SetValue(host.pack.variableId, 1));
+        ASSERT_NO_FATAL_FAILURE(host.RenderTo(Frames(.25)));
+        EXPECT_EQ(grow ? VN_OK : VN_INVALID_ARG, control(VN_MUSIC_ACTION_SEEK, 36000));
+        if (pause) {
+            ASSERT_NO_FATAL_FAILURE(host.RenderTo(Frames(.375)));
+            ASSERT_EQ(VN_OK, control(VN_MUSIC_ACTION_QUERY));
+            EXPECT_EQ(VN_MUSIC_ACTION_PAUSED, status.state);
+            ASSERT_EQ(VN_OK, control(VN_MUSIC_ACTION_RESUME));
+        }
+        ASSERT_NO_FATAL_FAILURE(host.RenderTo(Frames(1.25)));
+        EXPECT_EQ(grow ? Frames(.25) : 0u, std::count(host.pcm.begin(), host.pcm.end(), .25f));
+        if (!grow) EXPECT_EQ(Frames(.5), host.Audible());
+        host.CheckEnd(VN_ACTION_OUTCOME_SUCCEEDED);
+    }
+}
+
+TEST(MusicQueueHost, ReplacingThePickupKeepsV1AndV2OnTheSameFrame) {
+    Host host;
+    QueueScore score{host.pack};
+    const auto zone = score.Match({score.Part(1, 0, 0, .125f, 0), score.Part(1, .25, 0, .25f, 0)});
+    score.Queue({zone});
+    host.pack.music.rows.back().repeat.total = 3;
+    harkentest::EngineSession session(HostConfig());
+    ASSERT_EQ(VN_OK, session.InitResult());
+    ASSERT_NO_FATAL_FAILURE(host.ActivateAndPlay());
+    ASSERT_NO_FATAL_FAILURE(host.RenderTo(Frames(.125)));
+    ASSERT_EQ(VN_OK, Vn_SetValue(host.pack.variableId, 1));
+    ASSERT_NO_FATAL_FAILURE(host.RenderTo(Frames(.25)));
+
+    VnMusicActionControlV2 command{sizeof(command), VN_MUSIC_ACTION_SEEK, host.firing, -12001};
+    VnMusicActionStatusV2 current{sizeof(current)};
+    ASSERT_EQ(VN_INVALID_ARG, Vn_ControlMusicActionV2(&command, &current));
+    command.positionFrame = -12000;
+    ASSERT_EQ(VN_OK, Vn_ControlMusicActionV2(&command, &current));
+    ASSERT_NO_FATAL_FAILURE(host.RenderTo(Frames(.375)));
+    command = {sizeof(command), VN_MUSIC_ACTION_QUERY, host.firing, 0};
+    ASSERT_EQ(VN_OK, Vn_ControlMusicActionV2(&command, &current));
+    ASSERT_LT(current.positionFrame, 0);
+    VnMusicActionControlV1 query{sizeof(query), VN_MUSIC_ACTION_QUERY, host.firing, 0};
+    VnMusicActionStatusV1 prior{sizeof(prior)};
+    ASSERT_EQ(VN_OK, Vn_ControlMusicAction(&query, &prior));
+    EXPECT_EQ(current.transportGeneration, prior.transportGeneration);
+    EXPECT_EQ(static_cast<std::uint64_t>(12000 + current.positionFrame), prior.positionFrame);
+    CheckSample(host, host.pcm.size() - 1, .25f, 0);
+
+    command = {sizeof(command), VN_MUSIC_ACTION_SEEK, host.firing, 102000};
+    ASSERT_EQ(VN_OK, Vn_ControlMusicActionV2(&command, &current));
+    ASSERT_NO_FATAL_FAILURE(host.RenderTo(Frames(.5)));
+    command = {sizeof(command), VN_MUSIC_ACTION_QUERY, host.firing, 0};
+    ASSERT_EQ(VN_OK, Vn_ControlMusicActionV2(&command, &current));
+    ASSERT_GE(current.positionFrame, 102000);
+    ASSERT_EQ(VN_OK, Vn_ControlMusicAction(&query, &prior));
+    EXPECT_EQ(static_cast<std::uint64_t>(12000 + current.positionFrame), prior.positionFrame);
+    ASSERT_NO_FATAL_FAILURE(host.Stop());
+}
+
 TEST(MusicQueueHost, Case4FixedChoosesAtOnsetAndFreezesAfterEntry) {
     Host host;
     QueueScore score{host.pack};
