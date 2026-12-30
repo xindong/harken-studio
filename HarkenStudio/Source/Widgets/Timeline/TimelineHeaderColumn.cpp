@@ -1,183 +1,266 @@
 #include "TimelineHeaderColumn.h"
 
 #include "TimelineEditorPanel.h"
+#include "TimelineLaneCell.h"
+#include "TimelineLaneReorder.h"
+#include "TimelineParts.h"
 #include "TimelineRenderer.h"
 #include "Widgets/Common/AmplitudeCurvePopup.h"
-#include "Widgets/Common/TableWidget.h"
-#include "Core/QtControlSkin.h"
 
-#include "Core/AuthoringPolicy.h"
+#include "Core/AssetPipeline/AudioImportGate.h"
 #include "Core/FontManager.h"
 #include "Core/ProjectManager.h"
 #include "Core/ThemeManager.h"
+#include "Core/ToolTip.h"
+#include "Widgets/Selector/ObjectRefNavigation.h"
 #include "Widgets/Shared/InlineRenameEdit.h"
-#include "Widgets/Shared/RenameClickHandler.h"
+#include "Widgets/Shared/ProjectItemMime.h"
 
 #include <QApplication>
 #include <QContextMenuEvent>
-#include <QEvent>
+#include <QDragEnterEvent>
+#include <QDragLeaveEvent>
+#include <QDropEvent>
+#include <QHideEvent>
 #include <QKeyEvent>
-#include <QLineEdit>
-#include <QLabel>
-#include <QHBoxLayout>
 #include <QMenu>
 #include <QMouseEvent>
-#include <QPainter>
 #include <QPaintEvent>
-#include <QScrollArea>
-#include <QStyle>
+#include <QPainter>
+#include <QShortcut>
+#include <QShowEvent>
+#include <QTimer>
 #include <QUuid>
-#include <QVBoxLayout>
 #include <QWheelEvent>
 
 #include <algorithm>
+#include <cstdlib>
+#include <utility>
 
 namespace harken::studio {
-
-namespace {
-
-int laneIndexAt(const TimelineEditorPanel* panel, const QWidget* widget)
-{
-    for (const QWidget* current = widget; current; current = current->parentWidget()) {
-        const QVariant guidValue = current->property("trackGuid");
-        if (!guidValue.isValid())
-            continue;
-        const QUuid guid = QUuid::fromString(guidValue.toString());
-        for (int index = 0; index < panel->laneCount(); ++index) {
-            if (panel->laneGuid(index) == guid)
-                return index;
-        }
-    }
-    return -1;
-}
-
-}
 
 TimelineHeaderColumn::TimelineHeaderColumn(TimelineEditorPanel* panel, QWidget* parent)
     : QWidget(parent)
     , panel_(panel)
+    , reorder_(new TimelineLaneReorder(this))
+    , edgeScroll_(new QTimer(this))
 {
     setObjectName(QStringLiteral("timelineHeaderColumn"));
     setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Preferred);
     setContextMenuPolicy(Qt::DefaultContextMenu);
     setAttribute(Qt::WA_StyledBackground, true);
-    auto* layout = new QVBoxLayout(this);
-    layout->setContentsMargins(0, 0, 0, 0);
-    layout->setSpacing(0);
-    table_ = new TableWidget(this);
-    table_->setColumns(QStringLiteral("timelineTracks"), {
-        {QStringLiteral("index"), QString(), 0},
-        {QStringLiteral("track"), tr("Track"), 1}});
-    table_->setHeaderVisible(false);
-    table_->scrollArea()->viewport()->installEventFilter(this);
-    laneLayout_ = table_->rowsLayout();
-    layout->addWidget(table_);
-    layout->addStretch(1);
-    table_->setRowMoveHandler([this](int from, int to) { panel_->reorderLane(from, to); });
-    table_->setRowSelectionHandler([this](QWidget* row) {
-        panel_->selectLane(QUuid::fromString(row->property("trackGuid").toString()), true);
+    setAcceptDrops(true);
+    connect(reorder_, &TimelineLaneReorder::moved, this, [this] {
+        arrangeCells();
+        panel_->refreshTimelinePaint();
     });
-    table_->setSelectionClearHandler([this] { panel_->selectLane({}); });
-    table_->setRowHeightProvider([this](QWidget* row) {
-        row->ensurePolished();
-        const auto& metrics = ThemeManager::instance().metrics();
-        const int height = panel_->laneHeight(laneIndexAt(panel_, row));
-        const bool compact = height == TimelineRenderer::clipTitleHeight(metrics)
-            + metrics.timeline.clipBottomInset;
-        row->setFont(FontManager::instance().getFont(compact ? FontRole::Caption : FontRole::Body));
-        const auto margins = row->contentsMargins();
-        const int innerHeight = height - margins.top() - margins.bottom();
-        const int padding = compact ? std::max(0, (innerHeight - row->fontMetrics().height()) / 2)
-            : metrics.table.cellPaddingY;
-        auto* cell = row->findChild<TableCell*>();
-        cell->setMinimumHeight(innerHeight);
-        cell->layout()->setContentsMargins(metrics.table.cellPaddingX, padding,
-            metrics.table.cellPaddingX, padding);
-        row->findChild<QLabel*>(QStringLiteral("tableRowNumber"))->setContentsMargins(
-            metrics.table.cellPaddingX, padding, metrics.table.cellPaddingX, padding);
-        return height;
+    connect(reorder_, &TimelineLaneReorder::dropped, this,
+        [this](int from, int to) { panel_->moveLane(siblings_[from], to); });
+    edgeScroll_->setInterval(16);
+    connect(edgeScroll_, &QTimer::timeout, this, [this] {
+        panel_->setVerticalScroll(panel_->verticalScroll() + panel_->verticalEdgeScrollStep(grab_->pointer));
+        followPointer();
     });
-
-    new RenameClickHandler(this, this, [this](const QPoint& point) -> RenameClickHandler::Target {
-        auto* name = qobject_cast<QLabel*>(childAt(point));
-        if (!name || name->objectName() != QLatin1String("timelineLaneName")) return {};
-        const int lane = laneIndexAt(panel_, name);
-        if (lane < 0 || panel_->headerSelectedLane() != lane) return {};
-        const QRect label = QStyle::alignedRect(name->layoutDirection(), name->alignment(),
-            name->fontMetrics().size(Qt::TextSingleLine, name->text()), name->contentsRect());
-        if (!label.contains(name->mapFrom(this, point))) return {};
-        const QUuid guid = panel_->laneGuid(lane);
-        return {guid, [this, guid] { renameLane(guid); }};
-    });
+    for (const auto& [key, direction] : {std::pair{Qt::Key_Up, -1}, std::pair{Qt::Key_Down, 1}}) {
+        auto* shortcut = new QShortcut(QKeySequence(Qt::ALT | key), this);
+        shortcut->setContext(Qt::WidgetWithChildrenShortcut);
+        connect(shortcut, &QShortcut::activated, this, [this, step = direction] {
+            panel_->stepLane(focusedLane(), step);
+        });
+    }
 }
 
-void TimelineHeaderColumn::rebuildRows()
+TimelineHeaderGrid TimelineHeaderColumn::grid(int levels) const
 {
-    while (auto* item = laneLayout_->takeAt(0)) {
-        delete item->widget();
-        delete item;
+    const int count = std::max(levels, panel_->laneLevels());
+    const int total = std::max(width(), count * ThemeManager::instance().metrics().timeline.laneHeaderMinimumWidth);
+    return {total, total / count};
+}
+
+TimelineLaneCell* TimelineHeaderColumn::createCell(const QUuid& guid)
+{
+    auto* cell = new TimelineLaneCell(guid, this);
+    cell->show();
+    return cell;
+}
+
+void TimelineHeaderColumn::rebuildCells()
+{
+    auto previous = std::exchange(cells_, {});
+    if (panel_->viewKind() == TimelineEditorPanel::ViewKind::Segment)
+        for (int lane = 0; lane < panel_->laneCount(); ++lane) {
+            const QUuid guid = panel_->laneGuid(lane);
+            const auto kept = std::find_if(previous.begin(), previous.end(),
+                [&guid](const TimelineLaneCell* cell) { return cell->guid() == guid; });
+            if (kept == previous.end()) {
+                cells_.push_back(createCell(guid));
+            } else {
+                cells_.push_back(*kept);
+                previous.erase(kept);
+            }
+        }
+    qDeleteAll(previous);
+    for (size_t cell = 1; cell < cells_.size(); ++cell) setTabOrder(cells_[cell - 1], cells_[cell]);
+    refreshTexts();
+}
+
+void TimelineHeaderColumn::refreshTexts()
+{
+    for (int lane = 0; lane < std::ssize(cells_); ++lane)
+        cells_[lane]->display(*panel_->lane(lane), !panel_->isRow(lane));
+}
+
+void TimelineHeaderColumn::arrangeCells()
+{
+    const TimelineHeaderGrid columns = grid();
+    for (int lane = 0; lane < std::ssize(cells_); ++lane) {
+        const QRect area = panel_->laneRect(lane);
+        cells_[lane]->place(columns.cell(panel_->lane(lane)->depth, !panel_->isRow(lane), {area.top(), area.height()}));
+        cells_[lane]->setState(TimelineLaneCell::State::Lifted, isLifted(lane)
+            && area.top() == panel_->laneRect(siblings_[reorder_->lifted()]).top());
     }
-    table_->setVisible(panel_->viewKind() == TimelineEditorPanel::ViewKind::Segment);
-    if (panel_->viewKind() != TimelineEditorPanel::ViewKind::Segment)
+    placeEditor();
+}
+
+int TimelineHeaderColumn::laneAt(const QPoint& point) const
+{
+    const auto cell = std::find_if(cells_.begin(), cells_.end(),
+        [&point](const TimelineLaneCell* candidate) { return candidate->geometry().contains(point); });
+    return cell == cells_.end() ? -1 : static_cast<int>(cell - cells_.begin());
+}
+
+int TimelineHeaderColumn::focusedLane() const
+{
+    const auto cell = std::find_if(cells_.begin(), cells_.end(),
+        [](const TimelineLaneCell* candidate) { return candidate->hasFocus(); });
+    return cell == cells_.end() ? -1 : static_cast<int>(cell - cells_.begin());
+}
+
+int TimelineHeaderColumn::laneOffset(int lane) const
+{
+    if (reorder_->isActive())
+        for (int position = 0; position < std::ssize(siblings_); ++position)
+            if (lane >= siblings_[position] && lane <= panel_->lane(siblings_[position])->last)
+                return reorder_->offset(position);
+    return 0;
+}
+
+bool TimelineHeaderColumn::isLifted(int lane) const
+{
+    if (!reorder_->isActive()) return false;
+    const int lifted = siblings_[reorder_->lifted()];
+    return lane >= lifted && lane <= panel_->lane(lifted)->last;
+}
+
+void TimelineHeaderColumn::lift(int lane)
+{
+    siblings_ = panel_->siblingLanes(lane);
+    if (siblings_.size() < 2) return;
+    std::vector<TimelineLaneSpan> spans;
+    for (int sibling : siblings_) {
+        const QRect row = panel_->laneRect(sibling);
+        spans.push_back({row.top(), row.height()});
+    }
+    reorder_->begin(std::move(spans),
+        static_cast<int>(std::find(siblings_.begin(), siblings_.end(), lane) - siblings_.begin()));
+    for (int nested = lane; nested <= panel_->lane(lane)->last; ++nested) cells_[nested]->raise();
+}
+
+void TimelineHeaderColumn::followPointer()
+{
+    if (!reorder_->isActive() || panel_->verticalEdgeScrollStep(grab_->pointer) == 0) edgeScroll_->stop();
+    else if (!edgeScroll_->isActive()) edgeScroll_->start();
+    reorder_->moveTo(mapFromGlobal(grab_->pointer).y() - grab_->offset);
+}
+
+void TimelineHeaderColumn::cancelReorder()
+{
+    edgeScroll_->stop();
+    grab_.reset();
+    reorder_->cancel();
+}
+
+void TimelineHeaderColumn::mousePressEvent(QMouseEvent* event)
+{
+    const QPoint point = event->position().toPoint();
+    const int lane = event->button() == Qt::LeftButton && !reorder_->isActive() ? laneAt(point) : -1;
+    if (lane < 0 || !cells_[lane]->isOnHandle(cells_[lane]->mapFromParent(point))) {
+        QWidget::mousePressEvent(event);
         return;
-    for (int lane = 0; lane < panel_->laneCount(); ++lane) {
-        auto* row = new QWidget(table_->rowsWidget());
-        row->setObjectName(QStringLiteral("timelineLane"));
-        const QUuid guid = panel_->laneGuid(lane);
-        row->setProperty("trackGuid", guid.toString(QUuid::WithoutBraces));
-        auto* layout = new QHBoxLayout(row);
-        layout->setContentsMargins(0, 0, 0, 0);
-        layout->setSpacing(0);
-        auto* number = table_->createRowNumber(row, lane);
-        number->installEventFilter(this);
-        auto* cell = table_->createCell(row);
-        cell->setFocusProxy(row);
-        cell->installEventFilter(this);
-        auto* name = new QLabel(cell);
-        name->setObjectName(QStringLiteral("timelineLaneName"));
-        name->setTextFormat(Qt::PlainText);
-        name->setText(panel_->laneName(lane));
-        name->setToolTip(name->text());
-        name->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-        name->setFocusProxy(row);
-        name->installEventFilter(this);
-        cell->addWidget(name);
-        layout->addWidget(number);
-        layout->addWidget(cell, 1);
-        laneLayout_->addWidget(row);
-        table_->registerRow(row, {number, cell});
-        row->setFocusPolicy(Qt::StrongFocus);
-        row->installEventFilter(this);
-        row->show();
     }
-    refreshRows();
+    const QPoint pointer = event->globalPosition().toPoint();
+    grab_ = Grab{lane, point.y() - panel_->laneRect(lane).top(), pointer, pointer};
 }
 
-void TimelineHeaderColumn::refreshRows()
+void TimelineHeaderColumn::mouseMoveEvent(QMouseEvent* event)
 {
-    layout()->setContentsMargins(0, 0, 0, 0);
-    laneLayout_->setSpacing(0);
-    table_->refreshLayout();
+    if (!grab_) return;
+    grab_->pointer = event->globalPosition().toPoint();
+    if (!grab_->moved) {
+        if (std::abs(grab_->pointer.y() - grab_->pressed.y()) < QApplication::startDragDistance()) return;
+        grab_->moved = true;
+        lift(grab_->lane);
+    }
+    followPointer();
 }
 
-QRect TimelineHeaderColumn::laneRect(int index) const
+void TimelineHeaderColumn::mouseReleaseEvent(QMouseEvent* event)
 {
-    const auto* item = laneLayout_->itemAt(index);
-    const auto* row = item ? item->widget() : nullptr;
-    return row ? QRect(row->mapTo(this, QPoint()), row->size()) : QRect();
+    if (event->button() != Qt::LeftButton) {
+        QWidget::mouseReleaseEvent(event);
+        return;
+    }
+    edgeScroll_->stop();
+    grab_.reset();
+    reorder_->drop();
+}
+
+void TimelineHeaderColumn::mouseDoubleClickEvent(QMouseEvent* event)
+{
+    const QPoint point = event->position().toPoint();
+    const int lane = event->button() == Qt::LeftButton ? laneAt(point) : -1;
+    if (lane < 0 || cells_[lane]->isOnHandle(cells_[lane]->mapFromParent(point))) {
+        QWidget::mouseDoubleClickEvent(event);
+        return;
+    }
+    QMetaObject::invokeMethod(this, [this, guid = panel_->laneGuid(lane)] {
+        ObjectRefNavigation::navigate(this, RefId::projectObject(guid));
+    }, Qt::QueuedConnection);
+}
+
+void TimelineHeaderColumn::keyPressEvent(QKeyEvent* event)
+{
+    if (event->key() == Qt::Key_F2 && focusedLane() >= 0) renameLane(panel_->laneGuid(focusedLane()));
+    else QWidget::keyPressEvent(event);
+}
+
+void TimelineHeaderColumn::resizeEvent(QResizeEvent*)
+{
+    arrangeCells();
+}
+
+void TimelineHeaderColumn::showEvent(QShowEvent* event)
+{
+    arrangeCells();
+    QWidget::showEvent(event);
+}
+
+void TimelineHeaderColumn::hideEvent(QHideEvent* event)
+{
+    cancelReorder();
+    QWidget::hideEvent(event);
 }
 
 void TimelineHeaderColumn::paintEvent(QPaintEvent*)
 {
-    const auto theme = ThemeManager::instance().snapshot();
     QPainter painter(this);
-    if (panel_->viewKind() != TimelineEditorPanel::ViewKind::Track) {
-        const int rows = laneLayout_->count();
-        const int tracksHeight = rows ? laneRect(rows - 1).bottom() + 1 : 0;
-        painter.fillRect(0, 0, width(), tracksHeight, theme->domains.timeline.trackHeaderBackground);
-        painter.fillRect(0, tracksHeight, width(), height() - tracksHeight, theme->ui.colors.canvasBackground);
-        return;
-    }
+    if (panel_->viewKind() == TimelineEditorPanel::ViewKind::Track) paintAmplitudeRuler(painter);
+    else painter.fillRect(rect(), ThemeManager::instance().snapshot()->ui.colors.canvasBackground);
+}
+
+void TimelineHeaderColumn::paintAmplitudeRuler(QPainter& painter) const
+{
+    const auto theme = ThemeManager::instance().snapshot();
     painter.fillRect(rect(), theme->domains.timeline.rulerBackground);
     painter.setFont(FontManager::instance().getFont(FontRole::Caption));
     const QFontMetrics metrics(painter.font());
@@ -206,115 +289,144 @@ void TimelineHeaderColumn::paintEvent(QPaintEvent*)
     painter.fillRect(width() - border, 0, border, height(), theme->domains.timeline.border);
 }
 
-bool TimelineHeaderColumn::eventFilter(QObject* watched, QEvent* event)
+void TimelineHeaderColumn::setDropTarget(int lane)
 {
-    if (event->type() == QEvent::Wheel) {
-        panel_->scrollTracks(static_cast<QWheelEvent*>(event));
-        return true;
+    for (int index = 0; index < std::ssize(cells_); ++index)
+        cells_[index]->setState(TimelineLaneCell::State::DropTarget, index == lane);
+}
+
+void TimelineHeaderColumn::acceptDrag(QDropEvent* event, bool commit)
+{
+    const QPoint point = event->position().toPoint();
+    const int lane = laneAt(point);
+    QString message;
+    const QMimeData* mime = event->mimeData();
+    const bool audio = AudioImportGate::mimeHasAudio(mime);
+    const bool accepted = audio ? panel_->acceptAudioArrival(mime, lane, commit, &message)
+        : ProjectItemMime::hasGuids(mime) && panel_->arrivalParent(lane)
+            && panel_->acceptArrival(mime, lane, commit, &message);
+    setDropTarget(accepted && !commit ? lane : -1);
+    if (accepted) {
+        event->acceptProposedAction();
+    } else {
+        panel_->clearArrival();
+        event->ignore();
     }
-    if (auto* number = qobject_cast<QLabel*>(watched);
-        number && number->property("dragHandleRow").isValid()) {
-        if (event->type() == QEvent::FocusIn
-            || (event->type() == QEvent::MouseButtonRelease
-                && static_cast<QMouseEvent*>(event)->button() == Qt::LeftButton
-                && number->rect().contains(static_cast<QMouseEvent*>(event)->position().toPoint())))
-            panel_->selectLane(panel_->laneGuid(laneIndexAt(panel_, number)), true);
-        return false;
-    }
-    if (auto* widget = qobject_cast<QWidget*>(watched);
-        widget && laneIndexAt(panel_, widget) >= 0) {
-        if (event->type() == QEvent::MouseButtonPress
-            && static_cast<QMouseEvent*>(event)->button() == Qt::LeftButton) {
-            widget->setFocus(Qt::MouseFocusReason);
-            panel_->selectLane(panel_->laneGuid(laneIndexAt(panel_, widget)), true);
-            return true;
-        }
-        if ((event->type() == QEvent::MouseButtonRelease || event->type() == QEvent::MouseButtonDblClick)
-            && static_cast<QMouseEvent*>(event)->button() == Qt::LeftButton) {
-            return true;
-        }
-        if (event->type() == QEvent::KeyPress
-            && static_cast<QKeyEvent*>(event)->key() == Qt::Key_F2) {
-            renameLane(panel_->laneGuid(laneIndexAt(panel_, widget)));
-            return true;
-        }
-    }
-    return QWidget::eventFilter(watched, event);
+    if (commit || message.isEmpty()) ToolTip::hideText();
+    else ToolTip::showText(mapToGlobal(point), message, this);
+}
+
+void TimelineHeaderColumn::dragEnterEvent(QDragEnterEvent* event)
+{
+    acceptDrag(event, false);
+    if (ProjectItemMime::hasGuids(event->mimeData()) || AudioImportGate::mimeHasAudio(event->mimeData()))
+        event->accept();
+}
+
+void TimelineHeaderColumn::dragMoveEvent(QDragMoveEvent* event)
+{
+    acceptDrag(event, false);
+}
+
+void TimelineHeaderColumn::dragLeaveEvent(QDragLeaveEvent*)
+{
+    setDropTarget(-1);
+    panel_->clearArrival();
+    ToolTip::hideText();
+}
+
+void TimelineHeaderColumn::dropEvent(QDropEvent* event)
+{
+    acceptDrag(event, true);
 }
 
 void TimelineHeaderColumn::wheelEvent(QWheelEvent* event)
 {
     panel_->scrollTracks(event);
+    if (grab_ && grab_->moved) followPointer();
 }
 
 void TimelineHeaderColumn::renameLane(const QUuid& guid)
 {
-    const auto* track = ProjectManager::instance().findItemByGuid(guid);
-    if (!track) return;
-    for (auto* name : findChildren<QLabel*>(QStringLiteral("timelineLaneName"))) {
-        const int lane = laneIndexAt(panel_, name);
-        if (lane < 0 || panel_->laneGuid(lane) != guid) continue;
-        auto* cell = static_cast<TableCell*>(name->parentWidget());
-        auto* editor = cell->findChild<InlineRenameEdit*>();
-        if (!editor) {
-            editor = new InlineRenameEdit(track->name(), InlineRenameEdit::projectItemHandler(guid), cell);
-            cell->addWidget(editor, 1, Qt::AlignVCenter);
-            connect(editor, &InlineRenameEdit::finished, name, [name, editor, cell] {
-                name->show();
-                cell->layout()->activate();
-                name->setText(name->fontMetrics().elidedText(
-                    name->toolTip(), Qt::ElideRight, name->contentsRect().width()));
-                editor->deleteLater();
-            });
-        }
-        name->hide();
-        editor->begin(track->name());
+    const auto found = std::find_if(cells_.begin(), cells_.end(),
+        [&guid](const TimelineLaneCell* candidate) { return candidate->guid() == guid; });
+    if (found == cells_.end()) return;
+    TimelineLaneCell* cell = *found;
+    const QString name = panel_->laneName(panel_->laneIndex(guid));
+    if (editor_ && edited_ == cell) {
+        editor_->begin(name);
         return;
     }
+    if (!editor_) focusBeforeRename_ = QApplication::focusWidget();
+    auto* editor = new InlineRenameEdit(name, InlineRenameEdit::projectItemHandler(guid), panel_);
+    editor_ = editor;
+    edited_ = cell;
+    connect(editor, &QLineEdit::textChanged, this, &TimelineHeaderColumn::placeEditor);
+    connect(editor, &InlineRenameEdit::finished, editor, &QObject::deleteLater);
+    connect(editor, &InlineRenameEdit::finished, this, [this, editor] {
+        if (editor_ == editor && QGuiApplication::mouseButtons() == Qt::NoButton)
+            (focusBeforeRename_ ? focusBeforeRename_.data() : panel_)->setFocus(Qt::OtherFocusReason);
+    });
+    connect(cell, &QObject::destroyed, editor, &QObject::deleteLater);
+    placeEditor();
+    editor->begin(name);
+}
+
+void TimelineHeaderColumn::dropRename()
+{
+    delete editor_.data();
+}
+
+void TimelineHeaderColumn::placeEditor()
+{
+    if (!editor_ || !edited_) return;
+    const QRect name(edited_->mapTo(panel_, edited_->nameRect().topLeft()), edited_->nameRect().size());
+    const int text = editor_->fontMetrics().horizontalAdvance(editor_->text())
+        + ThemeManager::instance().metrics().iconExtent * 2;
+    editor_->setGeometry(name.x(), name.y(), std::max(name.width(), text), name.height());
+    editor_->setMask(panel_->laneViewportRect().translated(-name.topLeft()));
+    editor_->raise();
 }
 
 QMenu* TimelineHeaderColumn::createLaneMenu(int laneIndex)
 {
-    if (panel_->viewKind() != TimelineEditorPanel::ViewKind::Segment)
+    if (panel_->viewKind() != TimelineEditorPanel::ViewKind::Segment || !panel_->lane(laneIndex))
         return nullptr;
-    ProjectItem* track = ProjectManager::instance().findItemByGuid(
-        panel_->laneGuid(laneIndex));
-    if (!track)
-        return nullptr;
-
+    ProjectItem* item = panel_->lane(laneIndex)->item;
     auto* menu = new QMenu(this);
-    QAction* rename = menu->addAction(tr("Rename Track"));
-    connect(rename, &QAction::triggered, this, [this, guid = track->guid()] {
-        renameLane(guid);
-    });
+    if (item->type == ProjectItem::Type::Container) panel_->addPartActions(*menu, item);
+    TimelineParts::addModeMenu(*menu, tr("New Parent Container"), QStringLiteral("timelineNewParentContainer"),
+        ProjectManager::instance().canCreateParentContainer({item}, ProjectItem::Type::Container),
+        [this, laneIndex](SelectionMode mode) { panel_->wrapLane(laneIndex, mode); });
+    menu->addSeparator();
+    QAction* rename = menu->addAction(item->type == ProjectItem::Type::Container
+        ? tr("Rename Container") : tr("Rename Track"));
+    connect(rename, &QAction::triggered, this, [this, guid = item->guid()] { renameLane(guid); });
     menu->addSeparator();
     QAction* blueprint = menu->addAction(tr("Open in Blueprint"));
     blueprint->setObjectName(QStringLiteral("timelineLaneMenuBlueprint"));
     connect(blueprint, &QAction::triggered, this, [this, laneIndex] {
         panel_->requestBlueprintForLane(laneIndex);
     });
-
     return menu;
 }
 
 void TimelineHeaderColumn::contextMenuEvent(QContextMenuEvent* event)
 {
+    cancelReorder();
     if (panel_->viewKind() == TimelineEditorPanel::ViewKind::Track) {
         showAmplitudeCurveMenu(this, event->globalPos(), QRect(mapToGlobal(rect().topLeft()), size()),
             panel_->amplitudeExponent(), [this](double exponent) { panel_->setAmplitudeExponent(exponent); });
         event->accept();
         return;
     }
-    const int laneIndex = laneIndexAt(panel_, childAt(event->pos()));
-    if (laneIndex < 0) {
+    if (panel_->viewKind() != TimelineEditorPanel::ViewKind::Segment) {
         QWidget::contextMenuEvent(event);
         return;
     }
-    QMenu* menu = createLaneMenu(laneIndex);
-    if (!menu) {
-        QWidget::contextMenuEvent(event);
-        return;
-    }
+    const int lane = laneAt(event->pos());
+    QMenu* menu = lane < 0 ? new QMenu(this) : createLaneMenu(lane);
+    if (lane < 0) panel_->addPartActions(*menu, panel_->boundItem());
     menu->exec(event->globalPos());
     menu->deleteLater();
     event->accept();

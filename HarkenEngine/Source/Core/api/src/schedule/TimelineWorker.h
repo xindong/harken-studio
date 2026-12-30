@@ -21,15 +21,29 @@ public:
     ~ActionTimelineWorker();
 
     struct DeferredScope {
-        explicit DeferredScope(ActionDeferredRecordToken token) : previous(currentDeferred_) { currentDeferred_ = token; }
+        explicit DeferredScope(ActionDeferredRecordToken token)
+            : previous(currentDeferred_), record(token) { currentDeferred_ = this; }
         ~DeferredScope() { currentDeferred_ = previous; }
-        ActionDeferredRecordToken previous;
+        DeferredScope* previous;
+        ActionDeferredRecordToken record;
+        bool waitingForOpen = false;
+        bool capacityBlocked = false;
     };
+
+    static bool WaitingForOpen(ActionDeferredRecordToken record) noexcept {
+        return currentDeferred_ && currentDeferred_->record.slot == record.slot &&
+            currentDeferred_->record.generation == record.generation &&
+            currentDeferred_->waitingForOpen && !currentDeferred_->capacityBlocked;
+    }
+
+    bool OpenCompleted(ActionDeferredRecordToken record) const noexcept;
+    void PruneUnselectedOpens(ActionDeferredRecordToken record,
+                              const PackPartitionLease& lease, std::uint32_t playCount) noexcept;
 
     struct ServiceScope {
         explicit ServiceScope(ActionTimelineWorker* worker) : previous(currentService_) {
-            currentService_ = worker && (worker->armed_ || !worker->opens_.empty()) &&
-                !(worker->engine_.trace && tracing::Active(worker->engine_.trace.get())) ? worker : nullptr;
+            // Trace controls when service runs, not where an external read executes.
+            currentService_ = worker && (worker->armed_ || !worker->opens_.empty()) ? worker : nullptr;
         }
         ~ServiceScope() { currentService_ = previous; }
         ActionTimelineWorker* previous;
@@ -47,6 +61,8 @@ public:
     void TransferToCaller() noexcept;
 
     void Arm() noexcept;
+    bool CanResumePreparation() const noexcept;
+    void WatchPreparation() noexcept;
 
     // During offline pulls several audio blocks can pass in the time
     // needed to prepare one successor. Do the costly preparation while
@@ -63,6 +79,7 @@ public:
     void InvalidateOffer() noexcept { offeredThrough_ = 0; }
 
 private:
+    friend struct HostPacingTestAccess;
     using Clock = std::chrono::steady_clock;
 
     std::uint64_t PullLead() const noexcept;
@@ -90,11 +107,12 @@ private:
         std::uint64_t sourceGeneration = 0;
     };
     inline static thread_local ActionTimelineWorker* currentService_ = nullptr;
-    inline static thread_local ActionDeferredRecordToken currentDeferred_{};
+    inline static thread_local DeferredScope* currentDeferred_ = nullptr;
     std::vector<PendingOpen> opens_;
     bool armed_ = false;
+    bool watchingPreparation_ = false;
     bool burst_ = false;
-    StreamServiceWake wake_;
+    StreamServiceWake& wake_ = engine_.streams.TimelineWake();
     std::atomic<bool> stopping_{false};
     std::thread thread_;
 };

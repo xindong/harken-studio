@@ -2,6 +2,11 @@
 #include "harken/core/PreviewEffectChain.h"
 
 #include "HarkenApiInternal.h"
+#include "PreviewMusicProject.h"
+#include "TimelineControl.h"
+#include "Engine.h"
+#include "container/MusicRuntime.h"
+#include "ProjectGenerationTransaction.h"
 #include "MonitorRequestObservation.h"
 
 #include <cstdint>
@@ -143,14 +148,15 @@ VnPreviewResult VnPreview_CapturePlaybackPaths(
         VnPreviewPlaybackPathV1* paths;
         uint32_t capacity;
         uint32_t count;
-        bool sendsOverflow = false;
+        bool overflow = false;
     } capture{outPaths, capacity, 0};
     const bool available = harken::ObserveCurrentPlaybackPaths(
         [](const harken::PlaybackPathObservation& source, void* context) {
             auto& result = *static_cast<Capture*>(context);
             const uint32_t index = result.count++;
-            if (source.sendCount > VN_PREVIEW_PATH_SEND_CAPACITY) {
-                result.sendsOverflow = true;
+            if (source.sendCount > VN_PREVIEW_PATH_SEND_CAPACITY ||
+                source.Rows().size() > VN_PREVIEW_PATH_ROW_CAPACITY) {
+                result.overflow = true;
                 return;
             }
             if (index >= result.capacity) return;
@@ -173,7 +179,7 @@ VnPreviewResult VnPreview_CapturePlaybackPaths(
         }, &capture);
     if (!available) return VN_PREVIEW_HOST_ERROR;
     *requiredCount = capture.count;
-    return capture.sendsOverflow || capture.count > capacity ? VN_PREVIEW_RESULT_CAPACITY : VN_PREVIEW_OK;
+    return capture.overflow || capture.count > capacity ? VN_PREVIEW_RESULT_CAPACITY : VN_PREVIEW_OK;
 }
 
 VnPreviewResult VnPreview_CapturePlaybackPathsV2(
@@ -192,6 +198,7 @@ VnPreviewResult VnPreview_CapturePlaybackPathsV2(
         uint64_t sendCapacity;
         uint32_t count = 0;
         uint64_t sendCount = 0;
+        bool overflow = false;
     } capture{outPaths, outSends, capacity, sendCapacity};
     const bool available = harken::ObserveCurrentPlaybackPaths(
         [](const harken::PlaybackPathObservation& source, void* context) {
@@ -199,6 +206,10 @@ VnPreviewResult VnPreview_CapturePlaybackPathsV2(
             const auto index = result.count++;
             const auto offset = result.sendCount;
             result.sendCount += source.sendCount;
+            if (source.Rows().size() > VN_PREVIEW_PATH_ROW_CAPACITY) {
+                result.overflow = true;
+                return;
+            }
             if (index >= result.capacity) return;
             auto& path = result.paths[index];
             path = {};
@@ -224,12 +235,12 @@ VnPreviewResult VnPreview_CapturePlaybackPathsV2(
     if (!available) return VN_PREVIEW_HOST_ERROR;
     *requiredCount = capture.count;
     *requiredSendCount = capture.sendCount;
-    return capture.count > capacity || capture.sendCount > sendCapacity
+    return capture.overflow || capture.count > capacity || capture.sendCount > sendCapacity
         ? VN_PREVIEW_RESULT_CAPACITY : VN_PREVIEW_OK;
 }
 
-VnPreviewResult VnPreview_PlayPlayable(
-    const VnPreviewPlayPlayableDescV2* desc,
+static VnPreviewResult PlayPlayable(
+    const VnPreviewPlayPlayableDescV2* desc, const int64_t* position,
     VnPreviewPlayableHandle* outHandle) {
     const auto request = harken::detail::BeginMonitorRequest(
         harken::MonitorRequestOrigin::StudioPreview,
@@ -267,10 +278,19 @@ VnPreviewResult VnPreview_PlayPlayable(
         return observation.Returned(VN_PREVIEW_INVALID_ARG);
     }
     try {
-        const harken::PlayableStartResult result =
-            harken::StartCurrentPlayableByIdentity(
-                ToKind(desc->playableKind), desc->stableId,
-                desc->emitterHandle, request);
+        auto* engine = harken::ActiveEngineForProjectGenerationV1();
+        const auto kind = ToKind(desc->playableKind);
+        const bool music = engine && harken::PreviewMusicProject::Active(*engine);
+        if (position && kind == harken::PlayableKindV1::Sound && *position < 0)
+            return observation.Returned(VN_PREVIEW_INVALID_ARG);
+        if (position && !music && kind != harken::PlayableKindV1::Sound)
+            return observation.Returned(MapStart(harken::PlayableStartStatus::CapabilityUnavailable));
+        VnActionFiringHandle firing = 0;
+        const auto result = music
+            ? harken::PreviewMusicProject::Submit(*engine, kind, desc->stableId,
+                  desc->emitterHandle, request, harken::ActionOpcodeV1::Play, position, &firing)
+            : harken::StartCurrentPlayableByIdentity(kind, desc->stableId, desc->emitterHandle, request,
+                  position ? static_cast<std::uint64_t>(*position) : 0);
         const VnPreviewResult mapped = MapStart(result.status);
         if (mapped == VN_PREVIEW_OK) {
             *outHandle = ToPreviewHandle(result.instance);
@@ -278,11 +298,13 @@ VnPreviewResult VnPreview_PlayPlayable(
             harken::detail::CaptureMonitorAcceptedRequest(
                 observation, VN_MONITOR_SUBJECT_PLAYABLE, result.instance);
         }
+        // Direct auditions bypass PostAction journaling. Associate the firing
+        // with this exact instance before any subsequent controls.
         harken::RecordPreviewPlayPlayable(
             true, desc->structSize, desc->playableKind, desc->stableId,
             desc->emitterHandle, desc->flags, desc->reserved0, mapped,
             mapped == VN_PREVIEW_OK ? desc->playableKind : 0,
-            mapped == VN_PREVIEW_OK ? *outHandle : 0);
+            mapped == VN_PREVIEW_OK ? *outHandle : 0, position, firing);
         return observation.Returned(mapped);
     } catch (...) {
         harken::RecordPreviewPlayPlayable(
@@ -291,6 +313,47 @@ VnPreviewResult VnPreview_PlayPlayable(
             VN_PREVIEW_HOST_ERROR, 0, 0);
         return observation.Returned(VN_PREVIEW_HOST_ERROR);
     }
+}
+
+VnPreviewResult VnPreview_PlayPlayableAtPosition(
+    const VnPreviewPlayPlayableDescV2* desc, int64_t positionFrame, VnPreviewPlayableHandle* outHandle) {
+    return PlayPlayable(desc, &positionFrame, outHandle);
+}
+
+VnPreviewResult VnPreview_PlayPlayable(
+    const VnPreviewPlayPlayableDescV2* desc, VnPreviewPlayableHandle* outHandle) {
+    return PlayPlayable(desc, nullptr, outHandle);
+}
+
+VnPreviewResult VnPreview_QueryPlayableFiring(VnPreviewPlayableHandle handle,
+                                              VnActionFiringHandle* outFiring) {
+    if (outFiring) *outFiring = 0;
+    if (!kGateOpen) return VN_PREVIEW_DEVELOPMENT_API_DISABLED;
+    harken::PlayableInstanceHandle instance = 0;
+    if (!outFiring || !ToInternalHandle(handle, &instance)) return VN_PREVIEW_INVALID_ARG;
+
+    harken::detail::TimelineControlScope gate;
+    auto* engine = harken::ActiveEngineForProjectGenerationV1();
+    if (!engine) return VN_PREVIEW_HOST_ERROR;
+    harken::PlayableControlState state{};
+    const auto result = MapControl(harken::QueryPlayable(*engine, instance, &state));
+    if (result != VN_PREVIEW_OK) return result;
+    if (!engine->musicSession) return VN_PREVIEW_NOT_SUPPORTED;
+    if (state.lifecycle != harken::PlayableControlLifecycle::Preparing &&
+        state.lifecycle != harken::PlayableControlLifecycle::Active) return VN_PREVIEW_STALE_HANDLE;
+    // The same object can be playing more than once. Match the exact root
+    // of a Preview-owned firing, never an authored Action or a sibling.
+    for (const auto firing : engine->musicSession->auditions) {
+        harken::ActionFiringStepResult step{};
+        if (!engine->actionFirings.CaptureStep(firing, 0, &step) ||
+            step.producedPlayableInstance != instance) continue;
+        harken::ActionFiringSnapshot snapshot{};
+        if (!engine->actionFirings.Capture(firing, &snapshot) ||
+            snapshot.state != harken::ActionFiringState::Active) return VN_PREVIEW_STALE_HANDLE;
+        *outFiring = firing;
+        return VN_PREVIEW_OK;
+    }
+    return VN_PREVIEW_NOT_SUPPORTED;
 }
 
 VnPreviewResult VnPreview_ResetPlayable(
@@ -321,10 +384,12 @@ VnPreviewResult VnPreview_ResetPlayable(
         return VN_PREVIEW_INVALID_ARG;
     }
     try {
-        const VnPreviewResult mapped = MapReset(
-            harken::ResetCurrentPlayableByIdentity(
-                ToKind(desc->playableKind), desc->stableId,
-                desc->emitterHandle));
+        auto* engine = harken::ActiveEngineForProjectGenerationV1();
+        const auto kind = ToKind(desc->playableKind);
+        const auto mapped = engine && harken::PreviewMusicProject::Active(*engine)
+            ? MapStart(harken::PreviewMusicProject::Submit(*engine, kind, desc->stableId,
+                  desc->emitterHandle, {}, harken::ActionOpcodeV1::Reset).status)
+            : MapReset(harken::ResetCurrentPlayableByIdentity(kind, desc->stableId, desc->emitterHandle));
         harken::RecordPreviewResetPlayable(
             true, desc->structSize, desc->playableKind, desc->stableId,
             desc->emitterHandle, desc->flags, desc->reserved0, mapped);
@@ -410,7 +475,10 @@ VnPreviewResult VnPreview_QueryPlayable(VnPreviewPlayableHandle handle,
         output.lifecycle = static_cast<std::uint32_t>(state.lifecycle);
         output.reason = static_cast<std::uint32_t>(state.reason);
         output.stableId = state.stableId;
-        output.worldGeneration = state.worldGeneration;
+        auto* engine = harken::ActiveEngineForProjectGenerationV1();
+        output.worldGeneration = engine && harken::PreviewMusicProject::Active(*engine)
+            ? harken::PreviewMusicProject::WorldGeneration(*engine, state.worldGeneration)
+            : state.worldGeneration;
         output.acceptedLogicTicket = state.acceptedLogicTicket;
         output.lastAppliedBlockSequence = state.lastAppliedBlockSequence;
         output.childLiveCount = state.childLiveCount;

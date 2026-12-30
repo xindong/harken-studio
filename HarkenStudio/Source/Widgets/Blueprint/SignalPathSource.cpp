@@ -6,6 +6,7 @@
 #include "SignalPathGainEditing.h"
 #include "Core/Components/VSound.h"
 #include "Core/Components/VMixNode.h"
+#include "Core/ContainerBehaviorSemantics.h"
 #include "Core/PlayablePropertyAuthoringV1.h"
 #include "Core/PlatformContextService.h"
 #include "Core/FieldGroupProjectAdapter.h"
@@ -133,7 +134,9 @@ std::span<const size_t> SignalPathSource::refreshNodeContents(ProjectItem& item,
         if (propertyName == QLatin1String("volume")) info.volume = value.toFloat();
         else if (propertyName == QLatin1String("pitch")) info.pitch = value.toFloat();
         else if (propertyName == QLatin1String("scheduleOffsetSec")) info.offsetOfStart = value.toDouble();
-        else if (propertyName == QLatin1String("loopCount")) info.loopCount = value.toUInt();
+        else if (propertyName == QLatin1String("loopCount")) {
+            if (ContainerBehaviorSemantics::hasLoop(item)) info.loopCount = value.toUInt();
+        }
         else return {};
     }
     return *occurrences;

@@ -1,5 +1,7 @@
 #include "Tooling/Harkenizer/Core/CurrentWorldProjectAdapter.h"
 #include "Tooling/Harkenizer/Core/CanonicalRuntimeProjectAdapterPrivate.h"
+#include "Tooling/Harkenizer/Core/LegacyPackConversion.h"
+#include "Tooling/Harkenizer/Core/MusicDefinition.h"
 #include "Core/Build/CurrentWorldCompile.h"
 #include "RuntimeBridge/CurrentWorldSyncBridgeInternal.h"
 
@@ -109,38 +111,81 @@ QString soundLanguage(const ProjectItem& item, const ProjectData& project,
         ? language : QString();
 }
 
+TimelineItemResolver itemResolver(const ProjectIndex& index)
+{
+    return [&index](const QUuid& guid) -> const ProjectItem* {
+        const auto found = index.byQtGuid.find(guid);
+        return found == index.byQtGuid.end() ? nullptr : found->second;
+    };
+}
+
+void spreadToUsers(const ProjectIndex& index, PlatformScope scope,
+                   std::unordered_set<ProjectItem*>* unavailable)
+{
+    const auto unavailableTarget = [&](const QUuid& guid) {
+        const auto target = index.byQtGuid.find(guid);
+        return target != index.byQtGuid.end() && unavailable->count(target->second) != 0;
+    };
+    bool changed = !unavailable->empty();
+    while (changed) {
+        changed = false;
+        for (ProjectItem* item : index.definitions) {
+            if (unavailable->count(item) != 0)
+                continue;
+            bool uses = false;
+            if (item->type == ProjectItem::Type::Container) {
+                const auto members = item->comp<VSelection>()->activeRows(scope);
+                uses = std::any_of(members.begin(), members.end(),
+                    [&](const auto& row) { return unavailableTarget(row.childGuid); });
+            } else if (const auto* timeline = item->comp<VTrack>()) {
+                uses = std::any_of(timeline->clips.items.begin(), timeline->clips.items.end(),
+                    [&](const auto& clip) { return unavailableTarget(clip.targetGuid); });
+            } else if (item->type == ProjectItem::Type::Segment) {
+                for (const auto& [child, parent] : index.parentDefinition)
+                    uses = uses || (parent == item && unavailable->count(child) != 0);
+            }
+            if (uses) changed = unavailable->insert(item).second;
+        }
+    }
+}
+
+std::unordered_set<ProjectItem*> requestedDefinitions(const ProjectIndex& index,
+                                                      const CurrentWorldBuildOptions* options)
+{
+    if (!options || !options->includedDefinitionIds)
+        return {index.definitions.begin(), index.definitions.end()};
+    std::unordered_set<ProjectItem*> requested;
+    for (ProjectItem* item : index.definitions) {
+        if (options->includedDefinitionIds->count(item->runtimeId()) == 0)
+            continue;
+        for (ProjectItem* ancestor = item; ancestor;) {
+            requested.insert(ancestor);
+            const auto parent = index.parentDefinition.find(ancestor);
+            ancestor = parent == index.parentDefinition.end()
+                ? nullptr : parent->second;
+        }
+    }
+    return requested;
+}
+
 std::unordered_set<ProjectItem*> runtimeDefinitions(
     const ProjectIndex& index, const ProjectData& project, PlatformScope scope,
     const CurrentWorldBuildOptions* options, const QString& languageFallback,
-    std::unordered_set<ProjectItem*>* languageUnavailable = nullptr)
+    std::unordered_set<ProjectItem*>* languageUnavailable = nullptr,
+    std::unordered_set<ProjectItem*>* mediaUnavailable = nullptr)
 {
-    std::unordered_set<ProjectItem*> allowed;
-    if (options && options->includedDefinitionIds) {
-        for (ProjectItem* item : index.definitions) {
-            if (options->includedDefinitionIds->count(item->runtimeId()) == 0)
-                continue;
-            for (ProjectItem* ancestor = item; ancestor;) {
-                allowed.insert(ancestor);
-                const auto parent = index.parentDefinition.find(ancestor);
-                ancestor = parent == index.parentDefinition.end()
-                    ? nullptr : parent->second;
-            }
-        }
-    } else {
-        allowed.insert(index.definitions.begin(), index.definitions.end());
-    }
+    const auto allowed = requestedDefinitions(index, options);
     std::unordered_set<ProjectItem*> included;
-    std::unordered_set<ProjectItem*> mediaUnavailable;
     for (ProjectItem* item : index.definitions) {
         if (allowed.find(item) == allowed.end())
             continue;
         const auto* sound = item->type == ProjectItem::Type::Sound
             ? item->comp<VSound>() : nullptr;
-        if (item->type == ProjectItem::Type::Sound
+        if (item->type == ProjectItem::Type::Sound && mediaUnavailable
             && options && options->soundContentRevisions) {
             const auto revision = options->soundContentRevisions->find(item->runtimeId());
             if (revision == options->soundContentRevisions->end() || revision->second == 0) {
-                mediaUnavailable.insert(item);
+                mediaUnavailable->insert(item);
                 continue;
             }
         }
@@ -205,36 +250,6 @@ std::unordered_set<ProjectItem*> runtimeDefinitions(
                     changed = languageUnavailable->insert(item).second || changed;
                     break;
                 }
-            }
-        }
-    }
-    changed = !mediaUnavailable.empty();
-    while (changed) {
-        changed = false;
-        const auto unavailableTarget = [&](const QUuid& guid) {
-            const auto target = index.byQtGuid.find(guid);
-            return target != index.byQtGuid.end()
-                && mediaUnavailable.count(target->second) != 0;
-        };
-        for (ProjectItem* item : index.definitions) {
-            if (mediaUnavailable.count(item) != 0)
-                continue;
-            bool unavailable = false;
-            if (item->type == ProjectItem::Type::Container) {
-                const auto members = item->comp<VSelection>()->activeRows(scope);
-                unavailable = std::any_of(members.begin(), members.end(),
-                    [&](const auto& row) { return unavailableTarget(row.childGuid); });
-            } else if (const auto* timeline = item->comp<VTrack>()) {
-                unavailable = std::any_of(timeline->clips.items.begin(), timeline->clips.items.end(),
-                    [&](const auto& clip) { return unavailableTarget(clip.targetGuid); });
-            } else if (item->type == ProjectItem::Type::Segment) {
-                for (const auto& [child, parent] : index.parentDefinition)
-                    unavailable = unavailable || (parent == item && mediaUnavailable.count(child) != 0);
-            }
-            if (unavailable) {
-                mediaUnavailable.insert(item);
-                included.erase(item);
-                changed = true;
             }
         }
     }
@@ -436,6 +451,8 @@ bool buildDefinitionNode(ProjectItem& item, const ProjectIndex& index,
             setError(error, QStringLiteral("Track timeline is unavailable"));
             return false;
         }
+        std::optional<LegacyPack::Coordinates> coordinates;
+        if (!request->music) coordinates.emplace(item, itemResolver(index));
         for (const Clip& source : timeline->clips.items) {
             const auto target = index.byGuid.find(authoringGuid(source.targetGuid));
             if (target != index.byGuid.end()
@@ -452,8 +469,11 @@ bool buildDefinitionNode(ProjectItem& item, const ProjectIndex& index,
             clip.guid = authoringGuid(source.clipGuid);
             clip.targetGuid = authoringGuid(source.targetGuid);
             clip.stableOccurrenceOrdinal = source.stableOccurrenceOrdinal;
-            clip.time = source.start;
-            clip.duration = source.duration;
+            if (coordinates) {
+                const TimelineSpan placed = coordinates->clip(source);
+                clip.time = placed.start;
+                clip.duration = placed.end - placed.start;
+            }
             clip.semanticOrderKey = source.stableOccurrenceOrdinal;
             if (!harken::studio::bridge::copyStudioOccurrencePayload(
                     item, *occurrence, scope, &clip, error)) {
@@ -471,36 +491,27 @@ bool buildDefinitionNode(ProjectItem& item, const ProjectIndex& index,
             return false;
         }
         harken::studio::project_schema::InputSegmentTimeSpec time;
-        time.kind = timeline->segmentTime.domain == TimelineDomain::Musical
-            ? harken::studio::project_schema::SegmentTimeKind::Musical
-            : harken::studio::project_schema::SegmentTimeKind::Absolute;
-        for (const TempoPoint& source : timeline->segmentTime.tempoMap)
-            time.tempoMap.push_back({source.tick,
-                                     source.microsecondsPerQuarter});
-        for (const MeterPoint& source : timeline->segmentTime.meterMap) {
-            if (source.numerator < 0 || source.numerator > UINT16_MAX
-                || source.denominator < 0 || source.denominator > UINT16_MAX) {
-                setError(error, QStringLiteral("Segment meter is invalid"));
-                return false;
-            }
-            time.meterMap.push_back(
-                {source.tick, static_cast<uint16_t>(source.numerator),
-                 static_cast<uint16_t>(source.denominator)});
-        }
+        time.kind = harken::studio::project_schema::SegmentTimeKind::Musical;
+        time.tempoMap.push_back({0, timeline->time.microsecondsPerQuarter});
+        time.meterMap.push_back({0, static_cast<uint16_t>(timeline->time.numerator),
+                                 static_cast<uint16_t>(timeline->time.denominator)});
         node.timeSpec = std::move(time);
         node.startPoint = harken::studio::project_schema::InputStartPoint{};
-        uint32_t markerId = 1;
-        for (const Marker& source : timeline->markers.items) {
-            if (source.kind == MarkerKind::Entry)
-                continue;
-            harken::studio::project_schema::InputMarker marker;
-            marker.guid = authoringGuid(source.markerGuid);
-            marker.markerId = markerId++;
-            marker.kind = source.kind == MarkerKind::Exit
-                ? harken::studio::project_schema::MarkerKind::Exit
-                : harken::studio::project_schema::MarkerKind::Custom;
-            marker.position = source.position;
-            node.markers.push_back(std::move(marker));
+        if (!request->music) {
+            uint32_t markerId = 1;
+            const LegacyPack::Coordinates coordinates(item, itemResolver(index));
+            for (const Marker& source : timeline->markers.items) {
+                if (source.kind == MarkerKind::Entry)
+                    continue;
+                harken::studio::project_schema::InputMarker marker;
+                marker.guid = authoringGuid(source.markerGuid);
+                marker.markerId = markerId++;
+                marker.kind = source.kind == MarkerKind::Exit
+                    ? harken::studio::project_schema::MarkerKind::Exit
+                    : harken::studio::project_schema::MarkerKind::Custom;
+                marker.position = coordinates.position(source.position);
+                node.markers.push_back(std::move(marker));
+            }
         }
     }
 
@@ -638,25 +649,6 @@ bool appendTransitionFade(
     return true;
 }
 
-QString transitionExitTimingName(TransitionExitTiming timing)
-{
-    switch (timing) {
-        case TransitionExitTiming::Immediate:
-            return QStringLiteral("Immediate");
-        case TransitionExitTiming::NaturalEnd:
-            return QStringLiteral("NaturalEnd");
-        case TransitionExitTiming::NextBeat:
-            return QStringLiteral("NextBeat");
-        case TransitionExitTiming::NextBar:
-            return QStringLiteral("NextBar");
-        case TransitionExitTiming::NextMarker:
-            return QStringLiteral("NextMarker");
-        case TransitionExitTiming::ExitMarker:
-            return QStringLiteral("ExitMarker");
-    }
-    return {};
-}
-
 bool appendBasicTransitionProgram(
     ProjectItem& item, const ProjectIndex& index,
     const std::unordered_set<ProjectItem*>& included,
@@ -666,22 +658,12 @@ bool appendBasicTransitionProgram(
     BridgeRequest* request, QString* error,
     CurrentWorldBuildStatus* status)
 {
-    if (!selection.isQueue()
-        && (selection.mode != SelectionMode::Match
-            || selection.variableResponse() != VariableResponse::Live))
+    if (!TransitionSemantics::applies(selection)
+        || selection.transitions == canonicalTransitionTable())
         return true;
-    auto absoluteDefault = canonicalTransitionTable();
-    absoluteDefault.rules.front().exitTiming = TransitionExitTiming::Immediate;
-    if (selection.transitions == absoluteDefault) return true;
     const TransitionValidation validation = selection.transitions.validate();
     if (!validation) {
         setError(error, validation.message);
-        return false;
-    }
-    if (TransitionSemantics::transitionMountState(item, scope) !=
-        TransitionMountState::Editable) {
-        setError(error,
-                 QStringLiteral("Transition is unavailable for this Container mode"));
         return false;
     }
     if (selection.transitions.rules.size() > UINT32_MAX ||
@@ -742,50 +724,34 @@ bool appendBasicTransitionProgram(
     bool haveDefault = false;
     for (std::size_t i = 0; i < selection.transitions.rules.size(); ++i) {
         const TransitionRuleDef& source = selection.transitions.rules[i];
-        const auto excludedEndpoint = [&](const std::optional<QUuid>& guid) {
-            if (!guid)
+        const auto excludedEndpoint = [&](const TransitionEndpoint& endpoint) {
+            if (!endpoint.isChild())
                 return false;
-            const auto target = index.byGuid.find(authoringGuid(*guid));
+            const auto target = index.byGuid.find(authoringGuid(endpoint.child));
             return target != index.byGuid.end()
                 && included.find(target->second) == included.end();
         };
         if (excludedEndpoint(source.source) || excludedEndpoint(source.target))
             continue;
-        if (source.exitTiming != TransitionExitTiming::Immediate &&
-            source.exitTiming != TransitionExitTiming::NaturalEnd) {
-            setStatus(status,
-                      CurrentWorldBuildStatus::CapabilityUnavailable);
-            setError(error, QStringLiteral(
-                "Current World Transition supports Immediate and Natural End exits; %1 is unavailable")
-                .arg(transitionExitTimingName(source.exitTiming)));
-            return false;
-        }
-        if (source.entryMode != TransitionEntryMode::EntryMarker) {
-            setStatus(status,
-                      CurrentWorldBuildStatus::CapabilityUnavailable);
-            setError(error,
-                     QStringLiteral(
-                         "Current World Transition does not support SamePosition target entry"));
-            return false;
-        }
-
         harken::studio::build::TransitionRuleViewV1 rule;
         rule.stableRuleOrdinal = static_cast<std::uint32_t>(i);
         rule.authoredStableOrder = static_cast<std::uint32_t>(i);
-        rule.sourceAny = source.source ? 0u : 1u;
-        rule.targetAny = source.target ? 0u : 1u;
-        if ((source.source && !endpoint(*source.source, &rule.source)) ||
-            (source.target && !endpoint(*source.target, &rule.target))) {
+        rule.sourceAny = source.source.isAny() ? 1u : 0u;
+        rule.targetAny = source.target.isAny() ? 1u : 0u;
+        if ((source.source.isChild() && !endpoint(source.source.child, &rule.source)) ||
+            (source.target.isChild() && !endpoint(source.target.child, &rule.target))) {
             setError(error,
                      QStringLiteral("Transition endpoint is not a direct runtime child"));
             return false;
         }
-        rule.sourceExit = static_cast<harken::studio::build::TransitionSourceExitV1>(
-            static_cast<std::uint32_t>(source.exitTiming));
+        const EffectiveTransitionRule effective = TransitionSemantics::effectiveRule(selection, source);
+        rule.sourceExit = effective.exitAt.value == TransitionExitAt::Immediate
+            ? harken::studio::build::TransitionSourceExitV1::Immediate
+            : harken::studio::build::TransitionSourceExitV1::NaturalEnd;
         rule.targetEntry = harken::studio::build::TransitionTargetEntryV1::FromEntryMarker;
-        if (!appendTransitionFade(source.sourceFadeOut, sampleRate, nextCurveId,
+        if (!appendTransitionFade(effective.fadeOut.value, sampleRate, nextCurveId,
                                   &container->curves, &rule.sourceFade) ||
-            !appendTransitionFade(source.targetFadeIn, sampleRate, nextCurveId,
+            !appendTransitionFade(effective.fadeIn.value, sampleRate, nextCurveId,
                                   &container->curves, &rule.targetFade)) {
             setError(error, QStringLiteral("Transition fade is invalid"));
             return false;
@@ -906,9 +872,6 @@ bool buildContainerAuthoring(ProjectItem& item, const ProjectIndex& index,
             row.queueCycle = harken::studio::build::QueueCycleV1::Loop;
             row.queueCycleCount = loopCount;
         }
-        row.queueSplice = selection->spliceByMarker
-            ? harken::studio::build::QueueSpliceV1::MarkerAligned
-            : harken::studio::build::QueueSpliceV1::Butt;
         row.resumePosition = selection->behavior.resumeFromLast;
     }
     uint32_t order = 0;
@@ -1303,7 +1266,7 @@ bool appendActionPrograms(
     const ProjectIndex& index,
     const std::unordered_set<ProjectItem*>& included,
     const std::unordered_set<ProjectItem*>& languageUnavailable,
-    const EditorUtils::ActionTargetLookup& lookup,
+    const EditorUtils::ActionTargetLookup& lookup, PlatformScope scope,
     BridgeRequest* request, QString* error,
     const CurrentWorldBuildOptions* options, CurrentWorldBuildStatus* status)
 {
@@ -1391,6 +1354,22 @@ bool appendActionPrograms(
                             .arg(item->name()).arg(stepIndex)
                             .arg(sourceStep.typeString(), target)
                             .arg(static_cast<std::uint32_t>(*timing)));
+                        return false;
+                    }
+                    const ProjectItem* reference = findActionQuantizeReference(sourceStep, index);
+                    const auto limitation = !reference ? std::nullopt
+                        : request->music
+                            ? MusicDefinition::quantizeLimitation(*reference, sourceStep.quantize.timing)
+                            : LegacyPack::quantizeLimitation(*reference, sourceStep.quantize.timing, scope,
+                                                             itemResolver(index));
+                    if (limitation) {
+                        setStatus(status, CurrentWorldBuildStatus::CapabilityUnavailable);
+                        setError(error, QStringLiteral("Action '%1' step %2: %3")
+                            .arg(item->name()).arg(stepIndex).arg(*limitation));
+                        if (options && options->isolateUnavailable) {
+                            unavailableActions.insert(action.actionStableId);
+                            break;
+                        }
                         return false;
                     }
                     step.quantizeTiming = *timing;
@@ -1529,6 +1508,7 @@ buildCurrentWorldSyncRequestForContext(ProjectData& project, PlatformScope scope
     }
     const auto sampleRate = canonical.compileTargetProfile->sampleRate;
     auto request = std::make_shared<BridgeRequest>();
+    if (!options || options->packPrograms) request->music.emplace();
     request->project.projectId = runtimeObjectId(QUuid(project.projectId));
     const ProjectIndex& index = *canonical.sourceIndex;
     std::optional<EditorUtils::ActionTargetLookup> ownedActionLookup;
@@ -1569,8 +1549,35 @@ buildCurrentWorldSyncRequestForContext(ProjectData& project, PlatformScope scope
         return {};
     }
     std::unordered_set<ProjectItem*> languageUnavailable;
-    const auto included = runtimeDefinitions(
-        index, project, scope, options, languageFallback, &languageUnavailable);
+    std::unordered_set<ProjectItem*> unavailable;
+    auto playable = runtimeDefinitions(
+        index, project, scope, options, languageFallback, &languageUnavailable, &unavailable);
+    const TimelineItemResolver resolveItem = itemResolver(index);
+    // An Action cannot play a Container that holds nothing. As a child such a Container still counts:
+    // a Queue passes over it, and a Match that picks it stays silent.
+    auto included = playable;
+    if (request->music)
+        for (ProjectItem* item : requestedDefinitions(index, options))
+            if (item->type == ProjectItem::Type::Container) included.insert(item);
+    const MusicDefinition::Source musicSource{index, included, scope};
+    const bool isolate = options && options->isolateUnavailable;
+    if (isolate) {
+        for (ProjectItem* item : index.definitions)
+            if (included.count(item) != 0
+                && (request->music ? !MusicDefinition::isSupported(*item, musicSource)
+                                   : LegacyPack::limitation(*item, scope, resolveItem).has_value()))
+                unavailable.insert(item);
+    }
+    spreadToUsers(index, scope, &unavailable);
+    if (isolate && request->music) {
+        for (ProjectItem* item : unavailable) included.erase(item);
+        for (ProjectItem* item : index.definitions)
+            if (!MusicDefinition::isConnected(*item, musicSource)) unavailable.insert(item);
+    }
+    for (ProjectItem* item : unavailable) {
+        included.erase(item);
+        playable.erase(item);
+    }
 
     int64_t editorOrder = 0;
     uint32_t containerOrder = 0;
@@ -1625,6 +1632,15 @@ buildCurrentWorldSyncRequestForContext(ProjectData& project, PlatformScope scope
                 return {};
             continue;
         }
+        const bool execute = !options || !options->includedDefinitionIds
+            || options->includedDefinitionIds->count(item->runtimeId()) != 0;
+        if (const auto limitation = execute && !request->music
+                ? LegacyPack::limitation(*item, scope, resolveItem) : std::nullopt) {
+            setStatus(status, CurrentWorldBuildStatus::CapabilityUnavailable);
+            setError(error, *limitation);
+            if (!recordDiagnostic(CurrentWorldBuildDiagnosticKind::Capability))
+                return {};
+        }
         const auto kind = contentKind(item->type);
         if (*kind != ContentKind::Layer) {
             harkencurrentworldcompiler::DefinitionMaterializationV1 materialized;
@@ -1641,13 +1657,18 @@ buildCurrentWorldSyncRequestForContext(ProjectData& project, PlatformScope scope
                          soundLanguage(*item, project, options, languageFallback))});
             }
         }
-        if (*kind == ContentKind::Container
-            && !buildContainerAuthoring(*item, index, included,
-                                         containerOrder++, sampleRate, scope,
-                                         request.get(), error, status,
-                                         !options || !options->includedDefinitionIds
-                                             || options->includedDefinitionIds->count(
-                                                 item->runtimeId()) != 0)) {
+        const auto lowerPrograms = [&]() {
+            if (!request->music)
+                return *kind != ContentKind::Container
+                    || buildContainerAuthoring(*item, index, included, containerOrder++, sampleRate, scope,
+                                               request.get(), error, status, execute);
+            if (!execute || *kind == ContentKind::Layer || *kind == ContentKind::Sound) return true;
+            auto definition = MusicDefinition::define(*item, musicSource, error);
+            if (!definition) return false;
+            request->music->emplace(item->runtimeId(), std::move(*definition));
+            return true;
+        };
+        if (!lowerPrograms()) {
             if (!recordDiagnostic(CurrentWorldBuildDiagnosticKind::Container))
                 return {};
         }
@@ -1701,7 +1722,7 @@ buildCurrentWorldSyncRequestForContext(ProjectData& project, PlatformScope scope
               [](const auto& a, const auto& b) {
                   return a.variableId < b.variableId;
               });
-    if (!appendActionPrograms(index, included, languageUnavailable, actionLookup,
+    if (!appendActionPrograms(index, playable, languageUnavailable, actionLookup, scope,
                               request.get(), error, options, status)) {
         return {};
     }
@@ -1819,6 +1840,12 @@ void retainCurrentWorldSyncRequestInputs(
     std::erase_if(request.actions, [&](const auto& row) {
         return actionIds.count(row.actionStableId) == 0;
     });
+    if (request.music) {
+        std::erase_if(*request.music, [&](const auto& row) {
+            return definitionIds.count(row.first) == 0;
+        });
+        return;
+    }
     std::erase_if(request.containers, [&](const auto& row) {
         return definitionIds.count(row.containerStableId) == 0;
     });
@@ -1923,9 +1950,10 @@ bool affectsCurrentWorld(ProjectItemType itemType,
                 || name == QStringLiteral("blends")
                 || name == QStringLiteral("transitions");
         case ProjectItemType::Track:
-            return name == QStringLiteral("clips");
+            return name == QStringLiteral("clips")
+                || name == QStringLiteral("markers");
         case ProjectItemType::Segment:
-            return name == QStringLiteral("segmentTime")
+            return name == QStringLiteral("time")
                 || name == QStringLiteral("markers");
         case ProjectItemType::Variable:
             return name == QStringLiteral("kind")

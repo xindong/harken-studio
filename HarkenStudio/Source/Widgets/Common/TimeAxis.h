@@ -31,7 +31,6 @@ struct TimeAxisTick
     bool major = false;
     QString label;
     bool beat = false;
-    QString secondaryLabel{};
     int64_t coordinate = 0;
 };
 
@@ -44,6 +43,19 @@ struct TimeAxisTicks
 
 enum class TimeAxisLabelFormat { Seconds, MinutesSecondsMilliseconds };
 enum class TimeAxisLabelAlignment { Center, AfterTick };
+enum class TimeAxisTickEdge { Bottom, Top };
+
+struct TimeAxisMarker
+{
+    int x = 0;
+    int top = 0;
+    int bottom = 0;
+    QRect handle;
+    bool start = true;
+    bool emphasized = false;
+    bool hovered = false;
+    bool outlined = false;
+};
 
 TimeAxisTicks buildTimeAxisTicks(double start, double span, int width,
     double minimumStep, int maximumDecimals, const QFontMetrics& metrics);
@@ -53,16 +65,20 @@ TimeAxisTicks buildNanosecondTimeAxisTicks(NanosecondPosition start, double span
 QString formatTimeNanoseconds(int64_t nanoseconds, int minimumDecimals = 0, int maximumDecimals = 9);
 QString formatTimeMinutesSecondsMilliseconds(int64_t nanoseconds,
     int minimumDecimals = 3, int maximumDecimals = 3);
-QColor timeAxisTickColor(const QColor& tick, bool major);
+QColor timeAxisTickColor(const QColor& tick, bool major, bool beat = false);
 void drawTimeAxisRuler(QPainter& painter, const QColor& gridColor, const QColor& textColor,
     const ThemeMetrics::TimeAxis& geometry,
     const QRect& bounds, int tickBottom, const TimeAxisTicks& ticks, FontRole role = FontRole::Caption,
-    TimeAxisLabelAlignment alignment = TimeAxisLabelAlignment::Center, bool pairedLabels = false);
+    TimeAxisLabelAlignment alignment = TimeAxisLabelAlignment::Center,
+    TimeAxisTickEdge edge = TimeAxisTickEdge::Bottom);
 void drawTimeAxisGrid(QPainter& painter, const QColor& majorColor,
     const QRect& bounds, const TimeAxisTicks& ticks, const QColor& minorColor = {},
     const QColor& beatColor = {});
-void drawTimeAxisHandle(QPainter& painter, const QColor& color,
-    const QColor& grooveColor, const QRect& bounds);
+void drawTimeAxisMarker(QPainter& painter, const QColor& color, const QColor& grooveColor,
+    const QColor& hoverOverlay, const TimeAxisMarker& marker);
 QRect timeAxisHandleRect(int x, int top, bool start, const ThemeMetrics::TimeAxis& geometry);
+QRectF fadeHandleRect(double x, double edge, Qt::Corner corner, const ThemeMetrics::TimeAxis& geometry);
+void drawFadeHandle(QPainter& painter, const QColor& color, const QRectF& bounds, Qt::Corner corner,
+    const QColor& hoverOverlay = {});
 
 }

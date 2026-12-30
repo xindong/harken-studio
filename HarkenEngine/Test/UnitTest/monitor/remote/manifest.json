@@ -6,7 +6,7 @@
   "files": [
     {
       "path": "allowlist_monitor_functions.json",
-      "sha256": "54973904519932087ebd69bc5e2bca16526ed7be329edf816049bed69e7ebec8",
+      "sha256": "5d205a7032e8970047fe77e5c324f9066cd2bf3e4f97352cedaf8d0acd93871b",
       "isProvisional": false,
       "producingPackage": "m0-5",
       "contractVersion": 1,
@@ -15,7 +15,7 @@
     },
     {
       "path": "allowlist_wire_opcodes.json",
-      "sha256": "fc72a3902f507516faf5f716a87f1e57a6d1fab3046a90690b6f87cd6fc1d345",
+      "sha256": "cf93c5d745235f2722fb6feef14aae167068def2fde11b24e2e35b5a9808dad2",
       "isProvisional": false,
       "producingPackage": "m0-5",
       "contractVersion": 1,
@@ -24,7 +24,7 @@
     },
     {
       "path": "contract.expected.json",
-      "sha256": "2cb705a642e2b84ce447aedd43e874a36c37fd18f68ae6ba78bcb969ce8647d6",
+      "sha256": "0323bcea7e1fc15d92ad88aad992858fcd800557b2cff107ba0abe525e8a2998",
       "isProvisional": false,
       "producingPackage": "m0-5",
       "contractVersion": 1,

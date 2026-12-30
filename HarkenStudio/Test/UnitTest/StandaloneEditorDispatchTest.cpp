@@ -8,6 +8,7 @@
 #include "Core/PlayablePropertyAuthoringV1.h"
 #include "Core/SelectionRouter.h"
 #include "Core/ThemeManager.h"
+#include "Core/Timeline/TimelineCoordinates.h"
 #include "Core/ToolTip.h"
 #include "Core/UndoCommands.h"
 #include "Components/VTrack.h"
@@ -24,10 +25,12 @@
 #include "Widgets/ControlPanel/ControlPanel.h"
 #include "Widgets/Hierarchy/Hierarchy.h"
 #include "Widgets/Inspector/InspectorPanel.h"
+#include "Widgets/MainToolBar/PlaybackControls.h"
 #include "Widgets/ProjectExplorer/ProjectExplorer.h"
 #include "Widgets/Publisher/PublisherPanel.h"
 #include "Widgets/Timeline/TimelineCanvas.h"
 #include "Widgets/Timeline/TimelineEditorPanel.h"
+#include "Widgets/Timeline/TimelineLaneCell.h"
 #include "Support/AITestSupport.h"
 #include "Tooling/StudioCli/Shell.h"
 #include "Tooling/StudioCli/StudioSession.h"
@@ -1230,7 +1233,6 @@ TEST_F(EditorDockLayoutTest, LocalTimelineSelectionPreservesNavigationUntilExpli
     ASSERT_TRUE(timeline->placeItem(sound, 0, 0, true));
     ASSERT_EQ(timeline->clipCount(0), 1);
     const QUuid clip = timeline->clipGuid(0, 0);
-    ASSERT_TRUE(timeline->selectLane(track->guid()));
     timeline->setEditCursorVisible(false);
     timeline->fitClips();
     ASSERT_TRUE(explorer->selectProjectItem(parked));
@@ -1279,6 +1281,127 @@ TEST_F(EditorDockLayoutTest, LocalTimelineSelectionPreservesNavigationUntilExpli
     ASSERT_NE(inspector->placementContext(), nullptr);
     ASSERT_FALSE(inspector->placementContext()->empty());
     EXPECT_EQ(inspector->placementContext()->occurrences().front().clipGuid, clip);
+}
+
+TEST_F(EditorDockLayoutTest, PartsAreAuditionedWithTheirSegment)
+{
+    using namespace harken::studio;
+    using Type = ProjectItem::Type;
+    auto& manager = ProjectManager::instance();
+    auto* router = window_->findChild<SelectionRouter*>();
+    auto* explorer = window_->findChild<ProjectExplorer*>();
+    ASSERT_TRUE(router && explorer);
+    auto* segment = manager.createItem(nullptr, QStringLiteral("Battle"), Type::Segment);
+    auto* track = manager.createItem(segment, QStringLiteral("Drums"), Type::Track);
+    auto* group = manager.createItem(segment, QStringLiteral("Lead"), Type::Container);
+    auto* nested = manager.createItem(group, QStringLiteral("LeadLow"), Type::Track);
+    auto* sound = manager.createItem(track, QStringLiteral("Kick"), Type::Sound);
+    auto* loose = manager.createItem(nullptr, QStringLiteral("Loose"), Type::Track);
+    auto* other = manager.createItem(nullptr, QStringLiteral("Other"), Type::Sound);
+    ASSERT_TRUE(nested && sound && loose && other);
+    for (auto* part : {track, group, nested}) {
+        SCOPED_TRACE(part->name().toStdString());
+        router->selectItem(other, false);
+        ASSERT_EQ(window_->auditionTarget(), other);
+        ASSERT_TRUE(explorer->selectProjectItem(part));
+        EXPECT_EQ(router->activeItem(), part);
+        EXPECT_EQ(window_->auditionTarget(), segment);
+        EXPECT_EQ(window_->findChild<ControlPanel*>()->boundItem(), segment);
+    }
+    for (auto* own : {segment, sound, loose}) {
+        SCOPED_TRACE(own->name().toStdString());
+        router->selectItem(own, false);
+        EXPECT_EQ(window_->auditionTarget(), own);
+    }
+    auto* grid = qobject_cast<GridEditorPanel*>(window_->openStandaloneEditor(QStringLiteral("GridEditor"), group));
+    ASSERT_NE(grid, nullptr);
+    drainEvents();
+    selectChildRow(grid, 0);
+    EXPECT_EQ(window_->auditionTarget(), segment);
+
+    auto* timeline = qobject_cast<TimelineEditorPanel*>(
+        window_->openStandaloneEditor(QStringLiteral("TimelineEditor"), segment));
+    ASSERT_NE(timeline, nullptr);
+    router->selectItem(other, false);
+    window_->dockOfPanel(timeline)->setAsCurrentTab();
+    drainEvents();
+    const auto cells = timeline->findChildren<TimelineLaneCell*>();
+    const auto cell = std::find_if(cells.begin(), cells.end(),
+        [nested](const TimelineLaneCell* candidate) { return candidate->guid() == nested->guid(); });
+    ASSERT_NE(cell, cells.end());
+    clickWidget(*cell, (*cell)->rect().center());
+    drainEvents();
+    EXPECT_EQ(router->activeItem(), other);
+    EXPECT_EQ(window_->auditionTarget(), other);
+    QMouseEvent open(QEvent::MouseButtonDblClick, (*cell)->rect().center(),
+                     (*cell)->mapToGlobal((*cell)->rect().center()),
+                     Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+    QApplication::sendEvent(*cell, &open);
+    drainEvents();
+    EXPECT_EQ(router->activeItem(), nested);
+    EXPECT_EQ(window_->auditionTarget(), segment);
+    EXPECT_EQ(timeline->boundItem(), segment);
+
+    router->selectItem(loose, false);
+    emit explorer->auditionTargetLockRequested(loose->guid());
+    ASSERT_TRUE(manager.moveItem(loose, segment));
+    drainEvents();
+    EXPECT_EQ(window_->auditionTarget(), segment);
+    router->selectItem(other, false);
+    EXPECT_EQ(window_->auditionTarget(), segment);
+}
+
+TEST_F(EditorDockLayoutTest, TheAuditionTargetFollowsTheTimelineIntoANestedSegment)
+{
+    using namespace harken::studio;
+    using Type = ProjectItem::Type;
+    auto& manager = ProjectManager::instance();
+    auto* outer = manager.createItem(nullptr, QStringLiteral("Outer"), Type::Segment);
+    auto* track = manager.createItem(outer, QStringLiteral("Track"), Type::Track);
+    auto* inner = manager.createItem(track, QStringLiteral("Inner"), Type::Segment);
+    ASSERT_NE(inner, nullptr);
+    window_->findChild<SelectionRouter*>()->selectItem(outer, false);
+    auto* timeline = qobject_cast<TimelineEditorPanel*>(
+        window_->openStandaloneEditor(QStringLiteral("TimelineEditor"), outer));
+    ASSERT_NE(timeline, nullptr);
+    ASSERT_EQ(timeline->clipTarget(0, 0), inner);
+    ASSERT_TRUE(timeline->drillIntoClip(0, timeline->clipGuid(0, 0)));
+    EXPECT_EQ(timeline->boundItem(), inner);
+    EXPECT_EQ(window_->auditionTarget(), inner);
+    ASSERT_TRUE(timeline->drillBack());
+    EXPECT_EQ(timeline->boundItem(), outer);
+    EXPECT_EQ(window_->auditionTarget(), outer);
+}
+
+TEST_F(EditorDockLayoutTest, PlayStartsAtTheCursorOfTheTimelineInView)
+{
+    using namespace harken::studio;
+    using Type = ProjectItem::Type;
+    auto& manager = ProjectManager::instance();
+    auto* scene = manager.createItem(nullptr, QStringLiteral("Scene"), Type::Segment);
+    auto* track = manager.createItem(scene, QStringLiteral("Track"), Type::Track);
+    ASSERT_NE(manager.createItem(track, QStringLiteral("Rest"), Type::Container), nullptr);
+    window_->findChild<SelectionRouter*>()->selectItem(scene, false);
+    auto* timeline = qobject_cast<TimelineEditorPanel*>(
+        window_->openStandaloneEditor(QStringLiteral("TimelineEditor"), scene));
+    ASSERT_NE(timeline, nullptr);
+    window_->dockOfPanel(timeline)->setAsCurrentTab();
+    drainEvents();
+    auto* auditions = window_->auditionManager();
+    const auto startOfNextPlay = [&]() -> std::optional<int64_t> {
+        const auto before = auditions->getActiveAuditions().size();
+        emit window_->findChild<PlaybackControls*>()->playClicked();
+        const auto playing = auditions->getActiveAuditions();
+        EXPECT_EQ(playing.size(), before + 1);
+        return playing.isEmpty() ? std::nullopt : playing.back().startSample;
+    };
+    EXPECT_EQ(startOfNextPlay(), std::nullopt);
+    timeline->setEditCursor(TimelineCoordinates::kNanosecondsPerSecond / 2, true);
+    EXPECT_EQ(startOfNextPlay(), AudioEngine::instance().actualSampleRate() / 2);
+    EXPECT_TRUE(TestSupport::spinUntil([&] { return timeline->playheadCoordinate().has_value(); }, 3000));
+    window_->dockOfPanel(timeline)->toggleView(false);
+    drainEvents();
+    EXPECT_EQ(startOfNextPlay(), std::nullopt);
 }
 
 TEST_F(EditorDockLayoutTest, EventIdentityIndexSurvivesObjectEdits)

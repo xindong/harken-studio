@@ -3,6 +3,7 @@
 
 #include "HarkenApiInternal.h"
 #include "CallbackByteSource.h"
+#include "schedule/TimelineWorker.h"
 
 #include "harken/core/CurrentWorldCodec.h"
 #include "harken/core/Utf8Path.h"
@@ -25,6 +26,19 @@
 
 namespace {
 using namespace harken;
+
+// These readers use caller-owned inputs and local state only. A provider
+// may run for many audio blocks and may even replace the engine. Keep its
+// acquire, decode and release outside the timeline's critical section.
+template<class Operation>
+VnResult InvokeInspection(Operation&& operation) noexcept {
+    std::unique_lock lock(harken::detail::TimelineControlMutex());
+    harken::detail::ApiCallScope scope;
+    lock.unlock();
+    const auto result = harken::detail::CaptureApiResult(operation);
+    lock.lock();
+    return harken::detail::ResolveApiResult(result, scope.Failure());
+}
 
 std::filesystem::path PackDirectorySpelling(const std::filesystem::path& path) {
     auto directory = path.root_path();
@@ -293,7 +307,7 @@ void PreviewFacts(const ContainerWorldInstallViewV1& view, const PackCanonicalIm
 
 VnResult Vn_InspectMediaFileRevisionV1(const char* utf8Path, uint64_t maxMetadataBytes,
                                       uint64_t* outRevision) {
-    return harken::detail::InvokeApi([&]() -> VnResult {
+    return InvokeInspection([&]() -> VnResult {
         if (!utf8Path || !*utf8Path || !maxMetadataBytes || !outRevision) return VN_INVALID_ARG;
         auto source = OpenStreamByteSource(utf8Path);
         if (!source) return VN_CONTENT_NOT_LOADED;
@@ -307,7 +321,7 @@ VnResult Vn_InspectMediaFileRevisionV1(const char* utf8Path, uint64_t maxMetadat
 
 VnResult Vn_InspectPackExternalMediaV1(const VnPackExternalMediaInspectDescV1* desc,
                                       VnPackExternalMediaInspectReportV1* report) {
-    return harken::detail::InvokeApi([&]() -> VnResult {
+    return InvokeInspection([&]() -> VnResult {
         if (!desc || !report || desc->structSize != sizeof(*desc) || report->structSize != sizeof(*report) ||
             desc->flags || !desc->maxMetadataBytes || (desc->rowCapacity && !desc->rows) ||
             (desc->languageCapacity && !desc->languages)) return VN_INVALID_ARG;
@@ -355,7 +369,7 @@ VnResult Vn_InspectPackExternalMediaV1(const VnPackExternalMediaInspectDescV1* d
 
 static VnResult InspectCanonicalPack(const char* path, const VnPackInspectDescV1* desc,
                                     VnPackInspectReportV1* report, const VnByteSourceDescV1* source = nullptr) {
-    return harken::detail::InvokeApi([&]() -> VnResult {
+    return InvokeInspection([&]() -> VnResult {
     if (desc == nullptr || report == nullptr ||
         (desc->structSize != sizeof(*desc) && desc->structSize != offsetof(VnPackInspectDescV1, utf8ContainmentRoot)) ||
         report->structSize != sizeof(*report) || desc->flags != 0 ||
@@ -521,8 +535,7 @@ extern "C" VnResult Vn_InspectCanonicalPackFileV1(const char* utf8PackPath, cons
 
 extern "C" VnResult Vn_InspectInitPack(const VnPackLoadDesc* desc,
                             VnInitPackInspectReport* outReport) {
-    return harken::detail::InvokeApi([&]() -> VnResult {
-    try {
+    const auto result = InvokeInspection([&]() -> VnResult {
         if (outReport == nullptr ||
             outReport->structSize != sizeof(VnInitPackInspectReport)) {
             return VN_INVALID_ARG;
@@ -535,33 +548,28 @@ extern "C" VnResult Vn_InspectInitPack(const VnPackLoadDesc* desc,
                              VN_PACK_LOAD_FLAG_ROOT)) != 0 ||
             ((desc->flags & VN_PACK_LOAD_FLAG_PROVIDER) != 0 &&
              (desc->flags & VN_PACK_LOAD_FLAG_ROOT) != 0)) {
-            outReport->result = harken::detail::NormalizeApiResult(VN_INVALID_ARG);
             return VN_INVALID_ARG;
         }
         harken::PackTable::AlignedBuffer owned;
         harken::CanonicalByteSpanGuard bytes{*desc};
-        const auto finish = [&](VnResult result) {
-            outReport->result = harken::detail::NormalizeApiResult(result);
-            return outReport->result;
-        };
         if ((desc->flags & VN_PACK_LOAD_FLAG_PROVIDER) == 0 &&
             desc->utf8Path == nullptr) {
-            return finish(VN_INVALID_ARG);
+            return VN_INVALID_ARG;
         }
         const VnResult acquired = harken::AcquireCanonicalBytes(
             *desc, &owned, &bytes.span, &bytes.release);
         if (acquired != VN_OK) {
-            return finish(acquired);
+            return acquired;
         }
         harken::PackCanonicalImage image;
         const VnResult parsed = harken::ParsePackCanonicalImage(
             bytes.span.bytes, bytes.span.byteCount, &image);
         if (parsed != VN_OK) {
-            return finish(parsed);
+            return parsed;
         }
         if (image.packKind != HK_PACK_KIND_INIT || !image.hasRequirement ||
             (image.requirement.storageModelVersion == 2 && !image.hasBusDefinitionSnapshot)) {
-            return finish(VN_BAD_PACK);
+            return VN_BAD_PACK;
         }
         outReport->status = 0;
         outReport->packStableId = image.packStableId;
@@ -575,14 +583,8 @@ extern "C" VnResult Vn_InspectInitPack(const VnPackLoadDesc* desc,
         outReport->requiredCapabilityMask =
             image.requirement.requiredCapabilityMask;
         outReport->semanticFingerprint = image.requirement.semanticFingerprint;
-        return finish(VN_OK);
-    } catch (...) {
-        harken::detail::RecordCurrentLogicAllocFailure(harken::detail::LogicAllocSite::ApiEntry);
-        if (outReport != nullptr &&
-            outReport->structSize == sizeof(VnInitPackInspectReport)) {
-            outReport->result = harken::detail::NormalizeApiResult(VN_DEVICE_ERROR);
-        }
-        return harken::detail::NormalizeApiResult(VN_DEVICE_ERROR);
-    }
+        return VN_OK;
     });
+    if (outReport && outReport->structSize == sizeof(*outReport)) outReport->result = result;
+    return result;
 }

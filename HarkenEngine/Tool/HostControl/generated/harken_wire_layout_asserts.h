@@ -1644,6 +1644,133 @@ static_assert(offsetof(VnActionFiringInfo, childFiringCount) == 64,
 static_assert(offsetof(VnActionFiringInfo, livePlayableCount) == 68,
               "wire table offset drift: VnActionFiringInfo.livePlayableCount");
 
+static_assert(sizeof(VnMusicActionControlV1) == 24,
+              "wire table size drift: VnMusicActionControlV1");
+static_assert(offsetof(VnMusicActionControlV1, structSize) == 0,
+              "wire table offset drift: VnMusicActionControlV1.structSize");
+static_assert(offsetof(VnMusicActionControlV1, command) == 4,
+              "wire table offset drift: VnMusicActionControlV1.command");
+static_assert(offsetof(VnMusicActionControlV1, firing) == 8,
+              "wire table offset drift: VnMusicActionControlV1.firing");
+static_assert(offsetof(VnMusicActionControlV1, positionFrame) == 16,
+              "wire table offset drift: VnMusicActionControlV1.positionFrame");
+
+static_assert(sizeof(VnMusicActionStatusV1) == 56,
+              "wire table size drift: VnMusicActionStatusV1");
+static_assert(offsetof(VnMusicActionStatusV1, structSize) == 0,
+              "wire table offset drift: VnMusicActionStatusV1.structSize");
+static_assert(offsetof(VnMusicActionStatusV1, state) == 4,
+              "wire table offset drift: VnMusicActionStatusV1.state");
+static_assert(offsetof(VnMusicActionStatusV1, firing) == 8,
+              "wire table offset drift: VnMusicActionStatusV1.firing");
+static_assert(offsetof(VnMusicActionStatusV1, transportGeneration) == 16,
+              "wire table offset drift: VnMusicActionStatusV1.transportGeneration");
+static_assert(offsetof(VnMusicActionStatusV1, positionFrame) == 24,
+              "wire table offset drift: VnMusicActionStatusV1.positionFrame");
+static_assert(offsetof(VnMusicActionStatusV1, effectiveMixFrame) == 32,
+              "wire table offset drift: VnMusicActionStatusV1.effectiveMixFrame");
+static_assert(offsetof(VnMusicActionStatusV1, rootCount) == 40,
+              "wire table offset drift: VnMusicActionStatusV1.rootCount");
+static_assert(offsetof(VnMusicActionStatusV1, mixRate) == 44,
+              "wire table offset drift: VnMusicActionStatusV1.mixRate");
+static_assert(offsetof(VnMusicActionStatusV1, result) == 48,
+              "wire table offset drift: VnMusicActionStatusV1.result");
+static_assert(offsetof(VnMusicActionStatusV1, reserved0) == 52,
+              "wire table offset drift: VnMusicActionStatusV1.reserved0");
+
+static_assert(sizeof(VnMusicTransitionV1) == 320,
+              "wire table size drift: VnMusicTransitionV1");
+static_assert(offsetof(VnMusicTransitionV1, structSize) == 0,
+              "wire table offset drift: VnMusicTransitionV1.structSize");
+static_assert(offsetof(VnMusicTransitionV1, stage) == 4,
+              "wire table offset drift: VnMusicTransitionV1.stage");
+static_assert(offsetof(VnMusicTransitionV1, sequence) == 8,
+              "wire table offset drift: VnMusicTransitionV1.sequence");
+static_assert(offsetof(VnMusicTransitionV1, droppedBefore) == 16,
+              "wire table offset drift: VnMusicTransitionV1.droppedBefore");
+static_assert(offsetof(VnMusicTransitionV1, firing) == 24,
+              "wire table offset drift: VnMusicTransitionV1.firing");
+static_assert(offsetof(VnMusicTransitionV1, root) == 32,
+              "wire table offset drift: VnMusicTransitionV1.root");
+static_assert(offsetof(VnMusicTransitionV1, transportGeneration) == 40,
+              "wire table offset drift: VnMusicTransitionV1.transportGeneration");
+static_assert(offsetof(VnMusicTransitionV1, ownerInstance) == 48,
+              "wire table offset drift: VnMusicTransitionV1.ownerInstance");
+static_assert(offsetof(VnMusicTransitionV1, transition) == 56,
+              "wire table offset drift: VnMusicTransitionV1.transition");
+static_assert(offsetof(VnMusicTransitionV1, attempt) == 64,
+              "wire table offset drift: VnMusicTransitionV1.attempt");
+static_assert(offsetof(VnMusicTransitionV1, contentRevision) == 72,
+              "wire table offset drift: VnMusicTransitionV1.contentRevision");
+static_assert(offsetof(VnMusicTransitionV1, ruleRevision) == 80,
+              "wire table offset drift: VnMusicTransitionV1.ruleRevision");
+static_assert(offsetof(VnMusicTransitionV1, ownerId) == 88,
+              "wire table offset drift: VnMusicTransitionV1.ownerId");
+static_assert(offsetof(VnMusicTransitionV1, sourceId) == 104,
+              "wire table offset drift: VnMusicTransitionV1.sourceId");
+static_assert(offsetof(VnMusicTransitionV1, targetId) == 120,
+              "wire table offset drift: VnMusicTransitionV1.targetId");
+static_assert(offsetof(VnMusicTransitionV1, sourceInstance) == 136,
+              "wire table offset drift: VnMusicTransitionV1.sourceInstance");
+static_assert(offsetof(VnMusicTransitionV1, targetInstance) == 144,
+              "wire table offset drift: VnMusicTransitionV1.targetInstance");
+static_assert(offsetof(VnMusicTransitionV1, sourceOrdinal) == 152,
+              "wire table offset drift: VnMusicTransitionV1.sourceOrdinal");
+static_assert(offsetof(VnMusicTransitionV1, targetOrdinal) == 156,
+              "wire table offset drift: VnMusicTransitionV1.targetOrdinal");
+static_assert(offsetof(VnMusicTransitionV1, ruleOrdinal) == 160,
+              "wire table offset drift: VnMusicTransitionV1.ruleOrdinal");
+static_assert(offsetof(VnMusicTransitionV1, executionOrdinal) == 164,
+              "wire table offset drift: VnMusicTransitionV1.executionOrdinal");
+static_assert(offsetof(VnMusicTransitionV1, requestedExit) == 168,
+              "wire table offset drift: VnMusicTransitionV1.requestedExit");
+static_assert(offsetof(VnMusicTransitionV1, actualExit) == 172,
+              "wire table offset drift: VnMusicTransitionV1.actualExit");
+static_assert(offsetof(VnMusicTransitionV1, requestedEnter) == 176,
+              "wire table offset drift: VnMusicTransitionV1.requestedEnter");
+static_assert(offsetof(VnMusicTransitionV1, actualEnter) == 180,
+              "wire table offset drift: VnMusicTransitionV1.actualEnter");
+static_assert(offsetof(VnMusicTransitionV1, exitReason) == 184,
+              "wire table offset drift: VnMusicTransitionV1.exitReason");
+static_assert(offsetof(VnMusicTransitionV1, enterReason) == 188,
+              "wire table offset drift: VnMusicTransitionV1.enterReason");
+static_assert(offsetof(VnMusicTransitionV1, timingReason) == 192,
+              "wire table offset drift: VnMusicTransitionV1.timingReason");
+static_assert(offsetof(VnMusicTransitionV1, result) == 196,
+              "wire table offset drift: VnMusicTransitionV1.result");
+static_assert(offsetof(VnMusicTransitionV1, receivedFrame) == 200,
+              "wire table offset drift: VnMusicTransitionV1.receivedFrame");
+static_assert(offsetof(VnMusicTransitionV1, dueFrame) == 208,
+              "wire table offset drift: VnMusicTransitionV1.dueFrame");
+static_assert(offsetof(VnMusicTransitionV1, decisionFrame) == 216,
+              "wire table offset drift: VnMusicTransitionV1.decisionFrame");
+static_assert(offsetof(VnMusicTransitionV1, immutableThroughExclusive) == 224,
+              "wire table offset drift: VnMusicTransitionV1.immutableThroughExclusive");
+static_assert(offsetof(VnMusicTransitionV1, firstExecutionFrame) == 232,
+              "wire table offset drift: VnMusicTransitionV1.firstExecutionFrame");
+static_assert(offsetof(VnMusicTransitionV1, lockFrame) == 240,
+              "wire table offset drift: VnMusicTransitionV1.lockFrame");
+static_assert(offsetof(VnMusicTransitionV1, syncFrame) == 248,
+              "wire table offset drift: VnMusicTransitionV1.syncFrame");
+static_assert(offsetof(VnMusicTransitionV1, sourceEndFrame) == 256,
+              "wire table offset drift: VnMusicTransitionV1.sourceEndFrame");
+static_assert(offsetof(VnMusicTransitionV1, hardEndFrame) == 264,
+              "wire table offset drift: VnMusicTransitionV1.hardEndFrame");
+static_assert(offsetof(VnMusicTransitionV1, actualFadeFrame) == 272,
+              "wire table offset drift: VnMusicTransitionV1.actualFadeFrame");
+static_assert(offsetof(VnMusicTransitionV1, actualStartFrame) == 280,
+              "wire table offset drift: VnMusicTransitionV1.actualStartFrame");
+static_assert(offsetof(VnMusicTransitionV1, actualSyncFrame) == 288,
+              "wire table offset drift: VnMusicTransitionV1.actualSyncFrame");
+static_assert(offsetof(VnMusicTransitionV1, observedFrame) == 296,
+              "wire table offset drift: VnMusicTransitionV1.observedFrame");
+static_assert(offsetof(VnMusicTransitionV1, targetPositionFrame) == 304,
+              "wire table offset drift: VnMusicTransitionV1.targetPositionFrame");
+static_assert(offsetof(VnMusicTransitionV1, beforeEntry) == 312,
+              "wire table offset drift: VnMusicTransitionV1.beforeEntry");
+static_assert(offsetof(VnMusicTransitionV1, reserved0) == 316,
+              "wire table offset drift: VnMusicTransitionV1.reserved0");
+
 static_assert(sizeof(VnActionSeekDescV1) == 32,
               "wire table size drift: VnActionSeekDescV1");
 static_assert(offsetof(VnActionSeekDescV1, structSize) == 0,

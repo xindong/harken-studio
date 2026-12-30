@@ -12,6 +12,7 @@
 #include "../PlayableRuntime.h"
 #include "../PrivateVcPageCohortFaultForTest.h"
 #include "../action/ActionStop.h"
+#include "../action/DeferredExecution.h"
 #include "../container/RandomSequencePlayback.h"
 #include "../playback/ChildHandoff.h"
 #include "../playback/CompletionRecords.h"
@@ -28,6 +29,9 @@
 #include "../schedule/SchedulePublication.h"
 #include "FrontierPath.h"
 #include "MusicPlayback.h"
+#include "MusicJournal.h"
+#include "MusicPlanService.h"
+#include "MusicRuntime.h"
 #include "OrdinarySuccessor.h"
 #include "QueueContinuation.h"
 
@@ -594,6 +598,28 @@ bool ResolveTrackMemberEnd(harken::Engine& engine, const harken::EnginePlayableS
     return *endOffset > child.startOffsetFrames;
 }
 
+// A fixed successor's install frame can precede its musical decision frame.
+// If admission failed, leave the already committed prefix to the same clock
+// and failure path as a fixed entry rejected during media preparation.
+static bool WaitForMusicPrefix(harken::Engine& engine, harken::EngineMusicTree& tree,
+    const harken::EngineMusicLeaf& leaf, std::uint64_t frame) noexcept {
+    if (tree.failed || leaf.admissionResult == VN_OK) return false;
+    const auto& need = leaf.planned.need;
+    harken::music::MediaDeadline deadline;
+    if (harken::music::CheckMediaDeadline(tree.plan, need.attempt, deadline, need.leaf.id) != VN_OK ||
+        deadline.liveTarget || deadline.canDefer)
+        return false;
+    if (deadline.decisionBy < tree.failureAt) {
+        tree.failureAt = deadline.decisionBy;
+        tree.failureResult = leaf.admissionResult;
+        tree.through = std::min(tree.through, tree.failureAt);
+        tree.needsAudio = true;
+        music_log::LeafFailure(*engine.musicSession, tree, tree.plan, need, frame, leaf.admissionResult,
+                               leaf.missedAdmission ? music_log::Cause::Plan : music_log::Cause::MediaFailure);
+    }
+    return tree.failureAt > tree.transport.ToLogicalFrame(frame);
+}
+
 bool ServiceScheduleAggregate(
     harken::Engine& engine, harken::EnginePlayableServiceRow& row,
     std::uint64_t observedAudioSequence, std::uint64_t* blockingFrame,
@@ -614,6 +640,7 @@ bool ServiceScheduleAggregate(
     const auto owner = engine.playableInstances.Classify(row.ownerInstance);
     if (!owner.live || (owner.kind != harken::PlayableKind::Track &&
         owner.kind != harken::PlayableKind::Segment &&
+        !(owner.kind == harken::PlayableKind::Container && aggregate.musicTree) &&
         !(owner.kind == harken::PlayableKind::Container && aggregate.ordinary != nullptr &&
           (aggregate.ordinary->mode == static_cast<std::uint8_t>(harken::ContainerModeV1::Random) ||
            aggregate.ordinary->mode == static_cast<std::uint8_t>(harken::ContainerModeV1::Sequence))))) {
@@ -674,6 +701,28 @@ bool ServiceScheduleAggregate(
         *requiredPublicationFrame = std::max(*requiredPublicationFrame,
             RollingPlayablePublicationFrame(engine, observedAudioSequence, UINT64_MAX));
     const bool cancelling = row.phase == harken::EnginePlayableStartPhase::Cancelling;
+    // A music successor can be refused after the root was admitted. Keep
+    // its first concrete failure through the ordinary cancellation drain.
+    const auto failMusic = [&](VnResult result) {
+        if (result == VN_OK) return;
+        aggregate.failureReason = harken::PlayableControlReason::StartRefused;
+        using Reason = harken::ActionTerminalReason;
+        auto& invocation = row.Invocation();
+        if (invocation.actionTerminalReason != Reason::None) return;
+        invocation.actionTerminalResult = result;
+        switch (result) {
+        case VN_BACKPRESSURE:
+            invocation.actionTerminalReason = Reason::Deadline;
+            break;
+        case VN_BAD_STREAM_FILE:
+        case VN_CONTENT_NOT_LOADED:
+            invocation.actionTerminalReason = Reason::MediaNotReady;
+            break;
+        default:
+            invocation.actionTerminalReason = harken::ActionDeferredTerminalReason(result);
+        }
+    };
+    if (aggregate.musicTree) failMusic(AdvanceMusicTree(engine, row, frame, cancelling));
     if (!aggregate.sourceCohorts.empty()) (void)ServiceScheduleSourceCohorts(engine, row, cancelling, blockingFrame);
     if (!cancelling && aggregate.music != nullptr) {
         auto& music = *aggregate.music;
@@ -787,6 +836,9 @@ bool ServiceScheduleAggregate(
             return true;
         }
         if (!ServiceScheduleChildRecord(engine, row, child)) return false;
+        if (child.musicLeaf && child.logicalComplete && MusicExitExpected(*child.musicLeaf) &&
+            child.outcome.kind == harken::PlayableTerminalKind::RequestedStop)
+            child.replacedBeforeOnset = true;
         // The child already owns its schedule. Make its onset consumable
         // even if the game skips the control update at this boundary.
         if (!cancelling && requiredPublicationFrame && !child.replacedBeforeOnset && !child.logicalComplete &&
@@ -825,10 +877,19 @@ bool ServiceScheduleAggregate(
             const bool localSource = failure == harken::PlayableControlReason::StartRefused &&
                 sourceOwner != nullptr && IsPlayableServiceDescendant(engine, row, *sourceOwner);
             if (localSource) row.sourceCohortFailureOwner = child.sourceCohortFailureOwner;
-            else if (child.sourceCohort == nullptr) aggregate.failureReason = failure;
+            else if (child.sourceCohort == nullptr) {
+                if (aggregate.musicTree && child.musicLeaf && failure == harken::PlayableControlReason::StartRefused &&
+                    WaitForMusicPrefix(engine, *aggregate.musicTree->tree, *child.musicLeaf, frame)) return true;
+                aggregate.failureReason = failure;
+                if (child.musicLeaf && failure == harken::PlayableControlReason::StartRefused)
+                    failMusic(child.musicLeaf->admissionResult != VN_OK ? child.musicLeaf->admissionResult :
+                        static_cast<VnResult>(child.outcome.resultCode));
+            }
         }
         return true;
     })) return true;
+    if (aggregate.musicTree && !cancelling && aggregate.failureReason == harken::PlayableControlReason::None)
+        failMusic(PublishMusicTree(engine, row, frame));
     const auto reclaimBatches = [&](auto& batches) {
         // Only successor batches are reclaimable here. Initial attempt owners
         // may still borrow the original children until their forest transfers.
@@ -836,7 +897,7 @@ bool ServiceScheduleAggregate(
             if (aggregate.trackRepeat != nullptr && !aggregate.trackRepeat->finalPassMaterialized &&
                 batch->iteration + UINT64_C(1) == aggregate.trackRepeat->nextIteration) return false;
             for (const auto& child : batch->children) {
-                if (child.sourceCohort != nullptr || child.pendingEntry || !child.logicalComplete || !child.resourcesReleased ||
+                if (child.musicLeaf || child.sourceCohort != nullptr || child.pendingEntry || !child.logicalComplete || !child.resourcesReleased ||
                     !child.naturalClipDeadline.Empty() || !child.sourceExits.empty()) return false;
                 for (const auto& attempt : engine.actionPlayScratch) {
                     if (attempt.pendingScheduleChild == &child) { borrowerObserved = true; return false; }
@@ -848,6 +909,7 @@ bool ServiceScheduleAggregate(
             return true;
         });
     };
+    if (aggregate.musicTree) reclaimBatches(aggregate.musicTree->batches);
     if (aggregate.music != nullptr) reclaimBatches(aggregate.music->batches);
     if (aggregate.trackRepeat != nullptr) reclaimBatches(aggregate.trackRepeat->batches);
     if (aggregate.ordinary != nullptr) {
@@ -943,7 +1005,11 @@ bool ServiceScheduleAggregate(
         if (!ordinary.exhausted || ordinary.nextOffsetFrames > UINT64_MAX - row.startFrame ||
             frame < row.startFrame + ordinary.nextOffsetFrames) return true;
     }
-    if (!hasChildren && !row.hasZeroWorkCompletion) {
+    if (aggregate.musicTree) {
+        if (!MusicTreeFinished(row, frame)) return true;
+        aggregate.completionOrdinal = std::max({UINT64_C(1), aggregate.completionOrdinal, observedAudioSequence});
+    }
+    if (!aggregate.musicTree && !hasChildren && !row.hasZeroWorkCompletion) {
         engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
         return true;
     }

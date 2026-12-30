@@ -14,6 +14,8 @@
 
 namespace harken {
 
+namespace detail { struct HostPacingTestAccess; }
+
 class StreamServiceWake {
 public:
 #if defined(__APPLE__)
@@ -52,6 +54,7 @@ public:
     }
 
 private:
+    friend struct detail::HostPacingTestAccess;
     std::atomic<bool> m_pending{false};
 #if defined(_WIN32)
     detail::WindowsEvent m_token{false};

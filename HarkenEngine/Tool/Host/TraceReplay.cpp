@@ -19,6 +19,7 @@
 #include "ActionAdmission.h"
 #include "Engine.h"       // internal: the null-backend pump (test-clock precedent)
 #include "ProjectGenerationTransaction.h"
+#include "PreviewMusicProject.h"
 #include "TraceCodec.h"
 #include "TraceFormat.h"
 #include "harken/core/CurrentWorldArtifact.h"
@@ -361,8 +362,11 @@ struct BlobStore {
         return range;
     }
 
+    bool asyncMedia = false;
     bool IndexRuntimeMediaOpens(ByteReader records) {
         // Opens can occur inside Update, whose begin barrier replays the entire call.
+        // Check both kinds of Pack images even if the I/O clock prevents playback.
+        std::uint64_t nextPack = 1;
         while (records.Remaining() >= harken::kTraceRecordHeaderBytes) {
             const auto size = records.U32();
             const auto type = records.U16();
@@ -370,20 +374,27 @@ struct BlobStore {
             (void)records.Bytes(harken::kTraceRecordHeaderBytes - 8);
             const auto* payload = records.Bytes(size);
             if (!payload) break;
+            if (flags & harken::kTraceFlagAsyncMedia) {
+                if (type != harken::kTraceRecordApiCall && type != harken::kTraceRecordEnd) return false;
+                asyncMedia = true;
+            }
             if (type == harken::kTraceRecordEnd && (flags & harken::kTraceFlagArgsUnreplayable)) {
                 std::fprintf(stderr, "error: external runtime media changed during a recorded stream read\n");
                 return false;
             }
-            if (type == harken::kTraceRecordPackBytes && (flags & harken::kTraceFlagRuntimeMediaObservedReads)) {
+            if (type == harken::kTraceRecordPackBytes) {
                 ByteReader record{payload, size};
                 const auto token = record.U64();
                 const auto hash = record.U64();
                 const auto count = record.U64();
-                if (record.failed || !(token & harken::kTracePackObserved) || count != record.Remaining()) return false;
+                if (record.failed || count != record.Remaining()) return false;
                 const auto* bytes = record.Bytes(static_cast<std::size_t>(count));
-                const VnPackByteSpan span{sizeof(VnPackByteSpan), 0, bytes, count};
-                if (hash != harken::Fnv1a64(bytes, static_cast<std::size_t>(count)) ||
-                    !observedPacks.emplace(token, span).second) return false;
+                if (hash != harken::Fnv1a64(bytes, static_cast<std::size_t>(count))) return false;
+                if (flags & harken::kTraceFlagRuntimeMediaObservedReads) {
+                    const VnPackByteSpan span{sizeof(VnPackByteSpan), 0, bytes, count};
+                    if (!(token & harken::kTracePackObserved) || !observedPacks.emplace(token, span).second)
+                        return false;
+                } else if (!count || token != nextPack++) return false;
                 continue;
             }
             if (type != harken::kTraceRecordRuntimeMediaOpen) continue;
@@ -684,6 +695,8 @@ private:
 struct ReplayStats {
     std::uint64_t calls = 0;
     std::uint64_t callsNotOk = 0;
+    std::uint64_t musicCommands = 0;
+    std::uint64_t musicQueries = 0;
     std::uint64_t skippedUnreplayable = 0;
     std::uint64_t blocks = 0;
     std::uint64_t updates = 0;
@@ -1203,7 +1216,14 @@ int ExecuteCall(std::uint16_t callId, ByteReader& r, BlobStore& blobs,
         result = Vn_CommitVoiceStart(handle);
         break;
     }
+    case harken::kTraceCallPreviewPlayExtended:
     case harken::kTraceCallPreviewPlayPlayable: {
+        const bool extended = callId == harken::kTraceCallPreviewPlayExtended;
+        const auto positioned = extended ? r.U32() : 0u;
+        const auto position = extended ? static_cast<std::int64_t>(r.U64()) : 0;
+        const auto firing = extended ? r.U64() : 0;
+        if (r.failed || positioned > 1 || (!positioned && position) ||
+            (extended && !positioned && !firing)) return 1;
         VnPreviewPlayPlayableDescV2 desc{};
         desc.structSize = r.U32();
         desc.playableKind = r.U32();
@@ -1216,8 +1236,10 @@ int ExecuteCall(std::uint16_t callId, ByteReader& r, BlobStore& blobs,
         const std::uint32_t returnedKind = r.U32();
         const VnPreviewPlayableHandle recordedHandle = r.U64();
         VnPreviewPlayableHandle replayedHandle = 0;
-        const VnPreviewResult replayed =
-            VnPreview_PlayPlayable(&desc, &replayedHandle);
+        if (r.failed || (firing && expected != VN_PREVIEW_OK)) return 1;
+        const VnPreviewResult replayed = positioned
+            ? VnPreview_PlayPlayableAtPosition(&desc, position, &replayedHandle)
+            : VnPreview_PlayPlayable(&desc, &replayedHandle);
         if (replayed != expected ||
             (expected == VN_PREVIEW_OK &&
              (returnedKind != desc.playableKind || recordedHandle == 0 ||
@@ -1237,6 +1259,11 @@ int ExecuteCall(std::uint16_t callId, ByteReader& r, BlobStore& blobs,
                            entry.second == replayedHandle;
                 });
             if (duplicate != previewHandles.end()) return 1;
+            if (firing) {
+                VnActionFiringHandle borrowed = 0;
+                if (VnPreview_QueryPlayableFiring(replayedHandle, &borrowed) != VN_PREVIEW_OK ||
+                    !RememberActionFiringHandle(actionFiringHandles, firing, borrowed)) return 1;
+            }
             previewHandles.emplace_back(recordedHandle, replayedHandle);
         }
         result = static_cast<VnResult>(replayed);
@@ -2869,6 +2896,40 @@ int ExecuteCall(std::uint16_t callId, ByteReader& r, BlobStore& blobs,
         }
         break;
     }
+    case harken::kTraceCallControlMusicAction: {
+        if (r.U32() != 1) return 1;
+        const auto recordedFiring = r.U64();
+        VnMusicActionControlV1 desc{};
+        desc.structSize = sizeof(desc);
+        desc.command = r.U32();
+        desc.positionFrame = static_cast<std::int64_t>(r.U64());
+        const auto expected = static_cast<VnResult>(static_cast<std::int32_t>(r.U32()));
+        if (r.failed || !recordedFiring || desc.command > VN_MUSIC_ACTION_SEEK ||
+            (desc.command != VN_MUSIC_ACTION_SEEK && desc.positionFrame) ||
+            !TryRemapActionFiringHandle(actionFiringHandles, recordedFiring, &desc.firing)) {
+            return 1;
+        }
+        VnMusicActionStatusV1 status{};
+        status.structSize = sizeof(status);
+        result = Vn_ControlMusicAction(&desc, &status);
+        if (result != expected) return 1;
+        if (result == VN_OK) {
+            VnActionFiringHandle firing = 0;
+            if (!TryRemapActionFiringHandle(actionFiringHandles, r.U64(), &firing) ||
+                firing != status.firing || r.U32() != status.state ||
+                r.U32() != static_cast<std::uint32_t>(status.result) ||
+                r.U64() != status.transportGeneration ||
+                static_cast<std::int64_t>(r.U64()) != status.positionFrame ||
+                r.U64() != status.effectiveMixFrame || r.U32() != status.rootCount ||
+                r.U32() != status.mixRate || r.failed) {
+                std::fprintf(stderr, "trace-replay: music action status mismatch\n");
+                return 1;
+            }
+        }
+        if (desc.command == VN_MUSIC_ACTION_QUERY) ++stats.musicQueries;
+        else ++stats.musicCommands;
+        break;
+    }
     case harken::kTraceCallStopActionFiring: {
         if (r.U32() != 1) {
             return 1;
@@ -3370,6 +3431,7 @@ int ExecuteCall(std::uint16_t callId, ByteReader& r, BlobStore& blobs,
     if (r.Remaining() != 0) {
         const bool pairedCall =
             callId == harken::kTraceCallPreviewPlayPlayable ||
+            callId == harken::kTraceCallPreviewPlayExtended ||
             callId == harken::kTraceCallPostAction;
         if (!pairedCall ||
             r.Remaining() != harken::kTracePreviewPlayPairedTailBytes) {
@@ -3597,6 +3659,20 @@ int RunTraceReplay(int argc, char** argv) {
     config.logCallback = nullptr;
     config.logUserData = nullptr;
 
+    BlobStore blobs;
+    if (!blobs.IndexRuntimeMediaOpens(r)) {
+        std::fprintf(stderr, "error: invalid Pack or runtime media record\n");
+        return 1;
+    }
+    if (blobs.asyncMedia) {
+        // A partial image may contain an unfinished header at TraceStop.
+        // Reissuing that open synchronously would manufacture a different
+        // result. Validate the recorded media first, then decline execution.
+        std::fprintf(stderr, "trace-replay: asynchronous I/O clock unavailable; "
+                             "limited to media inspection, NOT ordinary replay proof\n");
+        return 3;
+    }
+
     const VnResult initResult = Vn_Init(&config);
     if (initResult != VN_OK) {
         std::fprintf(stderr, "error: Vn_Init failed (%d) replaying '%s'\n",
@@ -3643,12 +3719,6 @@ int RunTraceReplay(int argc, char** argv) {
     }
 
     ReplayStats stats;
-    BlobStore blobs;
-    if (!blobs.IndexRuntimeMediaOpens(r)) {
-        std::fprintf(stderr, "error: invalid external runtime media open record\n");
-        Vn_Term();
-        return 1;
-    }
     VoiceHandleMap voiceHandles;
     PackHandleMap packHandles;
     ActionFiringHandleMap actionFiringHandles;
@@ -3762,17 +3832,13 @@ int RunTraceReplay(int argc, char** argv) {
         case harken::kTraceRecordPackBytes: {
             if (flags & harken::kTraceFlagRuntimeMediaObservedReads) break; // Indexed before playback.
             const auto id = rec.U64();
-            const auto hash = rec.U64();
+            (void)rec.U64(); // Content hash checked during media indexing.
             const auto count = rec.U64();
             if (rec.failed || id != blobs.packs.size() + 1 || count == 0 || count != rec.Remaining()) {
                 exitCode = 1;
                 break;
             }
             const auto* bytes = rec.Bytes(static_cast<std::size_t>(count));
-            if (rec.failed || harken::Fnv1a64(bytes, static_cast<std::size_t>(count)) != hash) {
-                exitCode = 1;
-                break;
-            }
             blobs.packs.push_back({sizeof(VnPackByteSpan), 0, bytes, count});
             break;
         }
@@ -3790,7 +3856,8 @@ int RunTraceReplay(int argc, char** argv) {
             if (((callId >= harken::kTraceCallPostAction &&
                   callId <= harken::kTraceCallReleaseActionFiring) ||
                  (callId >= harken::kTraceCallSeekActionFiring &&
-                  callId <= harken::kTraceCallReleaseActionSeek)) &&
+                  callId <= harken::kTraceCallReleaseActionSeek) ||
+                 callId == harken::kTraceCallControlMusicAction) &&
                 reserved != 0) {
                 std::fprintf(stderr,
                              "error: malformed argument stream in call "
@@ -3929,7 +3996,10 @@ int RunTraceReplay(int argc, char** argv) {
             const std::uint64_t recordedResult = rec.U64();
             harken::HistoricalContainerWorldViewV1 vintageOneInstall{};
             std::vector<harken::VariableDefinitionV1> vintageOneDefinitions;
-            harken::TraceCurrentWorldImage currentWorldImage;
+            const bool music = worldVintage == harken::kCurrentWorldBodyVintageV22;
+            auto musicImage = music ? std::make_shared<harken::TraceCurrentWorldImage>() : nullptr;
+            harken::TraceCurrentWorldImage ordinaryImage;
+            auto& currentWorldImage = music ? *musicImage : ordinaryImage;
             const harken::ContainerWorldInstallViewV1* install = nullptr;
             const harken::HistoricalContainerWorldViewV1* replay = nullptr;
             bool paired = false;
@@ -4010,10 +4080,11 @@ int RunTraceReplay(int argc, char** argv) {
                         rec.failed = true;
                     }
                 }
-            } else if (harken::IsReadableCurrentWorldBodyVintage(worldVintage)) {
+            } else if (music || harken::IsReadableCurrentWorldBodyVintage(worldVintage)) {
                 const std::size_t rest = rec.Remaining();
                 const std::uint8_t* restBytes = rec.Bytes(rest);
-                const auto mode = encoding == 0
+                const auto mode = music ? harken::CurrentWorldDecodeMode::StrictPackPartition
+                                : encoding == 0
                     ? harken::CurrentWorldDecodeMode::StrictArtifact
                     : harken::CurrentWorldDecodeMode::ReplayCurrentAttempt;
                 if (restBytes == nullptr) {
@@ -4072,7 +4143,11 @@ int RunTraceReplay(int argc, char** argv) {
                 exitCode = 1;
                 break;
             }
-            if (!harken::IsReadableCurrentWorldBodyVintage(worldVintage)) {
+            if (music && (!paired || encoding != 0)) {
+                exitCode = 1;
+                break;
+            }
+            if (!music && !harken::IsReadableCurrentWorldBodyVintage(worldVintage)) {
                 if (replay == nullptr) {
                     exitCode = 1;
                     break;
@@ -4139,6 +4214,13 @@ int RunTraceReplay(int argc, char** argv) {
                 }
                 view.compiledWorld = *install;
                 view.prospective = &recordedPreparedTopology.view;
+                harken::PreviewMusicProject project;
+                const bool bindMedia = music || harken::PreviewMusicProject::Active(*engine);
+                if (bindMedia && project.Prepare(*engine, musicImage, view.ownerId) != VN_PREVIEW_PREPARE_OK) {
+                    exitCode = 1;
+                    break;
+                }
+                if (music) view.musicBody = &project;
                 harken::PreparedProjectGenerationV1 prepared;
                 const harken::ProjectGenerationPrepareResultV1 preparedResult =
                     harken::PrepareProjectGenerationV1(*engine, view, prepared);
@@ -4147,8 +4229,16 @@ int RunTraceReplay(int argc, char** argv) {
                     exitCode = 1;
                     break;
                 }
+                harken::PackTable::RetiredReplace media{};
+                if (bindMedia && project.Bind(*engine, media) != VN_PREVIEW_COMMIT_OK) {
+                    harken::CancelPreparedProjectGenerationV1(*engine, std::move(prepared));
+                    exitCode = 1;
+                    break;
+                }
                 const harken::ProjectGenerationCommitResultV1 committed =
                     harken::CommitPreparedProjectGenerationV1(*engine, prepared);
+                if (bindMedia) project.Finish(*engine, media,
+                    committed.status == harken::ProjectGenerationCommitStatusV1::Ok);
                 if (committed.status != harken::ProjectGenerationCommitStatusV1::Ok) {
                     harken::CancelPreparedProjectGenerationV1(
                         *engine, std::move(prepared));
@@ -4651,6 +4741,11 @@ int RunTraceReplay(int argc, char** argv) {
                 static_cast<unsigned long long>(stats.skippedUnreplayable),
                 static_cast<unsigned long long>(
                     replayCaptureTruncationCount));
+    if (stats.musicCommands || stats.musicQueries) {
+        std::printf("trace-replay: music_commands=%llu music_queries=%llu\n",
+                    static_cast<unsigned long long>(stats.musicCommands),
+                    static_cast<unsigned long long>(stats.musicQueries));
+    }
     std::printf("trace-replay: render fnv1a64=%016llx frames=%llu "
                 "peak=%.6f\n",
                 static_cast<unsigned long long>(capture.hash),

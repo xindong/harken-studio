@@ -14,6 +14,7 @@
 namespace harken::studio::build {
 
 struct VariableDefinitionV1;
+struct MusicProgram;
 
 using WorldGeneration = std::uint64_t;
 
@@ -29,6 +30,7 @@ inline constexpr std::uint64_t kWorldCapabilityVariableControl = HK_PACK_WORLD_C
 inline constexpr std::uint64_t kWorldCapabilityTransition = HK_PACK_WORLD_CAPABILITY_TRANSITION;
 inline constexpr std::uint64_t kWorldCapabilityActionDefinitions = HK_PACK_WORLD_CAPABILITY_ACTION_DEFINITIONS;
 inline constexpr std::uint64_t kWorldCapabilitySignalRelations = HK_PACK_WORLD_CAPABILITY_SIGNAL_RELATIONS;
+inline constexpr std::uint64_t kWorldCapabilityMusic = HK_PACK_WORLD_CAPABILITY_MUSIC;
 inline constexpr std::uint64_t kWorldCapabilityKnownMask =
     ((UINT64_C(1) << 10) - 1) | kWorldCapabilitySignalRelations;
 inline constexpr std::uint64_t kWorldCapabilityUnit2Mask =
@@ -759,6 +761,8 @@ struct ContainerWorldInstallViewV1 {
     std::uint32_t signalRelationCount = 0;
     const SignalReceiverV1* signalReceivers = nullptr;
     std::uint32_t signalReceiverCount = 0;
+    // Replaces the schedule, container and transition tables of a V22 partition.
+    const MusicProgram* musicProgram = nullptr;
     WorldCapacitySummaryV1 capacity{};
     std::uint32_t sourceBodyVintage = kCurrentWorldShippingBodyVintage;
 };
@@ -837,7 +841,7 @@ void VisitCurrentWorldV3Prefix(Values& values, Visitor& visitor, std::uint32_t b
     visitor.U32(values.publicationProtocol);
     visitor.U64(values.runtimeSemanticFingerprint);
     visitor.U64(values.capabilityMask);
-    if (bodyVintage != kCurrentWorldBodyVintageV21 || (values.capabilityMask & kWorldCapabilityVariableDefinitions))
+    if (!UsesSharedInit(bodyVintage) || (values.capabilityMask & kWorldCapabilityVariableDefinitions))
         visitor.U32(values.variableCount);
     visitor.U32(values.playablePropertyProgramCount);
     visitor.U32(values.playableOccurrencePropertyCount);

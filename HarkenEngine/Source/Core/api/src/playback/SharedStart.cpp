@@ -21,6 +21,8 @@
 #include "../container/ContainerSelection.h"
 #include "../container/FrontierPath.h"
 #include "../container/MusicPlayback.h"
+#include "../container/MusicOperation.h"
+#include "../container/MusicPlanService.h"
 #include "../container/NestedVariableFrontier.h"
 #include "../container/OrdinarySoundTree.h"
 #include "../container/OrdinarySuccessor.h"
@@ -724,9 +726,14 @@ bool PrepareScheduleChildAttempt(ContainerPreparationContext& parentContext,
             parent.initialNativeForestOwner.generation != forestOwner.generation) return false;
     } else if (signalOwner.Valid()) return false;
     harken::EngineFrontierAttemptToken token{};
-    auto* child = AcquireFrontierAttempt(engine, &token, true,
-        context.root.kind != harken::PlayableKindV1::Sound);
-    if (child == nullptr) { context.result = VN_BACKPRESSURE; return false; }
+    const bool deferredMusic = parentContext.materializingDeferred && record.musicLeaf != nullptr;
+    auto* child = deferredMusic
+        ? AcquireDeferredMusicAttempt(engine, token, true, context.result)
+        : AcquireFrontierAttempt(engine, &token, true, context.root.kind != harken::PlayableKindV1::Sound);
+    if (child == nullptr) {
+        if (!deferredMusic) context.result = VN_BACKPRESSURE;
+        return false;
+    }
     child->storage.selectionProducer = context.selectionProducer;
     child->initialForestPublication = parent.initialForestPublication;
     child->initialExternalAdmission = parent.initialExternalAdmission;
@@ -1722,21 +1729,25 @@ PendingScheduleEntryStatus PreparePendingScheduleVariableEntry(harken::Engine& e
             if (!parent.scheduleAggregate->ordinary && !parent.scheduleAggregate->music)
                 limit = std::max(limit, HandoffPreparationLimit(engine, parent.startFrame));
         }
-        if (start >= limit) return Status::Waiting;
+        // A seek replaces all armed roots together, including one whose
+        // original onset is already admitted beyond the rolling lookahead.
+        const bool armedMusic = prepareOnly && pending.musicLeaf && start == parent.startFrame;
+        if (start >= limit && !armedMusic) return Status::Waiting;
     }
     const bool musicEntry = ordinaryEntry || (parent.scheduleAggregate != nullptr && parent.scheduleAggregate->ordinary != nullptr) ||
         HasMusicScheduleAncestor(engine, parent);
     const auto musicAdmission = [&](bool recheck = false) noexcept {
-        const auto completed = engine.mixer.BlocksRendered();
-        if (completed >= UINT64_MAX / block) return Status::Failed;
-        const auto safeFirst = std::max(engine.timelinePool.PublishCutoffFrame(), (completed + 1u) * block);
-        if (start < safeFirst) return Status::Failed;
+        const auto missed = [&]() noexcept {
+            if (auto* leaf = pending.musicLeaf; leaf && leaf->admissionResult == VN_OK) {
+                leaf->admissionResult = VN_BACKPRESSURE;
+                leaf->missedAdmission = true;
+            }
+            return Status::Failed;
+        };
+        if (start < FirstWritableMusicFrame(engine)) return missed();
         std::uint64_t admitted = 0;
         const bool reachable = EnsurePlayableTimelineWindowAtFrame(engine, start, &admitted, recheck);
-        const auto freshCompleted = engine.mixer.BlocksRendered();
-        if (freshCompleted >= UINT64_MAX / block ||
-            start < std::max(engine.timelinePool.PublishCutoffFrame(), (freshCompleted + 1u) * block))
-            return Status::Failed;
+        if (start < FirstWritableMusicFrame(engine)) return missed();
         return reachable && admitted == start ? Status::Published : Status::Waiting;
     };
     if (start >= end || (start >= engine.timelinePool.WindowEndFrame() &&
@@ -1759,8 +1770,11 @@ PendingScheduleEntryStatus PreparePendingScheduleVariableEntry(harken::Engine& e
     if ((!pack && world.generation != parent.Invocation().worldGeneration) ||
         (pack && engine.packComposition.ValidateLease(parent.Invocation().packLease) != VN_OK)) return Status::Failed;
     if ((suppliedIssue == nullptr) != (suppliedScratch == nullptr)) return Status::Failed;
+    const bool musicLeaf = pending.musicLeaf && pending.content.kind == harken::PlayableKindV1::Sound &&
+        parent.scheduleAggregate && parent.scheduleAggregate->musicTree;
     if (prepareOnly && (suppliedIssue == nullptr || sharedSelectionCursor == nullptr || executionOrdinal == UINT32_MAX ||
-        pending.sourceCohort == nullptr || pending.content.kind == harken::PlayableKindV1::Sound)) return Status::Failed;
+        (!musicLeaf && (pending.sourceCohort == nullptr || pending.content.kind == harken::PlayableKindV1::Sound))))
+        return Status::Failed;
     harken::LogicCommitCoordinator::PreparedIssue localIssue;
     auto& issue = suppliedIssue == nullptr ? localIssue : *suppliedIssue;
     if (suppliedIssue == nullptr && engine.logicCommits.PrepareIssue(&issue) !=
@@ -1805,7 +1819,8 @@ PendingScheduleEntryStatus PreparePendingScheduleVariableEntry(harken::Engine& e
     scratch->authorityOwnerContext.worldGeneration = parent.Invocation().worldGeneration;
     scratch->authorityOwnerContext.pack = pack;
     scratch->authorityOwnerContext.frozen = frozen;
-    scratch->authorityOwnerContext.packLease = parent.Invocation().packLease;
+    scratch->authorityOwnerContext.packLease = musicLeaf ? pending.musicLeaf->lease : parent.Invocation().packLease;
+    if (musicLeaf) scratch->authorityOwnerContext.worldGeneration = pending.musicLeaf->lease.compositeGeneration;
     const auto fail = [&](Status status) noexcept {
         const bool alreadyReleased = scratch->storage.generation == token.generation &&
             scratch->storage.phase == harken::EngineFrontierAttemptPhase::Free &&
@@ -1833,6 +1848,7 @@ PendingScheduleEntryStatus PreparePendingScheduleVariableEntry(harken::Engine& e
         if (!pending.sourceExits.empty()) return fail(Status::Failed);
         scratch->continuationScheduleChild = std::make_unique<harken::EngineScheduleAggregateChild>();
         auto& copy = *scratch->continuationScheduleChild;
+        copy.musicLeaf = pending.musicLeaf;
         copy.content = pending.content;
         copy.startOffsetFrames = pending.startOffsetFrames;
         copy.endOffsetFrames = pending.endOffsetFrames;
@@ -1867,8 +1883,8 @@ PendingScheduleEntryStatus PreparePendingScheduleVariableEntry(harken::Engine& e
     record.pendingEntry = false;
     if (pack) {
         scratch->packLeaseBorrowed = true;
-        scratch->packLease = parent.Invocation().packLease;
-        scratch->packPlaybackView = parent.Invocation().packPlaybackView;
+        scratch->packLease = musicLeaf ? pending.musicLeaf->lease : parent.Invocation().packLease;
+        scratch->packPlaybackView = musicLeaf ? pending.musicLeaf->view : parent.Invocation().packPlaybackView;
     } else if (!engine.RecordOriginalWorldNoPackPreparation(*scratch,
         {record.content.kind == harken::PlayableKindV1::Sound ? harken::ActionTargetKindV1::Sound
             : record.content.kind == harken::PlayableKindV1::Segment ? harken::ActionTargetKindV1::Segment
@@ -1947,6 +1963,7 @@ PendingScheduleEntryStatus PreparePendingScheduleVariableEntry(harken::Engine& e
         prepared = PrepareContainerSingleLeaf(context, operations, scratch, context.root,
             nullptr, 0, harken::PlayableKind::Sound, false, false);
     } else prepared = PrepareMixedScheduleExecution(context, *scratch);
+    if (musicLeaf) pending.musicLeaf->admissionResult = prepared ? VN_OK : failure;
     if (!prepared || scratch->row == nullptr)
         return fail(failure == VN_BACKPRESSURE || failure == VN_NO_VOICE ||
             (pending.sourceCohort != nullptr && failure == VN_NO_STREAM) ? Status::Waiting : Status::Failed);
@@ -2282,6 +2299,125 @@ bool ServiceScheduleSourceCohorts(harken::Engine& engine, harken::EnginePlayable
     std::erase_if(parent.scheduleAggregate->sourceCohorts,
         [](const auto& cohort) { return cohort->retired; });
     return retired;
+}
+
+// A seek prepares all of its leaves under one control issue. The old tree
+// remains playable until every replacement has a render, queue space and an
+// immutable audio descriptor. Nothing on this path waits for a decoder.
+VnResult PublishMusicReplacement(harken::Engine& engine,
+    const std::vector<harken::EngineMusicTree*>& trees,
+    std::span<const harken::music::MusicAudioStop> stops, std::uint64_t at) noexcept {
+    using Status = PendingScheduleEntryStatus;
+    harken::LogicCommitCoordinator::PreparedIssue issue;
+    harken::EngineActionPlayScratch* commandOwner = nullptr;
+    std::uint32_t commandCount = 0, frameCount = 0;
+    harken::music::MusicAudioPublication publication;
+    std::vector<harken::music::MusicAudioOperation*> incoming;
+    std::vector<harken::EngineFrontierAttemptToken> attempts;
+    const auto rollback = [&](VnResult result = VN_BACKPRESSURE) noexcept {
+        if (commandOwner && commandOwner->directCommandsReserved) {
+            if ((engine.preparedVoiceCommandBatchProof.Valid() &&
+                    !engine.commands.PreparedBatchMatches(engine.preparedVoiceCommandBatchProof,
+                        &commandOwner->directCommandReservation, commandCount)) ||
+                !engine.commands.CancelReservedBatchExact(&commandOwner->directCommandReservation)) {
+                engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
+            } else {
+                engine.preparedVoiceCommandBatchProof.Release();
+                commandOwner->directCommandsReserved = false;
+            }
+        }
+        for (auto it = attempts.rbegin(); it != attempts.rend(); ++it) {
+            if (!it->Valid()) continue;
+            auto* a = FindFrontierAttempt(engine, *it);
+            if (a && a->storage.phase != harken::EngineFrontierAttemptPhase::Free)
+                (void)ReleaseImmediateActionPlay(engine, a, nullptr);
+        }
+        return engine.runtimeRecreateRequired ? VN_DEVICE_ERROR : result;
+    };
+    try {
+        auto& audio = engine.voices.MusicAudio();
+        std::size_t count = 0;
+        for (auto* tree : trees) count += tree->leaves.size();
+        if (count >= UINT32_MAX ||
+            engine.logicCommits.PrepareIssue(&issue) != harken::LogicCommitCoordinator::IssueStatus::Issued)
+            return VN_BACKPRESSURE;
+        attempts.reserve(count);
+        std::uint32_t ordinal = 0, cursor = 0x80000000u;
+        bool page = false;
+        for (auto* tree : trees) {
+            auto* parent = engine.ResolvePlayableService(tree->service);
+            if (!parent) return rollback(VN_STALE_HANDLE);
+            for (auto& leaf : tree->leaves) {
+                auto* a = AcquireFrontierAttempt(engine, &attempts.emplace_back(), true, false);
+                if (!a) return rollback();
+                const auto prepared = PreparePendingScheduleVariableEntry(engine, *parent, *leaf->child, &issue,
+                    a, true, ++ordinal, &cursor);
+                if (prepared != Status::Prepared || !leaf->binding.render ||
+                    !CollectInitialScheduleTransport(engine, *a, commandCount, frameCount, page))
+                    return rollback(prepared == Status::Failed ? VN_BAD_PACK : VN_BACKPRESSURE);
+                if (!commandOwner) commandOwner = a;
+            }
+            const auto result = StageMusicOperations(*tree, tree->base, incoming);
+            if (result != VN_OK) return rollback(result);
+        }
+        const auto result = audio.PreparePublish(incoming, publication, stops);
+        if (result != VN_OK) return rollback(result);
+        if (!AtomicBatchFitsCapacities(engine, commandCount)) return rollback();
+        if (commandCount) {
+            if (!commandOwner || !ReserveVoiceCommandTransport(engine, commandCount, &commandOwner->directCommandReservation))
+                return rollback();
+            commandOwner->directCommandsReserved = true;
+            if (!PrepareVoiceCommandBatch(engine, &commandOwner->directCommandReservation,
+                    {engine.actionPlayCommandScratch.data(), commandCount})) return rollback();
+        }
+        const auto sequence = issue.Sequence();
+        for (const auto token : attempts) {
+            auto* a = FindFrontierAttempt(engine, token);
+            if (!a || !PrepareInitialScheduleOwners(engine, *a, sequence) ||
+                !VisitInitialScheduleAttempts(engine, *a, [&](auto& child) noexcept {
+                    return PrepareOriginalInitialAttemptProducer(engine, child, issue, nullptr);
+                }) || !PrepareScheduleChildGraphProofs(engine, *a) ||
+                !ValidatePreparedDirectExposureOwner(&a->directExposureOwnerContext) ||
+                !a->playableTreeExecutor.Validate()) return rollback();
+        }
+        (void)engine.logicCommits.ConsumePreparedIssue(std::move(issue));
+        for (const auto token : attempts) {
+            auto* a = FindFrontierAttempt(engine, token);
+            if (!a || !CommitInitialPlayableAttempt(engine, *a, sequence, 0, true, nullptr) ||
+                !engine.playableInstances.PublishPreparedLink(a->row->ownerInstance)) return rollback();
+            a->continuationChildRoot = a->row->ownerInstance;
+            a->continuationParentLinked = true;
+            harken::Engine::NativeBackingReturnPlan transfer;
+            if (a->queueCurrentStartTransactions.Valid() || !a->queueCurrentDeferredStarts.empty() ||
+                !CanTransferScheduleChildResponsibilities(engine, *a) ||
+                !CanPublishInitialScheduleFrontiers(engine, *a) ||
+                !engine.PrepareNativeBackingReturn(*a, &transfer) ||
+                !a->playableTreeExecutor.CanReleasePublishedOwnership() ||
+                !a->storage.ownerLedger.CanTransfer(a->storage.generation)) return rollback();
+        }
+        const auto fresh = engine.mixer.BlocksRendered();
+        if (at < engine.timelinePool.PublishCutoffFrame() || at / engine.config.blockFrames <= fresh ||
+            !audio.IsCurrent(publication)) return rollback();
+        audio.Commit(std::move(publication));
+        if (commandCount) {
+            PublishVoiceCommandBatch(engine, &commandOwner->directCommandReservation,
+                {engine.actionPlayCommandScratch.data(), commandCount});
+            commandOwner->directCommandsReserved = false;
+        }
+        for (const auto token : attempts) {
+            auto* a = FindFrontierAttempt(engine, token);
+            auto* parent = a ? engine.ResolvePlayableService(a->continuationService) : nullptr;
+            if (!parent || !a->pendingScheduleChild ||
+                PublishPendingScheduleEntry(engine, *parent, *a->pendingScheduleChild, *a, 0) != Status::Published) {
+                engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
+                return VN_DEVICE_ERROR;
+            }
+        }
+        return VN_OK;
+    } catch (...) {
+        harken::detail::RecordCurrentLogicAllocFailure(harken::detail::LogicAllocSite::EngineStorage);
+        return rollback(VN_OUT_OF_MEMORY);
+    }
 }
 
 } // namespace harken_api

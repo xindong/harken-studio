@@ -193,15 +193,7 @@ SharedInitialFrontierStatus PrepareSharedInitialFrontier(
             }
         } else if (timingHint.kind ==
                    harken::ChildTimingHintKindV2::Unknown) {
-            if (queueProgram != nullptr) {
-                if (queueProgram->queueSplice ==
-                    harken::QueueSpliceV1::MarkerAligned) {
-                    out->status =
-                        SharedInitialFrontierStatus::CapabilityUnavailable;
-                    return out->status;
-                }
-                out->signalOnlyNoOverlap = true;
-            }
+            if (queueProgram != nullptr) out->signalOnlyNoOverlap = true;
         } else {
             out->status = SharedInitialFrontierStatus::CapabilityUnavailable;
             return out->status;

@@ -8,6 +8,7 @@
 #include "../HarkenApiInternal.h"
 #include "../MonitorSeam.h"
 #include "../PlayableRuntime.h"
+#include "../PrivateVcPageCohortFaultForTest.h"
 #include "../TopologySlotPlan.h"
 #include "../action/ActionAdmissionPlan.h"
 #include "../action/ActionPublication.h"
@@ -15,6 +16,7 @@
 #include "../action/DeferredExecution.h"
 #include "../action/EntryOwnership.h"
 #include "../container/ContainerEntry.h"
+#include "../container/MusicPlanService.h"
 #include "../container/PendingVariableControl.h"
 #include "../container/QueueContinuation.h"
 #include "../container/QueuePlayback.h"
@@ -23,6 +25,7 @@
 #include "../container/VariableControlPlayback.h"
 #include "../control/Audibility.h"
 #include "../control/VoiceControl.h"
+#include "../schedule/TimelineWorker.h"
 #include "../playback/ChildHandoff.h"
 #include "../schedule/LeafPreparation.h"
 #include "../topology/TopologyPublication.h"
@@ -1369,6 +1372,8 @@ engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
         row->controlReason = PlayableControlReason::StopRequested;
         row->controlLifecycle = PlayableControlLifecycle::Cancelling;
     }
+    const bool music = row->scheduleAggregate && row->scheduleAggregate->musicTree;
+    if (music) harken_api::StopMusicTree(engine, *row, fadeMs != 0);
     row->phase = EnginePlayableStartPhase::Cancelling;
     row->pendingFutureCount = 0;
     row->variableControlDiscreteSilent = false;
@@ -1468,10 +1473,14 @@ engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
                 CommandRecord stop{};
                 stop.opcode = kOpcodeStop;
                 stop.payload.stop.handle = render;
-                const auto* voice = engine.voices.Resolve(render);
-                // A gated Queue successor has no audible tail to fade, but its
-                // voice still needs an audio-thread Stop before arm reclamation.
-                stop.payload.stop.fadeMs = voice != nullptr && voice->timelineGated ? 0 : fadeMs;
+                // The music gate already disarmed unclaimed targets. A claimed
+                // Start can still be waiting for this block's voice cascade.
+                stop.payload.stop.fadeMs = fadeMs;
+                if (music) {
+                    if (fadeMs && !engine.voices.MusicAudio().TargetClaimed(render)) stop.payload.stop.fadeMs = 0;
+                } else if (const auto* voice = engine.voices.Resolve(render); voice && voice->timelineGated) {
+                    stop.payload.stop.fadeMs = 0;
+                }
                 if (!engine.ledger.IsTerminating(render)) {
                     if (publishStop(stop)) MarkObservedPlayableVoiceTerminating(engine, render, cause);
                     else engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
@@ -1828,7 +1837,8 @@ PlayableStartResult StartCurrentPlayable(
 
 PlayableStartResult StartCurrentPlayableByIdentity(
     PlayableKindV1 kind, VnObjectId stableId,
-    std::uint64_t emitter, const MonitorRequestContext& playbackRequest) noexcept {
+    std::uint64_t emitter, const MonitorRequestContext& playbackRequest,
+    std::uint64_t soundStartFrame) noexcept {
     PlayableStartResult result{};
     Engine* engine = detail::ActiveEngine();
     if (engine == nullptr) {
@@ -1917,6 +1927,7 @@ PlayableStartResult StartCurrentPlayableByIdentity(
     request.root.compatibilityFingerprint =
         root->compatibilityFingerprint;
     request.emitter = emitter;
+    request.soundStartFrame = soundStartFrame;
     return StartCurrentPlayable(request);
 }
 
@@ -2036,7 +2047,8 @@ PlayableControlStatus StopCurrentPlayable(
 
 PlayableControlStatus QueryCurrentPlayable(
     PlayableInstanceHandle instance, PlayableControlState* out) noexcept {
-    Engine* engine = detail::ActiveEngine();
+    std::lock_guard lock(detail::TimelineControlMutex());
+    Engine* engine = detail::EngineForCurrentOperation();
     return engine == nullptr
                ? PlayableControlStatus::NotInitialized
                : QueryPlayable(*engine, instance, out);
@@ -2044,7 +2056,8 @@ PlayableControlStatus QueryCurrentPlayable(
 
 bool ObserveCurrentPlaybackPaths(
     void (*visitor)(const PlaybackPathObservation&, void*), void* context) noexcept {
-    const Engine* engine = detail::ActiveEngine();
+    std::lock_guard lock(detail::TimelineControlMutex());
+    const Engine* engine = detail::EngineForCurrentOperation();
     if (engine == nullptr || visitor == nullptr) return false;
     for (const auto& path : engine->playbackPaths) {
         if (path.pathRowCount == 0) continue;
@@ -2600,7 +2613,8 @@ void RecordPreviewPlayPlayable(
     bool argsReadable, std::uint32_t structSize, std::uint32_t kind,
     VnObjectId stableId, std::uint64_t emitter, std::uint32_t flags,
     std::uint32_t reserved, std::int32_t result,
-    std::uint32_t returnedKind, std::uint64_t handle) noexcept {
+    std::uint32_t returnedKind, std::uint64_t handle,
+    const std::int64_t* position, VnActionFiringHandle firing) noexcept {
     Engine* engine = detail::ActiveEngine();
     if (engine == nullptr) return;
     VariableOperationScope variableOperation(engine);
@@ -2611,7 +2625,7 @@ void RecordPreviewPlayPlayable(
     if (engine->trace != nullptr && harken::tracing::Active(engine->trace.get())) {
         harken::tracing::RecordPreviewPlayPlayable(engine->trace.get(),
             argsReadable, structSize, kind, stableId, emitter, flags,
-            reserved, result, returnedKind, handle);
+            reserved, result, returnedKind, handle, position, firing);
     }
 }
 
@@ -2649,7 +2663,8 @@ void RecordPreviewStopPlayable(std::uint64_t handle,
 void RecordPreviewQueryPlayable(
     std::uint64_t handle, bool stateReadable, std::uint32_t structSize,
     std::int32_t result, const PlayableControlState* state) noexcept {
-    Engine* engine = detail::ActiveEngine();
+    std::lock_guard lock(detail::TimelineControlMutex());
+    Engine* engine = detail::EngineForCurrentOperation();
     if (engine != nullptr && engine->trace != nullptr &&
         harken::tracing::Active(engine->trace.get())) {
         harken::tracing::RecordPreviewQueryPlayable(engine->trace.get(),

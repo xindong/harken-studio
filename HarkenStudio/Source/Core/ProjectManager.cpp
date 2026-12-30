@@ -69,6 +69,8 @@
 #include "SoundSourceSemantics.h"
 #include "Components/VTrack.h"
 #include "Components/VSegment.h"
+#include "LayerState.h"
+#include "PartLayer.h"
 #include "Timeline/TimelineCoordinates.h"
 #include "Timeline/TimelineEditing.h"
 #include "ActionStepUtils.h"
@@ -894,6 +896,9 @@ ProjectManager::ProjectManager(QObject* parent)
     connect(&m_fileWatcher, &FileWatcher::filesRemoved, this, &ProjectManager::externalFilesRemoved);
     connect(&m_fileWatcher, &FileWatcher::filesModified, this, &ProjectManager::externalFilesModified);
     connect(&m_fileWatcher, &FileWatcher::packExternallyModified, this, &ProjectManager::packExternallyModified);
+    UndoRedoManager::instance().setSettlement(
+        [this] { if (m_currentProject) structure_.settle(); },
+        [this] { if (m_currentProject) structure_.clear(); });
     initializeRuntimeSync();
     connect(this, &ProjectManager::packExternallyModified, this, [this](const QString& path) {
         if (!m_currentProject) return;
@@ -1526,8 +1531,7 @@ static bool validatePlacement(ProjectItem::Type childType,
 namespace {
 
 TimelineValidation validateNewAuthoring(const ProjectManager& manager,
-                                       const ProjectItem& item,
-                                       const ProjectItem* parent)
+                                       const ProjectItem& item)
 {
     QHash<QUuid, const ProjectItem*> subtree;
     const auto collect = [&](auto&& self, const ProjectItem* node) -> void {
@@ -1541,10 +1545,7 @@ TimelineValidation validateNewAuthoring(const ProjectManager& manager,
         const auto found = subtree.constFind(guid);
         return found == subtree.cend() ? manager.findItemByGuid(guid) : found.value();
     };
-    const auto validity = AuthoringPolicy::validateNewSubtree(
-        item, parent, resolve);
-    if (!validity) return validity;
-    return TimelineValidation::success();
+    return AuthoringPolicy::validateNewSubtree(item, resolve);
 }
 
 bool validateProjectTemplate(const ProjectConfig& config, QString* error)
@@ -1576,7 +1577,7 @@ bool ProjectManager::validateMoveConstraints(const ProjectItem* item, const Proj
 
     if (!validatePlacement(item->type, newParent, item, reason))
         return false;
-    const auto authoring = validateNewAuthoring(*this, *item, newParent);
+    const auto authoring = validateNewAuthoring(*this, *item);
     if (!authoring) {
         if (reason) *reason = authoring.message;
         return false;
@@ -1932,6 +1933,7 @@ bool ProjectManager::commitPreparedProject(PreparedProject&& prepared)
         prepared.releaseUpgradeRecovery();
     }
     m_currentProject = std::move(prepared.project);
+    structure_.clear();
     m_saveBaseline = std::move(saveBaseline);
     m_externalSavePaths.clear();
     m_projectInstance = std::move(prepared.instance);
@@ -2658,7 +2660,6 @@ bool ProjectManager::closeProject()
 
         m_auditionOverlay.clearAll();
         m_variableRehearsal.clearAll();
-        m_transitionRehearsal.clearAll();
         clearClipboard();
 
         PackExportSelectionStore::instance().closeProject();
@@ -2848,7 +2849,7 @@ bool ProjectManager::moveFolder(PhysicalFolder* folder, PhysicalFolder* newParen
     }
     for (const ProjectFileBinding* binding : m_currentProject->fileBindingsUnderFolder(folder)) {
         if (!binding->rootItem) continue;
-        const auto validity = validateNewAuthoring(*this, *binding->rootItem, nullptr);
+        const auto validity = validateNewAuthoring(*this, *binding->rootItem);
         if (!validity) {
             emit errorOccurred(validity.message);
             return false;
@@ -2874,7 +2875,7 @@ bool ProjectManager::moveEntriesToFolder(const QList<ProjectItem*>& items,
             || !ItemTypeCatalog::isFolderAddressable(item->type)) return false;
         if (item->parent()) {
             if (std::find(allowed.begin(), allowed.end(), item->type) == allowed.end()) return false;
-            const auto authoring = validateNewAuthoring(*this, *item, nullptr);
+            const auto authoring = validateNewAuthoring(*this, *item);
             if (!authoring) {
                 emit errorOccurred(authoring.message);
                 return false;
@@ -2997,17 +2998,10 @@ ProjectItem* ProjectManager::createItemImpl(ProjectItem* parent, const QString& 
         conversion->config = ConversionDefaults::newConfig();
     if (auto* variable = newItem->comp<VVariable>())
         VariableSemantics::initializeNewVariable(*variable, variableKind);
-    if (auto* selection = newItem->comp<VSelection>())
-        selection->transitions = AuthoringPolicy::defaultTransitionTable();
-    if (auto* segment = newItem->comp<VSegment>()) {
-        segment->segmentTime = SegmentTimeSpec::musical();
-        const auto end = TimelineCoordinates::fromSeconds(
-            VSegment::kDefaultDurationSeconds, segment->segmentTime);
-        segment->markers.items = {
-            {QUuid::createUuid(), MarkerKind::Entry, {}, 0},
-            {QUuid::createUuid(), MarkerKind::Exit, {}, end.value}
-        };
-    }
+    if (auto* segment = newItem->comp<VSegment>())
+        static_cast<TimelineBounds&>(*segment) = TimelineEditing::initialBounds(segment->clock());
+    if (auto* track = newItem->comp<VTrack>(); track && !PartLayer::owningSegmentUnder(parent))
+        static_cast<TimelineBounds&>(*track) = TimelineEditing::initialBounds({});
     if (initialClip) {
         auto* timeline = newItem->comp<VTrack>();
         if (!timeline) return nullptr;
@@ -3027,7 +3021,7 @@ ProjectItem* ProjectManager::createItemImpl(ProjectItem* parent, const QString& 
             return nullptr;
         }
     }
-    const auto authoring = validateNewAuthoring(*this, *newItem, parent);
+    const auto authoring = validateNewAuthoring(*this, *newItem);
     if (!authoring) {
         emit errorOccurred(authoring.message);
         return nullptr;
@@ -3076,6 +3070,7 @@ ProjectItem* ProjectManager::createItemImpl(ProjectItem* parent, const QString& 
         }
 
         m_currentProject->setObjectFileLocation(newItem.get(), parentFolder, {});
+        structure_.arrived(newItem.get());
         emit itemCreated(newItem.get());
         auto* command = new CreateProjectItemCommand(nullptr, newItem, undoParent);
         if (!undoParent)
@@ -3124,7 +3119,7 @@ ProjectItem* ProjectManager::createAudioItem(ProjectItem* parent, const QString&
     newItem->sourcePath = relativePath;
     newItem->sourceID = sourceID;
     if (!m_currentProject) newItem->attachDefaultComponents();
-    const auto authoring = validateNewAuthoring(*this, *newItem, parent);
+    const auto authoring = validateNewAuthoring(*this, *newItem);
     if (!authoring) {
         emit errorOccurred(authoring.message);
         return nullptr;
@@ -3581,8 +3576,10 @@ int ProjectManager::deleteItems(const QList<ProjectItem*>& items)
 
     const bool macro = roots.size() > 1;
     if (macro) UndoRedoManager::instance().beginMacro(tr("Delete %1 items").arg(roots.size()));
+    structure_.hold();
     for (ProjectItem* item : roots)
         UndoRedoManager::instance().push(new DeleteProjectItemCommand(item));
+    structure_.release();
     if (macro) UndoRedoManager::instance().endMacro();
     return static_cast<int>(roots.size());
 }
@@ -3626,7 +3623,7 @@ bool ProjectManager::moveItemToBucketRoot(ProjectItem* item, const QString& buck
 {
     if (!item) return false;
     if (!m_currentProject) { emit errorOccurred("No project loaded."); return false; }
-    const auto authoring = validateNewAuthoring(*this, *item, nullptr);
+    const auto authoring = validateNewAuthoring(*this, *item);
     if (!authoring) {
         emit errorOccurred(authoring.message);
         return false;
@@ -3701,14 +3698,9 @@ bool ProjectManager::canCreateItem(ProjectItem* parent, ProjectItem::Type type,
         const auto* facts = ItemTypeCatalog::factsOrNull(type);
         return facts && facts->topLevelCreatable && m_currentProject->getBucketForType(type);
     }
-    if (findItemByGuid(parent->guid()) != parent
-        || !validatePlacement(type, parent, nullptr, nullptr)
-        || !validateStructuralPlacement(type, parent)) return false;
-    if (parent->type == ProjectItem::Type::Track || parent->type == ProjectItem::Type::Segment) {
-        return static_cast<bool>(AuthoringPolicy::validateTimeline(*parent,
-            [this](const QUuid& guid) { return findItemByGuid(guid); }));
-    }
-    return true;
+    return findItemByGuid(parent->guid()) == parent
+        && validatePlacement(type, parent, nullptr, nullptr)
+        && validateStructuralPlacement(type, parent);
 }
 
 bool ProjectManager::canCreateParentContainer(const QList<ProjectItem*>& selection,
@@ -3728,7 +3720,7 @@ bool ProjectManager::canCreateParentContainer(const QList<ProjectItem*>& selecti
         if (!sel || findItemByGuid(sel->guid()) != sel || sel->parent() != commonParent
             || !canBeChildOf(sel->type, containerType))
             return fail(QStringLiteral("Select compatible sibling objects under one parent to group."));
-        const auto authoring = validateNewAuthoring(*this, *sel, commonParent);
+        const auto authoring = validateNewAuthoring(*this, *sel);
         if (!authoring) return fail(authoring.message);
         if (!validatePlaybackReferences(*sel, error)) return false;
         const int depth = countContainerAncestors(commonParent)
@@ -3787,7 +3779,7 @@ ProjectItem* ProjectManager::createActionTargeting(ProjectItem* target,
         emit errorOccurred("Select an object for the new Action to target.");
         return nullptr;
     }
-    const auto authoring = validateNewAuthoring(*this, *target, nullptr);
+    const auto authoring = validateNewAuthoring(*this, *target);
     if (!authoring) {
         emit errorOccurred(authoring.message);
         return nullptr;
@@ -3853,7 +3845,7 @@ bool ProjectManager::canCreateActionsTargeting(const QList<ProjectItem*>& target
                 actionType, target->type, target->guid())) {
             return false;
         }
-        if (!validateNewAuthoring(*this, *target, nullptr))
+        if (!validateNewAuthoring(*this, *target))
             return false;
         if (target->type == ProjectItem::Type::Action) {
             const auto lookup = EditorUtils::makeProjectTargetLookup(*m_currentProject);
@@ -3933,24 +3925,26 @@ bool ProjectManager::isMonoRootBucketRoot(const ProjectItem* item) const
 
 bool ProjectManager::ensureTrackChildClip(ProjectItem* track, ProjectItem* child)
 {
-    const auto* timeline = track->comp<VTrack>();
+    auto* timeline = track->comp<VTrack>();
     if (!timeline || std::any_of(timeline->clips.items.begin(), timeline->clips.items.end(),
             [child](const Clip& clip) { return clip.targetGuid == child->guid(); }))
         return true;
-    const auto duration = TimelineCoordinates::fromSeconds(
-        1.0, TimelineEditing::timeSpecForTrackParent(track->parent()));
-    if (!duration) {
-        emit errorOccurred(duration.validation.message);
-        return false;
-    }
     Clip clip;
     clip.clipGuid = QUuid::createUuid();
     clip.targetGuid = child->guid();
-    clip.duration = std::max<int64_t>(1, duration.value);
-    const auto result = TimelineEditing::addClip(this, track, std::move(clip));
-    if (!result.success)
-        emit errorOccurred(result.errorMessage);
-    return result.success;
+    clip.duration = TimelineEditing::initialClipLength(*track, *child);
+    ClipLedger clips = timeline->clips;
+    if (!clips.mintOccurrenceOrdinal(&clip)) return false;
+    clips.items.push_back(clip);
+    const auto placement = TimelineEditing::validateClipPlacement(this, track, clips);
+    if (!placement) {
+        emit errorOccurred(placement.message);
+        return false;
+    }
+    timeline->clips = std::move(clips);
+    structure_.clipDrafted(*track, clip);
+    notifyItemPropertyChanged(track, QStringLiteral("clips"));
+    return true;
 }
 
 bool ProjectManager::restoreItemInternal(
@@ -4067,6 +4061,8 @@ bool ProjectManager::restoreItemInternal(
         m_currentProject->registry().touch(item->guid());
         m_currentProject->registry().touch(parent->guid());
     }
+    structure_.arrived(item.get());
+    structure_.contentChanged(parent);
 
     // Extension point ④: buses mirror into the engine BusTree at insertion time,
     // covering both fresh creation and undo/redo restore (which both funnel
@@ -4114,7 +4110,7 @@ bool ProjectManager::canSetClipboard(const QList<ProjectItem*>& items) const
     for (ProjectItem* it : roots) {
         if (!isClipboardEligible(it) || it->guid().isNull())
             return false;
-        if (!validateNewAuthoring(*this, *it, nullptr))
+        if (!validateNewAuthoring(*this, *it))
             return false;
         if (!validatePlaybackReferences(*it, nullptr))
             return false;
@@ -4150,6 +4146,7 @@ int ProjectManager::setClipboard(const QList<ProjectItem*>& items, ClipboardOp o
                 emit errorOccurred(serializer->lastError());
                 return 0;
             }
+            LayerState::carryOver(*it, *snapshot);
             auto groups = PlayablePropertyAuthoringV1::isFieldGroupDefinitionType(it->type)
                 ? captureRootFieldGroups(it) : std::nullopt;
             copies.push_back({std::move(snapshot), std::move(groups)});
@@ -4202,7 +4199,7 @@ std::shared_ptr<ProjectItem> ProjectManager::cloneSubtreeDetached(
     const ProjectSerializer* snapshotSerializer)
 {
     if (!src || !m_currentProject) return nullptr;
-    const auto authoring = validateNewAuthoring(*this, *src, nullptr);
+    const auto authoring = validateNewAuthoring(*this, *src);
     if (!authoring) {
         emit errorOccurred(authoring.message);
         return nullptr;
@@ -4266,14 +4263,8 @@ std::shared_ptr<ProjectItem> ProjectManager::cloneSubtreeDetached(
             for (auto* table : data.tables())
                 for (auto& entry : table->entries)
                     for (auto& curve : entry.curves) curve.rowGuid = rowGuids.value(curve.rowGuid, curve.rowGuid);
-            for (TransitionRuleDef& rule : selection->transitions.rules) {
-                for (auto* reference : {&rule.source, &rule.target}) {
-                    if (!*reference) continue;
-                    const auto mapped = guidMap.constFind(**reference);
-                    if (mapped != guidMap.cend())
-                        *reference = mapped.value();
-                }
-            }
+            for (TransitionRuleDef& rule : selection->transitions.rules)
+                for (auto* endpoint : {&rule.source, &rule.target}) endpoint->remap(guidMap);
         }
         if (auto* sound = node->comp<VSound>())
             SoundSourceSemantics::remintEntries(*sound);
@@ -4301,14 +4292,14 @@ std::shared_ptr<ProjectItem> ProjectManager::cloneSubtreeDetached(
                 if (target != guidMap.cend()) clip.targetGuid = target.value();
             }
         }
-        if (auto* timeline = node->comp<VSegment>())
-            for (Marker& marker : timeline->markers.items) {
+        if (auto* bounds = TimelineEditing::boundsOf(node))
+            for (Marker& marker : bounds->markers.items)
                 marker.markerGuid = QUuid::createUuid();
-            }
         for (const auto& child : node->children())
             remintInternalEntities(child.get());
     };
     remintInternalEntities(clone.get());
+    LayerState::carryOver(*src, *clone);
     if (!validatePlaybackReferences(*clone, &referenceError)) {
         emit errorOccurred(referenceError);
         return nullptr;
@@ -4400,7 +4391,7 @@ std::unique_ptr<TransactionalUndoCommand> ProjectManager::makeClipTargetCloneCom
         if (error) *error = tr("The clip target or destination Track is unavailable.");
         return {};
     }
-    const auto authoring = validateNewAuthoring(*this, *source, destinationTrack);
+    const auto authoring = validateNewAuthoring(*this, *source);
     if (!authoring) {
         if (error) *error = authoring.message;
         return {};
@@ -4454,7 +4445,7 @@ bool ProjectManager::canPasteClipboard(ProjectItem* target) const
             if (!validatePlacement(src->type, parent, src, nullptr)
                 || !validatePlaybackReferences(*src, nullptr))
                 return false;
-            if (!validateNewAuthoring(*this, *src, parent))
+            if (!validateNewAuthoring(*this, *src))
                 return false;
             if (src->type == ProjectItem::Type::Bus) {
                 QString reason;
@@ -4483,7 +4474,7 @@ bool ProjectManager::canPasteClipboardAtBucketRoot(const QString& bucketFolder) 
         const ProjectItem* src = copy.item.get();
         if (!src || !ItemTypeCatalog::isUserFacingType(src->type))
             return false;
-        if (!validateNewAuthoring(*this, *src, nullptr))
+        if (!validateNewAuthoring(*this, *src))
             return false;
         if (!validatePlaybackReferences(*src, nullptr))
             return false;
@@ -4552,7 +4543,7 @@ std::vector<ProjectItem*> ProjectManager::pasteClipboard(ProjectItem* target)
     pairs.reserve(sources.size());
     for (const ProjectItem* src : sources) {
         ProjectItem* parent = resolvePasteParent(target, src->type);
-        const auto authoring = validateNewAuthoring(*this, *src, parent);
+        const auto authoring = validateNewAuthoring(*this, *src);
         if (!authoring) {
             emit errorOccurred(authoring.message);
             return result;
@@ -4657,6 +4648,7 @@ std::vector<ProjectItem*> ProjectManager::pasteClipboardAtBucketRoot(const QStri
             UndoRedoManager::instance().beginMacro(tr("Paste"));
             pasteMacroStarted = true;
         }
+        structure_.arrived(clone.get());
         emit itemCreated(clone.get());
         UndoRedoManager::instance().push(new CreateProjectItemCommand(nullptr, clone));
         requestResync(clone.get());
@@ -4768,7 +4760,7 @@ bool ProjectManager::canDuplicateItems(const QList<ProjectItem*>& items) const
     for (ProjectItem* src : roots) {
         if (!isDuplicable(src) || src->guid().isNull())
             return false;
-        if (!validateNewAuthoring(*this, *src, src->parent()))
+        if (!validateNewAuthoring(*this, *src))
             return false;
         if (PlayablePropertyAuthoringV1::isFieldGroupDefinitionType(src->type)
             && !validateFieldGroupProject(*m_currentProject).ok()) return false;
@@ -4820,7 +4812,7 @@ ProjectItem* ProjectManager::duplicateItem(ProjectItem* src)
 {
     if (!m_currentProject) { emit errorOccurred("No project loaded."); return nullptr; }
     if (!src) return nullptr;
-    const auto authoring = validateNewAuthoring(*this, *src, src->parent());
+    const auto authoring = validateNewAuthoring(*this, *src);
     if (!authoring) {
         emit errorOccurred(authoring.message);
         return nullptr;
@@ -5057,6 +5049,7 @@ bool ProjectManager::deleteItemInternal(ProjectItem* parent, const std::shared_p
         demat(item.get());
     }
 
+    structure_.contentChanged(parent);
     return true;
 }
 
@@ -5078,9 +5071,9 @@ DeletedSubtreeRefLog ProjectManager::cleanupIllegalPlaybackReferences(
         return !GridSemantics::isGridTargetCandidate(owner, target);
     };
     auto transitionEndpointIllegal = [&](const ProjectItem& owner,
-                                         const std::optional<QUuid>& endpoint) {
-        if (!endpoint) return false;
-        const ProjectItem* candidate = resolve(*endpoint);
+                                         const TransitionEndpoint& endpoint) {
+        if (!endpoint.isChild()) return false;
+        const ProjectItem* candidate = resolve(endpoint.child);
         return !candidate
             || !TransitionSemantics::isEndpointCandidate(owner, *candidate);
     };
@@ -5613,6 +5606,9 @@ bool ProjectManager::moveItemInternal(
 
     if (m_currentProject)
         m_currentProject->registry().touch({itemRef->guid(), oldParent->guid(), newParent->guid()});
+    structure_.arrived(item);
+    structure_.contentChanged(oldParent);
+    structure_.contentChanged(newParent);
     if (removedSource) removedSource->reset();
     if (installedDestination) installedDestination->reset();
     if (removedSources) removedSources->clear();

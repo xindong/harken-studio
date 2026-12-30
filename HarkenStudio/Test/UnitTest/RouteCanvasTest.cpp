@@ -1,7 +1,9 @@
+#include "ActionManager.h"
 #include "ProjectManager.h"
 #include "ProjectTypes.h"
 #include "UndoCommands.h"
 #include "Core/Components/VMixNode.h"
+#include "Core/Components/VSelection.h"
 #include "Core/FieldGroupProjectAdapter.h"
 #include "Core/MemorySettingsStorage.h"
 #include "Core/PlatformContextService.h"
@@ -21,6 +23,7 @@
 #include <QKeyEvent>
 #include <QMimeData>
 #include <QMouseEvent>
+#include <QScopeGuard>
 #include <QTemporaryDir>
 
 #include <memory>
@@ -246,6 +249,36 @@ TEST_F(RouteCanvasTest, FieldsAreLevelWithTheirObjectInAnyView)
         QApplication::processEvents();
         EXPECT_NEAR(offset(), 0, 1) << "at " << zoom;
     }
+}
+
+TEST_F(RouteCanvasTest, FieldsAreTheOnesTheObjectHas)
+{
+    auto& actions = ActionManager::instance();
+    actions.clearAllForTesting();
+    const auto unregister = qScopeGuard([&] { actions.clearAllForTesting(); });
+    registerProjectActions(actions, &manager, nullptr);
+    click(arrow(first));
+    click(name(child));
+    ASSERT_TRUE(fields());
+    const auto shown = [&](NodeContentField field) {
+        const QRectF area = fields()->sceneBoundingRect();
+        for (qreal y = area.top(); y < area.bottom(); ++y)
+            if (fields()->fieldAt({area.center().x(), y}) == field) return true;
+        return false;
+    };
+    const auto play = [&](SelectionPlayType type) {
+        EXPECT_TRUE(actions.execute(QStringLiteral("set_item_property"),
+            {{"id", child->guid().toString(QUuid::WithoutBraces)}, {"property", "playType"},
+             {"value", static_cast<int>(type)}}).success);
+        QApplication::processEvents();
+    };
+    EXPECT_TRUE(shown(NodeContentField::Volume));
+    EXPECT_FALSE(shown(NodeContentField::Loop)) << "only a Queue repeats its list";
+    play(SelectionPlayType::Queue);
+    EXPECT_TRUE(shown(NodeContentField::Loop));
+    play(SelectionPlayType::Single);
+    EXPECT_FALSE(shown(NodeContentField::Loop));
+    EXPECT_TRUE(shown(NodeContentField::Volume));
 }
 
 TEST_F(RouteCanvasTest, NumbersTellHowManyOfWhatIsSelectedAreThere)

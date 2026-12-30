@@ -26,6 +26,7 @@
 #include "../playback/PreparationContracts.h"
 #include "../playback/ServicePreparation.h"
 #include "../playback/StartPublication.h"
+#include "../playback/StreamPreparation.h"
 #include "../playback/VoiceInstallPlan.h"
 #include "../playback/VoicePublication.h"
 #include "../schedule/LeafPreparation.h"
@@ -184,6 +185,14 @@ bool PrepareImmediateActionQueueRoot(
 
 harken::DecisionToken QueuePreparationDecision(const harken::EngineActionPlayScratch& scratch) noexcept {
     return scratch.queueFutureExecution ? scratch.queueFutureCurrentDecision : scratch.queueDecision.Token();
+}
+
+bool BorrowsInitialQueueCurrentFrom(const harken::EngineInitialQueueEntryDecisionOwner& owner,
+    const harken::EngineActionPlayStorage& storage) noexcept {
+    if (owner.borrowedCurrent == nullptr) return false;
+    for (std::uint32_t index = 0; index < storage.frontierQueues.size(); ++index)
+        if (&storage.frontierQueues[index].current == owner.borrowedCurrent) return true;
+    return false;
 }
 
 harken::EngineFrontierQueueCurrentOwnerContext* ResolveBorrowedInitialQueueCurrent(
@@ -2126,9 +2135,25 @@ bool PrepareQueueContinuation(
             &successorZeroWorkCompletionFrame)) {
         return false;
     }
-    if (row.QueuePayload().queueCompletionFrame >=
+    // A successor may need a new source even when Current is resident.
+    // Keep the real current occurrence and let the timeline resolve that
+    // future source, as it already does for completions beyond the window.
+    bool coldSuccessor = false;
+    if (packQueue && harken::detail::ImmediateMediaProbe::For(engine)) {
+        for (std::uint32_t i = 0; i < leafCount; ++i) {
+            harken::PCMRegistry::PackReference ref;
+            if (engine.packs.LookupExactClosureReference(scratch->packLease.resourceClosureToken,
+                    leaves[i].leaf.stableId, engine.registry, &ref) != VN_OK) return false;
+            std::shared_ptr<const harken::PackMediaRange> pin;
+            if (engine.streams.NeedsAsyncOpen(ref.Range(), pin)) {
+                coldSuccessor = true;
+                break;
+            }
+        }
+    }
+    if (coldSuccessor || row.QueuePayload().queueCompletionFrame >=
         engine.timelinePool.WindowEndFrame()) {
-        if (!selection.ValidateLeaves()) return false;
+        if (!coldSuccessor && !selection.ValidateLeaves()) return false;
         row.queueDeferredNeedsFullPreparation = true;
         row.queueSignalOnlyNoOverlap = true;
         scratch->queueHasContinuation = false;
@@ -3173,12 +3198,12 @@ bool PrepareQueueCurrentCore(harken::Engine& engine,
         }
     }
     const bool forwarded = parent.directExecution && !parent.variableControl && !prepareSignalOnlyCurrent &&
-        parent.frontierQueueCount == 1 && !count && !childCompletion &&
-        selected->timingHint.kind == harken::ChildTimingHintKindV2::InlineSound &&
-        selected->playable.kind == harken::PlayableKindV1::Sound &&
-        parent.frontierResourceService.owner == row->ownerInstance && parent.row != nullptr &&
+        queueOwner.hasSuccessor && !count && !childCompletion &&
+        CanResolveQueueSoundTiming(selected) &&
+        harken::Engine::SameSelectionServiceReference(queueOwner.service, parent.frontierResourceService) &&
+        parent.row != nullptr &&
         parent.voiceStartCount == 1 && parent.row->renderHandle == parent.voiceStarts[0].renderHandle &&
-        parent.row->leaf.stableId == selected->playable.stableId;
+        SamePlayableRef(parent.row->leaf, selected->playable);
     if (forwarded) {
         auto* serviceVoice = engine.ResolvePlayableServiceVoice(*parent.row);
         if (serviceVoice == nullptr || !ResolveLeafCompletionFacts(engine, *serviceVoice,

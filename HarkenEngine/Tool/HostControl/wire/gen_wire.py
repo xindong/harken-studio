@@ -61,6 +61,7 @@ SCALAR_SIZES = {
     "u16": 2,
     "u32": 4,
     "u64": 8,
+    "i64": 8,
     "i32": 4,
     "f32": 4,
     "f64": 8,
@@ -315,7 +316,7 @@ def emit_desc_meta(table):
 def scalar_decl(kind, var):
     if kind == "objectid":
         return "VnObjectId %s{};" % var
-    if kind == "u64":
+    if kind in ("u64", "i64"):
         return "std::uint64_t %s = 0;" % var
     if kind == "u32":
         return "std::uint32_t %s = 0;" % var
@@ -329,7 +330,7 @@ def scalar_decl(kind, var):
 def scalar_read(kind, var):
     if kind == "objectid":
         return "reader.ReadObjectId(&%s)" % var
-    if kind == "u64":
+    if kind in ("u64", "i64"):
         return "reader.ReadU64(&%s)" % var
     if kind == "u32":
         return "reader.ReadU32(&%s)" % var
@@ -345,6 +346,7 @@ def outstruct_write_lines(types, type_name, var, writer):
         "u16": "U16",
         "u32": "U32",
         "u64": "U64",
+        "i64": "U64",
         "i32": "I32",
         "f32": "F32",
         "f64": "F64",
@@ -420,7 +422,7 @@ def emit_dispatch(table):
             ctype = param["ctype"]
             var = "p%d" % idx
             idx += 1
-            if wire in ("u64", "u32", "f32", "f64", "objectid"):
+            if wire in ("u64", "i64", "u32", "f32", "f64", "objectid"):
                 decls.append("    " + scalar_decl(wire, var))
                 reads.append(scalar_read(wire, var))
                 if wire in ("f32", "f64", "objectid"):

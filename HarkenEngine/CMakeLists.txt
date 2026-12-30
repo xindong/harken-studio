@@ -104,6 +104,11 @@ set(HARKEN_CORE_SOURCES
     ${HARKEN_CORE_DIR}/api/src/container/ContainerEntry.cpp
     ${HARKEN_CORE_DIR}/api/src/container/ContainerSelection.cpp
     ${HARKEN_CORE_DIR}/api/src/container/MusicPlayback.cpp
+    ${HARKEN_CORE_DIR}/api/src/container/MusicPlanService.cpp
+    ${HARKEN_CORE_DIR}/api/src/container/MusicActionHistory.cpp
+    ${HARKEN_CORE_DIR}/api/src/container/MusicOperation.cpp
+    ${HARKEN_CORE_DIR}/api/src/container/MusicSubmission.cpp
+    ${HARKEN_CORE_DIR}/api/src/container/MusicControl.cpp
     ${HARKEN_CORE_DIR}/api/src/container/MusicTransition.cpp
     ${HARKEN_CORE_DIR}/api/src/container/OrdinarySuccessor.cpp
     ${HARKEN_CORE_DIR}/api/src/container/PendingOrdinarySelection.cpp
@@ -171,6 +176,7 @@ set(HARKEN_CORE_SOURCES
     ${HARKEN_CORE_DIR}/api/src/PlaybackReadiness.cpp
     ${HARKEN_CORE_DIR}/api/src/TopologySlotPlan.cpp
     ${HARKEN_CORE_DIR}/api/src/SignalPublication.cpp
+    ${HARKEN_CORE_DIR}/api/src/music/MusicRevision.cpp
     ${HARKEN_CORE_DIR}/api/src/PackVariablePublication.cpp
     ${HARKEN_CORE_DIR}/core/src/AllocGuard.cpp
     ${HARKEN_CORE_DIR}/core/src/StableRowStorage.cpp
@@ -186,6 +192,7 @@ set(HARKEN_CORE_SOURCES
     ${HARKEN_CORE_DIR}/core/src/StreamSeekHandoffTable.cpp
     ${HARKEN_CORE_DIR}/core/src/ActionCooldownTable.cpp
     ${HARKEN_CORE_DIR}/core/src/ActionDeferredRecordTable.cpp
+    ${HARKEN_CORE_DIR}/core/src/MusicAudio.cpp
     ${HARKEN_CORE_DIR}/core/src/ArmGroupTable.cpp
     ${HARKEN_CORE_DIR}/core/src/AudioSliceLease.cpp
     ${HARKEN_CORE_DIR}/core/src/DecisionTable.cpp
@@ -195,12 +202,21 @@ set(HARKEN_CORE_SOURCES
     ${HARKEN_CORE_DIR}/core/src/CompletionMutationBinding.cpp
     ${HARKEN_CORE_DIR}/core/src/CompositeCompletionOwnerPool.cpp
     ${HARKEN_CORE_DIR}/core/src/KnownCompletion.cpp
+    ${HARKEN_CORE_DIR}/core/src/MusicTime.cpp
+    ${HARKEN_CORE_DIR}/core/src/MusicSelection.cpp
+    ${HARKEN_CORE_DIR}/core/src/MusicLocate.cpp
+    ${HARKEN_CORE_DIR}/core/src/MusicPlan.cpp
+    ${HARKEN_CORE_DIR}/core/src/MusicPlanRevision.cpp
     ${HARKEN_CORE_DIR}/core/src/PlayableProgramKey.cpp
     ${HARKEN_CORE_DIR}/core/src/PlayablePropertyCut.cpp
     ${HARKEN_CORE_DIR}/core/src/BlockArena.cpp
     ${HARKEN_CORE_DIR}/core/src/ClockKernel.cpp
     ${HARKEN_CORE_DIR}/core/src/MarkerIndex.cpp
     ${HARKEN_CORE_DIR}/core/src/MusicPlaybackTimeline.cpp
+    ${HARKEN_CORE_DIR}/core/src/MusicProgram.cpp
+    ${HARKEN_CORE_DIR}/core/src/MusicProgramCodec.cpp
+    ${HARKEN_CORE_DIR}/core/src/MusicProgramInstall.cpp
+    ${HARKEN_CORE_DIR}/core/src/MusicValidation.cpp
     ${HARKEN_CORE_DIR}/core/src/DeferredIntentPool.cpp
     ${HARKEN_CORE_DIR}/core/src/EngineConfig.cpp
     ${HARKEN_CORE_DIR}/core/src/LogicCommitCoordinator.cpp
@@ -239,6 +255,7 @@ set(HARKEN_CORE_SOURCES
     ${HARKEN_CORE_DIR}/media/src/PackLogicImage.cpp
     ${HARKEN_CORE_DIR}/media/src/PackTable.cpp
     ${HARKEN_CORE_DIR}/media/src/StreamManager.cpp
+    ${HARKEN_CORE_DIR}/media/src/MusicMedia.cpp
     ${HARKEN_CORE_DIR}/media/src/RuntimeMediaPlayback.cpp
     ${HARKEN_CORE_DIR}/media/src/ExternalMediaRoot.cpp
     ${HARKEN_CORE_DIR}/media/src/StreamByteSource.cpp

@@ -1108,7 +1108,7 @@ public:
            actionQueueCheckpointResetScratch(1),
           // A bounded diagnostic budget, independent of playback admission.
           ledger(resolved.voiceCapacity.Logical(),
-                 resolved.voiceCapacity.Render(),
+                 resolved.VoiceSourceCapacity(),
                  2 * (static_cast<std::size_t>(TimelineArmCapacity(resolved)) +
                       resolved.voiceCapacity.Logical()),
                  [](void* context, std::uint32_t slot) noexcept {
@@ -1160,7 +1160,7 @@ public:
           voiceManager(resolved.voiceCapacity.Render(), resolved.voiceCapacity.Logical(),
                        resolved.InitialRenderVoices()),
           logicNotifications(resolved.InitialRenderVoices() + resolved.voiceCapacity.Virtual()),
-          sourceCursors(resolved.voiceCapacity.Render()),
+          sourceCursors(resolved.VoiceSourceCapacity()),
           timelinePrograms(2),
            timelineSink(voices, timelineArms),
            mixer(resolved, vorbis, voices, buses, dynamicRoutes, commands, actionSeeks,
@@ -1399,6 +1399,7 @@ public:
             [](void* context, BusSlotRef bus) noexcept {
                 static_cast<Engine*>(context)->busEffects.ConsumeDormant(bus.index);
             }});
+        variables.AttachWriteClock(*this);
         variables.AttachTargetRetirementStorage(this, [](void* context) noexcept {
             auto& engine = *static_cast<Engine*>(context);
             return engine.params.PrepareRetiringTargetStorage() && engine.busTargets.PrepareRetiringTargetStorage();
@@ -1486,7 +1487,7 @@ public:
             boundedFrontierCount(2u * frontierNodes + 1u, UINT32_MAX),
             boundedFrontierCount(2u * frontierNodes, UINT32_MAX),
             boundedFrontierCount(frontierNodes, UINT32_MAX),
-            boundedFrontierCount(frontierNodes, resolved.voiceCapacity.Render()),
+            boundedFrontierCount(frontierNodes, resolved.VoiceSourceCapacity()),
             resolved.maxPlayableInstances, resolved.maxPlayableInstances,
             resolved.maxScheduledTransactions,
             EngineActionPlayScratch::kFrontierExposureOwnerCapacity,
@@ -1558,7 +1559,7 @@ public:
         // and will chunk. One INFO with both numbers at init; nothing is
         // refused and nothing changes behavior.
         const std::uint64_t worstCaseEstimate =
-            static_cast<std::uint64_t>(resolved.voiceCapacity.Render()) *
+            static_cast<std::uint64_t>(resolved.VoiceSourceCapacity()) *
                 kSpatialDrivenTargetsPerVoice +
             static_cast<std::uint64_t>(resolved.maxBuses) * kBusTargetCount;
         if (worstCaseEstimate > commands.Capacity()) {
@@ -1575,7 +1576,7 @@ public:
         bindings.AttachVoiceCatalogStorage(this, [](void* context) noexcept {
             return static_cast<Engine*>(context)->PrepareVoiceBindingCatalogStorage();
         });
-        const auto renderCapacity = resolved.voiceCapacity.Render();
+        const auto renderCapacity = resolved.VoiceSourceCapacity();
         if (resolved.audibilityParkEnabled != 0 &&
             !audibilityCursorRows.Reserve(renderCapacity)) throw harken::detail::LogicPreparationFailure{};
         if (!streamResyncs.Reserve(renderCapacity) || !toneSectionCommandsPublished.Reserve(renderCapacity) ||
@@ -1911,7 +1912,7 @@ public:
     bool FitsDeferredTree(const EngineActionPlayStorage& storage, std::uint32_t width) const noexcept {
         return storage.containerStoragePrepared && storage.frontierPolicies.size() >= width &&
             storage.queueRoleCapacity >= width && storage.FitsControlTree(width) &&
-            storage.ownerLedger.DomainCapacity(FrontierOwnerKind::Voice) >= std::min(width, config.voiceCapacity.Render());
+            storage.ownerLedger.DomainCapacity(FrontierOwnerKind::Voice) >= std::min(width, config.VoiceSourceCapacity());
     }
     bool CanPrepareIdleTree(const EngineActionPlayScratch& scratch, std::uint32_t width) const noexcept {
         return ActionPlaySlotReusable(scratch) && (width == 0 || FitsDeferredTree(scratch.storage, width) ||
@@ -2492,7 +2493,7 @@ public:
         for (auto& row : playableServices) {
             for (auto& held : row.sourceStartLanes) {
                 held->original.Return();
-                const bool returned = ReturnSourceStartLane(held->sourceArm, held->source);
+                const bool returned = !held->sourceArm.Valid() || ReturnSourceStartLane(held->sourceArm, held->source);
                 assert(returned);
                 (void)returned;
             }
@@ -3672,6 +3673,8 @@ public:
     GrowingRowStorage<EnginePlayableMemberToken> sourcePlayableMembers;
     OccurrenceStatePool timelineOccurrences;
     CompositeCompletionOwnerPool compositeCompletionOwners;
+    // Music callbacks stop before the last operation and its binding storage retire.
+    std::shared_ptr<EngineMusicSession> musicSession;
     VoicePool voices;
     StableRowStorage<EngineTimelineVoiceInstallIdentity> timelineVoiceInstallIdentities;
     BusTree buses;
@@ -4679,6 +4682,12 @@ public:
     StableRowStorage<SourceCursorMirror::ParkingRow> audibilityCursorRows;
     std::vector<std::uint32_t> audibilityParkedSlots;
     std::vector<VnVoiceHandle> audibilityParkedHandles;
+    // Include staged handoffs before the next update observes them. A
+    // detached direct voice may still be physically fading in its old seat.
+    bool HasVirtualCapacity(VnVoiceHandle provisional = 0) const noexcept {
+        return config.audibilityParkEnabled && ledger.DetachedParkedCount() +
+            voices.ReservedVirtualCount(provisional) < config.voiceCapacity.Virtual();
+    }
     std::uint64_t parkedHighWater = 0;
     std::uint64_t voiceParkedCount = 0;    // cumulative park transitions
     std::uint64_t voiceReturnedCount = 0;  // cumulative return transitions

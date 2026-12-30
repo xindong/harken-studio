@@ -727,6 +727,15 @@ public:
     bool PrepareReadCutBacking(std::uint32_t count, ReadCutBackingPreparation* out) noexcept;
     bool PrepareActionResultBacking(std::uint32_t futureWrites,
         ActionVariableResultBacking* out) noexcept;
+    using AcceptedWriteObserver = void (*)(void*, const VariableScopeKey&, VnVariableId,
+        std::uint64_t, std::uint64_t, LogicCommitSequence, std::uint32_t) noexcept;
+    void AttachWriteClock(const Engine& owner) noexcept { writeClock_ = &owner; }
+    void VisitFutureWrites(VnVariableId variable, std::uint64_t after, void* context,
+        AcceptedWriteObserver observer) const noexcept;
+    void ObserveAcceptedWrites(void* context, AcceptedWriteObserver observer) noexcept {
+        writeObserverContext_ = context;
+        acceptedWriteObserver_ = observer;
+    }
     void AttachTargetRetirementStorage(void* context,
         bool (*prepare)(void*) noexcept) noexcept {
         targetRetirementStorageContext_ = context;
@@ -770,7 +779,8 @@ public:
     bool ScheduledValue(VnEmitterHandle emitter, VnVariableId id,
                         std::uint64_t frame, float* out,
                         std::uint64_t* bankOrdinal = nullptr,
-                        std::uint64_t* requestedFrame = nullptr) const noexcept;
+                        std::uint64_t* requestedFrame = nullptr,
+                        bool* awaitingPlacement = nullptr) const noexcept;
 
     bool PopOutcome(VariableOutcomeRecord* out) noexcept;
     void MarkOutcomeDeliveryComplete() noexcept;
@@ -810,6 +820,12 @@ public:
     WorldInstallStatus PrepareCurrentWorldImageV1(
         const ContainerWorldInstallViewV1& install,
         PreparedCurrentWorldImageV1& out, bool forceReplacement = false);
+private:
+    friend class PreviewMusicProject;
+    WorldInstallStatus PrepareComposedWorldImage(
+        const ContainerWorldInstallViewV1& install, PreparedCurrentWorldImageV1& out,
+        bool forceReplacement);
+public:
     WorldGeneration CommitPreparedCurrentWorldImageV1(
         PreparedCurrentWorldImageV1& prepared) noexcept;
     bool CanCommitPreparedCurrentWorldImageV1(
@@ -936,7 +952,6 @@ private:
 
     struct OwnedTransitionProgram {
         TransitionProgramViewV1 view{};
-        std::vector<StableAuthoredPathStepV1> downwardPathSteps;
         std::vector<TransitionRuleViewV1> rules;
 
         void Refresh() noexcept;
@@ -1147,6 +1162,7 @@ private:
         CurrentSliceBacking calendarBacking;
         bool used = false;
         bool reserved = false;
+        VariableWriterIdentityV1 writer = VariableWriterIdentityV1::Game;
         ActionOrderIdentity preparedIssue{};
         Engine* preparedEngine = nullptr;
         Engine* ordinaryEngine = nullptr;
@@ -1160,6 +1176,7 @@ private:
         VnVariableId variableId{};
         float value = 0.0f;
         std::uint64_t requestedFrame = 0;
+        std::uint64_t receivedFrame = 0;
         LogicCommitTicket ticket{};
         std::uint32_t executionOrdinal = 0;
         std::uint64_t requiredCommandFrontier = 0;
@@ -1311,7 +1328,7 @@ private:
     void RefreshOrdinaryDebt(Engine& engine) noexcept;
     bool YieldToOrdinaryDebt(Engine& engine, const WriteRow& row, std::uint32_t targetCount) noexcept;
     void PrepareClaimedSlicesImpl(Engine& engine, WorkSpan work,
-        bool allowUnsettledFrontier, bool publishPages,
+        bool preparingReadCut, bool publishPages,
         const ActionOrderIdentity* privateIssue = nullptr, bool reserveOnly = false);
     std::uint64_t pendingPlaybackPublicationThrough_ = 0;
     const ReadCutRow* ResolveReadCut(VariableReadCutRef cut) const noexcept;
@@ -1500,6 +1517,9 @@ private:
     VariableSliceTable& slices_;
     const Engine& engine_;
     ScheduledTransactionPool& timeline_;
+    const Engine* writeClock_ = nullptr;
+    void* writeObserverContext_ = nullptr;
+    AcceptedWriteObserver acceptedWriteObserver_ = nullptr;
     void* targetRetirementStorageContext_ = nullptr;
     bool (*prepareTargetRetirementStorage_)(void*) noexcept = nullptr;
     std::vector<DefinitionRow> definitions_;

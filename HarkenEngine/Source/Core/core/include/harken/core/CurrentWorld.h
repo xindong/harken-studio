@@ -10,10 +10,19 @@
 
 #include <array>
 #include <cstdint>
+#include <span>
 
 namespace harken {
 
 struct VariableDefinitionV1;
+namespace music {
+struct MusicProgramView;
+struct DefinitionIdentity {
+    VnObjectId id{};
+    std::uint64_t fingerprint = 0;
+    std::uint64_t stemFingerprint = 0;
+};
+}
 
 using WorldGeneration = std::uint64_t;
 
@@ -30,6 +39,7 @@ inline constexpr std::uint64_t kWorldCapabilityTransition = HK_PACK_WORLD_CAPABI
 inline constexpr std::uint64_t kWorldCapabilityActionDefinitions = HK_PACK_WORLD_CAPABILITY_ACTION_DEFINITIONS;
 inline constexpr std::uint64_t kWorldCapabilityEntryScheduling = HK_PACK_WORLD_CAPABILITY_ENTRY_SCHEDULING;
 inline constexpr std::uint64_t kWorldCapabilitySignalRelations = HK_PACK_WORLD_CAPABILITY_SIGNAL_RELATIONS;
+inline constexpr std::uint64_t kWorldCapabilityMusic = HK_PACK_WORLD_CAPABILITY_MUSIC;
 inline constexpr std::uint64_t kWorldCapabilityKnownMask =
     (UINT64_C(1) << 12) - 1;
 inline constexpr std::uint64_t kWorldCapabilityUnit2Mask =
@@ -126,21 +136,14 @@ struct TransitionRuleViewV1 {
     std::uint32_t stableRuleOrdinal = 0;
     std::uint8_t sourceAny = 0;
     std::uint8_t targetAny = 0;
-    std::uint8_t bridgePresent = 0;
     std::uint8_t reserved = 0;
     PlayableRefV1 source{};
     PlayableRefV1 target{};
     TransitionSourceExitV1 sourceExit = TransitionSourceExitV1::Immediate;
     TransitionTargetEntryV1 targetEntry =
         TransitionTargetEntryV1::FromEntryMarker;
-    PlayableRefV1 bridge{};
     TransitionFadeV1 sourceFade{};
-    TransitionFadeV1 bridgeFadeIn{};
-    TransitionFadeV1 bridgeFadeOut{};
     TransitionFadeV1 targetFade{};
-    std::uint64_t requiredClockFingerprint = 0;
-    VnObjectId requiredMarkerStableId{};
-    std::uint64_t samePositionCompatibilityFingerprint = 0;
     std::uint32_t authoredStableOrder = 0;
     std::uint32_t reserved2 = 0;
 };
@@ -259,7 +262,6 @@ enum class RetriggerPolicyV1 : std::uint32_t {
 enum class ResetPolicyV1 : std::uint32_t { ExplicitTypedResetOnly = 0 };
 enum class SequenceEndPolicyV1 : std::uint32_t { Wrap = 0, StopAtEnd = 1 };
 enum class QueueCycleV1 : std::uint32_t { Once = 0, Loop = 1 };
-enum class QueueSpliceV1 : std::uint32_t { Butt = 0, MarkerAligned = 1 };
 enum class SignalOnlyPolicyV1 : std::uint32_t {
     StartNextAtEarliestSafeNoOverlap = 0,
     StopQueue = 1,
@@ -358,7 +360,7 @@ constexpr bool ActionQuantizeTimingReadableV1(
         case ActionQuantizeTimingV1::NextMarker:
             return bodyVintage == kCurrentWorldBodyVintageV18 ||
                    bodyVintage == kCurrentWorldBodyVintageV20 ||
-                   bodyVintage == kCurrentWorldBodyVintageV21;
+                   UsesSharedInit(bodyVintage);
         default: return false;
         }
     case ActionOpcodeV1::SetVariable:
@@ -432,11 +434,6 @@ struct TransitionProgramViewV1 {
     VnObjectId ownerContainerStableId{};
     std::uint32_t ruleCount = 0;
     std::uint32_t defaultRuleIndex = 0;
-    std::uint32_t downwardPathStepCount = 0;
-    std::uint32_t maxContainerDescent = 0;
-    std::uint32_t maxOwnerAscent = 0;
-    std::uint32_t watchFallback = 0;
-    const StableAuthoredPathStepV1* downwardPathSteps = nullptr;
     const TransitionRuleViewV1* rules = nullptr;
 };
 
@@ -683,7 +680,6 @@ struct ContainerProgramViewV2 {
     ResetPolicyV1 resetPolicy = ResetPolicyV1::ExplicitTypedResetOnly;
     SequenceEndPolicyV1 sequenceEndPolicy = SequenceEndPolicyV1::Wrap;
     QueueCycleV1 queueCycle = QueueCycleV1::Once;
-    QueueSpliceV1 queueSplice = QueueSpliceV1::Butt;
     SignalOnlyPolicyV1 signalOnlyPolicy = SignalOnlyPolicyV1::StopQueue;
     std::uint8_t resumePosition = 0;
     std::array<std::uint8_t, 3> reservedBool{};
@@ -722,7 +718,6 @@ struct ContainerProgramViewV3 {
     SequenceEndPolicyV1 sequenceEndPolicy = SequenceEndPolicyV1::Wrap;
     QueueCycleV1 queueCycle = QueueCycleV1::Once;
     std::uint32_t queueCycleCount = 0;
-    QueueSpliceV1 queueSplice = QueueSpliceV1::Butt;
     std::uint8_t resumePosition = 0;
     std::uint32_t avoidLastN = 0;
     std::uint32_t initialSequenceCursor = 0;
@@ -813,7 +808,7 @@ struct WorldCapacitySummaryV1 {
 template <class Values, class Visitor>
 void VisitWorldCapacitySummaryV1(Values& values, Visitor& visitor,
                                  std::uint32_t vintage = kCurrentWorldShippingBodyVintage) {
-    if (vintage != kCurrentWorldBodyVintageV21)
+    if (!UsesSharedInit(vintage))
         visitor.U32(values.maxVariableDefinitions);
     visitor.U32(values.maxContainerPrograms);
     visitor.U32(values.maxPlayablePropertyPrograms);
@@ -906,6 +901,8 @@ struct ContainerWorldInstallViewV1 {
     std::uint32_t signalRelationCount = 0;
     const SignalReceiverV1* signalReceivers = nullptr;
     std::uint32_t signalReceiverCount = 0;
+    const music::MusicProgramView* musicProgram = nullptr;
+    std::span<const music::DefinitionIdentity> musicDefinitions{};
 };
 
 struct HistoricalContainerWorldViewV1 {
@@ -997,7 +994,7 @@ void VisitCurrentWorldV3Prefix(Values& values, Visitor& visitor,
     visitor.U32(values.publicationProtocol);
     visitor.U64(values.runtimeSemanticFingerprint);
     visitor.U64(values.capabilityMask);
-    if (vintage != kCurrentWorldBodyVintageV21 || (values.capabilityMask & kWorldCapabilityVariableDefinitions))
+    if (!UsesSharedInit(vintage) || (values.capabilityMask & kWorldCapabilityVariableDefinitions))
         visitor.U32(values.variableCount);
     visitor.U32(values.playablePropertyProgramCount);
     visitor.U32(values.playableOccurrencePropertyCount);
@@ -1076,10 +1073,6 @@ std::uint64_t ComputeSegmentScheduleFingerprintV1(
     const SegmentScheduleProgramViewV1& row) noexcept;
 std::uint64_t ComputeSegmentScheduleFingerprintV2(
     const SegmentScheduleProgramViewV1& row) noexcept;
-// Portable fixed tempo/meter compatibility; occurrence and transport are separate.
-// Returns zero for an invalid or non-musical clock.
-std::uint64_t ComputeSegmentClockFingerprintV1(
-    const SegmentScheduleProgramViewV1& row) noexcept;
 bool SupportsNativeMusicTransitionProgramV1(const TransitionProgramViewV1& program,
     const ContainerProgramViewV3& owner) noexcept;
 bool NativeMusicTransitionSourceCompatibleV1(const TransitionRuleViewV1& rule,
@@ -1101,6 +1094,8 @@ std::uint64_t ComputeCurrentWorldFingerprintV4(
 std::uint64_t ComputeCurrentWorldFingerprintV5(
     const ContainerWorldInstallViewV1& world) noexcept;
 std::uint64_t ComputeCurrentWorldFingerprintV6(
+    const ContainerWorldInstallViewV1& world) noexcept;
+std::uint64_t ComputeCurrentWorldFingerprintV8(
     const ContainerWorldInstallViewV1& world) noexcept;
 std::uint64_t ComputeCurrentWorldFingerprintV7(
     const ContainerWorldInstallViewV1& world) noexcept;

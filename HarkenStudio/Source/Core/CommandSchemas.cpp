@@ -363,7 +363,8 @@ const QMap<QString, Contract>& contracts()
             {"name", text()}}, {"items", "type", "name"}));
         put({"create_action"}, object({{"id", uuid()}, {"name", text()}, {"parent_id", objectReference()}}, {"name"}));
         const auto clipMove = object({{"source_track_id", objectReference()}, {"destination_track_id", objectReference()},
-            {"clip_id", objectReference()}, {"start", described(nonnegativeInt64, "Destination position in the Segment's time domain (nanoseconds or musical ticks).")}},
+            {"clip_id", objectReference()}, {"start", described(QJsonObject{{"type", "integer"}},
+                "Destination position measured from Entry, negative before it: nanoseconds, or ticks at 960 PPQ inside a Segment whose time base is Musical.")}},
             {"source_track_id", "destination_track_id", "clip_id", "start"});
         put({"move_track_clips"}, object({{"moves", array(clipMove, 1)}}, {"moves"}));
         put({"rename_item"}, itemSelector({{"new_name", text()}}, {"new_name"}));
@@ -549,11 +550,15 @@ const QMap<QString, Contract>& contracts()
             {"is_relative", withDefault(boolean(), false)}, {"snap_to_marker", QJsonObject{{"type", "boolean"}, {"const", false}}}}, {"action_handle", "position"}));
         put({"query_seek_action"}, object({{"seek_operation_id", uint64()}}, {"seek_operation_id"}), true);
         put({"release_seek_action"}, object({{"seek_operation_id", uint64()}}, {"seek_operation_id"}));
-        put({"audition_play"}, object({{"id", objectReference()}, {"game_object_id", withDefault(integer(0, 9007199254740991.0), 0)}}, {"id"}));
+        const auto samplePosition = integer(-9007199254740991.0, 9007199254740991.0);
+        put({"audition_play"}, described(object({{"id", objectReference()}, {"game_object_id", withDefault(integer(0, 9007199254740991.0), 0)},
+                {"sample_position", described(samplePosition, "Where to start on the timeline of a Segment or a Track, in samples from its Entry Point. A pickup has negative positions. Omit to play from the beginning.")}}, {"id"}),
+            "Audition an object. The Tracks and Containers inside a Segment only play with it, so they are refused: audition the Segment instead."));
         put({"audition_stop"}, object({{"audition_id", described(withDefault(uint32(false), 0), "Audition ID. Zero or omission stops all auditions.")}, {"fade_ms", withDefault(nonnegative(), 0)}}));
         put({"audition_close"}, object({{"audition_id", uint32()}}, {"audition_id"}));
         put({"audition_reset"}, object({{"id", objectReference()}}, {"id"}));
-        put({"audition_set_position"}, object({{"audition_id", uint32()}, {"sample_position", integer(0, 9007199254740991.0)}}, {"audition_id", "sample_position"}));
+        put({"audition_set_position"}, described(object({{"audition_id", uint32()}, {"sample_position", samplePosition}}, {"audition_id", "sample_position"}),
+            "Move an audition. Music counts from its Entry Point, so a pickup has negative positions, and a Sound counts in its source."));
         put({"audition_get_seek_status"}, described(object({{"audition_seek_request_id", text()}}, {"audition_seek_request_id"}),
             "Query a pending audition seek or one of the latest 128 completed requests."), true);
 
@@ -633,7 +638,7 @@ const QMap<QString, Contract>& contracts()
             {"start_remote_capture", "Start capturing events from the connected remote runtime; with output_path, received records are also written to a session file that only this Studio version opens."},
             {"stop_remote_capture", "Stop capturing remote events; captured events remain pollable."},
             {"post_action", "Execute an authored Action and return its playback handle."},
-            {"seek_action", "Request a seek in milliseconds. Poll query_seek_action with seek_operation_id to observe completion, then release_seek_action to release its record."},
+            {"seek_action", "Request a seek in milliseconds. Music counts from its Entry Point, so a pickup has negative positions, and a Sound counts in its source. Poll query_seek_action with seek_operation_id to observe completion, then release_seek_action to release its record."},
             {"query_seek_action", "Read the state and results of a seek operation without changing it."},
             {"release_seek_action", "Release a completed seek operation record."},
             {"batch_replace_media", "Replace imported sources by source ID atomically. All input rows must succeed or no files change. Supports undo, save, and discard."},

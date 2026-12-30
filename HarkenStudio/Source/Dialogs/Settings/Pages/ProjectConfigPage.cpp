@@ -75,7 +75,6 @@ ProjectConfigPage::ProjectConfigPage(QWidget* parent)
     defaultConversion_->setFilterType(ProjectItem::Type::Conversion);
     defaultConversion_->setSelectorTitle(tr("Select Default Conversion"));
     defaultConversion_->setRequired(false);
-    defaultConversion_->setClearSupport(true);
     defaultConversion_->setEditGuard([this] { return hasCurrentProject(); });
     platformEditor_->addField(tr("Default conversion:"), defaultConversion_);
     connect(defaultConversion_, &ObjectRefWidget::refChanged, this, [this](const RefId& ref) {

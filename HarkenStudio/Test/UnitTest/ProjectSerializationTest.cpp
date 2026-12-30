@@ -245,8 +245,8 @@ TEST(ProjectSerialization, DuplicateTransitionEndpointsRejectItemLoad)
     ASSERT_TRUE(harken::studio::DetachedItemBuilder::setIdentity(container, QUuid::createUuid(), container.name()));
     container.attachDefaultComponents();
     harken::studio::TransitionRuleDef override = harken::studio::canonicalTransitionRule();
-    override.source = QUuid::createUuid();
-    override.target = QUuid::createUuid();
+    override.source = harken::studio::TransitionEndpoint::of(QUuid::createUuid());
+    override.target = harken::studio::TransitionEndpoint::of(QUuid::createUuid());
     ASSERT_TRUE(container.comp<harken::studio::VSelection>()->transitions.addRule(override));
 
     harken::studio::ProjectSerializer serializer;

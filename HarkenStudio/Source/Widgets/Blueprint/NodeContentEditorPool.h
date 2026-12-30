@@ -2,7 +2,6 @@
 
 #include "NodeContentInfo.h"
 
-#include <QString>
 #include <memory>
 #include <vector>
 
@@ -18,7 +17,7 @@ public:
 
     void prepare(const NodeContentInfo& info, NodeContentFields fields, int labelWidth, bool routeGain);
     QGraphicsProxyWidget* acquire(const NodeContentInfo& info, NodeContentFields fields,
-                                  int labelWidth, bool routeGain, const QString& context);
+                                  int labelWidth, bool routeGain);
     void release(QGraphicsProxyWidget* proxy);
     void clear();
 

@@ -19,6 +19,7 @@
 #include "../schedule/LeafPreparation.h"
 #include "../schedule/MaterializedSchedule.h"
 #include "CompositeSelection.h"
+#include "MusicPlanService.h"
 #include "ContainerEntry.h"
 #include "FrontierPath.h"
 #include "PreparationContext.h"
@@ -55,7 +56,12 @@ bool PrepareContainerSingleLeaf(
     if (!(scratch->packLeaseOwned || scratch->packLeaseBorrowed)) {
         world = context.world;
     }
-    const auto cutStatus =
+    auto* const music = context.scheduleChild ? context.scheduleChild->musicLeaf : nullptr;
+    const auto* const musicPath = music ? PreparedMusicPath(*music, root) : nullptr;
+    const auto cutStatus = music
+        ? (musicPath ? harken::ResolvedPlayablePropertyCutStatusV1::Ok :
+            harken::ResolvedPlayablePropertyCutStatusV1::PathMismatch)
+        :
         (scratch->packLeaseOwned || scratch->packLeaseBorrowed)
             ? operations.ResolveProperties(
                   scratch->packPlaybackView, root, selectedOrdinals,
@@ -79,7 +85,7 @@ bool PrepareContainerSingleLeaf(
                           : VN_BAD_CURRENT_WORLD;
         return false;
     }
-    const auto& cut = engine.playablePropertyCutScratch.View();
+    const auto& cut = musicPath ? musicPath->View() : engine.playablePropertyCutScratch.View();
     harken::TimelineSemanticTarget finalTarget{};
     finalTarget.programSemanticFingerprint = root.expectedProgramSemanticFingerprint;
     finalTarget.subjectId = cut.leaf.stableId;
@@ -93,11 +99,13 @@ bool PrepareContainerSingleLeaf(
             ? &scratch->packLease
             : (context.targetPackLease.leaseToken != 0 ? &context.targetPackLease
                                                     : nullptr);
+    std::optional<harken::music::MusicInstallScope> musicInstall;
+    if (music) BindMusicInstallation(*music, finalTarget, musicInstall);
     const harken::PlayableStartStatus voiceStatus = CaptureTimelineVoiceInstallFromCut(
         engine, cut, voiceLease, true, finalTarget, &capturedVoice,
-        context.endFrame == UINT64_MAX ? UINT64_MAX :
+        music || context.endFrame == UINT64_MAX ? UINT64_MAX :
             context.endFrame > context.startFrame ? context.endFrame - context.startFrame : 0,
-        context.sourceOffsetFrames);
+        context.sourceOffsetFrames, false, music, context.soundStartFrame);
     if (voiceStatus != harken::PlayableStartStatus::Accepted) {
         if (context.directFailure != nullptr) *context.directFailure = voiceStatus;
         if ((scratch->packLeaseOwned || scratch->packLeaseBorrowed)) {
@@ -626,10 +634,17 @@ bool PrepareContainerSingleLeaf(
         context.privateScheduleOwner != nullptr && musicParent != nullptr &&
         musicParent->ordinaryChildHandoff && context.privateScheduleOwner->pendingScheduleChild ==
             &musicParent->ordinaryChildHandoff->entry;
-    const bool publishOnInstallation = context.privateScheduleOwner != nullptr && musicParent != nullptr &&
+    const bool scheduledHandoff = context.privateScheduleOwner != nullptr && musicParent != nullptr &&
         (ordinaryHandoff || HasMusicScheduleAncestor(engine, *musicParent) ||
-         (musicParent->scheduleAggregate != nullptr && musicParent->scheduleAggregate->ordinary != nullptr)) &&
-        !admissionGroup.Valid() &&
+         (musicParent->scheduleAggregate != nullptr && musicParent->scheduleAggregate->ordinary != nullptr));
+    // A fixed resident start must be ready when the audio clock reaches
+    // its lane, even if no control update has filed a timeline page.
+    if (directQueueSource && retainedVoice.Input().facts->streamed) context.directQueueFixedStart = false;
+    const bool directResident = directQueueSource && !retainedVoice.Input().facts->streamed &&
+        (context.directQueueSignalOnlyNoOverlap || context.directQueueFixedStart);
+    // The music gate already owns the fixed onset. Publish its prepared
+    // leaf on installation so a sparse control tick cannot miss that onset.
+    const bool publishOnInstallation = (music || scheduledHandoff || directResident) && !admissionGroup.Valid() &&
         !pendingImmediateEntry && !row->pendingDirectStartBinding && !retainOriginalQueueCurrentSource;
     // The native Queue entry owns only the Start operation; SourceTerminal
     // retains the Sound lifetime after that entry releases its timeline page.

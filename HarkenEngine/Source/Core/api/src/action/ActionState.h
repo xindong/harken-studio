@@ -94,7 +94,12 @@ struct EngineActionStepPlanRow {
     std::uint64_t capturedFadeStartFrame = 0;
     ActionCooldownToken cooldownToken{};
     bool deferred = false;
+    bool pendingMediaEntry = false;
     bool stopHasFarLeaves = false;
+    std::uint32_t deferredSoundGroup = UINT32_MAX;
+    bool deferredSoundFollower = false;
+    std::uint32_t followingStopIndex = UINT32_MAX;
+    std::uint32_t deferredPlayCaptures = 0;
     bool cooldownSuppressed = false;
     bool quantizeSuppressed = false;
     bool initialQueueResetApplied = false;
@@ -102,6 +107,8 @@ struct EngineActionStepPlanRow {
 
 struct EngineActionDeferredScratch {
     std::uint32_t plannedStepIndex = UINT32_MAX;
+    ActionFiringHandle pendingPlayFiring = 0;
+    std::uint32_t pendingPlayStepIndex = UINT32_MAX;
     PlayableInstanceHandle rootPlayable = 0;
     std::uint64_t rootScheduleEpoch = 0;
     std::uint64_t silenceFrame = 0;

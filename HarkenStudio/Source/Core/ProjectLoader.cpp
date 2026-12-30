@@ -1,4 +1,5 @@
 #include "ProjectLoader.h"
+#include "Core/LayerState.h"
 #include "ProjectLoaderPrivate.h"
 
 #include "Core/AssetPipeline/AssetRegistry.h"
@@ -939,6 +940,7 @@ PreparedProject ProjectLoader::prepareProject(const QString& filePath,
         return {};
     if (mode == ProjectSerializer::LoadMode::ReadOnly) {
         refreshFieldGroupDerivedViews(*prepared.project);
+        LayerState::adoptProject(*prepared.project);
         return prepared;
     }
     prepared.loadedDocuments = serializer.loadedDocuments();
@@ -949,6 +951,7 @@ PreparedProject ProjectLoader::prepareProject(const QString& filePath,
         return prepared;
     }
     refreshFieldGroupDerivedViews(*prepared.project);
+    LayerState::adoptProject(*prepared.project);
     for (AssetInfo& asset : prepared.assets) {
         if (asset.metadata.fileSize == 0 && !asset.absolutePath.isEmpty())
             asset.metadata.fileSize = static_cast<uint64_t>(QFileInfo(asset.absolutePath).size());

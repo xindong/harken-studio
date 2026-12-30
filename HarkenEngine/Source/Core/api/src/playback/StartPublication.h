@@ -35,7 +35,7 @@ void TransferFrontierLeafResource(harken::Engine& engine,
 
 harken::EnginePlayableServiceRow* ResolvePlainInitialForwardedResource(
     harken::Engine& engine, const harken::EnginePlayableServiceRow& root,
-    bool requirePending, bool allowRetiredRetry = false) noexcept;
+    bool requirePending, bool allowRetiredRetry = false, std::uint64_t stoppedRootEpoch = 0) noexcept;
 
 bool ForwardPlainInitialQueuePending(
     harken::Engine& engine, harken::EnginePlayableServiceRow& parent,

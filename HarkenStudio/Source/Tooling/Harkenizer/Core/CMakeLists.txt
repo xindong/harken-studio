@@ -87,6 +87,8 @@ add_library(harkenizer_core STATIC
     ${HARKENIZER_SHARED_SOURCE_DIR}/Core/SoundSourceSemantics.cpp
     ${HARKENIZER_SHARED_SOURCE_DIR}/Core/Timeline/TimelineCoordinates.cpp
     ${HARKENIZER_SHARED_SOURCE_DIR}/Core/Timeline/TimelineSemantics.cpp
+    ${HARKENIZER_SHARED_SOURCE_DIR}/Core/LayerState.cpp
+    ${HARKENIZER_SHARED_SOURCE_DIR}/Core/Timeline/TimeSettings.cpp
     ${HARKENIZER_SHARED_SOURCE_DIR}/Core/Timeline/TimelineTypes.cpp
     ${HARKENIZER_SHARED_SOURCE_DIR}/Core/TransitionSemantics.cpp
     ${HARKENIZER_SHARED_SOURCE_DIR}/Core/VariableConsumerSemantics.cpp
@@ -97,6 +99,8 @@ add_library(harkenizer_core STATIC
     ${CMAKE_CURRENT_SOURCE_DIR}/CanonicalRuntimeProjectAdapter.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/CurrentWorldArtifactWriter.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/CurrentWorldProjectAdapter.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/LegacyPackConversion.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/MusicDefinition.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/PackBuildPlan.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/PackBuildState.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/PackExportSelection.cpp
@@ -156,6 +160,7 @@ add_library(harkenizer_core STATIC
     ${HARKENIZER_SHARED_SOURCE_DIR}/Core/PackGenerationRecord.h
     ${HARKENIZER_SHARED_SOURCE_DIR}/Core/PlacementContext.h
     ${HARKENIZER_SHARED_SOURCE_DIR}/Core/PlayablePropertyAuthoringV1.h
+    ${HARKENIZER_SHARED_SOURCE_DIR}/Core/PartLayer.h
     ${HARKENIZER_SHARED_SOURCE_DIR}/Core/PlaybackReferenceValidation.h
     ${HARKENIZER_SHARED_SOURCE_DIR}/Core/ProjectContract.h
     ${HARKENIZER_SHARED_SOURCE_DIR}/Core/ProjectDataPolicy.h
@@ -183,6 +188,8 @@ add_library(harkenizer_core STATIC
     ${HARKENIZER_SHARED_SOURCE_DIR}/Core/SoundSourceEditing.h
     ${HARKENIZER_SHARED_SOURCE_DIR}/Core/SoundSourceSemantics.h
     ${HARKENIZER_SHARED_SOURCE_DIR}/Core/Timeline/TimelineCoordinates.h
+    ${HARKENIZER_SHARED_SOURCE_DIR}/Core/LayerState.h
+    ${HARKENIZER_SHARED_SOURCE_DIR}/Core/Timeline/TimeSettings.h
     ${HARKENIZER_SHARED_SOURCE_DIR}/Core/Timeline/TimelineSemantics.h
     ${HARKENIZER_SHARED_SOURCE_DIR}/Core/Timeline/TimelineTypes.h
     ${HARKENIZER_SHARED_SOURCE_DIR}/Core/TransitionSemantics.h
@@ -192,6 +199,8 @@ add_library(harkenizer_core STATIC
     ${CMAKE_CURRENT_SOURCE_DIR}/CanonicalRuntimeProjectAdapter.h
     ${CMAKE_CURRENT_SOURCE_DIR}/CurrentWorldArtifactWriter.h
     ${CMAKE_CURRENT_SOURCE_DIR}/CurrentWorldProjectAdapter.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/LegacyPackConversion.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/MusicDefinition.h
     ${CMAKE_CURRENT_SOURCE_DIR}/PackBuildPlan.h
     ${CMAKE_CURRENT_SOURCE_DIR}/PackBuildState.h
     ${CMAKE_CURRENT_SOURCE_DIR}/PackExportSelection.h

@@ -3,6 +3,8 @@
 #include "PlaybackBridge.h"
 #include <harken_studio/AudioValues.h>
 
+#include <optional>
+
 namespace harken::studio::bridge {
 
 inline constexpr int32_t kPreviewOk = 0;
@@ -37,8 +39,13 @@ struct VariableTicket {
     uint64_t transportGeneration = 0;
 };
 
+// A Segment or a Track can start at any mix frame of its timeline, counted from Entry.
 int32_t playPreviewPlayable(uint32_t kind, harken::studio::types::ObjectId id,
-                            uint64_t emitter, uint64_t& handle);
+                            uint64_t emitter, uint64_t& handle,
+                            std::optional<int64_t> startFrame = std::nullopt);
+ActionSeekStartResult seekPreviewPlayable(uint64_t handle, double positionMs);
+// Where the music is, in mix frames from Entry. Empty for a Sound, and once it has ended.
+std::optional<int64_t> previewPlayablePosition(uint64_t handle);
 int32_t resetPreviewPlayable(uint32_t kind, harken::studio::types::ObjectId id, uint64_t emitter);
 int32_t stopPreviewPlayable(uint64_t handle, uint32_t fadeMs);
 int32_t queryPreviewPlayable(uint64_t handle, PreviewPlayableState& state);

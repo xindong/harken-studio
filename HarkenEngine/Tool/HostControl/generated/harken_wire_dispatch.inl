@@ -1772,3 +1772,59 @@ case 198: { /* Vn_CreateEmitterEx */
     EncodeReply(reply, sequence, 198, result, outs, 1);
     return;
 }
+case 199: { /* Vn_ControlMusicAction */
+    const VnMusicActionControlV1* p0 = nullptr;
+    VnMusicActionStatusV1 p1{};
+    if (!DecodeWireDesc<VnMusicActionControlV1>(reader, arena, &p0)) {
+        EncodeWireError(reply, sequence, kWireErrMalformedPayload, 199);
+        return;
+    }
+    if (!reader.AtEnd()) {
+        EncodeWireError(reply, sequence, kWireErrMalformedPayload, 199);
+        return;
+    }
+    p1.structSize = sizeof(VnMusicActionStatusV1);
+    const VnResult result = Vn_ControlMusicAction(p0, &p1);
+    EncodeReply(reply, sequence, 199, result, nullptr, 0);
+    WireWriter outWriter(&reply->payload);
+    outWriter.U32(p1.structSize);
+    outWriter.U32(p1.state);
+    outWriter.U64(p1.firing);
+    outWriter.U64(p1.transportGeneration);
+    outWriter.U64(p1.positionFrame);
+    outWriter.U64(p1.effectiveMixFrame);
+    outWriter.U32(p1.rootCount);
+    outWriter.U32(p1.mixRate);
+    outWriter.I32(p1.result);
+    outWriter.U32(p1.reserved0);
+    return;
+}
+case 200: { /* Vn_PostActionAtPosition */
+    VnPostActionDesc p0{};
+    VnActionId p0_actionId{};
+    std::uint64_t p0_emitter = 0;
+    std::uint64_t p0_callerSeed = 0;
+    std::uint64_t p1 = 0;
+    std::uint64_t p2 = 0;
+    if (!reader.ReadObjectId(&p0_actionId) ||
+        !reader.ReadU64(&p0_emitter) ||
+        !reader.ReadU64(&p0_callerSeed) ||
+        !reader.ReadU64(&p1)) {
+        EncodeWireError(reply, sequence, kWireErrMalformedPayload, 200);
+        return;
+    }
+    if (!reader.AtEnd()) {
+        EncodeWireError(reply, sequence, kWireErrMalformedPayload, 200);
+        return;
+    }
+    p0.structSize = sizeof(VnPostActionDesc);
+    p0.flags = 0;
+    p0.actionId = static_cast<VnActionId>(p0_actionId);
+    p0.emitter = static_cast<VnEmitterHandle>(p0_emitter);
+    p0.callerSeed = p0_callerSeed;
+    p0.reserved0 = 0;
+    const VnResult result = Vn_PostActionAtPosition(&p0, static_cast<int64_t>(p1), reinterpret_cast<VnActionFiringHandle*>(&p2));
+    const std::uint64_t outs[] = { p2 };
+    EncodeReply(reply, sequence, 200, result, outs, 1);
+    return;
+}

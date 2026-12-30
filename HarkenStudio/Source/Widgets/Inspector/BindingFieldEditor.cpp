@@ -289,7 +289,6 @@ QWidget* BindingFieldEditor::buildRow(int index)
     variable->setSelectorTitle(tr("Variable"));
     variable->setCompact(true);
     variable->setCompactPickable(true);
-    variable->setClearSupport(false);
     const auto* source = ProjectManager::instance().findItemByGuid(entry.binding.variable);
     if (source)
         variable->setCurrentGuid(source->guid());

@@ -17,6 +17,7 @@
 #include "../action/DeferredExecution.h"
 #include "../action/PendingActions.h"
 #include "../container/FrontierPath.h"
+#include "../container/MusicPlanService.h"
 #include "../container/QueuePlayback.h"
 #include "../container/QueueResources.h"
 #include "../playback/CompletionRecords.h"
@@ -48,6 +49,7 @@ void TimelineServiceCoordinator::Service() {
     auto* worker = harken::detail::TimelineWorkerFor(engine_);
     harken::detail::ActionTimelineWorker::ServiceScope serviceScope(worker);
     if (worker) worker->BeginPass(exitObservation);
+    ObserveMusicAudio(engine_);
     ServiceDueMusicSourceExits(engine_, exitObservation);
     ObservePlayablePlayback(engine_, exitObservation);
     if (!ServiceRetainedImmediateRetryCleanup(engine_)) return;
@@ -111,6 +113,7 @@ void TimelineServiceCoordinator::Service() {
         ServiceNativeQueueReplacements(engine_, observedAudioSequence);
     ServicePlayableStarts(engine_, observedAudioSequence, &blockingFrame,
                           &requiredPublicationFrame);
+    const auto requestedStart = requiredPublicationFrame;
     if (engine_.actionDeferredRecords.LiveCount() &&
         engine_.controlUpdateQuanta > engine_.timelinePool.PublishLeadQuanta())
         requiredPublicationFrame = std::max(requiredPublicationFrame,
@@ -152,13 +155,14 @@ void TimelineServiceCoordinator::Service() {
         if (desiredCutoff > windowEnd) {
             desiredCutoff = windowEnd;
         }
-        return desiredCutoff;
+        return MusicPublicationCutoff(engine_, observedAudioSequence, desiredCutoff);
     };
     const auto publish = [&](std::uint64_t desiredCutoff) {
         harken::Engine::PlayableServiceWorkIdentity pendingAggregate{};
         harken::RuntimeDueTime<harken::RuntimeFrameClock> pendingPass{};
         if (engine_.scheduleAggregateDue.Peek(&pendingAggregate, &pendingPass))
             blockingFrame = std::min(blockingFrame, pendingPass.value);
+        desiredCutoff = LimitMusicStartPublication(engine_, desiredCutoff);
         const std::uint64_t safeCutoff =
             blockingFrame == UINT64_MAX
                 ? desiredCutoff
@@ -181,7 +185,7 @@ void TimelineServiceCoordinator::Service() {
     if (fixedPlayQuotaQuantum_ != observedAudioSequence) {
         fixedPlayQuotaQuantum_ = observedAudioSequence;
         fixedPlayBeforeDeadlineUsed_ = false;
-        fixedPlayExpiredUsed_ = false;
+        expiredActionsUsed_ = 0;
     }
 
     // With no retained programs or deferred claims, the current owners already
@@ -515,9 +519,7 @@ void TimelineServiceCoordinator::Service() {
             const std::uint64_t startFrame = harken::AnchoredFrame(
                 occurrence.schedule.entryAnchorFrame,
                 occurrence.schedule.events[0].frameOffsetFromEntry);
-            if (startFrame < desiredCutoff) {
-                blockingFrame = std::min(blockingFrame, startFrame);
-            }
+            blockingFrame = std::min(blockingFrame, startFrame);
         }
     }
     const std::uint32_t ordinaryBudget =
@@ -551,14 +553,38 @@ void TimelineServiceCoordinator::Service() {
         engine_.hasDeferredPairFault = true;
         engine_.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
     };
+    const auto refreshOpeningPlays = [&] {
+        // A pending open still needs one pass to install the voice and another
+        // to observe its audio acknowledgement. Keep the publication lead, too.
+        const auto interval = std::max<std::uint64_t>(1, engine_.controlUpdateQuanta);
+        const std::uint64_t lead = engine_.timelinePool.PublishLeadQuanta();
+        const auto required = std::max(lead, 2 * interval);
+        const auto installation = std::max(lead, interval + 1);
+        const bool canResume = worker && worker->CanResumePreparation();
+        return engine_.actionDeferredRecords.RefreshOpeningPlays(
+            engine_.timelineDeferred, engine_.mixer.BlocksRendered(), engine_.config.blockFrames,
+            required, installation, requestedStart, worker, [](const void* context, ActionDeferredRecordToken token) {
+                auto* owner = static_cast<const detail::ActionTimelineWorker*>(context);
+                if (!owner) return false;
+                if (owner->OpenCompleted(token)) return true;
+                // Subscribe only for a pending read. Check again to close the
+                // gap between the first observation and the subscription.
+                auto* active = detail::ActionTimelineWorker::CurrentService();
+                if (active != owner || !active->CanResumePreparation()) return false;
+                active->WatchPreparation();
+                return active->OpenCompleted(token);
+            }, canResume);
+    };
     if (!engine_.runtimeTransportResetActive && engine_.actionDeferredRecords.LiveCount() != 0) {
-        for (const harken::FixedPlayClaimMode mode :
-             {harken::FixedPlayClaimMode::BeforeDeadline,
-              harken::FixedPlayClaimMode::Expired}) {
-            bool& used = mode == harken::FixedPlayClaimMode::BeforeDeadline
-                             ? fixedPlayBeforeDeadlineUsed_
-                             : fixedPlayExpiredUsed_;
-            if (used) continue;
+        refreshOpeningPlays();
+        // The publication window can be pinned by the very action that needs
+        // retrying. Pace expiry by rendered blocks, independently of that window.
+        constexpr std::uint32_t expiredBudget = 32;
+        bool tryBeforeDeadline = !fixedPlayBeforeDeadlineUsed_;
+        while (tryBeforeDeadline || expiredActionsUsed_ < expiredBudget) {
+            const auto mode = tryBeforeDeadline ? harken::FixedPlayClaimMode::BeforeDeadline
+                                                : harken::FixedPlayClaimMode::Expired;
+            tryBeforeDeadline = false;
             harken::DeferredIntentClaim claim{};
             harken::ActionDeferredPairState faultState{};
             const harken::FixedPlayClaimStatus claimStatus =
@@ -572,8 +598,14 @@ void TimelineServiceCoordinator::Service() {
                 recordPairFault(nullptr, &faultState);
                 return;
             }
-            if (claimStatus == harken::FixedPlayClaimStatus::None) continue;
-            used = true;
+            if (claimStatus == harken::FixedPlayClaimStatus::None) {
+                if (mode == harken::FixedPlayClaimMode::BeforeDeadline) continue;
+                break;
+            }
+            if (mode == harken::FixedPlayClaimMode::BeforeDeadline)
+                fixedPlayBeforeDeadlineUsed_ = true;
+            else
+                ++expiredActionsUsed_;
             const harken::TimelineDeferredMaterializeStatus result =
                 MaterializeActionDeferredClaim(
                     engine_, claim, observedAudioSequence, &blockingFrame);
@@ -587,6 +619,7 @@ void TimelineServiceCoordinator::Service() {
                 continue;
         }
     }
+    bool checkedCompletions = false;
     std::uint32_t dueMaterializations = 0;
     if (!engine_.runtimeTransportResetActive && engine_.timelineDeferred.Count() != 0) {
         engine_.timelinePlanner.DropStaleDeferred();
@@ -600,6 +633,13 @@ void TimelineServiceCoordinator::Service() {
             dueMaterializations =
                 std::max(dueMaterializations, passDueCount);
             if (claimed == 0) {
+                // A read can finish during the first reservation. Give it
+                // one chance to re-enter normal ordering before publication,
+                // using only the remaining materialization budget.
+                if (!checkedCompletions) {
+                    checkedCompletions = true;
+                    if (refreshOpeningPlays()) continue;
+                }
                 break;
             }
             ++materializationsUsed_;
@@ -659,6 +699,8 @@ void TimelineServiceCoordinator::Service() {
             desiredCutoff = std::min(windowEnd, std::max(desiredCutoff, target));
         }
     }
+    if (!engine_.runtimeTransportResetActive && !checkedCompletions) refreshOpeningPlays();
+    desiredCutoff = IncludeCommittedMusicStart(engine_, desiredCutoff);
     const std::uint64_t rollingBlocker =
         engine_.runtimeTransportResetActive
             ? UINT64_MAX

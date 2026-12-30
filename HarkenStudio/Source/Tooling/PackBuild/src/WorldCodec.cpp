@@ -1,4 +1,5 @@
 #include "harken_studio_build/WorldCodec.h"
+#include "harken_studio_build/MusicProgram.h"
 #include "harken_studio_build/VariableDefinition.h"
 
 #include <array>
@@ -230,11 +231,8 @@ struct CurrentWorldBodyImage::Impl {
 
     struct OwnedTransition {
         TransitionProgramViewV1 view{};
-        std::vector<StableAuthoredPathStepV1> downwardPathSteps;
         std::vector<TransitionRuleViewV1> rules;
         void Refresh() noexcept {
-            view.downwardPathStepCount = static_cast<std::uint32_t>(downwardPathSteps.size());
-            view.downwardPathSteps = downwardPathSteps.empty() ? nullptr : downwardPathSteps.data();
             view.ruleCount = static_cast<std::uint32_t>(rules.size());
             view.rules = rules.empty() ? nullptr : rules.data();
         }
@@ -267,6 +265,7 @@ struct CurrentWorldBodyImage::Impl {
     std::vector<ActionProgramViewV1> actionViews;
     std::vector<SignalRelationV1> signalRelations;
     std::vector<SignalReceiverV1> signalReceivers;
+    MusicProgram music;
 
     void Refresh() noexcept {
         propertyViews.clear();
@@ -497,11 +496,6 @@ struct PackBodyWriteContainer : PackBodyWriteRow<ContainerProgramViewV3> {
 };
 
 struct PackBodyWriteTransition : PackBodyWriteRow<TransitionProgramViewV1> {
-    bool PreparePath(std::uint64_t count) noexcept {
-        return CountPointer(static_cast<std::uint32_t>(count), value.downwardPathSteps,
-                            kHardPlayablePropertyChildRowCapacity);
-    }
-    const auto& Path(std::uint64_t i) noexcept { return value.downwardPathSteps[i]; }
     bool PrepareRules(std::uint64_t count) noexcept {
         return CountPointer(static_cast<std::uint32_t>(count), value.rules,
                             kHardPlayablePropertyChildRowCapacity);
@@ -571,7 +565,6 @@ struct PackBodyReadState {
     std::uint32_t placements = 0;
     std::uint32_t markers = 0;
     std::uint32_t transitionRules = 0;
-    std::uint32_t transitionPath = 0;
     std::uint64_t actionSteps = 0;
     std::uint32_t bodyVintage = kCurrentWorldShippingBodyVintage;
 
@@ -805,11 +798,6 @@ template <class Owned>
 struct PackBodyReadTransition : PackBodyReadRow<TransitionProgramViewV1> {
     Owned& owned;
     PackBodyReadState& state;
-    bool PreparePath(std::uint64_t count) noexcept {
-        return AddCount(static_cast<std::uint32_t>(count), kHardPlayablePropertyChildRowCapacity, state.transitionPath) &&
-               state.Resize(owned.downwardPathSteps, count, kHardPlayablePropertyChildRowCapacity);
-    }
-    auto& Path(std::uint64_t i) noexcept { return owned.downwardPathSteps[static_cast<std::size_t>(i)]; }
     bool PrepareRules(std::uint64_t count) noexcept {
         return AddCount(static_cast<std::uint32_t>(count), kHardPlayablePropertyChildRowCapacity, state.transitionRules) &&
                state.Resize(owned.rules, count, kHardPlayablePropertyChildRowCapacity);
@@ -1051,15 +1039,16 @@ bool EncodeCurrentWorldBodyImpl(const ContainerWorldInstallViewV1 &world,
                 return false;
             }
         }
+        // Legacy partitions cannot represent music paths or marker-aligned splices.
+        for (std::uint32_t i = 0; i < world.containerCount; ++i) {
+            if (world.containers[i].queueSplice != QueueSpliceV1::Butt) return false;
+        }
         std::uint32_t transitionRuleTotal = 0;
-        std::uint32_t transitionPathTotal = 0;
         for (std::uint32_t i = 0; i < world.transitionCount; ++i) {
             const auto &row = world.transitions[i];
             if (!CountPointer(row.ruleCount, row.rules, kTraceWorldChildCap) ||
-                !CountPointer(row.downwardPathStepCount, row.downwardPathSteps,
-                              kTraceWorldChildCap) ||
                 !AddCount(row.ruleCount, kTraceWorldChildCap, transitionRuleTotal) ||
-                !AddCount(row.downwardPathStepCount, kTraceWorldChildCap, transitionPathTotal)) {
+                ClassifyTransitionProgramV1(row) != TransitionProgramClassV1::Basic) {
                 return false;
             }
         }
@@ -1127,16 +1116,21 @@ bool EncodeCurrentWorldPartitionBody(const ContainerWorldInstallViewV1& world,
                                      std::vector<std::uint8_t>& out) noexcept {
     if (world.sourceBodyVintage == kCurrentWorldShippingBodyVintage)
         return EncodeCurrentWorldShippingBody(world, out);
-    if ((world.sourceBodyVintage != kCurrentWorldBodyVintageV20 && world.sourceBodyVintage != kCurrentWorldBodyVintageV21) ||
+    const bool sharedInit = UsesSharedInit(world.sourceBodyVintage);
+    if ((world.sourceBodyVintage != kCurrentWorldBodyVintageV20 && !sharedInit) ||
         !CountPointer(world.signalRelationCount, world.signalRelations, UINT32_MAX) ||
         !CountPointer(world.signalReceiverCount, world.signalReceivers, UINT32_MAX) ||
-        !ValidateCurrentWorldSectionGroupsV1(world) || !EncodeCurrentWorldBodyImpl(world, out)) {
+        !ValidateMusicPartition(world) || !ValidateCurrentWorldSectionGroupsV1(world) ||
+        !EncodeCurrentWorldBodyImpl(world, out)) {
         out.clear();
         return false;
     }
-    if (world.sourceBodyVintage == kCurrentWorldBodyVintageV21 && !world.signalRelationCount && !world.signalReceiverCount)
-        return true;
     try {
+        if (world.musicProgram != nullptr && !AppendMusicBody(*world.musicProgram, out)) {
+            out.clear();
+            return false;
+        }
+        if (sharedInit && !world.signalRelationCount && !world.signalReceiverCount) return true;
         const auto offset = out.size();
         const auto relations = std::uint64_t{world.signalRelationCount};
         const auto receivers = std::uint64_t{world.signalReceiverCount};
@@ -1180,8 +1174,15 @@ CurrentWorldBodyDecodeResult CurrentWorldBodyImage::DecodeWithResult(
         state.bodyVintage = worldTraceVintage;
         PackBodyReadWorld<Impl> visitor{{{}, world}, *decoded, state};
         if (!ReadPackBodyWorldBody(reader, visitor)) return state.result;
+        if (worldTraceVintage == kCurrentWorldBodyVintageV22) {
+            std::size_t consumed = 0;
+            if (!ReadMusicBody({reader.bytes + reader.offset, reader.size - reader.offset}, &decoded->music, &consumed) ||
+                !reader.Take(consumed))
+                return CurrentWorldBodyDecodeResult::Invalid;
+            world.musicProgram = &decoded->music;
+        }
         if (worldTraceVintage == kCurrentWorldBodyVintageV20 ||
-            (worldTraceVintage == kCurrentWorldBodyVintageV21 && (world.identity.capabilityMask & kWorldCapabilitySignalRelations))) {
+            (UsesSharedInit(worldTraceVintage) && (world.identity.capabilityMask & kWorldCapabilitySignalRelations))) {
             const auto* counts = reader.Take(kPackBytes<HkPackBodyWorldSignalCounts>);
             if (counts == nullptr ||
                 !ParsePackRow<HkPackBodyWorldSignalCounts>(counts, kPackBytes<HkPackBodyWorldSignalCounts>, &world))
@@ -1213,7 +1214,7 @@ CurrentWorldBodyDecodeResult CurrentWorldBodyImage::DecodeWithResult(
             return CurrentWorldBodyDecodeResult::Invalid;
         }
         decoded->Refresh();
-        if (!ValidateCurrentWorldSectionGroupsV1(decoded->view))
+        if (!ValidateMusicPartition(decoded->view) || !ValidateCurrentWorldSectionGroupsV1(decoded->view))
             return CurrentWorldBodyDecodeResult::Invalid;
         impl_ = std::move(decoded);
         return CurrentWorldBodyDecodeResult::Ok;

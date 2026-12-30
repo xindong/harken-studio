@@ -25,6 +25,8 @@ struct TimelineVoiceInstallFacts {
     // A streamed clip on a music track that rejoins its timeline after a
     // starvation instead of resuming late.
     bool timelineResync = false;
+    // Only an owned music property cut may cross the legacy ABI row limit.
+    std::uint32_t musicPathRows = 0;
     VnObjectId soundId{};
     VnObjectId outputBusId{};
     std::uint64_t sourceStartFrame = 0;

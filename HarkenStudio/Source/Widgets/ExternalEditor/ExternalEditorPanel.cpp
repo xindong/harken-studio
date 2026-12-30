@@ -14,6 +14,7 @@
 #include "Widgets/SourceEditor/SourceFilePropertiesView.h"
 #include "Widgets/SourceEditor/SourceRangeEditor.h"
 #include "Widgets/FilterEditor/FilterEditorWidget.h"
+#include "Widgets/TransitionFade/TransitionFadeEditor.h"
 
 #include <QChildEvent>
 #include <QFocusEvent>
@@ -177,6 +178,8 @@ void ExternalEditorPanel::bindSelection(const ExternalEditorSelection& selection
     }
     if (previous == Kind::Filter && selection_.kind != Kind::Filter)
         filter_->bindItem(nullptr);
+    if (previous == Kind::Transition && selection_.kind != Kind::Transition)
+        transition_->clear();
     switch (selection_.kind) {
     case Kind::Binding: {
         const auto selectedCurve = selection.curve;
@@ -203,6 +206,15 @@ void ExternalEditorPanel::bindSelection(const ExternalEditorSelection& selection
         filter_->bindItem(boundItem());
         showContent(filter_);
         break;
+    case Kind::Transition:
+        if (!transition_) {
+            transition_ = new TransitionFadeEditor(this);
+            layout()->addWidget(transition_);
+            connect(transition_, &TransitionFadeEditor::ruleChanged, this, &ExternalEditorPanel::refreshTransition);
+        }
+        transition_->bindRule(selection_.ownerGuid, selection_.transitionEndpoints);
+        refreshTransition();
+        break;
     case Kind::None:
         showContent(nullptr);
         break;
@@ -219,6 +231,7 @@ void ExternalEditorPanel::showContent(QWidget* content)
     if (curvesScroll_) curvesScroll_->setVisible(content == curvesScroll_);
     if (sourceView_) sourceView_->setVisible(content == sourceView_);
     if (filter_) filter_->setVisible(content == filter_);
+    if (transition_) transition_->setVisible(content == transition_);
     updateGeometry();
     emit titleChanged();
 }
@@ -260,6 +273,13 @@ void ExternalEditorPanel::refreshSource()
     sourceProperties_->setSource(selection_.ownerGuid, selection_.sourceEntryId,
         source ? source->sourceId : 0);
     showContent(source ? sourceView_ : nullptr);
+}
+
+void ExternalEditorPanel::refreshTransition()
+{
+    if (selection_.kind != ExternalEditorSelection::Kind::Transition) return;
+    selection_.transitionEndpoints = transition_->endpoints();
+    showContent(transition_->hasRule() ? transition_ : nullptr);
 }
 
 void ExternalEditorPanel::refreshAttenuationReference()
@@ -314,6 +334,10 @@ QVariantMap ExternalEditorPanel::snapshotState() const
         state[QStringLiteral("sourceEntryId")] = selection_.sourceEntryId.toString(QUuid::WithoutBraces);
     } else if (selection_.kind == ExternalEditorSelection::Kind::Filter) {
         state[QStringLiteral("filter")] = true;
+    } else if (selection_.kind == ExternalEditorSelection::Kind::Transition) {
+        state[QStringLiteral("transition")] = true;
+        state[QStringLiteral("transitionSource")] = selection_.transitionEndpoints.source.toString();
+        state[QStringLiteral("transitionTarget")] = selection_.transitionEndpoints.target.toString();
     } else if (selection_.kind == ExternalEditorSelection::Kind::Binding) {
         state[QStringLiteral("bindingHostGuid")] = selection_.curve.hostGuid.toString(QUuid::WithoutBraces);
         state[QStringLiteral("bindingHostClass")] = BindingContractSemantics::hostClassName(selection_.bindingAddress.hostClass);
@@ -348,6 +372,12 @@ void ExternalEditorPanel::restoreState(const QVariantMap& state)
         selection = ExternalEditorSelection::source(owner, state.value(QStringLiteral("sourceEntryId")).toUuid());
     } else if (state.value(QStringLiteral("filter")).toBool()) {
         selection = ExternalEditorSelection::filter(owner);
+    } else if (state.value(QStringLiteral("transition")).toBool()) {
+        const auto endpoint = [&state](const QString& key) {
+            return TransitionEndpoint::fromString(state.value(key).toString()).value_or(TransitionEndpoint::any());
+        };
+        selection = ExternalEditorSelection::transition(owner,
+            {endpoint(QStringLiteral("transitionSource")), endpoint(QStringLiteral("transitionTarget"))});
     } else if (state.contains(QStringLiteral("bindingHostGuid"))) {
         BindingAddress address;
         address.hostClass = BindingContractSemantics::parseHostClass(

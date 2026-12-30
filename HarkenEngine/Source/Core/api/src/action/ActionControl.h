@@ -16,6 +16,7 @@ VnResult QueryActionStep(VnActionFiringHandle firing,
 VnResult ReleaseActionFiring(VnActionFiringHandle firing);
 VnResult StopActionFiring(VnActionFiringHandle firing, uint32_t fadeMs);
 VnResult StopAll(uint32_t fadeMs);
-VnResult PostAction(const VnPostActionDesc* desc, VnActionFiringHandle* outFiring);
+VnResult PostAction(const VnPostActionDesc* desc, VnActionFiringHandle* outFiring,
+                    const int64_t* position = nullptr);
 VnResult PostNamedResidentActionV1(const VnNamedResidentPostV1* desc, uint64_t* outFiring);
 } // namespace harken_api::ActionControl

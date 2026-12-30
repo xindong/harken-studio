@@ -164,39 +164,48 @@ bool OwnsPrivateOrdinaryContinuationSourceTerminal(
     return false;
 }
 
-// A standalone Queue owns these one-shot containers in its program bank.
-// Release the branch after its last Source, without waiting for the Queue to end.
-void RetireEmptyQueueBranch(harken::Engine& engine, const harken::EnginePlayableServiceRow& row,
+// A one-shot wrapper completes with its Sound. The Source may still
+// hold the instance tree until the release fence on a later quantum.
+static harken::PlayableInstanceHandle CompleteQueueBranch(
+    harken::Engine& engine, const harken::EnginePlayableServiceRow& row,
     harken::PlayableInstanceHandle child, std::uint64_t outcomeOrdinal) noexcept {
     if (!row.queueMode || row.parentService.Valid() || row.ownerInstance != row.rootInstance ||
-        child == 0 || child == row.ownerInstance || engine.playableInstances.FirstChild(child) != 0) return;
+        child == 0 || child == row.ownerInstance) return 0;
     auto view = engine.playableInstances.Classify(child);
-    if (!view.live) return;
+    if (!view.live) return 0;
     // Only follow the actual links of a static, single-selection chain.
     auto branch = child;
     for (std::uint32_t depth = 0; view.parent != row.ownerInstance; ++depth) {
         harken::ContainerPlaybackRow playback{};
         if (depth >= harken::kSelectionPathNodeCapacity ||
             !engine.containerPlayback.Capture(view.parent, &playback) ||
-            playback.activeChild != branch || playback.loopLimit != 1 ||
+            (playback.activeChild ? playback.activeChild : playback.lastConsumedChild) != branch ||
+            playback.loopLimit != 1 ||
             (playback.mode != static_cast<std::uint8_t>(harken::ContainerModeV1::Random) &&
-             playback.mode != static_cast<std::uint8_t>(harken::ContainerModeV1::Sequence))) return;
+             playback.mode != static_cast<std::uint8_t>(harken::ContainerModeV1::Sequence))) return 0;
         branch = view.parent;
         view = engine.playableInstances.Classify(branch);
-        if (!view.live) return;
+        if (!view.live) return 0;
     }
-    if (view.kind != harken::PlayableKind::Container) return;
+    if (view.kind != harken::PlayableKind::Container) return 0;
     harken::ContainerPlaybackRow playback{};
     if (!engine.containerPlayback.Capture(branch, &playback) || playback.loopLimit != 1 ||
-        (branch == child && (playback.activeChild != 0 || playback.completedSelections != 1))) return;
+        (branch == child && (playback.activeChild != 0 || playback.completedSelections != 1))) return 0;
     harken::ContainerPlaybackRow queue{};
     if (!CompleteScheduledQueueChild(engine, branch, outcomeOrdinal) ||
         (engine.containerPlayback.Capture(row.ownerInstance, &queue) && queue.activeChild == branch &&
          !ConsumeNaturalContainerChild(engine, row.ownerInstance, branch))) {
         engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
-        return;
+        return 0;
     }
-    (void)RetirePlayableInstanceTree(engine, branch, harken::PlayableTerminalKind::NaturalCompletion);
+    return branch;
+}
+
+void RetireEmptyQueueBranch(harken::Engine& engine, const harken::EnginePlayableServiceRow& row,
+    harken::PlayableInstanceHandle child, std::uint64_t outcomeOrdinal) noexcept {
+    if (!child || engine.playableInstances.FirstChild(child) != 0) return;
+    if (const auto branch = CompleteQueueBranch(engine, row, child, outcomeOrdinal))
+        (void)RetirePlayableInstanceTree(engine, branch, harken::PlayableTerminalKind::NaturalCompletion);
 }
 
 void ObserveVariableControlMemberCompletion(
@@ -229,20 +238,28 @@ void ObserveVariableControlMemberCompletion(
         // Terminal receipts remain authoritative until release. Pending fences
         // and retries stay in the service set after this first wake-up.
         engine.SetPlayableServiceNeedsWork(row, true);
-        if (source.retryAfterMissedEntry) {
+        const auto receipt = completed ? payload.kind : bypass;
+        const bool physicalReturn = receipt == harken::SourceTerminalKind::Parked;
+        if (source.retryAfterMissedEntry || physicalReturn) {
             if (!source.releaseSeen && engine.voices.ReleaseObserved(source.release)) {
                 source.releaseSeen = true;
                 source.releaseSeenAt = observedAudioSequence;
             }
             if (!source.releaseSeen || observedAudioSequence <= source.releaseSeenAt)
                 continue;
+            // A physical return retires only the old producer. The leaf and
+            // its parent still own their original logical completion.
+            if (physicalReturn) {
+                if (auto* member = engine.FindSourcePlayableMember(token, source))
+                    engine.SetPlayableMemberSource(*member, {});
+            }
             if (!engine.playableInstances.ReleaseSourceRetirementHold(source.leaf) ||
                 !engine.sourceTerminals.Release(token))
                 engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
             else engine.ObservePendingVariableSourceTerminalReturn(token, source);
             continue;
         }
-        auto result = completed ? payload.kind : bypass;
+        auto result = receipt;
         if (row.controlReason == harken::PlayableControlReason::StopRequested)
             result = harken::SourceTerminalKind::Stop;
         else if (source.ownerResult != harken::SourceTerminalKind::None)
@@ -254,6 +271,7 @@ void ObserveVariableControlMemberCompletion(
             : result == harken::SourceTerminalKind::Stop
                 ? harken::PlayableTerminalKind::RequestedStop
                 : result == harken::SourceTerminalKind::ProducerFailure ||
+                    result == harken::SourceTerminalKind::Capacity ||
                     result == harken::SourceTerminalKind::IntegrityAbort
                     ? harken::PlayableTerminalKind::Failure
                     : harken::PlayableTerminalKind::ParentCancellation;
@@ -270,7 +288,8 @@ void ObserveVariableControlMemberCompletion(
             ObservePlayableMemberArm(engine, *record);
         }
         const VnResult terminalResult = terminal != harken::PlayableTerminalKind::Failure
-            ? VN_OK : result == harken::SourceTerminalKind::IntegrityAbort
+            ? VN_OK : result == harken::SourceTerminalKind::Capacity ? VN_NO_VOICE
+            : result == harken::SourceTerminalKind::IntegrityAbort
                 ? VN_BAD_STREAM_FILE : VN_RUNTIME_RECREATE_REQUIRED;
         if (terminal == harken::PlayableTerminalKind::Failure) {
             row.controlLifecycle = harken::PlayableControlLifecycle::FailingSourceActive;
@@ -278,7 +297,8 @@ void ObserveVariableControlMemberCompletion(
             row.phase = harken::EnginePlayableStartPhase::Cancelling;
             if (row.Invocation().actionTerminalReason == harken::ActionTerminalReason::None) {
                 row.Invocation().actionTerminalResult = terminalResult;
-                row.Invocation().actionTerminalReason = result == harken::SourceTerminalKind::IntegrityAbort
+                row.Invocation().actionTerminalReason = result == harken::SourceTerminalKind::Capacity
+                    ? harken::ActionTerminalReason::Capacity : result == harken::SourceTerminalKind::IntegrityAbort
                     ? harken::ActionTerminalReason::MediaNotReady : harken::ActionTerminalReason::RuntimeError;
             }
         }
@@ -302,10 +322,21 @@ void ObserveVariableControlMemberCompletion(
             terminal == harken::PlayableTerminalKind::NaturalCompletion) {
             harken::ContainerPlaybackRow playback{};
             if (engine.containerPlayback.Capture(leaf.parent, &playback) &&
-                playback.activeChild == source.leaf &&
-                !ConsumeNaturalContainerChild(engine, leaf.parent, source.leaf)) {
-                engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
-                continue;
+                playback.activeChild == source.leaf) {
+                if (!ConsumeNaturalContainerChild(engine, leaf.parent, source.leaf)) {
+                    engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
+                    continue;
+                }
+                // Multiple selected Sounds may finish before control promotes
+                // the first one. Follow the receipt's actual wrapper chain.
+                if (row.queueMode && leaf.parent != row.ownerInstance && !row.parentService.Valid() &&
+                    !row.Invocation().actionFiring && !row.frontierChildService.Valid()) {
+                    harken::PlayableWorldViewV1 world{};
+                    const harken::ContainerProgramViewV3* program = nullptr;
+                    if (ResolveQueueProgram(engine, row, &world, &program) == QueueProgramResolveStatus::Ok &&
+                        program && IsStandaloneDirectQueue(row, *program))
+                        (void)CompleteQueueBranch(engine, row, leaf.parent, outcomeOrdinal);
+                }
             }
         }
         if (row.queueMode && row.parentService.Valid() && completed &&
@@ -322,6 +353,21 @@ engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
         }
         if (!source.releaseSeen || observedAudioSequence <= source.releaseSeenAt) continue;
 
+        // A short successor can finish before the lane returns its last
+        // timing receipt. Promotion still needs the original leaf and Source.
+        if (terminal == harken::PlayableTerminalKind::NaturalCompletion &&
+            row.queueMode && row.parentService.Valid() && row.queueContinuationPrepared &&
+            !row.queueAbortRequested && row.phase != harken::EnginePlayableStartPhase::Cancelling &&
+            row.variableControlNestedQueueSuccessorInstance == source.leaf &&
+            row.variableControlNestedQueueSuccessorEpoch == source.acceptedEpoch &&
+            row.QueuePayload().queueSuccessorRenderHandle == source.render &&
+            row.QueueFiling().queueDecisionCommitted) {
+            harken::QueueInstanceSnapshot queue{};
+            if (engine.queueInstances.Capture(row.queueInstance, &queue) &&
+                queue.pendingVersion == row.QueueFiling().queueConditional.version &&
+                queue.pendingActivation == harken::ConditionalQueueActivation::Activated)
+                continue;
+        }
         // Drop every membership reference before releasing the original leaf
         // hold. Accepted selection descriptors remain available for retarget.
         if (auto* record = engine.FindSourcePlayableMember(token, source)) {
@@ -377,13 +423,24 @@ bool RestoreDeferredQueueSourceObservation(
             arm.renderGeneration == row.arm.renderGeneration) {
             const auto& source = member.completion;
             harken::RetiredQueueSourceProof retired{};
-            if (source.resourcesRetired && source.completedSource.kind == harken::SourceTerminalKind::Natural &&
-                source.sourceCompletionSequence != 0 && source.sourceReleaseSequence != 0 &&
-                source.sourceReleaseSequence < engine.mixer.BlocksRendered() &&
-                source.sourceRender == row.renderHandle) {
+            if (source.completedSource.kind == harken::SourceTerminalKind::Natural &&
+                source.sourceCompletionSequence != 0 && source.sourceRender == row.renderHandle) {
                 const bool knownSource = row.QueuePayload().queueCurrentScheduleLeafCount <= 1u &&
                     harken::IsBoundKnownCompletionPredicate(row.QueuePayload().queueCurrentCompletion);
-                if (knownSource && !CaptureRetiredQueueSourceProof(engine, row, &retired)) return false;
+                // Direct refill and deferred retry use the same release proof.
+                // The old member keeps its Source until the resource fence.
+                if (!source.resourcesRetired) {
+                    harken::PlayableWorldViewV1 world{};
+                    const harken::ContainerProgramViewV3* program = nullptr;
+                    if (!knownSource || !row.queueSignalOnlyNoOverlap || row.queueNaturalEnd ||
+                        row.queueContinuationPrepared || row.queueAbortRequested ||
+                        row.controlLifecycle != harken::PlayableControlLifecycle::Active ||
+                        ResolveQueueProgram(engine, row, &world, &program) != QueueProgramResolveStatus::Ok ||
+                        !program || !IsStandaloneDirectQueue(row, *program)) return false;
+                } else if (!source.sourceReleaseSequence ||
+                    source.sourceReleaseSequence >= engine.mixer.BlocksRendered()) return false;
+                if (knownSource && (!CaptureRetiredQueueSourceProof(engine, row, &retired) ||
+                    retired.logicalCompletionSequence != source.sourceCompletionSequence)) return false;
                 *observation = {};
                 observation->state = harken::ArmState::Tombstoned;
                 observation->startedBlockSequence = source.sourceStartedBlockSequence;
@@ -676,9 +733,7 @@ void ServiceImmediateLaneReceipts(harken::Engine& engine,
                 !MarkQueueFutureGroupsCancelled(engine, attempt))
                 continue;
             if (!ReleaseInitialQueueCoordinator(engine, attempt)) continue;
-            if (engine.initialQueueEntryDecisionOwnerCount != 0 &&
-                engine.initialQueueEntryDecisionOwnersScratch[0].root ==
-                    attempt.root &&
+            if (HasInitialQueueEntryDecisionOwners(engine, attempt.root) &&
                 !ReleaseInitialQueueEntryDecisionOwners(engine,
                     attempt.root)) continue;
             if (privateCleanupFinished) {
@@ -885,9 +940,7 @@ void ServiceImmediateLaneReceipts(harken::Engine& engine,
             MarkPrivateImmediateEntryPinsRetired(engine, attempt.lane);
             attempt.lane = {};
             if (!ReleaseInitialQueueCoordinator(engine, attempt)) continue;
-            if (engine.initialQueueEntryDecisionOwnerCount != 0 &&
-                engine.initialQueueEntryDecisionOwnersScratch[0].root ==
-                    attempt.root &&
+            if (HasInitialQueueEntryDecisionOwners(engine, attempt.root) &&
                 !ReleaseInitialQueueEntryDecisionOwners(engine,
                     attempt.root)) continue;
             // An already committed or missed gate needs retirement, not another abort.
@@ -1328,8 +1381,7 @@ void ServiceImmediateLaneReceipts(harken::Engine& engine,
             if (plainRoot != engine.playableServices.end() && HasPlainInitialQueueCurrentLane(attempt, *plainRoot)) {
                 auto* resource = ResolvePlainInitialForwardedResource(engine, *plainRoot, true, true);
                 if (resource != nullptr && resource->pendingImmediateRetry && resource->frontierArmPin.Valid() &&
-                    resource->queueNaturalEnd && !resource->queueSignalOnlyNoOverlap &&
-                    resource->QueuePayload().queueCurrentScheduleLeafCount == 1 &&
+                    HasSingleInitialQueueCurrent(*resource) &&
                     harken::IsBoundKnownCompletionPredicate(resource->QueuePayload().queueCurrentCompletion) &&
                     resource->QueuePayload().queueCurrentScheduleBase < engine.PlayableMemberCount()) {
                     const auto& physical = engine.ReadPlayableMember(resource->QueuePayload().queueCurrentScheduleBase).completion;
@@ -1352,8 +1404,7 @@ void ServiceImmediateLaneReceipts(harken::Engine& engine,
             if (attempt.originalLaneDemand.groups == 0 && attempt.originalLaneDemand.members == 0 &&
                 attempt.entryEventCount == 1 && !attempt.QueueCoordinators().initialQueueCoordinator.Valid() &&
                 member.PendingImmediateCohortRoot() == attempt.root &&
-                member.queueNaturalEnd && !member.queueSignalOnlyNoOverlap &&
-                member.QueuePayload().queueCurrentScheduleLeafCount == 1 && member.frontierArmPin.Valid() &&
+                HasSingleInitialQueueCurrent(member) && member.frontierArmPin.Valid() &&
                 !member.pendingImmediateRetry &&
                 !member.frontierArmPin.Release(observedAudioSequence))
                 engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);

@@ -53,6 +53,7 @@ enum class CurrentWorldBuildDiagnosticKind
 {
     Definition,
     Container,
+    Capability,
     Action,
 };
 
@@ -79,6 +80,7 @@ struct CurrentWorldBuildOptions
     const EditorUtils::ActionTargetLookup* actionLookup = nullptr;
     bool emitEmptySignalTables = false;
     bool validatePackResources = false;
+    bool packPrograms = true;
     BindingRuntimeLowering* bindingLowering = nullptr;
     std::map<harken::studio::types::ObjectId, RuntimeCapabilityEntry>* bindingCapabilities = nullptr;
     std::vector<CurrentWorldBuildDiagnostic>* loweringDiagnostics = nullptr;

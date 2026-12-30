@@ -445,7 +445,8 @@ void expectCanonicalPackParsesWithPartition(const QString& path)
                   static_cast<std::uint64_t>(bytes.size()), &image))
         << path.toStdString();
     EXPECT_TRUE(image.hasPartition) << path.toStdString();
-    EXPECT_EQ(harken::studio::build::kCanonicalDefinitionPartitionBodyVintage,
+    EXPECT_EQ(image.packKind == HK_PACK_KIND_INIT ? harken::studio::build::kInitPartitionBodyVintage
+                                                  : harken::studio::build::kContentPartitionBodyVintage,
               image.partitionHeader.bodyVintage)
         << path.toStdString();
 }
@@ -1867,7 +1868,7 @@ TEST(ProjectPackExport, ExportsContainerAndVariableProjectDeterministically)
         selection->mode = modes[i];
         selection->playType = (i == 2 || i == 4)
             ? harken::studio::SelectionPlayType::Queue : harken::studio::SelectionPlayType::Single;
-        selection->transitions.rules.front().exitTiming = harken::studio::TransitionExitTiming::Immediate;
+        selection->transitions.rules.front().exitAt = harken::studio::TransitionExitAt::Immediate;
         selection->behavior.memoryScope = (i == 2 || i >= 4)
             ? harken::studio::SelectionMemoryScope::PerEmitter : harken::studio::SelectionMemoryScope::Global;
         if (i == 1) selection->behavior.discipline = harken::studio::RandomDiscipline::Shuffle;

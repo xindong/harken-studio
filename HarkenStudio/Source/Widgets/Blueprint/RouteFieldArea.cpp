@@ -65,10 +65,22 @@ RouteFieldArea::RouteFieldArea(const QUuid& object, Place place, NodeContentFiel
     : object_(object), place_(place), shown_(shown), info_(contentOf(object)),
       waveform_(std::make_unique<NodeWaveform>())
 {
-    const auto* item = ProjectManager::instance().findItemByGuid(object);
-    editor_ = new NodeContentEditor(info_, shown, 0);
-    editor_->setContext(object.toString(QUuid::WithoutBraces));
-    tagNodeContentEditor(*editor_, item);
+    createEditor();
+    refreshMetrics();
+    refresh();
+}
+
+RouteFieldArea::~RouteFieldArea() = default;
+
+void RouteFieldArea::createEditor()
+{
+    if (proxy_) {
+        finishEditing(true);
+        proxy_->hide();
+        proxy_->deleteLater();
+    }
+    editor_ = new NodeContentEditor(info_, shown_, 0);
+    tagNodeContentEditor(*editor_, ProjectManager::instance().findItemByGuid(object_));
     proxy_ = new QGraphicsProxyWidget(this);
     proxy_->setWidget(editor_);
     connect(editor_, &NodeContentEditor::editBegan, this, &RouteFieldArea::beginEdit);
@@ -83,11 +95,7 @@ RouteFieldArea::RouteFieldArea(const QUuid& object, Place place, NodeContentFiel
         finishEdit(true);
     });
     connect(editor_, &NodeContentEditor::contentSizeChanged, this, &RouteFieldArea::updateSize);
-    refreshMetrics();
-    refresh();
 }
-
-RouteFieldArea::~RouteFieldArea() = default;
 
 QSizeF RouteFieldArea::panelRoom()
 {
@@ -122,7 +130,11 @@ void RouteFieldArea::setShownFields(NodeContentFields fields)
 void RouteFieldArea::refresh()
 {
     const auto info = contentOf(object_);
-    if (info != info_) {
+    if (info.fields() != info_.fields()) { // the editor only has the fields it was made for
+        info_ = info;
+        createEditor();
+        refreshMetrics();
+    } else if (info != info_) {
         info_ = info;
         editor_->setValues(info);
     }

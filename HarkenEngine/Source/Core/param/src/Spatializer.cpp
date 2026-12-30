@@ -359,7 +359,7 @@ Spatializer::Spatializer(const EngineConfig& config)
 Spatializer::Spatializer(const EngineConfig& config, std::uint32_t initialVoiceRows) {
     m_profileGenerations.resize(kInitialAttenuationProfileSlots);
     m_profileOccupied.resize(kInitialAttenuationProfileSlots);
-    if (!m_mirrors.Reserve(config.voiceCapacity.Render()) ||
+    if (!m_mirrors.Reserve(config.VoiceSourceCapacity()) ||
         !m_profiles.Reserve(kInitialAttenuationProfileSlots) ||
         !m_retainRing.Reserve(RetainCapacity(config)) ||
         !PrepareVoiceStorage(initialVoiceRows)) throw harken::detail::LogicPreparationFailure{};

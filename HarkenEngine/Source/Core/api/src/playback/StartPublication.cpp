@@ -363,7 +363,7 @@ void TransferFrontierLeafResource(harken::Engine& engine,
 
 harken::EnginePlayableServiceRow* ResolvePlainInitialForwardedResource(
     harken::Engine& engine, const harken::EnginePlayableServiceRow& root,
-    bool requirePending, bool allowRetiredRetry) noexcept {
+    bool requirePending, bool allowRetiredRetry, std::uint64_t stoppedRootEpoch) noexcept {
     const auto* wrapper = &root;
     for (std::size_t depth = 0; depth < engine.playableServices.size(); ++depth) {
         if (!wrapper->InvocationValid() || wrapper->invocation != root.invocation ||
@@ -386,7 +386,9 @@ harken::EnginePlayableServiceRow* ResolvePlainInitialForwardedResource(
         if (child == nullptr || child == wrapper || !child->InvocationValid() ||
             child->invocation != root.invocation || child->invocationGeneration != root.invocationGeneration ||
             engine.ResolvePlayableService(child->parentService) != wrapper ||
-            !owner.live || owner.scheduleEpoch != wrapper->ownerEpoch) return nullptr;
+            !owner.live || owner.scheduleEpoch !=
+                (wrapper == &root && stoppedRootEpoch != 0 ? stoppedRootEpoch : wrapper->ownerEpoch))
+            return nullptr;
         const auto childOwner = engine.playableInstances.Classify(child->ownerInstance);
         if (!childOwner.live || childOwner.scheduleEpoch != child->ownerEpoch ||
             childOwner.parent != wrapper->ownerInstance ||
@@ -444,8 +446,7 @@ harken::EnginePlayableServiceRow* ResolvePlainInitialForwardedResource(
                 installed.target == child->schedule.runtimeProgram.program->payloads[0].target)
                 return child;
             if (!allowRetiredRetry || !child->pendingImmediateRetry ||
-                !child->queueNaturalEnd || child->queueSignalOnlyNoOverlap ||
-                !child->HasFeatureArrays() || child->QueuePayload().queueCurrentScheduleLeafCount != 1 ||
+                !HasSingleInitialQueueCurrent(*child) ||
                 !harken::IsBoundKnownCompletionPredicate(child->QueuePayload().queueCurrentCompletion) ||
                 !engine.voices.ReleaseObserved(child->releaseObserver) ||
                 engine.voices.Resolve(child->renderHandle) != nullptr) return nullptr;
@@ -954,24 +955,34 @@ bool BindSinglePlayableProgram(harken::Engine& engine, harken::EnginePlayableSer
 
 bool FreezeInitialQueuePrograms(harken::Engine& engine, harken::EnginePlayableServiceRow& row) noexcept {
     if (!row.queueMode || row.QueuePayload().queueCurrentProgramBank != nullptr) return true;
-    if (row.scheduleTerminalChild != nullptr && row.scheduleLeafCount == 0 &&
-        row.QueuePayload().queueCurrentScheduleLeafCount == 0 && !row.arm.Valid() && row.renderHandle == 0) {
-        const auto& record = *row.scheduleTerminalChild;
-        const auto* child = engine.ResolvePlayableService(record.service);
-        // This Queue delegates its audible current to a real child service.
-        // The child attempts freeze their own physical programs.
-        return row.actionPrepared && row.ordinaryLifecycleOwned && row.InvocationValid() &&
-            !row.variableControlInstance.Valid() && !row.zeroWorkMarker && !row.hasZeroWorkCompletion &&
-            !record.logicalComplete && !record.resourcesReleased && !record.lifecycleOwned &&
-            child != nullptr && child->actionPrepared &&
-            (child->root.kind == harken::PlayableKindV1::Sound ||
-              (child->scheduleAggregate != nullptr && (child->root.kind == harken::PlayableKindV1::Track ||
-               child->root.kind == harken::PlayableKindV1::Segment)) ||
-            (child->root.kind == harken::PlayableKindV1::Container &&
-                (child->variableControlInstance.Valid() || child->queueMode || child->ordinaryLifecycleOwned || child->scheduleLeafCount != 0 || child->arm.Valid()))) &&
-            child->ownerInstance == record.service.owner && child->ownerEpoch == record.service.epoch &&
-            engine.ResolvePlayableService(child->parentService) == &row &&
-            child->invocation == row.invocation && child->invocationGeneration == row.invocationGeneration;
+    if ((row.scheduleTerminalChild != nullptr || (row.frontierChildService.Valid() && row.schedule.eventCount == 0)) &&
+        row.scheduleLeafCount == 0 && row.QueuePayload().queueCurrentScheduleLeafCount == 0 &&
+        !row.arm.Valid() && row.renderHandle == 0) {
+        // A forwarding Queue can reach the separately prepared terminal through other containers.
+        const auto* parent = &row;
+        for (std::size_t depth = 0; depth < engine.playableServices.size(); ++depth) {
+            if (!parent->actionPrepared || !parent->ordinaryLifecycleOwned || !parent->InvocationValid() ||
+                parent->variableControlInstance.Valid() || parent->zeroWorkMarker || parent->hasZeroWorkCompletion)
+                return false;
+            const auto* record = parent->scheduleTerminalChild.get();
+            const auto* child = engine.ResolvePlayableService(record ? record->service : parent->frontierChildService);
+            if (child == nullptr || !child->actionPrepared || engine.ResolvePlayableService(child->parentService) != parent ||
+                child->invocation != row.invocation || child->invocationGeneration != row.invocationGeneration)
+                return false;
+            if (record != nullptr)
+                return !record->logicalComplete && !record->resourcesReleased && !record->lifecycleOwned &&
+                    (child->root.kind == harken::PlayableKindV1::Sound ||
+                     (child->scheduleAggregate != nullptr && (child->root.kind == harken::PlayableKindV1::Track ||
+                      child->root.kind == harken::PlayableKindV1::Segment)) ||
+                     (child->root.kind == harken::PlayableKindV1::Container &&
+                        (child->variableControlInstance.Valid() || child->queueMode || child->ordinaryLifecycleOwned ||
+                         child->scheduleLeafCount != 0 || child->arm.Valid())));
+            if (child->root.kind != harken::PlayableKindV1::Container || child->arm.Valid() ||
+                child->renderHandle != 0 || child->scheduleLeafCount != 0 || child->schedule.eventCount != 0)
+                return false;
+            parent = child;
+        }
+        return false;
     }
     const auto bases = StorageBasesForRow(engine, row);
     harken::QueueScheduleShape shape{};
@@ -1101,15 +1112,18 @@ void CapturePlayablePlaybackEnd(harken::Engine& engine, std::uint32_t ledgerSlot
     harken::MonitorVoicePlaybackEnd end{};
     const auto leaf = engine.ledger.CaptureMonitorPlaybackEnd(ledgerSlot, &end);
     if (leaf == 0 || end.audioBlock > observedAudioSequence) return;
+    if (end.kind == harken::SourceTerminalKind::Parked) return;
     const auto kind = end.kind == harken::SourceTerminalKind::Natural
         ? harken::PlayableTerminalKind::NaturalCompletion
         : end.kind == harken::SourceTerminalKind::Stop
             ? harken::PlayableTerminalKind::RequestedStop
-            : end.kind == harken::SourceTerminalKind::ProducerFailure ||
+            : end.kind == harken::SourceTerminalKind::Capacity ||
+          end.kind == harken::SourceTerminalKind::ProducerFailure ||
                 end.kind == harken::SourceTerminalKind::IntegrityAbort
                 ? harken::PlayableTerminalKind::Failure
                 : harken::PlayableTerminalKind::ParentCancellation;
     const auto result = kind != harken::PlayableTerminalKind::Failure ? VN_OK
+        : end.kind == harken::SourceTerminalKind::Capacity ? VN_NO_VOICE
         : end.kind == harken::SourceTerminalKind::IntegrityAbort
             ? VN_BAD_STREAM_FILE : VN_RUNTIME_RECREATE_REQUIRED;
     engine.playableInstances.RecordPlaybackEnd(leaf, end.audioBlock, end.frame,
@@ -2020,7 +2034,9 @@ void ServiceSourceStartLanes(harken::Engine& engine, harken::EnginePlayableServi
             ++it;
             continue;
         }
-        if (!engine.ReturnSourceStartLane(held.sourceArm, held.source)) {
+        // Only deferred sources borrow a separate source lifetime. A fixed
+        // resident queue start is fully pinned by its lane and arm readers.
+        if (held.sourceArm.Valid() && !engine.ReturnSourceStartLane(held.sourceArm, held.source)) {
             engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
             return;
         }

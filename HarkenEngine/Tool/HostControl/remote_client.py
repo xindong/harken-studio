@@ -21,8 +21,8 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import harken_wire as wire
 
-SCALAR_FMT = {"u16": "<H", "u32": "<I", "u64": "<Q", "i32": "<i", "f32": "<f"}
-SCALAR_SIZE = {"u16": 2, "u32": 4, "u64": 8, "i32": 4, "f32": 4}
+SCALAR_FMT = {"u16": "<H", "u32": "<I", "u64": "<Q", "i64": "<q", "i32": "<i", "f32": "<f", "f64": "<d"}
+SCALAR_SIZE = {"u16": 2, "u32": 4, "u64": 8, "i64": 8, "i32": 4, "f32": 4, "f64": 8}
 
 VN_OK = 0
 
@@ -190,12 +190,16 @@ def encode_command(name, *args):
         if kind in ("out", "outu32"):
             out_count += 1
             continue
+        if kind == "outstruct":
+            continue
         if kind == "outrows":
             has_rows = True
             continue
         value = next(arg_iter)
         if kind == "u64":
             payload += struct.pack("<Q", value)
+        elif kind == "i64":
+            payload += struct.pack("<q", value)
         elif kind == "u32":
             payload += struct.pack("<I", value)
         elif kind == "f32":
@@ -207,12 +211,44 @@ def encode_command(name, *args):
         elif kind == "desc":
             values, sections = value
             payload += encode_desc(param["type"], values, sections)
+        elif kind == "postactiondesc":
+            # ReadObjectId consumes canonical bytes, unlike a mirrored C descriptor.
+            action = value["actionId"]
+            payload += struct.pack(">QQ", action.get("high", 0), action.get("low", 0))
+            payload += struct.pack("<QQ", value.get("emitter", 0), value.get("callerSeed", 0))
         elif kind == "polydesc":
             raw = bytes(value)
             payload += struct.pack("<I", len(raw)) + raw
         else:
             raise WireProtocolError("unknown wire kind %s" % kind)
     return payload, out_count, has_rows
+
+
+def unpack_output(type_name, blob, offset):
+    """Read the field sequence emitted by gen_wire.outstruct_write_lines."""
+    if type_name == "VnObjectId":
+        if offset + 16 > len(blob):
+            raise WireProtocolError("truncated output ObjectId")
+        high, low = struct.unpack_from(">QQ", blob, offset)
+        return {"high": high, "low": low}, offset + 16
+    row = {}
+    for field, spec in wire.TYPES[type_name]["fields"]:
+        if isinstance(spec, str) and spec in SCALAR_FMT:
+            if offset + SCALAR_SIZE[spec] > len(blob):
+                raise WireProtocolError("truncated output field %s" % field)
+            row[field] = struct.unpack_from(SCALAR_FMT[spec], blob, offset)[0]
+            offset += SCALAR_SIZE[spec]
+        elif isinstance(spec, dict) and "struct" in spec:
+            row[field], offset = unpack_output(spec["struct"], blob, offset)
+        elif isinstance(spec, dict) and "array" in spec and spec["array"][0] == "u8":
+            end = offset + spec["array"][1]
+            if end > len(blob):
+                raise WireProtocolError("truncated output array %s" % field)
+            row[field] = bytes(blob[offset:end])
+            offset = end
+        else:
+            raise WireProtocolError("unsupported output field %s" % field)
+    return row, offset
 
 
 def unpack_rows(type_name, blob):
@@ -224,14 +260,12 @@ def unpack_rows(type_name, blob):
         raise WireProtocolError(
             "row section length %d is not a multiple of %s stride %d"
             % (len(blob), type_name, stride))
-    scalar_fmt = {"u16": "<H", "u32": "<I", "u64": "<Q",
-                  "i32": "<i", "f32": "<f"}
     rows = []
     for base in range(0, len(blob), stride):
         row = {}
         for fname, (offset, spec) in fields.items():
-            if isinstance(spec, str) and spec in scalar_fmt:
-                row[fname] = struct.unpack_from(scalar_fmt[spec], blob,
+            if isinstance(spec, str) and spec in SCALAR_FMT:
+                row[fname] = struct.unpack_from(SCALAR_FMT[spec], blob,
                                                 base + offset)[0]
         rows.append(row)
     return rows
@@ -324,11 +358,12 @@ class RemoteClient:
     def call(self, name, *args):
         """Mirrors one C API call. Positional args follow the table
         signature; wire kinds map to python values:
-          u64/u32 -> int, f32 -> float, vec3 -> (x, y, z),
+          i64/u64/u32 -> int, f32 -> float, vec3 -> (x, y, z),
           string -> str or None,
           desc -> (values_dict, sections_dict),
+          postactiondesc -> dict with actionId and optional emitter/callerSeed,
           polydesc -> raw struct bytes,
-          out params (out / outu32 / outrows) are omitted (returned
+          out params (out / outu32 / outrows / outstruct) are omitted (returned
           instead).
         Returns (VnResult, [out values]); a function with an outrows param
         appends the decoded row section (raw bytes) as the last out value
@@ -355,6 +390,11 @@ class RemoteClient:
             (row_bytes,) = struct.unpack_from("<I", reply, offset)
             offset += 4
             outs.append(bytes(reply[offset:offset + row_bytes]))
+        for param in fn.get("params", []):
+            if param["wire"] != "outstruct":
+                continue
+            row, offset = unpack_output(param["type"], reply, offset)
+            outs.append(row)
         return result, outs
 
     def check(self, name, *args):

@@ -1,3 +1,4 @@
+#include "Support/ProjectPlatformTestUtils.h"
 #include "Tooling/Harkenizer/Core/CanonicalPackSetExport.h"
 #include "Core/Components/VSelection.h"
 #include "Core/ActionManager.h"
@@ -236,6 +237,21 @@ protected:
         for (const auto& record : records)
             if (record.objectGuid == action->guid()) return record.outputPath;
         return {};
+    }
+
+    // A Pack holds every Action its own Action posts, so this grows the Pack of `owner`.
+    ProjectItem* postAnotherAction(ProjectItem* owner)
+    {
+        auto& steps = owner->comp<VAction>()->steps;
+        auto* posted = manager().createItem(nullptr, QStringLiteral("Posted%1").arg(steps.size()), ProjectItem::Type::Action);
+        VActionStep play;
+        play.targetGuid = sound->guid();
+        posted->comp<VAction>()->steps.push_back(play);
+        VActionStep post;
+        post.type = VActionStep::Type::PostAction;
+        post.targetGuid = posted->guid();
+        steps.push_back(post);
+        return posted;
     }
 
     QMap<QString, QByteArray> publicationBytes(const QString& path, ProjectPlatformId id)
@@ -655,22 +671,9 @@ TEST_F(ProjectPlatformBuild, WaveformDirOccupiedBlocksBuildEvenWithoutMedia)
 
 TEST_F(ProjectPlatformBuild, CapacityGrowthPreflightsAndApprovesUnaffectedPackRewrites)
 {
-    auto attachSource = [&](ProjectItem* item) {
-        auto* component = item->comp<VSound>();
-        component->sources.plain.entries = {{QUuid::createUuid(), source.sourceID, {}}};
-        component->sources.plain.active = component->sources.plain.entries.front().entryId;
-        item->sourceID = source.sourceID;
-    };
-    auto* container = manager().createItem(layer, QStringLiteral("GrowSeq"), ProjectItem::Type::Container);
-    ASSERT_NE(container, nullptr);
-    auto* child = manager().createItem(container, QStringLiteral("GrowSound0"), ProjectItem::Type::Sound);
-    ASSERT_NE(child, nullptr);
-    attachSource(child);
     auto* growAction = manager().createItem(nullptr, QStringLiteral("PlayGrow"), ProjectItem::Type::Action);
     ASSERT_NE(growAction, nullptr);
-    VActionStep growStep;
-    growStep.targetGuid = container->guid();
-    growAction->comp<VAction>()->steps.push_back(growStep);
+    postAnotherAction(growAction);
 
     const QDir root(directory.filePath("Delivery"));
     ProjectPackBuildService::Request request;
@@ -679,13 +682,9 @@ TEST_F(ProjectPlatformBuild, CapacityGrowthPreflightsAndApprovesUnaffectedPackRe
     request.options.snapshot = ProjectBuildSnapshot::capture(project());
     ASSERT_TRUE(ProjectPackBuildService::run(request).allPlatformsSucceeded);
 
-    // Exceed default maxChildrenPerContainer (64) in PlayGrow so harmonizePublicationCapacity
+    // Exceed default maxActionDefinitions (64) in PlayGrow so harmonizePublicationCapacity
     // must rewrite the otherwise untouched PlayTone.bytes pack as well.
-    for (int i = 1; i <= 65; ++i) {
-        auto* extra = manager().createItem(container, QStringLiteral("GrowSound%1").arg(i), ProjectItem::Type::Sound);
-        ASSERT_NE(extra, nullptr);
-        attachSource(extra);
-    }
+    while (growAction->comp<VAction>()->steps.size() < 64) postAnotherAction(growAction);
     request.options.snapshot = ProjectBuildSnapshot::capture(project());
 
     const QString untouchedPack = root.filePath("Android_Low/PlayTone.bytes");
@@ -795,22 +794,9 @@ TEST_F(ProjectPlatformBuild, BusyWaveformLockDuringPreflightDoesNotFailFinalizat
 
 TEST_F(ProjectPlatformBuild, ShrunkPackPreviousCapacityMergesDuringPreflight)
 {
-    auto attachSource = [&](ProjectItem* item) {
-        auto* component = item->comp<VSound>();
-        component->sources.plain.entries = {{QUuid::createUuid(), source.sourceID, {}}};
-        component->sources.plain.active = component->sources.plain.entries.front().entryId;
-        item->sourceID = source.sourceID;
-    };
-    auto* container = manager().createItem(layer, QStringLiteral("ShrinkSeq"), ProjectItem::Type::Container);
-    ASSERT_NE(container, nullptr);
-    auto* child0 = manager().createItem(container, QStringLiteral("ShrinkSound0"), ProjectItem::Type::Sound);
-    ASSERT_NE(child0, nullptr);
-    attachSource(child0);
     auto* growAction = manager().createItem(nullptr, QStringLiteral("PlayShrink"), ProjectItem::Type::Action);
     ASSERT_NE(growAction, nullptr);
-    VActionStep step;
-    step.targetGuid = container->guid();
-    growAction->comp<VAction>()->steps.push_back(step);
+    postAnotherAction(growAction);
 
     const QDir root(directory.filePath("Delivery"));
     ProjectPackBuildService::Request fullReq;
@@ -826,12 +812,7 @@ TEST_F(ProjectPlatformBuild, ShrunkPackPreviousCapacityMergesDuringPreflight)
     const QByteArray smallToneBytes = bytes(toneBytesPath);
     const QByteArray smallToneJson = bytes(toneJsonPath);
     std::vector<ProjectItem*> extras;
-    for (int i = 1; i <= 65; ++i) {
-        auto* extra = manager().createItem(container, QStringLiteral("ShrinkSound%1").arg(i), ProjectItem::Type::Sound);
-        ASSERT_NE(extra, nullptr);
-        attachSource(extra);
-        extras.push_back(extra);
-    }
+    while (growAction->comp<VAction>()->steps.size() < 64) extras.push_back(postAnotherAction(growAction));
     ProjectPackBuildService::Request growReq;
     growReq.outputRoot = root.path();
     growReq.platforms = {Platforms::idString(low)};
@@ -848,7 +829,8 @@ TEST_F(ProjectPlatformBuild, ShrunkPackPreviousCapacityMergesDuringPreflight)
     };
     ASSERT_NO_FATAL_FAILURE(restoreFile(toneBytesPath, smallToneBytes));
     ASSERT_NO_FATAL_FAILURE(restoreFile(toneJsonPath, smallToneJson));
-    // Shrink PlayShrink back to 1 child and run updateSelectedOnly on PlayShrink alone.
+    // Shrink PlayShrink back to one posted Action and run updateSelectedOnly on PlayShrink alone.
+    growAction->comp<VAction>()->steps.resize(1);
     for (ProjectItem* extra : extras)
         ASSERT_TRUE(manager().deleteItem(extra));
 
@@ -933,6 +915,74 @@ TEST_F(ProjectPlatformBuild, ObsoletePlatformEmptyDirectoryRemovalIsApproved)
     ASSERT_TRUE(cleaned.allPlatformsSucceeded) << cleaned.preflightError.toStdString();
     ASSERT_TRUE(cleaned.finalizationResult.success) << cleaned.finalizationResult.error.toStdString();
     EXPECT_FALSE(QFileInfo::exists(root.filePath("Android_High")));
+}
+
+TEST_F(ProjectPlatformBuild, ChangesElsewhereLeaveAPackAsItIs)
+{
+    std::vector<std::pair<ProjectItem*, ProjectItem*>> others;
+    for (const uint32_t id : {102, 103, 104}) {
+        auto* tone = manager().createItem(layer, QStringLiteral("Tone%1").arg(id), ProjectItem::Type::Sound);
+        HarkenTest::setSharedSoundSource(*tone, addAsset(id, 0.2f).sourceID);
+        auto* play = manager().createItem(nullptr, QStringLiteral("Play%1").arg(id), ProjectItem::Type::Action);
+        VActionStep step;
+        step.targetGuid = tone->guid();
+        play->comp<VAction>()->steps.push_back(step);
+        others.emplace_back(tone, play);
+    }
+    // Losing the lowest id is what used to renumber everything else.
+    std::sort(others.begin(), others.end(), [](const auto& a, const auto& b) { return a.first->runtimeId() < b.first->runtimeId(); });
+    const auto failures = [&] {
+        ProjectPackBuildService::Request request;
+        request.outputRoot = directory.filePath("Delivery");
+        request.platforms = {Platforms::idString(low)};
+        request.options.snapshot = ProjectBuildSnapshot::capture(project());
+        const auto built = ProjectPackBuildService::run(request).platforms.front();
+        QStringList names;
+        for (const auto& record : built.records)
+            if (!record.success) names.append(record.packName);
+        EXPECT_EQ(built.result.success, names.isEmpty()) << built.result.error.toStdString();
+        return names;
+    };
+    const auto unrelated = [&] {
+        return directoryContents(directory.filePath("Delivery"), {"PlayTone.*", others.back().second->name() + ".*"});
+    };
+    ASSERT_EQ(failures(), QStringList{});
+    const auto before = unrelated();
+    const auto [tone, play] = others.front();
+    play->comp<VAction>()->steps.emplace_back();
+    EXPECT_EQ(failures(), QStringList{play->name()});
+    EXPECT_EQ(unrelated(), before);
+    ASSERT_TRUE(manager().deleteItem(play));
+    ASSERT_TRUE(manager().deleteItem(tone));
+    EXPECT_EQ(failures(), QStringList{});
+    EXPECT_EQ(unrelated(), before);
+}
+
+TEST_F(ProjectPlatformBuild, ExportingOneActionGivesTheSamePacksAsExportingAll)
+{
+    auto* tone = manager().createItem(layer, "Second", ProjectItem::Type::Sound);
+    HarkenTest::setSharedSoundSource(*tone, addAsset(102, 0.2f).sourceID);
+    auto* play = manager().createItem(nullptr, "PlaySecond", ProjectItem::Type::Action);
+    VActionStep step;
+    step.targetGuid = tone->guid();
+    play->comp<VAction>()->steps.push_back(step);
+    IPCServer server(nullptr);
+    server.setProjectManager(&manager());
+    server.setAppState(IPCServer::AppState::Ready);
+    const auto exportPack = [&](const char* folder, const QString& actionName) {
+        QJsonObject args{{"output_path", directory.filePath(folder)}, {"platform_id", Platforms::idString(low)}};
+        if (!actionName.isEmpty()) args.insert("action_name", actionName);
+        EXPECT_TRUE(server.dispatchCommand("export_pack", args).value("result").toObject().contains("run_id"));
+        server.waitForPendingOperations();
+        const auto status = server.dispatchCommand("get_pack_build_status", {}).value("result").toObject();
+        EXPECT_EQ(status.value("state"), QStringLiteral("succeeded"))
+            << QJsonDocument(status).toJson(QJsonDocument::Compact).toStdString();
+        return directoryContents(directory.filePath(folder), {"*.bytes", "*.json"});
+    };
+    const auto all = exportPack("All", {});
+    for (const auto* action : {action, play}) EXPECT_EQ(exportPack("All", action->name()), all);
+    EXPECT_EQ(exportPack("Single", play->name()).size(), 4);
+    EXPECT_EQ(exportPack("Single", {}), all);
 }
 
 TEST_F(ProjectPlatformBuild, CompetingOutputRequestsDoNotChangePublishedPairs)

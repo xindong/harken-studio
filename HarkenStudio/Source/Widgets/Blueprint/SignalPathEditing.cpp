@@ -125,6 +125,26 @@ bool applyBusSendStates(const std::vector<BusSendState>& states)
     return true;
 }
 
+// Whether both hold the same rows in the same order. The numbers behind them may differ: undoing a later step
+// closes gaps in the order and does not give back the ordinals that the step used up.
+bool sameLists(const SelectionData& a, const SelectionData& b)
+{
+    const auto sameTable = [&](const SelectionTable& first, const SelectionTable& second) {
+        return first.occurrenceRows() == second.occurrenceRows() && first.matchRows == second.matchRows
+            && first.mixing(a.blendAxes).toJson() == second.mixing(b.blendAxes).toJson();
+    };
+    const auto sameMode = [&](const SelectionModeTables& first, const SelectionModeTables& second) {
+        return sameTable(first.shared, second.shared)
+            && std::equal(first.platforms.begin(), first.platforms.end(), second.platforms.begin(), second.platforms.end(),
+                [&](const auto& left, const auto& right) {
+                    return left.first == right.first && sameTable(left.second, right.second);
+                });
+    };
+    return a.matchAxes == b.matchAxes && a.blendAxes == b.blendAxes
+        && sameMode(a.random, b.random) && sameMode(a.sequence, b.sequence)
+        && sameMode(a.match, b.match) && sameMode(a.blend, b.blend);
+}
+
 UndoWriteSet signalPathWriteSet(const SignalPathConnectPlan& plan)
 {
     UndoWriteSet writes;
@@ -187,7 +207,7 @@ protected:
             const auto* owner = manager.findItemByGuid(snapshot.owner);
             const auto* selection = owner ? owner->comp<VSelection>() : nullptr;
             if (!selection || selection->mode != snapshot.mode
-                || selection->selections != (redo ? snapshot.selections : appliedSelections_[index].first)
+                || !sameLists(selection->selections, redo ? snapshot.selections : appliedSelections_[index].first)
                 || selection->behavior != (redo ? snapshot.behavior : appliedSelections_[index].second)) return false;
         }
         for (const auto& move : plan_.moves) {
@@ -350,7 +370,7 @@ protected:
             const auto* owner = manager.findItemByGuid(snapshot.owner);
             const auto* selection = owner ? owner->comp<VSelection>() : nullptr;
             if (!selection || selection->mode != snapshot.mode
-                || selection->selections != (redo ? snapshot.selections : appliedSelections_[index].first)
+                || !sameLists(selection->selections, redo ? snapshot.selections : appliedSelections_[index].first)
                 || selection->behavior != (redo ? snapshot.behavior : appliedSelections_[index].second))
                 return false;
         }

@@ -145,8 +145,9 @@ struct PackContainerChild {
     std::uint32_t delayJitterMs = 0;
 };
 
-inline constexpr std::uint32_t kCanonicalDefinitionPartitionBodyVintage =
-    kCurrentWorldBodyVintageV21;
+// Only content carries playable programs, so Init does not need the music body.
+inline constexpr std::uint32_t kInitPartitionBodyVintage = kCurrentWorldBodyVintageV21;
+inline constexpr std::uint32_t kContentPartitionBodyVintage = kCurrentWorldBodyVintageV22;
 inline constexpr std::uint32_t kInitCatalogIdentityClassAction = 1;
 inline constexpr std::uint32_t kInitCatalogIdentityClassPlayable = 2;
 inline constexpr std::uint32_t kInitCatalogIdentityClassVariable = 3;

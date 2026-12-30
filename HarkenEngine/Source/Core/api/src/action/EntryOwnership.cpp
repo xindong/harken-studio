@@ -13,6 +13,7 @@
 #include "../TopologySlotPlan.h"
 #include "../container/ContainerSelection.h"
 #include "../container/QueueContinuation.h"
+#include "../container/QueuePreparation.h"
 #include "../container/QueueResources.h"
 #include "../container/RandomSequencePlayback.h"
 #include "../control/VoiceControl.h"
@@ -30,6 +31,7 @@
 #include "ActionSelection.h"
 #include "ImmediatePlan.h"
 
+#include "harken/core/LogicAllocCheckpoint.h"
 #include "harken/core/PlayablePropertyCut.h"
 #include "harken/media/ExternalMediaRoot.h"
 #include "harken/render/BusActivityPlan.h"
@@ -102,6 +104,10 @@ bool PrepareImmediateActionPlayScratchResourceReset(
 
 bool PrepareImmediateActionPlayScratchReset(harken::Engine& engine,
     harken::EngineActionPlayScratch* scratch, harken::Engine::NativeBackingReturnPlan* plan) noexcept {
+    // Resetting frees the queue records, so no registered entry may still point into them.
+    for (std::uint32_t index = 0; scratch != nullptr && index < engine.initialQueueEntryDecisionOwnerCount; ++index)
+        if (BorrowsInitialQueueCurrentFrom(
+                engine.initialQueueEntryDecisionOwnersScratch[index], scratch->storage)) return false;
     return PrepareImmediateActionPlayScratchResourceReset(scratch) && engine.PrepareNativeBackingReturn(*scratch, plan);
 }
 
@@ -214,6 +220,21 @@ harken::EngineActionPlayScratch* AcquireFrontierAttempt(
         return &scratch;
     }
     return nullptr;
+}
+
+harken::EngineActionPlayScratch* AcquireDeferredMusicAttempt(
+    harken::Engine& engine, harken::EngineFrontierAttemptToken& token,
+    bool leaf, VnResult& failure) noexcept {
+    // The service pass can include unrelated failures. Only this slot's allocation
+    // evidence distinguishes a physical failure from temporary pressure.
+    harken::detail::LogicAllocCallScope allocation;
+    auto* attempt = AcquireFrontierAttempt(engine, &token, leaf, !leaf);
+    if (attempt == nullptr) {
+        if (engine.runtimeRecreateRequired) failure = VN_RUNTIME_RECREATE_REQUIRED;
+        else if (allocation.Failure().site != harken::detail::LogicAllocSite::None) failure = VN_OUT_OF_MEMORY;
+        else failure = VN_BACKPRESSURE;
+    }
+    return attempt;
 }
 
 harken::EngineActionPlayScratch* FindFrontierAttempt(
@@ -1176,6 +1197,16 @@ bool ValidateInitialRootQueueCurrent(
         arm->frontierAdmission == nullptr && !arm->parentGroup.Valid();
 }
 
+bool HasSingleInitialQueueCurrent(
+    const harken::EnginePlayableServiceRow& row) noexcept {
+    if (!row.HasFeatureArrays() || row.QueuePayload().queueCurrentScheduleLeafCount != 1) return false;
+    if (row.queueNaturalEnd && !row.queueSignalOnlyNoOverlap) return true;
+    // A nested successor outside the publication window has no arm or credit in this entry.
+    return row.queueMode && row.parentService.Valid() && !row.queueNaturalEnd &&
+        row.queueDeferredNeedsFullPreparation && row.queueSignalOnlyNoOverlap &&
+        !row.queueContinuationPrepared;
+}
+
 bool IsInitialQueueTimingOnlyCurrent(
     const harken::EnginePlayableServiceRow& row) noexcept {
     if (IsInitialRootQueueTimingOnlyCurrent(row)) return true;
@@ -1185,16 +1216,12 @@ bool IsInitialQueueTimingOnlyCurrent(
         row.Invocation().actionFiring != 0 &&
         row.ownerInstance != 0 && row.ownerEpoch != 0 &&
         row.queueInstance.Valid() && row.queueTimingPending &&
-        ((row.queueDeferredNeedsFullPreparation && row.queueSignalOnlyNoOverlap) ||
-         (row.queueNaturalEnd && !row.queueSignalOnlyNoOverlap)) &&
-        !row.queueContinuationPrepared &&
-        row.HasFeatureArrays() && row.QueuePayload().queueCurrentScheduleLeafCount == 1 &&
+        !row.queueContinuationPrepared && HasSingleInitialQueueCurrent(row) &&
         row.QueueFiling().queueDecision.Valid() &&
         row.QueuePayload().queueCurrentOccurrence.generation != 0 &&
         harken::IsBoundKnownCompletionPredicate(row.QueuePayload().queueCurrentCompletion) &&
         ((row.arm.Valid() && row.renderHandle != 0) ||
-         (row.queueNaturalEnd && !row.queueSignalOnlyNoOverlap && row.actionPrepared &&
-          !row.arm.Valid() && row.renderHandle == 0)) &&
+         (row.actionPrepared && !row.arm.Valid() && row.renderHandle == 0)) &&
         !row.QueuePayload().queueUnplacedCredit.Valid() &&
         row.QueuePayload().queueUnplacedGroupCount == 0 &&
         row.QueuePayload().queueUnplacedTransactionCount == 0 &&
@@ -1286,6 +1313,11 @@ harken::EngineImmediateEntryAttempt* AcquireImmediateEntryAttempt(
         attempt.generation = generation;
         attempt.root = root;
         attempt.initialService = {};
+        if (attempt.HasQueueCoordinators()) {
+            auto& coordinators = attempt.PreparedQueueCoordinators();
+            coordinators.initialQueueDescriptor = {};
+            coordinators.queueContinuationDescriptor = {};
+        }
         for (std::uint32_t source = 0; source < attempt.plainSourceCount; ++source) {
             assert(!attempt.plainSources[source].bindingReader.Valid());
             attempt.plainSources[source] = {};
@@ -2464,10 +2496,18 @@ bool ProvePlainInitialQueueCurrentStart(
     const harken::EnginePlayableServiceRow& root,
     const harken::EnginePlayableServiceRow& current,
     std::uint64_t observedAudioSequence, bool* started) noexcept {
+    // Stop advances only the root epoch. The outstanding receipt still
+    // belongs to the exact original child, Source and installation.
+    const auto rootOwner = engine.playableInstances.Classify(root.ownerInstance);
+    const bool stopped = root.phase == harken::EnginePlayableStartPhase::Cancelling &&
+        root.controlReason == harken::PlayableControlReason::StopRequested &&
+        root.controlLifecycle == harken::PlayableControlLifecycle::Cancelling &&
+        rootOwner.live && rootOwner.scheduleEpoch > root.ownerEpoch;
     if (started == nullptr || !HasPlainInitialQueueCurrentLane(attempt, root) ||
-        !IsInitialQueueTimingOnlyCurrent(current) || !current.queueNaturalEnd ||
-        current.queueSignalOnlyNoOverlap || current.actionPrepared ||
-        ResolvePlainInitialForwardedResource(engine, root, false) != &current ||
+        !IsInitialQueueTimingOnlyCurrent(current) || !current.parentService.Valid() ||
+        current.actionPrepared ||
+        ResolvePlainInitialForwardedResource(engine, root, false, false,
+            stopped ? rootOwner.scheduleEpoch : 0) != &current ||
         current.invocation != root.invocation ||
         current.invocationGeneration != root.invocationGeneration ||
         current.immediateLane.slot != attempt.lane.slot ||
@@ -2483,7 +2523,6 @@ bool ProvePlainInitialQueueCurrentStart(
     const auto* source = engine.sourceTerminals.Resolve(physical.source);
     const auto leaf = engine.playableInstances.Classify(physical.leafInstance);
     const auto owner = engine.playableInstances.Classify(current.ownerInstance);
-    const auto rootOwner = engine.playableInstances.Classify(root.ownerInstance);
     const auto* parent = engine.ResolvePlayableService(current.parentService);
     const auto& program = current.schedule;
     const auto* runtime = program.runtimeProgram.program;
@@ -2500,7 +2539,7 @@ bool ProvePlainInitialQueueCurrentStart(
     };
     if (!owner.live || owner.scheduleEpoch != current.ownerEpoch ||
         parent == nullptr || owner.parent != parent->ownerInstance || !rootOwner.live ||
-        rootOwner.scheduleEpoch != root.ownerEpoch ||
+        (!stopped && rootOwner.scheduleEpoch != root.ownerEpoch) ||
         !leaf.live || leaf.scheduleEpoch != physical.leafEpoch ||
         leaf.parent != current.ownerInstance || source == nullptr ||
         source->leaf != physical.leafInstance || source->acceptedEpoch != physical.leafEpoch ||

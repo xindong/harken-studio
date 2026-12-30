@@ -1,4 +1,3 @@
-
 #include "SegmentInspectorSchema.h"
 #include "ContentObjectSchemaRows.h"
 

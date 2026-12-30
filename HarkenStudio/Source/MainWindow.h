@@ -183,6 +183,7 @@ public:
 
     harken::studio::AuditionManager* auditionManager() const { return auditionManager_; }
     ProjectItem* auditionTarget() const;
+    std::optional<int64_t> auditionStart(const ProjectItem& item) const;
 
     BlueprintCanvasWidget* blueprintCanvas() const;
 
@@ -335,6 +336,7 @@ private:
     void enforceDisabledDocks();
     FileViewerPanel* focusedFileViewerPanel() const;
     void requestAuditionTarget(ProjectItem* item);
+    void reconcileAuditionTargets();
     void setAuditionTarget(ProjectItem* item);
     void toggleAuditionTargetLock(const QUuid& target);
     void refreshAuditionTargetMarkers();
@@ -423,8 +425,7 @@ private:
     void wireInspectorPanelSignals(InspectorPanel* panel);
     void locateProjectItem(const QUuid& itemGuid);
 
-    void openEditorForSlot(const QString& slot, ProjectItem* item,
-                           const PlacementContext* placement);
+    void openEditorForSlot(const QString& slot, ProjectItem* item);
 
     void showInspectorForItem(InspectorPanel* panel, ProjectItem* item);
 

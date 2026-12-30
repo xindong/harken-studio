@@ -1,6 +1,7 @@
 #include "Widgets/Common/TimeAxis.h"
 #include "Widgets/Timeline/TimelineTicks.h"
 #include "Core/Timeline/TimelineCoordinates.h"
+#include "Core/Timeline/TimelineSemantics.h"
 
 #include <gtest/gtest.h>
 
@@ -11,6 +12,15 @@
 #include <cmath>
 #include <limits>
 #include <optional>
+
+namespace {
+
+harken::studio::SegmentTimeSpec bars(int64_t microsecondsPerQuarter, int numerator, int denominator)
+{
+    return {harken::studio::TimeBase::Musical, microsecondsPerQuarter, numerator, denominator};
+}
+
+}
 
 TEST(TimelineTicks, NanosecondPositionsPreserveSmallOffsetsAtIntegerLimits)
 {
@@ -92,7 +102,7 @@ TEST(TimelineTicks, TimeLabelsPreserveResolutionAcrossZoomLevels)
             precisions.insert(*precision);
         }
     }
-    EXPECT_EQ(precisions, (QSet<int>{0, 1, 2, 3}));
+    EXPECT_EQ(precisions, (QSet<int>{0, 2, 3}));
     EXPECT_EQ(harken::studio::formatTimeMinutesSecondsMilliseconds(59950000000LL, 1, 1), QStringLiteral("01:00.0"));
     EXPECT_EQ(harken::studio::formatTimeMinutesSecondsMilliseconds(-499999LL, 0), QStringLiteral("00:00"));
     EXPECT_EQ(harken::studio::formatTimeMinutesSecondsMilliseconds(1707317500LL, 0), QStringLiteral("00:01.707"));
@@ -107,11 +117,11 @@ TEST(TimelineTicks, MusicalRulersKeepDistinctAlignedTicksAtIntegerLimits)
     harken::studio::ThemeMetrics::Timeline metrics;
     metrics.minLabelSpacing = 64;
     metrics.minTickSpacing = 8;
-    for (const auto spec : {harken::studio::SegmentTimeSpec::musical(),
-        harken::studio::SegmentTimeSpec::musical(500000, 7, 8),
-        harken::studio::SegmentTimeSpec::musical(500000, 3, 32),
-        harken::studio::SegmentTimeSpec::musical(500000, 1, 3840)}) {
-        const int64_t unit = harken::studio::timelineCoordinateUnit(spec);
+    for (const auto spec : {bars(500000, 4, 4),
+        bars(500000, 7, 8),
+        bars(500000, 3, 32),
+        bars(500000, 1, 3840)}) {
+        const int64_t unit = harken::studio::TimelineSemantics::ticksPerBeat(spec);
         for (const int64_t origin : {minimum, maximum - 1000}) {
             const auto ticks = harken::studio::buildTimelineTicks(spec, origin, 0,
                 double(unit) * 1600.0 / 1000.0, 1601, metrics, 0);
@@ -137,7 +147,7 @@ TEST(TimelineTicks, MusicalRulersKeepDistinctAlignedTicksAtIntegerLimits)
         EXPECT_FALSE(full.ticks.isEmpty());
         EXPECT_LE(full.ticks.size(), 1601);
     }
-    EXPECT_EQ(harken::studio::formatTimelineBar(maximum, harken::studio::SegmentTimeSpec::musical(500000, 1, 3840)),
+    EXPECT_EQ(harken::studio::formatTimelineBar(maximum, bars(500000, 1, 3840)),
         QString::number(qulonglong(maximum) + 1));
 }
 
@@ -146,20 +156,20 @@ TEST(TimelineTicks, MusicalGridPreservesMeterHierarchyAcrossZoomLevels)
     harken::studio::ThemeMetrics::Timeline metrics;
     metrics.minLabelSpacing = 64;
     metrics.minTickSpacing = 8;
-    for (const auto spec : {harken::studio::SegmentTimeSpec::musical(),
-        harken::studio::SegmentTimeSpec::musical(500000, 3, 4),
-        harken::studio::SegmentTimeSpec::musical(487805, 5, 8),
-        harken::studio::SegmentTimeSpec::musical(487805, 7, 8),
-        harken::studio::SegmentTimeSpec::musical(750000, 9, 16),
-        harken::studio::SegmentTimeSpec::musical(500000, 1, 32),
-        harken::studio::SegmentTimeSpec::musical(500000, 3, 32),
-        harken::studio::SegmentTimeSpec::musical(500000, 7, 32),
-        harken::studio::SegmentTimeSpec::musical(500000, 1, 3840)}) {
-        const int64_t beat = harken::studio::timelineCoordinateUnit(spec);
-        const int64_t bar = beat * spec.meterMap.front().numerator;
+    for (const auto spec : {bars(500000, 4, 4),
+        bars(500000, 3, 4),
+        bars(487805, 5, 8),
+        bars(487805, 7, 8),
+        bars(750000, 9, 16),
+        bars(500000, 1, 32),
+        bars(500000, 3, 32),
+        bars(500000, 7, 32),
+        bars(500000, 1, 3840)}) {
+        const int64_t beat = harken::studio::TimelineSemantics::ticksPerBeat(spec);
+        const int64_t bar = beat * spec.numerator;
         for (int exponent = -10; exponent <= 10; ++exponent) {
-            SCOPED_TRACE(::testing::Message() << spec.meterMap.front().numerator
-                << '/' << spec.meterMap.front().denominator << " zoom exponent " << exponent);
+            SCOPED_TRACE(::testing::Message() << spec.numerator
+                << '/' << spec.denominator << " zoom exponent " << exponent);
             for (const int64_t origin : {-3 * bar - beat / 2, int64_t(0), 5 * bar + beat / 2}) {
                 const auto ticks = harken::studio::buildTimelineTicks(spec, origin, 0,
                     std::ldexp(1.0, exponent), 1024, metrics, 0);
@@ -181,7 +191,11 @@ TEST(TimelineTicks, MusicalGridPreservesMeterHierarchyAcrossZoomLevels)
                     EXPECT_EQ(tick.beat, tick.coordinate % beat == 0);
                     EXPECT_EQ(tick.major, tick.coordinate % bar == 0);
                     EXPECT_FALSE(tick.major && !tick.beat);
-                    if (tick.labeled) EXPECT_EQ(tick.coordinate % ticks.majorStep, 0);
+                    if (tick.labeled) {
+                        EXPECT_EQ(tick.coordinate % ticks.majorStep, 0);
+                        EXPECT_TRUE(tick.beat);
+                        EXPECT_EQ(tick.label.contains(QLatin1Char('.')), !tick.major);
+                    }
                     previous = tick.coordinate;
                 }
             }

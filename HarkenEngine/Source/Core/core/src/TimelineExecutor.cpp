@@ -253,7 +253,10 @@ void TimelineExecutor::CleanupCancelledArms(
         const TimelineArmToken token{
             slot, static_cast<std::uint32_t>(identity >> 32), row->renderSlot,
             row->renderGeneration};
-        if (sink_->CancelBinding(token.renderSlot, token.renderGeneration) ||
+        // A transient control shares the render handle with its source.
+        // Cancelling it must leave the gated source and its Start arm intact.
+        if (row->transientControl ||
+            sink_->CancelBinding(token.renderSlot, token.renderGeneration) ||
             !sink_->BindingValid(token.renderSlot,
                                  token.renderGeneration)) {
             (void)armTable_->Tombstone(token, audioSequence);

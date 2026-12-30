@@ -326,8 +326,7 @@ void ServicePendingImmediateEntries(
                 const auto& member = *occupiedService;
                 if (member.phase != harken::EnginePlayableStartPhase::PendingImmediateEntry ||
                     member.PendingImmediateCohortRoot() != root || !member.pendingImmediateRetry ||
-                    !member.queueNaturalEnd || member.queueSignalOnlyNoOverlap || !member.HasFeatureArrays() ||
-                    member.QueuePayload().queueCurrentScheduleLeafCount != 1 ||
+                    !HasSingleInitialQueueCurrent(member) ||
                     !harken::IsBoundKnownCompletionPredicate(member.QueuePayload().queueCurrentCompletion)) continue;
                 const auto token = member.QueuePayload().queueCurrentOccurrence;
                 if (token.slot >= engine.originalSingleOccurrenceBaselines.size()) continue;
@@ -355,8 +354,7 @@ void ServicePendingImmediateEntries(
                     const auto render = member.scheduleLeafCount > 1u
                         ? engine.ReadPlayableMember(bases.member + leaf).render
                         : member.renderHandle;
-                    if (member.HasFeatureArrays() && member.queueNaturalEnd && !member.queueSignalOnlyNoOverlap &&
-                        member.QueuePayload().queueCurrentScheduleLeafCount == 1 && member.frontierArmPin.Valid()) continue;
+                    if (HasSingleInitialQueueCurrent(member) && member.frontierArmPin.Valid()) continue;
                     if (!DropTimelineArm(engine, arm,
                                          std::max<std::uint64_t>(
                                              1u, engine.mixer.BlocksRendered())))
@@ -412,8 +410,7 @@ void ServicePendingImmediateEntries(
                             replaced = false;
                             break;
                         }
-                        const bool terminalCurrent = member.HasFeatureArrays() && member.queueNaturalEnd &&
-                            !member.queueSignalOnlyNoOverlap && member.QueuePayload().queueCurrentScheduleLeafCount == 1 &&
+                        const bool terminalCurrent = HasSingleInitialQueueCurrent(member) &&
                             harken::IsBoundKnownCompletionPredicate(member.QueuePayload().queueCurrentCompletion);
                         const auto physicalSlot = terminalCurrent ? member.QueuePayload().queueCurrentScheduleBase : slot;
                         const auto leafInstance = member.scheduleLeafCount > 1u || terminalCurrent
@@ -668,8 +665,7 @@ void ServicePendingImmediateEntries(
                                     bank.releaseObservers[programIndex] = installed->releaseObserver;
                                 }
                             }
-                            if (member.HasFeatureArrays() && leaf == 0 && member.queueNaturalEnd &&
-                                !member.queueSignalOnlyNoOverlap && member.QueuePayload().queueCurrentScheduleLeafCount == 1 &&
+                            if (leaf == 0 && HasSingleInitialQueueCurrent(member) &&
                                 harken::IsBoundKnownCompletionPredicate(member.QueuePayload().queueCurrentCompletion)) {
                                 harken::KnownCompletionPredicateV1 rebound{};
                                 if (!harken::BindKnownCompletionPredicate(installed->completionPredicate,
@@ -756,9 +752,7 @@ void ServicePendingImmediateEntries(
                     awaitingApply = true;
                 }
                 if (program != nullptr && program->eventCount == 1 && program->events != nullptr &&
-                    program->events[0].frameOffsetFromEntry == 0 &&
-                    member.pendingImmediateTimeDomain == harken::ImmediateLaneTimeDomain::RelativeToAnchor &&
-                    !member.pendingCancellationIntent) {
+                    program->events[0].frameOffsetFromEntry == 0 && !member.pendingCancellationIntent) {
                     const auto& token = program->armToken;
                     const auto render = (static_cast<std::uint64_t>(token.renderGeneration) << 32) | token.renderSlot;
                     harken::EngineTimelineVoiceInstallIdentity installed{};
@@ -877,7 +871,7 @@ void ServicePendingImmediateEntries(
             }
             return !fixedDeadlineExpired && !invalidTiming;
         };
-        // A dry relative Sound can wait only while every fixed member still has a legal start.
+        // No member may start until all are ready and all fixed frames are still legal.
         if (awaitingMedia && !fixedSoundCohort) continue;
         bool filingFailed = !validateCohortTiming(startFrame);
         if (awaitingMedia && !filingFailed) continue;
@@ -891,8 +885,7 @@ void ServicePendingImmediateEntries(
         if (attempt == nullptr) {
             attempt = AcquireImmediateEntryAttempt(engine, root);
             const auto* resource = ResolvePlainInitialForwardedResource(engine, row, true);
-            if (attempt != nullptr && resource != nullptr && resource->HasFeatureArrays() && resource->queueNaturalEnd &&
-                !resource->queueSignalOnlyNoOverlap && resource->QueuePayload().queueCurrentScheduleLeafCount == 1 &&
+            if (attempt != nullptr && resource != nullptr && HasSingleInitialQueueCurrent(*resource) &&
                 harken::IsBoundKnownCompletionPredicate(resource->QueuePayload().queueCurrentCompletion)) {
                 attempt->initialService = row.identity;
                 attempt->initialInvocationGeneration = row.invocationGeneration;
@@ -2375,8 +2368,7 @@ void ServicePendingImmediateEntries(
                     const auto* program = leafProgram(member, leaf);
                     const bool plainTerminal = eventCount == 1 &&
                         attempt->originalLaneDemand.groups == 0 && attempt->originalLaneDemand.members == 0 &&
-                        !attempt->QueueCoordinators().initialQueueCoordinator.Valid() && member.HasFeatureArrays() && member.queueNaturalEnd &&
-                        !member.queueSignalOnlyNoOverlap && member.QueuePayload().queueCurrentScheduleLeafCount == 1 &&
+                        !attempt->QueueCoordinators().initialQueueCoordinator.Valid() && HasSingleInitialQueueCurrent(member) &&
                         IsInitialQueueTimingOnlyCurrent(member);
                     if (program == nullptr ||
                         (plainTerminal && !member.frontierArmPin.Valid() &&

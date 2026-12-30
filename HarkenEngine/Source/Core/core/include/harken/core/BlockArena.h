@@ -57,6 +57,17 @@ public:
     // Low-end reservation for callers that construct or fill every used value.
     float* ReserveFloats(std::size_t count);
 
+    // The block owner may discard unpublished low-end reservations on
+    // failure. Keep overflow and peak diagnostics, and never rewind the
+    // high end where an outstanding worker may still own its span.
+    template <class Prepare>
+    bool TryLowReservation(Prepare prepare) noexcept {
+        const auto mark = m_lowUsed;
+        if (prepare()) return true;
+        m_lowUsed = mark;
+        return false;
+    }
+
     // `count` floats from the high end, same contract. Reserved for scratch a
     // render worker may still be writing after its batch was abandoned.
     // A zero count is a no-op that returns an aligned non-null pointer without

@@ -101,8 +101,7 @@ namespace {
 
 QString widgetString(const PropertyDescriptor& d)
 {
-    if (d.flags.segmented && !d.segments.empty())
-        return QStringLiteral("value_segmented");
+    if (d.flags.endless) return QStringLiteral("count_spinbox");
 
     switch (d.type)
     {

@@ -38,10 +38,6 @@ public:
     MixingEditorWidget* mixingEditor() const { return editor_->mixingEditor(); }
     QString statusText() const { return editor_->statusText(); }
 
-    void setPlacementContext(const std::optional<PlacementContext>& placement)
-    {
-        editor_->setPlacementContext(placement);
-    }
     void drillInto(const QUuid& target) { editor_->drillInto(target); }
     void drillBackTo(int depth) { editor_->drillBackTo(depth); }
 
@@ -56,6 +52,7 @@ signals:
     void navigateToItem(const QUuid& itemGuid);
     void locateItem(const QUuid& itemGuid);
     void sourceEditorRequested(const QUuid& soundGuid, const QUuid& entryId);
+    void externalEditorRequested(const ExternalEditorSelection& selection);
 
 protected:
     bool eventFilter(QObject* watched, QEvent* event) override;

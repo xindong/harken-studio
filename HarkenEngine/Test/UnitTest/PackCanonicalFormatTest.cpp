@@ -409,7 +409,6 @@ std::vector<std::uint8_t> AdvancedTransitionPartitionPayload(
     rule.sourceAny = 1;
     rule.targetAny = 1;
     rule.sourceExit = TransitionSourceExitV1::NextMarker;
-    rule.requiredMarkerStableId = harkentest::ObjectId(0x1234);
     TransitionProgramViewV1 transition{};
     transition.ownerContainerStableId = properties[1].stableId;
     transition.ruleCount = 1;
@@ -1172,7 +1171,8 @@ TEST(PackCanonicalFormat, UnknownProgramBodyVintageIsIncompatible) {
         PackCanonicalImage image;
         return ParsePackCanonicalImage(bytes.data(), bytes.size(), &image);
     };
-    EXPECT_EQ(VN_PACK_INCOMPATIBLE, parseAs(kCurrentWorldBodyVintageV21 + 1));
+    EXPECT_EQ(VN_PACK_INCOMPATIBLE, parseAs(kCurrentWorldBodyVintageV22 + 1));
+    EXPECT_EQ(VN_BAD_PACK, parseAs(kCurrentWorldBodyVintageV22));
     EXPECT_EQ(VN_BAD_PACK, parseAs(kCurrentWorldBodyVintageV21));
 }
 

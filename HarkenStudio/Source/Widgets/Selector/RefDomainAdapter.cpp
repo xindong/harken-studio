@@ -6,6 +6,7 @@
 #include "Core/AuthoringPolicy.h"
 #include "Core/AssetPipeline/PathUtils.h"
 #include "Core/Components/VSound.h"
+#include "Core/ItemTypeCatalog.h"
 #include "Core/ItemTypeIcons.h"
 #include "Core/ProjectManager.h"
 #include "Core/ThemeAssetCatalog.h"
@@ -72,6 +73,12 @@ public:
         return tip;
     }
 
+    QString typeName(const RefFilter& filter) const override
+    {
+        return filter.multi.empty() ? ItemTypeCatalog::displayName(filter.single)
+                                    : ItemTypeCatalog::displayName(filter.multi);
+    }
+
     QIcon icon(const RefId& id, const QColor& tint) const override
     {
         ProjectItem* item = id.domain == RefDomain::ProjectObject
@@ -90,7 +97,7 @@ public:
         return TypeFilter::matches(item->type, filter.single, filter.multi)
             && (filter.directChildParentGuid.isNull()
                 || (item->parent() && item->parent()->guid() == filter.directChildParentGuid))
-            && AuthoringPolicy::validateNewSubtree(*item, nullptr, [](const QUuid& guid) {
+            && AuthoringPolicy::validateNewSubtree(*item, [](const QUuid& guid) {
                 return ProjectManager::instance().findItemByGuid(guid);
             });
     }
@@ -173,7 +180,7 @@ public:
 
             const TimelineValidation authoring = request.onToggled
                 ? TimelineValidation::success()
-                : AuthoringPolicy::validateNewSubtree(*item, nullptr, [](const QUuid& guid) {
+                : AuthoringPolicy::validateNewSubtree(*item, [](const QUuid& guid) {
                     return ProjectManager::instance().findItemByGuid(guid);
                 });
             const RefId ref = RefId::projectObject(item->guid());
@@ -303,6 +310,8 @@ public:
             ? AssetRegistry::instance().getAsset(id.sourceId) : nullptr;
         return asset ? assetTooltip(*asset) : QString();
     }
+
+    QString typeName(const RefFilter&) const override { return QObject::tr("Audio File"); }
 
     QIcon icon(const RefId&, const QColor& tint) const override
     {

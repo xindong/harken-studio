@@ -20,6 +20,7 @@
 #include <typeinfo>
 
 #include <QDebug>
+#include <QScopedValueRollback>
 #include <QUuid>
 
 namespace harken::studio {
@@ -222,6 +223,7 @@ bool UndoRedoManager::replay(bool redo)
     commit([this, redo] {
         if (redo) undoStack_.redo();
         else undoStack_.undo();
+        if (replayed_) replayed_();
     }, command->writeSet());
     return true;
 }
@@ -251,8 +253,22 @@ void UndoRedoManager::push(UndoCommand* command)
         delete command;
         return;
     }
-    if (macroDepth_ == 0 && isClean()) undoStack_.setClean();
-    commit([this, command] { undoStack_.push(command); }, command->writeSet());
+    if (macroDepth_ == 0 && !settling_ && isClean()) undoStack_.setClean();
+    commit([this, command] {
+        if (settling_) {
+            undoStack_.amend(command);
+            return;
+        }
+        undoStack_.push(command);
+        settle();
+    }, command->writeSet());
+}
+
+void UndoRedoManager::settle()
+{
+    if (!settle_ || settling_) return;
+    const QScopedValueRollback<bool> settling(settling_, true);
+    settle_();
 }
 
 void UndoRedoManager::beginMacro(const QString& text)
@@ -272,7 +288,10 @@ void UndoRedoManager::cancelMacro()
 {
     const UndoWriteSet writes = undoStack_.activeMacro() ? undoStack_.activeMacro()->writeSet() : UndoWriteSet{};
     if (macroDepth_ > 0) --macroDepth_;
-    commit([this] { undoStack_.cancelMacro(); }, writes, true);
+    commit([this] {
+        undoStack_.cancelMacro();
+        if (replayed_) replayed_();
+    }, writes, true);
 }
 
 void UndoRedoManager::clear()
@@ -899,7 +918,6 @@ MoveItemCommand::MoveItemCommand(
 
     oldParentGuid_ = parentSlotGuid(oldParent_);
     newParentGuid_ = parentSlotGuid(newParent_);
-    prepareTrackTimeline(newParent_);
 
     if (item->type == ProjectItem::Type::Bus && newParent
         && newParent->type == ProjectItem::Type::Bus) {
@@ -937,7 +955,6 @@ MoveItemCommand::MoveItemCommand(
     }
 
     oldParentGuid_ = parentSlotGuid(oldParent_);
-    prepareTrackTimeline(nullptr);
     if (PlayablePropertyAuthoringV1::isFieldGroupDefinitionType(item->type)) {
         oldFieldGroups_ = item->fieldGroups;
         rootFieldGroups_ = ProjectManager::instance().captureRootFieldGroups(
@@ -991,6 +1008,8 @@ bool MoveItemCommand::apply(bool redo)
         manager.applyBusRuntimeState(item_);
         manager.notifyBusChanged(item_->guid(), QStringLiteral("send"));
     }
+    manager.structure().arrived(item_);
+    manager.structure().contentChanged(previousParent);
     emit manager.itemMoved(item_, previousParent, item_->parent());
     return true;
 }
@@ -1011,29 +1030,6 @@ bool MoveItemCommand::doMove(
         item, targetParent, targetIndex, restoredDestination,
         removedSource, installedDestination, removedSources,
         restoreEmptySourceOccurrences, outLog, createDefaultClip);
-}
-
-void MoveItemCommand::prepareTrackTimeline(ProjectItem* targetParent)
-{
-    const auto* timeline = item_ ? item_->comp<VTrack>() : nullptr;
-    if (!timeline) return;
-    const SegmentTimeSpec sourceTime = TimelineEditing::timeSpecForTrackParent(oldParent_);
-    const SegmentTimeSpec destinationTime =
-        TimelineEditing::timeSpecForTrackParent(targetParent);
-    if (sourceTime == destinationTime) return;
-    oldTrackClips_ = timeline->clips;
-    auto converted = TimelineEditing::convertClipLedger(
-        timeline->clips, sourceTime, destinationTime, &timelineConversionError_);
-    if (converted) newTrackClips_ = std::move(*converted);
-}
-
-void MoveItemCommand::applyTrackTimeline(const std::optional<ClipLedger>& clips)
-{
-    if (!clips || !item_) return;
-    auto* timeline = item_->comp<VTrack>();
-    if (!timeline) return;
-    timeline->clips = *clips;
-    ProjectManager::instance().notifyItemPropertyChanged(item_, QStringLiteral("clips"));
 }
 
 void MoveItemCommand::captureSelections()
@@ -1084,7 +1080,6 @@ bool MoveItemCommand::undoHierarchy()
                     ProjectManager::detachRootBinding(project, item_, &discard);
                 }
             }
-            applyTrackTimeline(oldTrackClips_);
             if (ProjectData* project = ProjectManager::instance().currentProject())
                 ProjectManager::restoreReferencesFromLog(playbackRefLog_, project);
             applySelections(oldParent_, oldParentSelections_);
@@ -1145,7 +1140,6 @@ bool MoveItemCommand::undoHierarchy()
         project->registry().touch(item_->guid());
         redoPlaybackRefLog_ = ProjectManager::cleanupIllegalPlaybackReferences(project);
         applySelections(newParent_, newParentSelections_);
-        applyTrackTimeline(oldTrackClips_);
 
         return true;
     }
@@ -1174,7 +1168,6 @@ bool MoveItemCommand::undoHierarchy()
         applySelections(newParent_, newParentSelections_);
         if (ProjectData* project = ProjectManager::instance().currentProject())
             ProjectManager::restoreReferencesFromLog(playbackRefLog_, project);
-        applyTrackTimeline(oldTrackClips_);
         item_->touch();
 
         return true;
@@ -1185,10 +1178,6 @@ bool MoveItemCommand::undoHierarchy()
 bool MoveItemCommand::redoHierarchy()
 {
     if (!item_) return false;
-    if (!timelineConversionError_.isEmpty()) {
-        emit ProjectManager::instance().errorOccurred(timelineConversionError_);
-        return false;
-    }
     if (!fieldGroupConversionError_.isEmpty()) {
         emit ProjectManager::instance().errorOccurred(fieldGroupConversionError_);
         return false;
@@ -1262,7 +1251,6 @@ bool MoveItemCommand::redoHierarchy()
         capturedOldOccurrences_ = true;
         currentParent->touch();
         item_->touch();
-        applyTrackTimeline(newTrackClips_);
         playbackRefLog_ = ProjectManager::cleanupIllegalPlaybackReferences(project);
         finishSelectionMove();
 
@@ -1299,7 +1287,6 @@ bool MoveItemCommand::redoHierarchy()
             newOccurrence_ = newParent_->comp<VSelection>()->selections.random.shared.occurrenceRows().back();
         ProjectManager::restoreReferencesFromLog(redoPlaybackRefLog_, project);
         finishSelectionMove();
-        applyTrackTimeline(newTrackClips_);
 
         return true;
     }
@@ -1322,7 +1309,6 @@ bool MoveItemCommand::redoHierarchy()
         playbackRefLog_ = std::move(playbackLog);
         ProjectManager::restoreReferencesFromLog(redoPlaybackRefLog_, project);
         finishSelectionMove();
-        applyTrackTimeline(newTrackClips_);
         item_->touch();
 
         return true;

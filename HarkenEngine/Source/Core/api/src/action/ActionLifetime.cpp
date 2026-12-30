@@ -389,7 +389,7 @@ void Engine::ConsumeOriginalDeferredPackPreparation(EngineActionDeferredScratch&
 
 bool Engine::BindOriginalDeferredPlayAttempt(EngineActionPlayStorage& storage,
     ActionDeferredRecordToken token, const PackPartitionLease& lease) noexcept {
-    if (!MatchesOriginalDeferredPackRecord(token)) return true;
+    if (!MatchesOriginalDeferredPackRecord(token)) return false;
     auto& original = originalDeferredPackHolders[token.slot];
     if (!original.original_.Valid() || original.transferred_ || original.returned_ ||
         actionDeferredRecords.State(token) != ActionDeferredRecordState::Claimed ||
@@ -477,7 +477,7 @@ bool Engine::PrepareIdleTree(std::uint32_t slot, std::uint32_t width) noexcept {
     return storage.PrepareQueueLinks(width) && storage.PrepareControlChildren(width) &&
         storage.playableTreeExecutor->PrepareReservationCount(width) &&
         storage.ownerLedger.PrepareDomain(FrontierOwnerKind::Mode, width) &&
-        storage.ownerLedger.PrepareDomain(FrontierOwnerKind::Voice, std::min(width, config.voiceCapacity.Render()));
+        storage.ownerLedger.PrepareDomain(FrontierOwnerKind::Voice, std::min(width, config.VoiceSourceCapacity()));
 }
 
 bool Engine::PrepareDeferredTrees(DeferredTreeBacking& backing) noexcept {

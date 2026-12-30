@@ -27,6 +27,15 @@ inline constexpr std::uint32_t kCurrentWorldBodyVintageV18 = 18;
 inline constexpr std::uint32_t kCurrentWorldBodyVintageV19 = 19;
 inline constexpr std::uint32_t kCurrentWorldBodyVintageV20 = 20;
 inline constexpr std::uint32_t kCurrentWorldBodyVintageV21 = 21;
+inline constexpr std::uint32_t kCurrentWorldBodyVintageV22 = 22;
+
+inline constexpr bool UsesSharedInit(std::uint32_t vintage) noexcept {
+    return vintage == kCurrentWorldBodyVintageV21 || vintage == kCurrentWorldBodyVintageV22;
+}
+
+inline constexpr bool HasSignalTables(std::uint32_t vintage) noexcept {
+    return vintage == kCurrentWorldBodyVintageV20 || UsesSharedInit(vintage);
+}
 inline constexpr std::uint32_t kCurrentWorldShippingBodyVintage =
     HK_PACK_SHIPPING_BODY_VINTAGE;
 
@@ -37,9 +46,9 @@ inline constexpr bool IsReadableCurrentWorldBodyVintage(
            vintage == kCurrentWorldBodyVintageV20;
 }
 
-// V21 belongs to Pack partitions only. The DirectWorld and replay formats do not change.
+// Shared Init and music belong to Pack partitions only.
 inline constexpr bool IsReadablePackBodyVintage(std::uint32_t vintage) noexcept {
-    return IsReadableCurrentWorldBodyVintage(vintage) || vintage == kCurrentWorldBodyVintageV21;
+    return IsReadableCurrentWorldBodyVintage(vintage) || UsesSharedInit(vintage);
 }
 
 inline constexpr bool UsesWorldFingerprintV7(std::uint32_t vintage) noexcept {

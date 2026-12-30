@@ -6,7 +6,6 @@
 #include "AudioImportGate.h"
 #include "PathUtils.h"
 #include "SourceFileSystem.h"
-#include "../AuthoringPolicy.h"
 #include "../NameValidator.h"
 #include "../ProjectTypes.h"
 #include "../ProjectManager.h"
@@ -195,20 +194,6 @@ ProjectItem* ImportAssetsCommand::resolveParentForRedo() const
 void ImportAssetsCommand::collectParentEntries()
 {
     ProjectItem* importParent = resolveParentForRedo();
-    if (importParent) {
-        auto& manager = ProjectManager::instance();
-        ProjectItem candidate(QStringLiteral("Imported Sound"), ProjectItem::Type::Sound);
-        candidate.attachDefaultComponents();
-        const auto authoring = AuthoringPolicy::validateNewSubtree(
-            candidate, importParent,
-            [&manager](const QUuid& guid) { return manager.findItemByGuid(guid); });
-        if (!authoring) {
-            failCount_ = externalPaths_.size();
-            setObsolete(true);
-            LogService::logError(LogCategory::Import, authoring.message);
-            return;
-        }
-    }
     QString projectRoot = AssetRegistry::instance().projectRoot();
     LogService::logInfo(LogCategory::Import, QString("ProjectRoot: %1").arg(projectRoot));
 

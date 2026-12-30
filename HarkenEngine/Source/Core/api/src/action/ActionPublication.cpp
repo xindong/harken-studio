@@ -17,6 +17,7 @@
 #include "../container/ContainerSelection.h"
 #include "../container/MusicCandidate.h"
 #include "../container/MusicPlayback.h"
+#include "../container/MusicPlanService.h"
 #include "../container/MusicTransition.h"
 #include "../container/NestedVariableFrontier.h"
 #include "../container/PendingVariableControl.h"
@@ -3180,7 +3181,8 @@ bool CommitInitialPlayableAttempt(
       if (scratch.initialForestPublication || delegatesScheduleChild || row.zeroWorkMarker ||
           (row.scheduleLeafCount == 0 && row.hasZeroWorkCompletion && scratch.voiceStartCount == 0)) {
         postedAll = true;
-      } else if (row.pendingImmediateEntry || row.pendingDirectStartBinding || row.scheduleSourceCohort != nullptr) {
+      } else if (row.pendingImmediateEntry || row.pendingDirectStartBinding || row.scheduleSourceCohort != nullptr ||
+                 row.HasFixedQueueStart()) {
         postedAll = true;
       } else if (scratch.queueCurrentStartTransactions.Valid() || !scratch.queueCurrentDeferredStarts.empty()) {
         postedAll = !scratch.queueCurrentStartTransactions.Valid() || engine.timelinePool.CommitPreparedTransactionBatch(
@@ -3664,6 +3666,7 @@ engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
         row.controlLifecycle = harken::PlayableControlLifecycle::Cancelling;
         row.phase = harken::EnginePlayableStartPhase::Cancelling;
         row.pendingFutureCount = 0;
+        StopMusicTree(engine, row, scratch.silenceFrame > scratch.fadeStartFrame);
         if (scratch.commandCount == 0) (void)AbortTimelineArm(engine, row.arm);
         for (std::uint32_t commandIndex = 0;
              commandIndex < scratch.commandCount; ++commandIndex) {
@@ -3690,7 +3693,7 @@ engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
                 planned.step->opcode == harken::ActionOpcodeV1::Play &&
                 !planned.cooldownSuppressed &&
                 !planned.quantizeSuppressed &&
-                (!planned.deferred || plan->materializingDeferred)) {
+                !planned.deferred) {
                 ++livePlayableCount;
             }
         }
@@ -3986,6 +3989,8 @@ void CommitImmediateActionCommandHead(void* opaque, std::uint32_t count,
             ServicePendingImmediateEntries(engine, &publicationFrame, nullptr, row, plan->stepCount != 1);
         }
     }
+    if (ownersCommitted) CommitInitialMusicAudio(*plan);
+    else plan->initialMusic.reset();
     if (plan->playCommandsReserved) {
         if (ownersCommitted)
             PublishVoiceCommandBatch(engine, &plan->playCommands,

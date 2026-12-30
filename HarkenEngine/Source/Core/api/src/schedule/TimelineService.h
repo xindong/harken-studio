@@ -52,7 +52,7 @@ private:
     std::uint64_t budgetQuantumStamp_ = UINT64_MAX;
     std::uint64_t fixedPlayQuotaQuantum_ = UINT64_MAX;
     bool fixedPlayBeforeDeadlineUsed_ = false;
-    bool fixedPlayExpiredUsed_ = false;
+    std::uint32_t expiredActionsUsed_ = 0;
     std::uint32_t deferredMaterializationBudgetForTests_ = 0;
     std::uint32_t materializationsUsed_ = 0;
     std::uint32_t materializationHighWater_ = 0;

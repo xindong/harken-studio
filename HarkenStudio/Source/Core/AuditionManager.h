@@ -43,6 +43,7 @@ struct AuditionInfo
     bool     revisionPending = false;
     uint32_t previewPlayableKind = 0;
     harken::studio::types::ObjectId runtimeStableId = {};
+    std::optional<int64_t> startSample;
     QSet<harken::studio::types::ObjectId> previewSounds;
     uint64_t requiredRevision = 0;
     uint64_t projectSessionId = 0;
@@ -106,8 +107,10 @@ public:
     ~AuditionManager() override;
 
     uint32_t play(const QString& objectPath, uint64_t gameObjectId = 0);
+    // A Segment or a Track can start at any sample of its timeline, counted from Entry.
     uint32_t playItem(const harken::studio::ProjectItem& item,
-                      uint64_t gameObjectId = 0);
+                      uint64_t gameObjectId = 0,
+                      std::optional<int64_t> startSample = std::nullopt);
     harken::studio::bridge::PlaybackFailure lastPlayFailure() const {
         return lastPlayFailure_;
     }
@@ -161,6 +164,8 @@ public:
     int activeAuditionCount() const { return auditions_.size(); }
 
     uint32_t getAuditionForObject(const QString& objectPath) const;
+    // The latest audition that plays the object itself, not something it belongs to. Zero when there is none.
+    uint32_t auditionOf(const harken::studio::ProjectItem& item) const;
     void closeAudition(uint32_t playingId);
 
 signals:
@@ -231,11 +236,13 @@ private:
 
     uint32_t playResolved(const QString& objectName,
                           const harken::studio::ProjectItem* item,
-                          uint64_t gameObjectId);
+                          uint64_t gameObjectId,
+                          std::optional<int64_t> startSample = std::nullopt);
     bool ensurePreviewOutput();
     uint32_t playAuthoredPreview(const QString& objectName,
                                 const harken::studio::ProjectItem& item,
-                                uint64_t gameObjectId);
+                                uint64_t gameObjectId,
+                                std::optional<int64_t> startSample);
     void requestTypedPreviewStop(AuditionInfo& info);
     void startLatchedTypedPreview(AuditionInfo& info);
     bool startPreviewNow(AuditionInfo& info);

@@ -107,7 +107,7 @@ CurveRenderData FilterResponseCanvas::renderData() const
     auto data = plot.renderData().render;
     data.frameVisible = false;
     const auto& colors = ThemeManager::instance().colors();
-    data.curveColor = colors.activated;
+    data.curveColor = ThemeManager::instance().snapshot()->domains.curve.colors.filterResponse;
     const int samples = std::max(2, static_cast<int>(std::ceil(data.graphRect.width() * devicePixelRatioF())));
     for (int sample = 0; sample <= samples; ++sample) {
         const double frequency = 20.0 * std::pow(1000.0, double(sample) / samples);

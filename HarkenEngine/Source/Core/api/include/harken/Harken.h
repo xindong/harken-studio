@@ -2542,6 +2542,9 @@ typedef struct VnActionFiringInfo {
     uint32_t livePlayableCount;
 } VnActionFiringInfo;
 
+/* If a step of an accepted Action fails with -301 (VN_BACKPRESSURE) due to
+ * insufficient capacity or a missed deadline, the step is terminal and this
+ * result must not be used to retry the entire Action. */
 typedef struct VnActionStepResult {
     uint32_t structSize;
     VnActionStepState state;
@@ -2568,6 +2571,13 @@ typedef struct VnActionStepResult {
  * VN_STALE_HANDLE, never a fallback to the default context. */
 VnResult Vn_PostAction(const VnPostActionDesc* desc,
                        VnActionFiringHandle* outFiring);
+
+/* Start an immediate Play at the requested frame without rendering a prefix.
+ * Segment and Track use signed mix frames relative to Entry. Sound uses
+ * nonnegative source PCM frames. The end is exclusive, even for loops.
+ * Containers and Actions without a single immediate Play have no single cursor. */
+VnResult Vn_PostActionAtPosition(const VnPostActionDesc* desc, int64_t positionFrame,
+                                  VnActionFiringHandle* outFiring);
 VnResult Vn_StopActionFiring(VnActionFiringHandle firing, uint32_t fadeMs);
 VnResult Vn_QueryActionFiring(VnActionFiringHandle firing,
                               VnActionFiringInfo* outInfo);
@@ -2664,6 +2674,56 @@ VnResult Vn_SeekActionFiring(const VnActionSeekDescV1* desc,
 VnResult Vn_QueryActionSeek(VnActionSeekTicket ticket,
                             VnActionSeekInfoV1* outInfo);
 VnResult Vn_ReleaseActionSeek(VnActionSeekTicket ticket);
+
+typedef uint32_t VnMusicActionCommand;
+enum {
+    VN_MUSIC_ACTION_QUERY = 0,
+    VN_MUSIC_ACTION_PAUSE = 1,
+    VN_MUSIC_ACTION_RESUME = 2,
+    VN_MUSIC_ACTION_SEEK = 3,
+};
+
+typedef uint32_t VnMusicActionState;
+enum {
+    VN_MUSIC_ACTION_PLAYING = 0,
+    VN_MUSIC_ACTION_PAUSING = 1,
+    VN_MUSIC_ACTION_PAUSED = 2,
+    VN_MUSIC_ACTION_RESUMING = 3,
+    VN_MUSIC_ACTION_SEEKING = 4,
+    VN_MUSIC_ACTION_FAILED = 5,
+};
+
+/* positionFrame is in mix frames relative to Entry, negative in the pickup.
+ * Query, seek and Vn_PostActionAtPosition use the same origin. A seek before
+ * the content goes to its start. Non-seek commands require zero. */
+typedef struct VnMusicActionControlV1 {
+    uint32_t structSize;
+    VnMusicActionCommand command;
+    VnActionFiringHandle firing;
+    int64_t positionFrame;
+} VnMusicActionControlV1;
+
+/* The position and generation describe the first authored music root.
+ * A pending control has one effective mix frame across all affected roots. */
+typedef struct VnMusicActionStatusV1 {
+    uint32_t structSize;
+    VnMusicActionState state;
+    VnActionFiringHandle firing;
+    uint64_t transportGeneration;
+    int64_t positionFrame;
+    uint64_t effectiveMixFrame;
+    uint32_t rootCount;
+    uint32_t mixRate;
+    VnResult result;
+    uint32_t reserved0;
+} VnMusicActionStatusV1;
+
+/* Logic thread. Controls the musical trees belonging to this firing.
+ * Pause freezes all branches, pending transitions and envelopes together.
+ * Seek stages a replacement before cutting the old generation. VN_OK accepts
+ * a control. Query again to observe completion or an asynchronous failure. */
+VnResult Vn_ControlMusicAction(const VnMusicActionControlV1* desc,
+                               VnMusicActionStatusV1* outStatus);
 
 /* Atomically stops all logical voices in the engine. Pending-start and parked
  * voices end immediately, and live voices stop with fadeMs. The command batch is

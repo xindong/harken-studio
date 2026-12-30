@@ -15,6 +15,7 @@ class CurveEditorWidget;
 class SourceFilePropertiesView;
 class SourceRangeEditor;
 class FilterEditorWidget;
+class TransitionFadeEditor;
 
 class ExternalEditorPanel final : public QWidget
 {
@@ -58,6 +59,7 @@ private:
     void installFocusFilterRecursively(QObject* root);
     void showContent(QWidget* content);
     void refreshSource();
+    void refreshTransition();
     void refreshAttenuationReference();
     void commitSource(const SoundSourceDef& replacement);
     const SoundSourceDef* currentSource() const;
@@ -72,6 +74,7 @@ private:
     SourceRangeEditor* source_ = nullptr;
     SourceFilePropertiesView* sourceProperties_ = nullptr;
     FilterEditorWidget* filter_ = nullptr;
+    TransitionFadeEditor* transition_ = nullptr;
 };
 
 }

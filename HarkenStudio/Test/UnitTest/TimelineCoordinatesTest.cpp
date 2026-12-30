@@ -8,7 +8,7 @@ using namespace harken::studio;
 
 TEST(TimelineCoordinates, ConversionRejectsOverflowWithoutWrapping)
 {
-    const SegmentTimeSpec musical = SegmentTimeSpec::musical();
+    const SegmentTimeSpec musical{TimeBase::Musical, 500000, 4, 4};
     const CoordinateResult high = TimelineCoordinates::ticksToNanoseconds(
         std::numeric_limits<int64_t>::max(), musical);
     const CoordinateResult low = TimelineCoordinates::ticksToNanoseconds(

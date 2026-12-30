@@ -140,15 +140,27 @@ protected:
     }
 };
 
-QTreeWidgetItem* findSelectableRow(QTreeWidget* tree, const RefId& ref)
+QTreeWidgetItem* makeNoneRow(RefDomain domain, const QString& error)
 {
-    if (ref.isNull())
+    auto* row = new QTreeWidgetItem;
+    row->setText(0, QObject::tr("None"));
+    row->setToolTip(0, error);
+    row->setData(0, kRoleRefId, QVariant::fromValue(RefId{domain, {}, 0}));
+    row->setData(0, kRoleSelectable, error.isEmpty());
+    if (!error.isEmpty())
+        row->setFlags(row->flags() & ~(Qt::ItemIsSelectable | Qt::ItemIsEnabled));
+    return row;
+}
+
+QTreeWidgetItem* findSelectableRow(QTreeWidget* tree, const std::optional<RefId>& ref)
+{
+    if (!ref)
         return nullptr;
     QTreeWidgetItem* found = nullptr;
     std::function<void(QTreeWidgetItem*)> walk = [&](QTreeWidgetItem* item) {
         if (found || !item)
             return;
-        if (item->data(0, kRoleRefId).value<RefId>() == ref
+        if (item->data(0, kRoleRefId).value<RefId>() == *ref
             && item->data(0, kRoleSelectable).toBool()) {
             found = item;
             return;
@@ -413,11 +425,13 @@ void SelectorWindow::rebuildTree(bool preserveState)
     locationFolders_.clear();
     QSet<RefId> collapsedObjects;
     QSet<QString> collapsedFolders;
-    RefId currentRef = request_.currentRef;
+    std::optional<RefId> currentRef = request_.currentRef;
     const int scrollPosition = tree_->verticalScrollBar()->value();
     if (preserveState) {
-        if (QTreeWidgetItem* current = tree_->currentItem())
-            currentRef = current->data(0, kRoleRefId).value<RefId>();
+        if (QTreeWidgetItem* current = tree_->currentItem()) {
+            const QVariant ref = current->data(0, kRoleRefId);
+            currentRef = ref.isValid() ? std::optional(ref.value<RefId>()) : std::nullopt;
+        }
         for (QTreeWidgetItemIterator it(tree_); *it; ++it) {
             const auto* item = *it;
             if (item->childCount() == 0 || item->isExpanded())
@@ -431,6 +445,8 @@ void SelectorWindow::rebuildTree(bool preserveState)
     const QSignalBlocker blocker(tree_);
     tree_->clear();
     refDomainAdapter(request_.domain).populate(tree_, request_);
+    if (request_.noneError)
+        tree_->insertTopLevelItem(0, makeNoneRow(request_.domain, request_.noneError()));
     tree_->expandAll();
     refreshSwitches();
     applySearchFilter(searchBox_->text());

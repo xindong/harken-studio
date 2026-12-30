@@ -8,6 +8,8 @@
 #include "../schedule/MaterializedSchedule.h"
 #include "VoiceInstallPlan.h"
 
+namespace harken { struct EngineMusicLeaf; }
+
 namespace harken_api {
 
 void SetQueueProgramMemberFacts(harken::EnginePlayableMemberRecord& member,
@@ -69,7 +71,8 @@ harken::PlayableStartStatus CaptureTimelineVoiceInstallFromCut(
     harken::TimelineSemanticTarget finalTarget,
     harken::CapturedTimelineVoiceInstall* out,
     std::uint64_t authoredDurationFrames = UINT64_MAX,
-    std::uint64_t sourceOutputOffsetFrames = 0, bool timelineClip = false) noexcept;
+    std::uint64_t sourceOutputOffsetFrames = 0, bool timelineClip = false,
+    const harken::EngineMusicLeaf* music = nullptr, std::uint64_t soundStartFrame = 0) noexcept;
 
 bool MaterializeVariableControlDiscreteLeafSchedule(
     harken::Engine& engine,

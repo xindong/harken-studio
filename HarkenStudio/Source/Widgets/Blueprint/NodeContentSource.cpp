@@ -4,6 +4,7 @@
 #include "Core/AssetPipeline/AssetRegistry.h"
 #include "Core/AssetPipeline/MediaPool.h"
 #include "Core/Components/VSound.h"
+#include "Core/ContainerBehaviorSemantics.h"
 #include "Core/LanguageContextService.h"
 #include "Core/PlatformContextService.h"
 #include "Core/PlatformLocalState.h"
@@ -30,7 +31,7 @@ NodeContentInfo readNodeContent(ProjectItem& item, PlatformScope scope)
     };
     content.volume = property("volume");
     content.pitch = property("pitch");
-    if (const auto loop = property("loopCount"))
+    if (const auto loop = property("loopCount"); loop && ContainerBehaviorSemantics::hasLoop(item))
         content.loopCount = static_cast<uint32_t>(*loop);
     if (const auto* sound = item.comp<VSound>())
         content.offsetOfStart = sound->scheduleOffsetSec;

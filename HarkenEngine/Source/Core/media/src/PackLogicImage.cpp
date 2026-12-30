@@ -1593,7 +1593,7 @@ VnResult ParsePackCanonicalCore(Source& source, PackCanonicalImage* out,
                 return VN_BAD_PACK;
             }
             const ContainerWorldInstallViewV1 decodedView = *body.ProductionView();
-            if (partitionHeader.bodyVintage == kCurrentWorldBodyVintageV21 &&
+            if (UsesSharedInit(partitionHeader.bodyVintage) &&
                 header.packKind != HK_PACK_KIND_INIT && decodedView.variableCount != 0) {
                 return VN_BAD_PACK;
             }
@@ -1885,7 +1885,7 @@ VnResult ParsePackCanonicalCore(Source& source, PackCanonicalImage* out,
         return VN_BAD_PACK;
     }
     // The partition can follow the binding rows in the directory.
-    const bool v21 = image.hasPartition && image.partitionHeader.bodyVintage == kCurrentWorldBodyVintageV21;
+    const bool v21 = image.hasPartition && UsesSharedInit(image.partitionHeader.bodyVintage);
     if (v21) {
         // Attachment lookup must be unambiguous. A null ID is an internal inheritance sentinel.
         std::vector<VnBindingId> ids;

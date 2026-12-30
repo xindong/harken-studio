@@ -33,7 +33,7 @@ public:
     bool commitAddAxis(const QUuid& variableId);
     bool commitRemoveAxis(int axis);
     bool commitReplaceAxis(int axis, const QUuid& variableId);
-    bool commitAddRow();
+    bool commitAddRow(const QUuid& target);
     bool commitRemoveRow(int row);
     bool commitMoveRow(int from, int to);
     bool commitReplaceRow(int row, const QUuid& target);
@@ -41,7 +41,7 @@ public:
     int winnerRow() const { return winner_; }
     QTableWidget* table() const { return table_; }
 
-    void openAddAxisSelector(QWidget* anchor = nullptr);
+    void openAddAxisSelector();
 
 signals:
     void auditionTargetRequested(const QUuid& target);
@@ -66,6 +66,7 @@ private:
     void rebuildReferenceWidgets();
     void refreshActions();
 
+    QUuid nextChild() const;
     std::vector<std::optional<float>> axisEvalValues() const;
     bool isNestedGridTarget(const QUuid& target) const;
     void requestAudition(const QUuid& target);
@@ -77,7 +78,6 @@ private:
     bool updating_ = false;
     std::optional<std::pair<int, int>> requestedSelection_;
 
-    ObjectRefWidget* axisAdder_ = nullptr;
     QToolButton* addBtn_ = nullptr;
     QToolButton* removeBtn_ = nullptr;
     QTableWidget* table_ = nullptr;

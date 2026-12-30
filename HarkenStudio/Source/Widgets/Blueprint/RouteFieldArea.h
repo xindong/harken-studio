@@ -62,6 +62,7 @@ protected:
     void mousePressEvent(QGraphicsSceneMouseEvent* event) override;
 
 private:
+    void createEditor();
     void beginEdit(NodeContentField field);
     void finishEdit(bool committed);
     void updateSize();

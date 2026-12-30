@@ -58,6 +58,10 @@ const QStringList retiredColorTargets{
     QStringLiteral("component.switchTargetBackground"),
     QStringLiteral("text.disabled"), QStringLiteral("tool.all"),
     QStringLiteral("curve.ghost"), QStringLiteral("curve.lassoBorder"), QStringLiteral("curve.crosshairContrast"),
+    QStringLiteral("curve.handleLine"), QStringLiteral("curve.handleBorder"),
+    QStringLiteral("curve.handleActiveBorder"), QStringLiteral("curve.handleFill"),
+    QStringLiteral("curve.handleActiveFill"), QStringLiteral("curve.pointBorder"),
+    QStringLiteral("curve.pointSelectedBorder"), QStringLiteral("curve.pointSelectedFill"),
     QStringLiteral("meter.spectrum.fillBottom"), QStringLiteral("meter.spectrum.fillLowerMiddle"),
     QStringLiteral("meter.spectrum.fillTop"), QStringLiteral("meter.spectrum.fillUpperMiddle"),
     QStringLiteral("meter.spectrum.lineGlowMedium"), QStringLiteral("meter.spectrum.lineGlowNarrow"),
@@ -1165,19 +1169,13 @@ auto curveColorSlot(const QString& key, Snapshot& theme)
     COLOR_SLOT("curve.plotBorder", domains.curve.colors.plotBorder);
     COLOR_SLOT("curve.rulerBackground", domains.curve.colors.rulerBackground);
     COLOR_SLOT("curve.axisText", domains.curve.colors.axisText);
-    COLOR_SLOT("curve.handleLine", domains.curve.colors.handleLine);
-    COLOR_SLOT("curve.handleBorder", domains.curve.colors.handleBorder);
-    COLOR_SLOT("curve.handleActiveBorder", domains.curve.colors.handleActiveBorder);
-    COLOR_SLOT("curve.handleFill", domains.curve.colors.handleFill);
-    COLOR_SLOT("curve.handleActiveFill", domains.curve.colors.handleActiveFill);
-    COLOR_SLOT("curve.pointBorder", domains.curve.colors.pointBorder);
-    COLOR_SLOT("curve.pointSelectedBorder", domains.curve.colors.pointSelectedBorder);
-    COLOR_SLOT("curve.pointSelectedFill", domains.curve.colors.pointSelectedFill);
+    COLOR_SLOT("curve.hoverOverlay", domains.curve.colors.hoverOverlay);
     COLOR_SLOT("curve.readoutBackground", domains.curve.colors.readoutBackground);
     COLOR_SLOT("curve.readoutText", domains.curve.colors.readoutText);
     COLOR_SLOT("curve.attenuationVolume", domains.curve.colors.attenuationVolume);
     COLOR_SLOT("curve.attenuationPitch", domains.curve.colors.attenuationPitch);
     COLOR_SLOT("curve.gridFade", domains.curve.colors.gridFade);
+    COLOR_SLOT("curve.filterResponse", domains.curve.colors.filterResponse);
     COLOR_SLOT("curve.crosshair", domains.curve.colors.crosshair);
     COLOR_SLOT("curve.playhead", domains.curve.colors.playhead);
 #undef COLOR_SLOT
@@ -1208,6 +1206,8 @@ auto waveformColorSlot(const QString& key, Snapshot& theme)
 #define COLOR_SLOT(name, field) \
     if (key == QStringLiteral(name)) return &theme.field
     COLOR_SLOT("waveform.rulerBackground", domains.waveform.rulerBackground);
+    COLOR_SLOT("waveform.timeRulerBackground", domains.waveform.timeRulerBackground);
+    COLOR_SLOT("waveform.rulerTick", domains.waveform.rulerTick);
     COLOR_SLOT("waveform.canvasBackground", domains.waveform.canvasBackground);
     COLOR_SLOT("waveform.border", domains.waveform.border);
     COLOR_SLOT("waveform.grid", domains.waveform.grid);
@@ -1338,6 +1338,8 @@ auto domainColorSlot(const QString& key, Snapshot& theme)
     COLOR_SLOT("timeline.border", domains.timeline.border);
     COLOR_SLOT("timeline.grid", domains.timeline.grid);
     COLOR_SLOT("timeline.rulerBackground", domains.timeline.rulerBackground);
+    COLOR_SLOT("timeline.rulerMajorBackground", domains.timeline.rulerMajorBackground);
+    COLOR_SLOT("timeline.rulerMinorBackground", domains.timeline.rulerMinorBackground);
     COLOR_SLOT("timeline.trackBackground", domains.timeline.trackBackground);
     COLOR_SLOT("timeline.trackHeaderBackground", domains.timeline.trackHeaderBackground);
     COLOR_SLOT("timeline.clip", domains.timeline.clip);
@@ -1906,11 +1908,16 @@ QMap<QString, QString> inheritedColorSources(const SemanticDocuments& documents,
     inherit(QStringLiteral("blueprint.selected"), QStringLiteral("interaction.selected"));
     inherit(QStringLiteral("blueprint.nodeSelectedFirst"), QStringLiteral("interaction.highlightFirst"));
     inherit(QStringLiteral("blueprint.nodeSelectedSecond"), QStringLiteral("interaction.highlightSecond"));
+    inherit(QStringLiteral("waveform.timeRulerBackground"), QStringLiteral("table.shellBackground"));
+    inherit(QStringLiteral("timeline.rulerMajorBackground"), QStringLiteral("table.shellBackground"));
+    inherit(QStringLiteral("timeline.rulerMinorBackground"), QStringLiteral("table.shellBackground"));
     if (!declared(QStringLiteral("track.background")))
         inherit(QStringLiteral("timeline.trackBackground"), QStringLiteral("container.canvasBackground"));
     inherit(QStringLiteral("timeline.trackHeaderBackground"), QStringLiteral("container.fieldsBackground"));
     inherit(QStringLiteral("timeline.trackHeaderBackground"), QStringLiteral("content.background"));
     inherit(QStringLiteral("waveform.grid"), QStringLiteral("border.tick"));
+    inherit(QStringLiteral("waveform.rulerTick"), QStringLiteral("waveform.grid"));
+    inherit(QStringLiteral("waveform.rulerTick"), QStringLiteral("border.tick"));
     inherit(QStringLiteral("timeline.grid"), QStringLiteral("border.tick"));
     inherit(QStringLiteral("curve.crosshair"), QStringLiteral("border.tick"));
     inherit(QStringLiteral("meter.interaction.crosshair"), QStringLiteral("curve.crosshair"));
@@ -1940,7 +1947,7 @@ bool collectRoleOverrides(SemanticDocuments& documents,
     for (const auto& role : roles)
     {
         for (const auto& binding : role.bindings)
-            bindings.insert(themeColorSlot(binding.target, snapshot), {&role, binding.alpha.has_value()});
+            bindings.insert(themeColorSlot(binding.target, snapshot), {&role, binding.alpha || binding.lightAlpha});
         if (!role.key.startsWith(QStringLiteral("global.")) && !role.key.startsWith(QStringLiteral("local.")))
             continue;
         const auto direct = documents.tokens.colors.find(role.key);

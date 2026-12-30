@@ -92,6 +92,7 @@ struct ContainerPreparationContext {
     std::uint64_t startFrame = 0;
     std::uint64_t endFrame = UINT64_MAX;
     std::uint64_t sourceOffsetFrames = 0;
+    std::uint64_t soundStartFrame = 0;
     bool musicQueueExhausted = false;
     bool musicFromEntry = false;
     std::optional<std::uint64_t> originalReadFrame{};
@@ -111,7 +112,17 @@ struct ContainerPreparationContext {
     harken::EngineScheduleCohortSource* fixedGroupSource = nullptr;
     bool initialMediaWaitAllowed = false;
     bool directQueueSignalOnlyNoOverlap = false;
+    bool directQueueFixedStart = false;
     bool allowImmediateLane = true;
+    void ApplyDeferredVariables(const VnObjectId* ids, std::uint32_t count, float* values) const noexcept {
+        const auto* plan = actionQueueInitialization.plan;
+        if (!plan || !plan->deferredPlayInputs) return;
+        for (const auto& input : plan->deferredPlayInputs->variables) {
+            if (input.playOrdinal != actionQueueInitialization.executionOrdinal) continue;
+            for (std::uint32_t i = 0; i < count; ++i)
+                if (ids[i] == input.id) values[i] = input.value;
+        }
+    }
     harken::PlayableExecutionAuthority WorldAuthority() const noexcept {
         return worldAuthority == harken::PlayableExecutionAuthorityKind::FrozenWorld
             ? harken::PlayableExecutionAuthority::Frozen(world)

@@ -202,9 +202,10 @@ uint32_t AuditionManager::play(const QString& objectPath, uint64_t gameObjectId)
 }
 
 uint32_t AuditionManager::playItem(const harken::studio::ProjectItem& item,
-                                    uint64_t gameObjectId)
+                                    uint64_t gameObjectId,
+                                    std::optional<int64_t> startSample)
 {
-    return playResolved(item.name(), &item, gameObjectId);
+    return playResolved(item.name(), &item, gameObjectId, startSample);
 }
 
 void AuditionManager::failImmediatePlay(
@@ -353,7 +354,7 @@ bool AuditionManager::startPreviewNow(AuditionInfo& info)
         handle = result.playbackHandle;
     } else {
         const auto result = engine_->playPreviewPlayable(
-            info.previewPlayableKind, info.runtimeStableId);
+            info.previewPlayableKind, info.runtimeStableId, 0, info.startSample);
         if (result.status == bridge::kPreviewBackpressure)
             return queuePreviewStart(info, false, QStringLiteral("admission"));
         if (result.status != bridge::kPreviewOk || result.handle == 0)
@@ -460,7 +461,7 @@ void AuditionManager::requestTypedPreviewStop(AuditionInfo& info)
 
 uint32_t AuditionManager::playAuthoredPreview(
     const QString& objectName, const harken::studio::ProjectItem& item,
-    uint64_t gameObjectId)
+    uint64_t gameObjectId, std::optional<int64_t> startSample)
 {
     if (auditions_.size() >= MAX_AUDITIONS) {
         failImmediatePlay(QStringLiteral("capacity"), bridge::kEngineInUse);
@@ -477,6 +478,7 @@ uint32_t AuditionManager::playAuthoredPreview(
     info.mode = kind ? AuditionMode::Preview : AuditionMode::NamedPlayback;
     info.previewPlayableKind = kind.value_or(0);
     info.runtimeStableId = item.runtimeId();
+    info.startSample = startSample;
     info.gameObjId = gameObjectId;
     info.projectSessionId = barrier.projectSessionId;
     info.runtimeEpoch = barrier.runtimeEpoch;
@@ -492,7 +494,8 @@ uint32_t AuditionManager::playAuthoredPreview(
 
 uint32_t AuditionManager::playResolved(const QString& objectName,
                                         const harken::studio::ProjectItem* item,
-                                        uint64_t gameObjectId)
+                                        uint64_t gameObjectId,
+                                        std::optional<int64_t> startSample)
 {
     lastPlayFailure_ = bridge::PlaybackFailure::None;
     lastPlayEngineResult_ = bridge::kEngineOk;
@@ -507,7 +510,7 @@ uint32_t AuditionManager::playResolved(const QString& objectName,
         return 0;
 
     if (item && (previewKind(item->type) || item->type == harken::studio::ProjectItem::Type::Action))
-        return playAuthoredPreview(objectName, *item, gameObjectId);
+        return playAuthoredPreview(objectName, *item, gameObjectId, startSample);
 
     if (auditions_.size() >= MAX_AUDITIONS) {
         failImmediatePlay(QStringLiteral("capacity"), bridge::kEngineInUse);
@@ -726,7 +729,15 @@ AuditionPosition AuditionManager::getPositionSamples(uint32_t playingId) const
     if (it == auditions_.end() || !engine_)
         return pos;
 
-    const double sampleRate = engine_ ? static_cast<double>(engine_->actualSampleRate()) : 48000.0;
+    const double sampleRate = static_cast<double>(engine_->actualSampleRate());
+    if (it->mode == AuditionMode::Preview) {
+        if (const auto frame = engine_->previewPlayablePosition(it->playbackHandle)) {
+            pos.samplePosition = *frame;
+            pos.timeSeconds = static_cast<double>(*frame) / sampleRate;
+            pos.isMusic = true;
+            return pos;
+        }
+    }
     pos.timeSeconds    = static_cast<double>(it->positionMs) / 1000.0;
     pos.samplePosition = static_cast<int64_t>(pos.timeSeconds * sampleRate);
 
@@ -739,7 +750,7 @@ AuditionManager::setPositionSamples(uint32_t playingId, int64_t samplePos)
     auto it = auditions_.find(playingId);
     if (it == auditions_.end() || !engine_)
         return {0, harken::studio::bridge::kEngineStaleHandle};
-    if (it->mode == AuditionMode::Preview || it->mode == AuditionMode::RawFile)
+    if (it->mode == AuditionMode::RawFile)
         return {0, harken::studio::bridge::kEngineCapabilityUnavailable};
     for (auto pending = pendingActionSeeks_.cbegin();
          pending != pendingActionSeeks_.cend(); ++pending) {
@@ -749,8 +760,9 @@ AuditionManager::setPositionSamples(uint32_t playingId, int64_t samplePos)
 
     const double sampleRate = static_cast<double>(engine_->actualSampleRate());
     const double positionMs = static_cast<double>(samplePos) / sampleRate * 1000.0;
-    const auto result = engine_->seekAction(
-        it->playbackHandle, {}, positionMs, false);
+    const auto result = it->mode == AuditionMode::Preview
+        ? engine_->seekPreviewPlayable(it->playbackHandle, positionMs)
+        : engine_->seekAction(it->playbackHandle, {}, positionMs, false);
     if (result.result == harken::studio::bridge::kEngineOk) {
         const uint64_t requestId = allocateSeekRequestId();
         pendingActionSeeks_.insert(
@@ -897,6 +909,17 @@ uint32_t AuditionManager::getAuditionForObject(const QString& objectPath) const
             return it.key();
     }
     return 0;
+}
+
+uint32_t AuditionManager::auditionOf(const harken::studio::ProjectItem& item) const
+{
+    uint32_t latest = 0;
+    for (auto it = auditions_.cbegin(); it != auditions_.cend(); ++it) {
+        if (it->mode == AuditionMode::Preview && it->playbackHandle != 0
+            && it->runtimeStableId == item.runtimeId())
+            latest = it.key();
+    }
+    return latest;
 }
 
 void AuditionManager::closeAudition(uint32_t playingId)

@@ -697,7 +697,7 @@ harken::PlayableStartResult PrepareVariableControlInitialImpl(
         return result;
     }
     scratch->row = &row;
-    scratch->variableControl = true;
+    scratch->BeginVariableControlOwnership();
     earlySelections.transferred = true;
     row.root = request.root;
     if (serviceParent != nullptr) {

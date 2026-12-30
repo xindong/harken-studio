@@ -43,10 +43,21 @@ void ActionTimelineWorker::Arm() noexcept {
     engine_.mixer.SetTimelineWake(&wake_);
 }
 
+bool ActionTimelineWorker::CanResumePreparation() const noexcept {
+    return armed_ && !stopping_.load(std::memory_order_acquire) && !engine_.callerOwnsTimeline &&
+        !(engine_.trace && tracing::Active(engine_.trace.get()));
+}
+
+void ActionTimelineWorker::WatchPreparation() noexcept {
+    if (!watchingPreparation_) engine_.streams.WatchPreparation();
+    watchingPreparation_ = true;
+}
+
 void ActionTimelineWorker::BeginPass(std::uint64_t rendered) noexcept {
+    watchingPreparation_ = false;
     if (!armed_ || !engine_.config.hostDevice) return;
     const auto now = Clock::now();
-    if (rendered != lastRendered_ || OnTimelineWorker()) {
+    if (rendered != lastRendered_) {
         const auto elapsed = rendered > lastRendered_ ? rendered - lastRendered_ : 0;
         const auto blocks = std::min<std::uint64_t>(elapsed, PullLead());
         burst_ = !OnTimelineWorker() && lastPass_ != Clock::time_point{} &&
@@ -97,6 +108,7 @@ void ActionTimelineWorker::DisarmIfIdle() noexcept {
 void ActionTimelineWorker::Disarm() noexcept {
     engine_.mixer.SetTimelineWake(nullptr);
     armed_ = false;
+    watchingPreparation_ = false;
     burst_ = false;
     requestedThrough_ = 0;
     lastPass_ = {};
@@ -118,12 +130,17 @@ void ActionTimelineWorker::Run() noexcept {
             engine_.gameOutputStartup.Opening()) continue;
 
         const auto rendered = engine_.mixer.BlocksRendered();
-        if (rendered <= engine_.scheduleSourceObservedAudioSequence) {
+        // A completed read on the observed block is not another host pull.
+        // Service it without waiting for the burst timer or resetting cadence.
+        const auto observed = engine_.scheduleSourceObservedAudioSequence;
+        const bool preparation = rendered == observed && watchingPreparation_ &&
+            engine_.streams.PreparationAdvanced();
+        if (!preparation && rendered <= observed) {
             DisarmIfIdle();
             continue;
         }
         try {
-            if (engine_.config.hostDevice && Clock::now() - lastPass_ < burstInterval_) {
+            if (!preparation && engine_.config.hostDevice && Clock::now() - lastPass_ < burstInterval_) {
                 // The host is pulling a burst. Never race its next
                 // preparation pass or change its measured update cadence.
                 // If the caller falls behind, release only the already

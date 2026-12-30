@@ -33,9 +33,10 @@ std::optional<double> ticksToBeats(int64_t ticks);
 CoordinateResult beatsToTicks(double beats);
 std::optional<double> toSeconds(int64_t coordinate, const SegmentTimeSpec& spec);
 CoordinateResult fromSeconds(double seconds, const SegmentTimeSpec& spec);
-CoordinateResult snap(int64_t coordinate, TimelineDomain domain);
-CoordinateResult snap(int64_t coordinate, const SegmentTimeSpec& spec);
 CoordinateResult snap(int64_t coordinate, int64_t gridSize);
+
+// Re-expresses a stored position for another timeline: it keeps its beat when both store beats,
+// and its time otherwise.
 CoordinateResult convert(int64_t coordinate,
                          const SegmentTimeSpec& source,
                          const SegmentTimeSpec& destination);

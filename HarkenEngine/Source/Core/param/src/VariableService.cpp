@@ -1,6 +1,7 @@
 #include "harken/param/VariableService.h"
 
 #include "Engine.h"
+#include "container/MusicPlanService.h"
 #include "SignalPublication.h"
 #include "MonitorSeam.h"
 #include "harken/core/CommandQueue.h"
@@ -377,10 +378,6 @@ void VariableServiceV1::OwnedSegmentScheduleProgram::Refresh() noexcept {
 }
 
 void VariableServiceV1::OwnedTransitionProgram::Refresh() noexcept {
-    view.downwardPathStepCount =
-        static_cast<std::uint32_t>(downwardPathSteps.size());
-    view.downwardPathSteps = downwardPathSteps.empty()
-        ? nullptr : downwardPathSteps.data();
     view.ruleCount = static_cast<std::uint32_t>(rules.size());
     view.rules = rules.empty() ? nullptr : rules.data();
 }
@@ -543,12 +540,18 @@ WorldInstallResult VariableServiceV1::InstallImpl(
 WorldInstallStatus VariableServiceV1::PrepareCurrentWorldImageV1(
     const ContainerWorldInstallViewV1& installInput,
     PreparedCurrentWorldImageV1& out, bool forceReplacement) {
-    out.Clear();
     const WorldInstallStatus worldStatus = ValidateCurrentWorldV1(installInput);
     if (worldStatus != WorldInstallStatus::Ok) {
+        out.Clear();
         return worldStatus;
     }
-    const ContainerWorldInstallViewV1& install = installInput;
+    return PrepareComposedWorldImage(installInput, out, forceReplacement);
+}
+
+WorldInstallStatus VariableServiceV1::PrepareComposedWorldImage(
+    const ContainerWorldInstallViewV1& install, PreparedCurrentWorldImageV1& out,
+    bool forceReplacement) {
+    out.Clear();
     if (install.variableCount > install.capacity.maxVariableDefinitions) {
         return WorldInstallStatus::Capacity;
     }
@@ -773,11 +776,6 @@ void VariableServiceV1::BuildCurrentWorldImageV1(
         auto& destination = nextTransitions[i];
         const auto& source = install.transitions[i];
         destination.view = source;
-        if (source.downwardPathStepCount != 0) {
-            destination.downwardPathSteps.assign(
-                source.downwardPathSteps,
-                source.downwardPathSteps + source.downwardPathStepCount);
-        }
         if (source.ruleCount != 0) {
             destination.rules.assign(source.rules, source.rules + source.ruleCount);
         }
@@ -1375,6 +1373,7 @@ VariableAcceptResult VariableServiceV1::Prepare(
     }
     WriteRow row{};
     row.reserved = true;
+    row.writer = writer;
     row.publicationOwner = publicationOwner_;
     row.operation = operation;
     row.world = worldGeneration_;
@@ -1484,6 +1483,26 @@ void VariableServiceV1::CommitPreparedActionWrite(PreparedVariableWriteToken* pr
     CommitPreparedWriteImpl(prepared, activated.Sequence(), nullptr, &activated);
 }
 
+void VariableServiceV1::VisitFutureWrites(VnVariableId variable, std::uint64_t after, void* context,
+    AcceptedWriteObserver observer) const noexcept {
+    if (!observer) return;
+    for (const auto& row : history_) {
+        if (!row.used || row.variableId != variable || row.state == RowState::Terminal ||
+            row.world != worldGeneration_ || row.transport != transport_.Current()) continue;
+        const auto due = row.state == RowState::PageCommitted || row.placementHeld ?
+            row.committedFrame : row.requestedFrame;
+        if (due > after)
+            observer(context, row.scope, row.variableId, row.receivedFrame, due,
+                     row.ticket.sequence, row.executionOrdinal);
+    }
+}
+
+static std::uint64_t SlicePublicationEnd(const ScheduledTransactionPool& timeline,
+    std::uint64_t frame) noexcept {
+    const std::uint64_t quantum = timeline.QuantumFrames();
+    return frame > UINT64_MAX - quantum ? UINT64_MAX : frame + quantum;
+}
+
 void VariableServiceV1::CommitPreparedWriteImpl(PreparedVariableWriteToken* prepared,
     LogicCommitSequence sequence, const LogicCommitCoordinator::ConsumedIssue* consumed,
     const ActionFiringTable::ChildActivationReceipt* activated, bool supersede) noexcept {
@@ -1530,7 +1549,13 @@ void VariableServiceV1::CommitPreparedWriteImpl(PreparedVariableWriteToken* prep
     historyHighWater_ = std::max<std::uint64_t>(
         historyHighWater_, occupiedRevisions_);
     ++acceptedCount_;
+    const auto blocks = writeClock_ ? writeClock_->mixer.BlocksRendered() : 0;
+    const auto size = timeline_.QuantumFrames();
+    row.receivedFrame = !writeClock_ ? timeline_.WindowStartFrame() :
+        (size && blocks > UINT64_MAX / size ? UINT64_MAX : blocks * size);
     NotifyHistorySource(row);
+    if (acceptedWriteObserver_) acceptedWriteObserver_(writeObserverContext_, row.scope,
+        row.variableId, row.receivedFrame, row.requestedFrame, sequence, row.executionOrdinal);
     prepared->owner_ = nullptr;
     prepared->slot_ = UINT32_MAX;
     prepared->prepared_ = false;
@@ -1621,7 +1646,7 @@ void VariableServiceV1::CommitPreparedActionSourcesImpl(const LogicCommitCoordin
         row.placementHeld = false;
         row.preparedEngine = nullptr;
         pendingPlaybackPublicationThrough_ = std::max(pendingPlaybackPublicationThrough_,
-            row.committedFrame + timeline_.QuantumFrames());
+            SlicePublicationEnd(timeline_, row.committedFrame));
     }
 }
 
@@ -3398,7 +3423,7 @@ void VariableServiceV1::PrepareClaimedSlices(Engine& engine) {
 }
 
 void VariableServiceV1::PrepareClaimedSlicesImpl(Engine& engine, WorkSpan work,
-    bool allowUnsettledFrontier, bool publishPages,
+    bool preparingReadCut, bool publishPages,
     const ActionOrderIdentity* privateIssue, bool reserveOnly) {
     if (workCandidateCount_ == 0) {
         assert(work.empty());
@@ -3428,7 +3453,7 @@ void VariableServiceV1::PrepareClaimedSlicesImpl(Engine& engine, WorkSpan work,
             if (row.state == RowState::Pending && !PrepareCurrentSlice(engine, row)) continue;
             if (!row.slice.Valid() || (row.state != RowState::WaitingFrontier &&
                 row.state != RowState::SlicePrepared)) continue;
-            if (!allowUnsettledFrontier &&
+            if (!preparingReadCut &&
                 (engine.commands.SettledFrontier() < row.requiredCommandFrontier ||
                  engine.commands.InitialSourceSettledFrontier() < row.requiredInitialSourceFrontier)) continue;
             if (!RecensusMatches(engine, row)) { ResetPreparedRow(engine, row); continue; }
@@ -3529,7 +3554,11 @@ void VariableServiceV1::PrepareClaimedSlicesImpl(Engine& engine, WorkSpan work,
         row.state = RowState::PageCommitted;
         NotifyHistorySource(row);
         SyncBatchState(row);
-        publishThrough = std::max(publishThrough, row.committedFrame + timeline_.QuantumFrames());
+        // Only a future Action step with no playback dependency can wait
+        // for rolling publication. Publishing it now would freeze every
+        // page before its delay expires. A late write is due at nextOpenFrame.
+        if (preparingReadCut || row.writer != VariableWriterIdentityV1::Action || row.committedFrame <= nextOpenFrame)
+            publishThrough = std::max(publishThrough, SlicePublicationEnd(timeline_, row.committedFrame));
     }
     pendingPlaybackPublicationThrough_ = std::max(pendingPlaybackPublicationThrough_, publishThrough);
     if (publishPages) PublishPreparedPlaybackPages();
@@ -3551,7 +3580,7 @@ void VariableServiceV1::PublishPreparedPlaybackPages(std::uint64_t requestedPubl
             if (arm.state == ArmState::PendingApply || arm.state == ArmState::Armed)
                 publishThrough = std::min(publishThrough, (cut->executeFrame / quantum) * quantum);
         }
-        timeline_.Publish(publishThrough);
+        timeline_.Publish(harken_api::LimitMusicStartPublication(engine_, publishThrough));
         if (timeline_.PublishCutoffFrame() >= pendingPlaybackPublicationThrough_)
             pendingPlaybackPublicationThrough_ = 0;
     }
@@ -6362,7 +6391,8 @@ bool VariableServiceV1::CaptureCurrentBankWithPreparedOverlay(
         if (!row.used && sequence == 0) {
             return false;
         }
-        if (row.requestedFrame > executeFrame) {
+        // A placed write takes effect at its actual frame, as in CaptureReadCut.
+        if (row.requestedFrame > executeFrame || ExpectedFrame(row, 0) > executeFrame) {
             return false;
         }
         const LogicCommitSequence writeSeq = writeSequence(row);
@@ -6509,7 +6539,9 @@ bool VariableServiceV1::ScheduledValue(VnEmitterHandle emitter,
                                        VnVariableId id, std::uint64_t frame,
                                        float* out,
                                        std::uint64_t* bankOrdinal,
-                                       std::uint64_t* requestedFrame) const noexcept {
+                                       std::uint64_t* requestedFrame,
+                                       bool* awaitingPlacement) const noexcept {
+    if (awaitingPlacement) *awaitingPlacement = false;
     if (out == nullptr) {
         return false;
     }
@@ -6547,6 +6579,8 @@ bool VariableServiceV1::ScheduledValue(VnEmitterHandle emitter,
     }
     if (winner != nullptr) {
         *out = winner->value;
+        if (awaitingPlacement)
+            *awaitingPlacement = !winner->placementHeld && winner->state != RowState::PageCommitted;
         if (bankOrdinal != nullptr) {
             *bankOrdinal = winner->bankOrdinal;
         }

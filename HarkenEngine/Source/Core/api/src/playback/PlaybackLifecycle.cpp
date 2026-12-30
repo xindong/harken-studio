@@ -180,9 +180,6 @@ RowStep ReconcilePlaybackLifecycle(PlaybackVisit& visit) noexcept {
     if (engine.activeImmediateEntryAttemptCount != 0 &&
         privateAttempt == nullptr &&
         ServiceStartedRootSoundWithoutPendingWork(engine, row)) return RowStep::Next;
-    if (row.phase == harken::EnginePlayableStartPhase::PendingImmediateEntry &&
-        !(row.pendingCancellationIntent != 0 && privateAttempt != nullptr &&
-          privateAttempt->plainSelected)) return RowStep::Next;
     if (row.pendingImmediateEntry &&
         row.phase == harken::EnginePlayableStartPhase::Cancelling) {
         const auto* attempt = FindImmediateEntryAttempt(
@@ -229,6 +226,14 @@ RowStep ReconcilePlaybackLifecycle(PlaybackVisit& visit) noexcept {
     };
     captureAncestorCancellation();
     const bool inheritedCancellation = ancestorCancelling && !ancestorPending;
+    // Forwarding queues have no Source receipt of their own. A stopped
+    // ancestor must release them even before the first entry was filed.
+    if (row.phase == harken::EnginePlayableStartPhase::PendingImmediateEntry &&
+        !(row.pendingCancellationIntent != 0 && privateAttempt != nullptr &&
+          privateAttempt->plainSelected) &&
+        !(inheritedCancellation && ancestorStopRequested && row.queueMode &&
+          row.ordinaryLifecycleOwned && row.frontierChildService.Valid() &&
+          !row.arm.Valid() && row.renderHandle == 0)) return RowStep::Next;
     if (row.queueMode && !ancestorPending && !ancestorCancelling)
         ServiceNativeQueueInitialArms(engine, row, observedAudioSequence);
     // A resolved ancestor Stop must reach the original cancellation owner.
@@ -342,10 +347,15 @@ RowStep ReconcilePlaybackLifecycle(PlaybackVisit& visit) noexcept {
     }
     if (row.ordinaryStartTransaction.Valid() &&
         !row.ordinaryStartPageRemoved) {
-        const bool expiredUnstartedAction =
-            row.phase == harken::EnginePlayableStartPhase::Filed &&
+        const bool filedAction = row.phase == harken::EnginePlayableStartPhase::Filed &&
             row.controlReason == harken::PlayableControlReason::None &&
-            row.InvocationValid() && row.Invocation().actionFiring != 0 &&
+            row.InvocationValid() && row.Invocation().actionFiring != 0;
+        // A prior pass can acknowledge the arm but stop publication at an
+        // earlier source. Keep the request with the live transaction.
+        if (filedAction && observedAudioSequence <= row.startFrame / blockFrames &&
+            row.startFrame >= engine.timelinePool.PublishCutoffFrame())
+            visit.requirePublication(row.startFrame);
+        const bool expiredUnstartedAction = filedAction &&
             observedAudioSequence > row.startFrame / blockFrames &&
             CaptureOrdinaryUnpublishedStartProof(engine, row);
         if (expiredUnstartedAction) {

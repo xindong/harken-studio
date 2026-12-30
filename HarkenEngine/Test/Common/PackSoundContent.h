@@ -20,6 +20,14 @@ struct RuntimeMediaReferenceFixture {
     VnObjectId secondExternalMediaId{};
     bool spatialized = false;
     std::uint64_t delayNs = 0;
+    enum class Pair { None, ResidentFirst, ResidentLast, Streams };
+    Pair pair = Pair::None;
+    std::uint64_t nextPairDelayNs = 0;
+    std::uint64_t stopDelayNs = 0;
+    std::uint64_t secondStopDelayNs = 0;
+    bool separateStop = false;
+    VnObjectId stopParent{};
+    std::uint64_t postDelayNs = 0;
 };
 
 // Content pack whose action plays one Sound backed by its own stereo media.
@@ -82,7 +90,7 @@ inline std::vector<std::uint8_t> BuildSoundContent(VnObjectId project, VnObjectI
     }
     program.programSemanticFingerprint = ComputeActionProgramFingerprintV1(program);
     std::array properties{property, property};
-    std::array programs{program, program};
+    std::array programs{program, program, program};
     auto secondStep = step;
     const bool twoSounds = runtimeMedia && runtimeMedia->secondSound != VnObjectId{};
     if (twoSounds) {
@@ -95,13 +103,72 @@ inline std::vector<std::uint8_t> BuildSoundContent(VnObjectId project, VnObjectI
         programs[1].steps = &secondStep;
         programs[1].programSemanticFingerprint = ComputeActionProgramFingerprintV1(programs[1]);
     }
+    using Pair = RuntimeMediaReferenceFixture::Pair;
+    const auto pair = runtimeMedia ? runtimeMedia->pair : Pair::None;
+    std::array pairedSteps{step, secondStep, secondStep, secondStep};
+    if (pair != Pair::None) {
+        EXPECT_TRUE(twoSounds);
+        if (pair == Pair::ResidentFirst) std::swap(pairedSteps[0], pairedSteps[1]);
+        pairedSteps[1].authoredEventIndex = 1;
+        programs[0].steps = pairedSteps.data();
+        programs[0].expandedStepOccurrenceCount = programs[0].stepCount = 2;
+        if (runtimeMedia->nextPairDelayNs) {
+            pairedSteps[1] = pairedSteps[0];
+            for (unsigned i = 0; i < pairedSteps.size(); ++i) {
+                pairedSteps[i].authoredEventIndex = i;
+                if (i > 1) pairedSteps[i].delay.numerator = runtimeMedia->nextPairDelayNs;
+            }
+            programs[0].directFeatureMask = programs[0].transitiveFeatureMask = 1u;
+            programs[0].expandedStepOccurrenceCount = programs[0].stepCount = 4;
+        }
+        programs[0].programSemanticFingerprint = ComputeActionProgramFingerprintV1(programs[0]);
+    }
+    const bool timedStop = runtimeMedia && (runtimeMedia->stopDelayNs || runtimeMedia->separateStop);
+    if (timedStop) {
+        EXPECT_EQ(0u, runtimeMedia->nextPairDelayNs);
+        const auto index = runtimeMedia->separateStop ? 0u : pair == Pair::None ? 1u : 2u;
+        pairedSteps[index] = step;
+        pairedSteps[index].opcode = ActionOpcodeV1::Stop;
+        pairedSteps[index].authoredEventIndex = index;
+        pairedSteps[index].delay.numerator = runtimeMedia->stopDelayNs;
+        programs[0].steps = pairedSteps.data();
+        programs[0].expandedStepOccurrenceCount = programs[0].stepCount = index + 1;
+        if (runtimeMedia->secondStopDelayNs) {
+            pairedSteps[index + 1] = pairedSteps[index];
+            pairedSteps[index + 1].authoredEventIndex = index + 1;
+            pairedSteps[index + 1].delay.numerator = runtimeMedia->secondStopDelayNs;
+            programs[0].expandedStepOccurrenceCount = programs[0].stepCount = index + 2;
+        }
+        programs[0].directFeatureMask = programs[0].transitiveFeatureMask =
+            runtimeMedia->stopDelayNs || runtimeMedia->secondStopDelayNs ? 1u : 0u;
+        programs[0].programSemanticFingerprint = ComputeActionProgramFingerprintV1(programs[0]);
+        programs[1].actionStableId = runtimeMedia->secondAction;
+        programs[1].programSemanticFingerprint = ComputeActionProgramFingerprintV1(programs[1]);
+    }
+    const bool nestedStop = timedStop && runtimeMedia->stopParent != VnObjectId{};
+    auto post = step;
+    if (nestedStop) {
+        post.opcode = ActionOpcodeV1::PostAction;
+        post.target.kind = ActionTargetKindV1::Action;
+        post.target.stableId = programs[0].actionStableId;
+        post.target.expectedProgramSemanticFingerprint = programs[0].programSemanticFingerprint;
+        post.delay.numerator = runtimeMedia->postDelayNs;
+        auto& parent = programs[2];
+        parent.actionStableId = runtimeMedia->stopParent;
+        parent.steps = &post;
+        parent.directFeatureMask = runtimeMedia->postDelayNs ? 1u : 0u;
+        parent.transitiveFeatureMask = parent.directFeatureMask | programs[0].transitiveFeatureMask;
+        parent.expandedStepOccurrenceCount = 1 + programs[0].expandedStepOccurrenceCount;
+        parent.expandedFiringCount = 2;
+        parent.programSemanticFingerprint = ComputeActionProgramFingerprintV1(parent);
+    }
     ContainerWorldInstallViewV1 world{};
     world.identity.projectId = project;
     world.identity.capabilityMask = kWorldCapabilityActionDefinitions | kWorldCapabilityPlayableProperties;
     world.actions = programs.data();
-    world.actionCount = twoSounds ? 2 : 1;
+    world.actionCount = nestedStop ? 3 : twoSounds || timedStop ? 2 : 1;
     world.playableProperties = properties.data();
-    world.playablePropertyCount = world.actionCount;
+    world.playablePropertyCount = twoSounds ? 2 : 1;
     world.identity.runtimeSemanticFingerprint = ComputeCurrentWorldFingerprintV4(world);
     std::vector<std::uint8_t> body;
     EXPECT_TRUE(EncodeCurrentWorldShippingBody(world, body));
@@ -134,7 +201,15 @@ inline std::vector<std::uint8_t> BuildSoundContent(VnObjectId project, VnObjectI
                   runtimeMedia->external ? HK_PACK_MEDIA_LOCATION_EXTERNAL : HK_PACK_MEDIA_LOCATION_EMBEDDED);
         StoreLE32(ref.data() + offsetof(HkPackSoundMediaReference, loadMode),
                   runtimeMedia->streamed ? HK_PACK_MEDIA_LOAD_STREAM : HK_PACK_MEDIA_LOAD_RESIDENT);
-        if (twoSounds) {
+        if (pair == Pair::ResidentFirst || pair == Pair::ResidentLast) {
+            auto embedded = ref;
+            StoreObjectId(embedded.data(), runtimeMedia->secondSound);
+            StoreLE32(embedded.data() + offsetof(HkPackSoundMediaReference, location), HK_PACK_MEDIA_LOCATION_EMBEDDED);
+            StoreLE32(embedded.data() + offsetof(HkPackSoundMediaReference, loadMode), HK_PACK_MEDIA_LOAD_RESIDENT);
+            image.AddEntry(HK_PACK_ENTRY_KIND_SOUND_MEDIA_REFERENCE, runtimeMedia->secondSound, std::move(embedded));
+            image.AddEmbeddedRuntimeMedia(runtimeMedia->secondSound, runtimeMedia->bytes,
+                LoadLE64(runtimeMedia->bytes.data() + offsetof(HkRuntimeMediaHeader, metadataHash)));
+        } else if (twoSounds) {
             if (runtimeMedia->secondExternalMediaId != VnObjectId{}) StoreObjectId(ref.data(), runtimeMedia->secondExternalMediaId);
             image.AddEntry(HK_PACK_ENTRY_KIND_SOUND_MEDIA_REFERENCE, runtimeMedia->secondSound, ref);
             StoreObjectId(ref.data(), runtimeMedia->mediaId);

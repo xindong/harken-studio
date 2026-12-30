@@ -16,7 +16,7 @@
 #include "Widgets/Common/ParameterBinding.h"
 #include "Widgets/Common/ParameterSlider.h"
 #include "Widgets/Common/SegmentedControl.h"
-#include "Widgets/Common/ValueSegmentedControl.h"
+#include "Widgets/Common/CountSpinBox.h"
 #include "Core/ProjectTypes.h"
 #include "Core/PropertyEditSession.h"
 #include "Core/FilterAuthoring.h"
@@ -231,8 +231,8 @@ PropertyEditorEngine::PropertyEditorEngine(QObject* parent)
         for (auto& binding : bindings_) {
             if (binding.parameterBinding && binding.parameterBinding->isEditing())
                 binding.parameterBinding->cancelEdit();
-            else if (auto* segmented = qobject_cast<ValueSegmentedControl*>(binding.widget.data()))
-                segmented->cancelNumericEdit();
+            else if (auto* count = qobject_cast<CountSpinBox*>(binding.widget.data()))
+                count->discardEdit();
             binding.editSession.reset();
         }
         for (const auto& binding : bindings_) {
@@ -249,6 +249,10 @@ PropertyEditorEngine::PropertyEditorEngine(QObject* parent)
             if (section.provider && section.widget)
                 section.provider->bindGroups(section.widget, currentItem_, groupLookup());
         }
+    });
+    connect(&ProjectManager::instance(), &ProjectManager::itemPropertyChanged,
+            this, [this](const ProjectItem* item) {
+        if (item == currentItem_) refreshApplicability();
     });
 }
 
@@ -267,6 +271,7 @@ void PropertyEditorEngine::releasePage()
     }
     currentItem_ = nullptr;
     bindings_.clear();
+    pageSections_.clear();
     sectionBindings_.clear();
     groupBindings_.clear();
     groupPreviews_.clear();
@@ -321,9 +326,8 @@ void PropertyEditorEngine::setSchema(const PropertySchema& schema, ComponentType
 
 QString PropertyEditorEngine::widgetTypeFor(const PropertyDescriptor& d)
 {
-    if (d.flags.segmented)
-        return d.segments.empty() ? QStringLiteral("segmented")
-                                  : QStringLiteral("value_segmented");
+    if (d.flags.segmented) return QStringLiteral("segmented");
+    if (d.flags.endless) return QStringLiteral("count_spinbox");
 
     const PropType t = d.type;
     switch (t)
@@ -364,24 +368,6 @@ QJsonObject PropertyEditorEngine::synthConfig(const PropertyDescriptor& d)
             opts.append(oo);
         }
         cfg[QStringLiteral("options")] = opts;
-    }
-
-    if (!d.segments.empty())
-    {
-        QJsonArray segs;
-        for (const auto& s : d.segments)
-        {
-            QJsonObject so;
-            so[QStringLiteral("text")]    = s.text;
-            so[QStringLiteral("value")]   = QJsonValue::fromVariant(s.value);
-            so[QStringLiteral("numeric")] = s.numeric;
-            if (s.numericMin.isValid())
-                so[QStringLiteral("numericMin")] = QJsonValue::fromVariant(s.numericMin);
-            if (s.numericMax.isValid())
-                so[QStringLiteral("numericMax")] = QJsonValue::fromVariant(s.numericMax);
-            segs.append(so);
-        }
-        cfg[QStringLiteral("segments")] = segs;
     }
     return cfg;
 }
@@ -715,24 +701,31 @@ void PropertyEditorEngine::tagFieldTopic(const FieldBinding& binding, ProjectIte
                                             owner ? owner->name() : QString()));
 }
 
+QWidget* PropertyEditorEngine::customFieldEditor(const SectionBinding& section, const QString& field)
+{
+    for (QWidget* root : {section.widget.data(), section.header.data()}) {
+        if (!root) continue;
+        auto widgets = root->findChildren<QWidget*>();
+        widgets.prepend(root);
+        for (auto* widget : widgets)
+            if (widget->property("inspectorField").toString() == field) return widget;
+    }
+    return nullptr;
+}
+
 void PropertyEditorEngine::tagCustomFields(ProjectItem* owner)
 {
     for (const auto& section : sectionBindings_) {
         if (!section.widget) continue;
-        auto widgets = section.widget->findChildren<QWidget*>();
-        widgets.prepend(section.widget);
-        if (section.header) {
-            widgets.append(section.header);
-            widgets.append(section.header->findChildren<QWidget*>());
-        }
         for (const auto& field : schema_) {
-            if (field.section != section.section) continue;
-            const auto found = std::find_if(widgets.begin(), widgets.end(), [&](QWidget* widget) {
-                return widget->property("inspectorField").toString() == field.field;
-            });
-            if (found == widgets.end())
+            if (field.section != section.section
+                || std::any_of(bindings_.begin(), bindings_.end(), [&](const FieldBinding& binding) {
+                       return binding.field == field.field;
+                   })) continue;
+            auto* editor = customFieldEditor(section, field.field);
+            if (!editor)
                 throw std::invalid_argument("Custom Inspector field has no editor");
-            ContextInfo::tag(*found, ContextTopic::forField(
+            ContextInfo::tag(editor, ContextTopic::forField(
                 field.ownerComponent, field.field, field.label,
                 owner ? owner->guid() : QUuid(), owner ? owner->type : itemType_,
                 owner ? owner->name() : QString()));
@@ -744,6 +737,7 @@ QWidget* PropertyEditorEngine::buildPage(QWidget* parent)
 {
     validateInspectorSchema(schema_);
     bindings_.clear();
+    pageSections_.clear();
     sectionBindings_.clear();
     groupBindings_.clear();
 
@@ -788,15 +782,13 @@ QWidget* PropertyEditorEngine::buildPage(QWidget* parent)
         if (!present) continue;
         auto* section = new CollapsibleSection(info.title, 100, page);
         section->setObjectName(QStringLiteral("section_") + info.key);
-        QStringList fieldNames;
-        for (const auto& field : schema_)
-            if (field.section == info.section) fieldNames << field.field << field.label;
-        section->setProperty("inspectorFieldNames", fieldNames);
+        pageSections_.push_back({info.section, section});
         auto* content = new QVBoxLayout();
         ThemeManager::instance().bindMetrics(content, [content](const ThemeMetrics& metrics) {
             content->setSpacing(metrics.inspector.rowSpacing);
         });
-        if (auto* provider = reg.sectionProvider(itemType_, info.key)) {
+        auto* provider = reg.sectionProvider(itemType_, info.key);
+        if (provider) {
             auto* widget = provider->build(section);
             content->addWidget(widget);
             auto* header = provider->buildHeader(widget, section);
@@ -804,12 +796,12 @@ QWidget* PropertyEditorEngine::buildPage(QWidget* parent)
             sectionBindings_.push_back({provider, widget, info.section, header});
             section->setDynamicContent(true);
             section->setProperty("searchDescendants", true);
-        } else {
-            for (const auto& field : schema_) {
-                if (field.section != info.section) continue;
-                if (auto* widget = buildField(field, section))
-                    content->addWidget(widget);
-            }
+        }
+        for (const auto& field : schema_) {
+            if (field.section != info.section
+                || (provider && customFieldEditor(sectionBindings_.back(), field.field))) continue;
+            if (auto* widget = buildField(field, section))
+                content->addWidget(widget);
         }
         section->setContentLayout(content);
         section->setExpanded(true);
@@ -824,6 +816,7 @@ QWidget* PropertyEditorEngine::buildPage(QWidget* parent)
         addSection(info.category, section);
     }
     tagCustomFields(nullptr);
+    refreshApplicability();
 
     if (tabbed)
     {
@@ -972,63 +965,13 @@ void PropertyEditorEngine::connectWidgetSignal(QWidget* widget, const QString& w
         return;
     }
 
-    // A segment click is one whole decision, so it commits on the spot like the
-    // fixed segmented row. The numeric segment's inline editor instead runs the
-    // slider's three-phase session: every keystroke previews so the count is
-    // audible while typing, and the whole edit still collapses into one undo.
-    if (widgetType == QStringLiteral("value_segmented"))
+    if (widgetType == QStringLiteral("count_spinbox"))
     {
-        auto* control = qobject_cast<ValueSegmentedControl*>(widget);
-        if (!control)
-            return;
-
-        connect(control, &ValueSegmentedControl::segmentPicked,
-                this, [this, field](const QVariant& value) {
-            if (updating_ || !currentItem_) return;
-            commitFieldChange(field, value);
-        });
-        connect(control, &ValueSegmentedControl::numericEditBegan,
-                this, [this, control, field] {
-            if (updating_ || !currentItem_) return;
-            for (auto& entry : bindings_)
-            {
-                if (entry.widget != control) continue;
-                ProjectItem* owner = nullptr;
-                const auto locator = editablePlayableLocator(field, &owner);
-                const auto* property = PlayablePropertyAuthoringV1::fieldByName(field);
-                if (locator && property) {
-                    entry.editSession = std::make_unique<PropertyEditSession>(
-                        owner, *locator, property->id, this, fieldEditScope(field));
-                } else {
-                    entry.editSession = std::make_unique<PropertyEditSession>(
-                        currentItem_, field, readField(field), this);
-                }
-                return;
-            }
-        });
-        connect(control, &ValueSegmentedControl::numericPreviewed,
-                this, [this, control](const QVariant& value) {
-            for (auto& entry : bindings_)
-            {
-                if (entry.widget == control && entry.editSession)
-                {
-                    entry.editSession->preview(value);
-                    return;
-                }
-            }
-        });
-        connect(control, &ValueSegmentedControl::numericEditEnded,
-                this, [this, control, field](bool committed) {
-            for (auto& entry : bindings_)
-            {
-                if (entry.widget != control || !entry.editSession) continue;
-                if (committed) entry.editSession->commit();
-                else           entry.editSession->cancel();
-                entry.editSession.reset();
-                refreshField(field);
-                return;
-            }
-        });
+        if (auto* count = qobject_cast<CountSpinBox*>(widget))
+            connect(count, &QSpinBox::valueChanged, this, [this, field](int value) {
+                if (updating_ || !currentItem_) return;
+                commitFieldChange(field, value);
+            });
         return;
     }
 
@@ -1182,13 +1125,9 @@ void PropertyEditorEngine::setWidgetValue(QWidget* widget, const QString& widget
     }
 
 
-    // Segment selection is a range question, not an equality one: the numeric
-    // segment owns a whole sub-range, so the control resolves membership itself
-    // rather than matching one stored value the way the fixed row does.
-    if (widgetType == QStringLiteral("value_segmented"))
+    if (widgetType == QStringLiteral("count_spinbox"))
     {
-        if (auto* control = qobject_cast<ValueSegmentedControl*>(widget))
-            control->setValue(value);
+        if (auto* count = qobject_cast<CountSpinBox*>(widget)) count->setCount(value.toUInt());
         return;
     }
 
@@ -1220,7 +1159,7 @@ QWidget* PropertyEditorEngine::innerWidget(QWidget* container, const QString& wi
         if (auto* c = container->findChild<QComboBox*>()) return c;
     if (widgetType == QStringLiteral("segmented"))
         return container;
-    if (widgetType == QStringLiteral("value_segmented"))
+    if (widgetType == QStringLiteral("count_spinbox"))
         return container;
     if (widgetType == QStringLiteral("text"))
         if (auto* edit = qobject_cast<QLineEdit*>(container)) return edit;
@@ -1357,12 +1296,6 @@ void PropertyEditorEngine::bindItem(ProjectItem* item)
             const bool preserveActiveEdit = multilineEdit
                 && previousItem == item
                 && multilineEdit->hasFocus();
-            // Whose count a numeric segment should fall back to changes with the
-            // bound object, so the context lands before the value does.
-            if (auto* seg = qobject_cast<ValueSegmentedControl*>(b.widget.data()))
-                seg->setContext(item
-                    ? item->guid().toString(QUuid::WithoutBraces) + QLatin1Char('/') + b.field
-                    : QString());
             const bool handled = (PlayablePropertyAuthoringV1::fieldByName(b.field) || FilterAuthoring::isField(b.field))
                 && !preserveActiveEdit
                 && applyPlayableFieldView(b);
@@ -1509,15 +1442,38 @@ bool PropertyEditorEngine::playablePropertyEventRelated(
     return locator && editableOwner == owner;
 }
 
+void PropertyEditorEngine::refreshApplicability()
+{
+    bool changed = false;
+    for (const auto& [id, section] : pageSections_) {
+        if (!section) continue;
+        QStringList names;
+        for (const auto& field : schema_) {
+            if (field.section != id) continue;
+            const bool applies = !currentItem_ || !field.appliesTo || field.appliesTo(*currentItem_);
+            if (applies) names << field.field << field.label;
+            if (!field.appliesTo) continue;
+            for (const auto& binding : bindings_)
+                if (binding.field == field.field && binding.topicHost) binding.topicHost->setVisible(applies);
+        }
+        if (section->property("inspectorFieldNames").toStringList() == names) continue;
+        section->setProperty("inspectorFieldNames", names);
+        section->setVisible(!names.isEmpty());
+        changed = true;
+    }
+    if (changed) emit applicabilityChanged();
+}
+
 void PropertyEditorEngine::evalEditConditions()
 {
+    refreshApplicability();
     for (const auto& b : bindings_)
     {
         if (!b.widget) continue;
         const auto access = fieldAccess(b);
         const bool editable = access == FieldAccess::Editable;
         if (auto* ref = qobject_cast<ObjectRefWidget*>(b.widget.data()))
-            ref->setReadOnly(!editable);
+            ref->setLocked(!editable);
         else if (b.type == PropType::List) {
             ListFieldDrawer::setWidgetReadOnly(b.widget, !editable);
         } else

@@ -1071,6 +1071,7 @@ void BlueprintCanvasWidget::onItemPropertyChanged(ProjectItem* item,
         QStringLiteral("pasteProperties"),
         QStringLiteral("mode"),
         QStringLiteral("playType"),
+        QStringLiteral("variableResponse"),
         QStringLiteral("selections"),
         QStringLiteral("transitions"),
     };

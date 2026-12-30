@@ -2,6 +2,9 @@
 #include "ItemTypeCatalog.h"
 #include "Components/VSelection.h"
 #include "Components/VVariable.h"
+#include "PartLayer.h"
+
+#include <algorithm>
 
 namespace harken::studio {
 
@@ -12,6 +15,14 @@ const char* instanceIconLogicalId(const ProjectItem& item)
     if (item.type == ProjectItem::Type::Container) {
         const auto* selection = item.comp<VSelection>();
         if (!selection) return nullptr;
+        if (PartLayer::isPart(item)) {
+            switch (selection->mode) {
+            case SelectionMode::Random: return "projectItem.container.part.random";
+            case SelectionMode::Sequence: return "projectItem.container.part.sequence";
+            case SelectionMode::Match: return "projectItem.container.part.match";
+            case SelectionMode::Blend: return "projectItem.container.part.blend";
+            }
+        }
         switch (selection->mode) {
         case SelectionMode::Random:
             return selection->isQueue() ? "projectItem.container.randomQueue" : "projectItem.container.random";
@@ -46,7 +57,7 @@ namespace {
 using T = ProjectItem::Type;
 
 constexpr T kSoundParents[]       = { T::Layer, T::Container, T::Track };
-constexpr T kContainerParents[]   = { T::Layer, T::Container, T::Track };
+constexpr T kContainerParents[]   = { T::Layer, T::Container, T::Track, T::Segment };
 constexpr T kTrackParents[]       = { T::Layer, T::Container, T::Segment };
 constexpr T kSegmentParents[]       = { T::Layer, T::Container, T::Track };
 constexpr T kLayerParents[]       = { T::Layer };
@@ -66,7 +77,7 @@ constexpr TypeFacts kTypeFacts[] = {
     { T::Container,   "Container",   "Container",
       { "projectItem.container" },
       Bucket::Layers,       true,  NameNamespace::AudioNode,
-      kContainerParents, 3,
+      kContainerParents, 4,
       true,  true,  true,  true,  true,  true,  true,  true  },
 
     { T::Track,       "Track",       "Track",
@@ -165,6 +176,13 @@ QString displayName(ProjectItem::Type type)
 {
     const TypeFacts* facts = factsOrNull(type);
     return QString::fromLatin1(facts ? facts->displayName : kUnknownName);
+}
+
+QString displayName(const std::vector<ProjectItem::Type>& types)
+{
+    if (types.size() == 1) return displayName(types.front());
+    return std::all_of(types.begin(), types.end(), isContentObject)
+        ? QStringLiteral("Playable") : QStringLiteral("Object");
 }
 
 QString canonicalName(ProjectItem::Type type)
@@ -298,7 +316,7 @@ bool isFolderAddressable(ProjectItem::Type type)
 
 bool allowsLoop(ProjectItem::Type type)
 {
-    return isContentObject(type);
+    return type == T::Sound || type == T::Container;
 }
 
 const BucketFacts* bucketFacts(Bucket bucket)

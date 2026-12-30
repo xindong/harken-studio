@@ -4,6 +4,7 @@
 #include "../IPC/DesktopCommandSchemas.h"
 #include "../ActionManager.h"
 #include "../ObjectCommand.h"
+#include "../PartLayer.h"
 #include "../AudioEngine.h"
 #include "AdvancedActionResult.h"
 
@@ -19,6 +20,7 @@
 
 #include <cmath>
 #include <limits>
+#include <optional>
 
 namespace harken::studio {
 
@@ -42,15 +44,14 @@ static bool parsePositiveUint32(const QJsonValue& value, uint32_t& parsed)
     return true;
 }
 
-static bool parseNonNegativeExactInt64(const QJsonValue& value,
-                                       int64_t& parsed)
+static bool parseExactInt64(const QJsonValue& value, int64_t& parsed)
 {
     constexpr double kMaximumExactJsonInteger = 9007199254740991.0;
     if (!value.isDouble())
         return false;
     const double number = value.toDouble();
-    if (!std::isfinite(number) || number < 0.0
-        || number > kMaximumExactJsonInteger || std::trunc(number) != number) {
+    if (!std::isfinite(number) || std::abs(number) > kMaximumExactJsonInteger
+        || std::trunc(number) != number) {
         return false;
     }
     parsed = static_cast<int64_t>(number);
@@ -191,8 +192,22 @@ void registerAuditionActions(ActionManager& mgr,
             const auto resolved = resolveObject(project, args.value(QStringLiteral("id")).toString());
             if (!resolved.item)
                 return {false, {}, resolved.code, resolved.message};
+            if (const ProjectItem* segment = PartLayer::owningSegment(*resolved.item))
+                return {false, {{"segment_id", segment->guid().toString(QUuid::WithoutBraces)}},
+                        CommandError::kPlayFailed,
+                        QStringLiteral("%1 only plays with its Segment. Audition %2 instead.")
+                            .arg(resolved.item->name(), segment->name())};
             uint64_t gameObjId = static_cast<uint64_t>(args["game_object_id"].toDouble(0));
-            uint32_t id = auditionManager->playItem(*resolved.item, gameObjId);
+            std::optional<int64_t> start;
+            if (args.contains(QStringLiteral("sample_position"))) {
+                if (resolved.item->type != ProjectItem::Type::Segment && resolved.item->type != ProjectItem::Type::Track)
+                    return {false, {}, CommandError::kInvalidArguments,
+                            QStringLiteral("%1 has no timeline to start on. Only a Segment or a Track has one.")
+                                .arg(resolved.item->name())};
+                if (!parseExactInt64(args["sample_position"], start.emplace()))
+                    return {false, {}, CommandError::kInvalidArguments, "sample_position must be an exact integer"};
+            }
+            uint32_t id = auditionManager->playItem(*resolved.item, gameObjId, start);
             QJsonObject data = auditionManager->previewIpcSnapshot(id);
             data.insert(QStringLiteral("audition_id"), static_cast<int>(id));
             const auto identity = objectIdentity(project, resolved.item);
@@ -258,12 +273,12 @@ void registerAuditionActions(ActionManager& mgr,
                         "audition_id must be a positive uint32 integer"};
             }
             int64_t samplePos = 0;
-            if (!parseNonNegativeExactInt64(args["sample_position"], samplePos)) {
+            if (!parseExactInt64(args["sample_position"], samplePos)) {
                 return {false,
                         QJsonObject{{"audition_id", static_cast<int>(tid)},
                                     {"state", "rejected"}},
                         CommandError::kInvalidArguments,
-                        "sample_position must be a non-negative exact integer"};
+                        "sample_position must be an exact integer"};
             }
             const auto result = auditionManager->setPositionSamples(tid, samplePos);
             const QString state = result.result

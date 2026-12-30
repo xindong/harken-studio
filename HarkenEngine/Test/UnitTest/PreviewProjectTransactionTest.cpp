@@ -1,7 +1,10 @@
 #include "Common/ObjectIdTestSupport.h"
+#include "Common/MusicScore.h"
+#include "Engine.h"
 
 #include "harken/core/CurrentWorld.h"
 #include "harken/core/CurrentWorldCodec.h"
+#include "harken/media/CanonicalBusSnapshot.h"
 #include <harken/HarkenDevelopment.h>
 
 #include <gtest/gtest.h>
@@ -54,12 +57,313 @@ protected:
         return VnPreview_ProjectIsOpen(generation) != 0;
     }
 
+    void OpenMusic(harkentest::musichost::Host& host, VnPreviewProjectDescV1& music,
+                   std::vector<std::uint8_t>& bytes, std::uint64_t& generation);
+
     VnConfig config{};
     VnPreviewBusV1 master{VN_BUS_MASTER, VN_BUS_MASTER};
     VnPreviewProjectDescV1 desc{};
     VnPreviewProjectHandle handle = 0;
     std::vector<std::uint8_t> body;
 };
+
+TEST_F(PreviewProjectTransaction, MusicUsesRegisteredMediaAndRespondsToLiveVariables) {
+    using namespace harkentest::musichost;
+    ASSERT_EQ(VN_OK, Vn_Term());
+    config = HostConfig();
+    ASSERT_EQ(VN_OK, Vn_Init(&config));
+    Host host;
+    auto& f = host.pack;
+    f.MakeMatch(Fixture::Stereo(rate, .25f, 0));
+    f.music.containers.front().rules = {0, 1};
+    f.music.rules.push_back({.stableRuleOrdinal = 1, .exitAt = m::ExitAt::Immediate});
+    ASSERT_TRUE(f.Build());
+    PackCanonicalImage content;
+    ASSERT_EQ(VN_OK, ParsePackCanonicalImage(f.content.data(), f.content.size(), &content));
+    CurrentWorldBodyImage decoded;
+    ASSERT_TRUE(decoded.Decode(content.partitionBody.data(), content.partitionBody.size(), 22,
+                              CurrentWorldDecodeMode::StrictPackPartition));
+    auto world = *decoded.ProductionView();
+    world.variables = &f.variable;
+    world.variableCount = 1;
+    world.identity.capabilityMask |= kWorldCapabilityVariableDefinitions;
+    world.identity.runtimeSemanticFingerprint = ComputeCurrentWorldFingerprintV8(world);
+    ASSERT_TRUE(EncodeCurrentWorldBodyV22(world, body));
+    const auto original = body;
+    desc.bodyVintage = kCurrentWorldBodyVintageV22;
+    desc.body = body.data();
+    desc.bodyBytes = body.size();
+    auto bus = NeutralMasterSnapshotImage();
+    auto& profile = bus.busDefinitionSnapshotHeader;
+    profile.publicationCapabilityVintage = 5;
+    master.parent = {};
+    desc.compileTargetProfileFingerprint = profile.compileTargetProfileFingerprint;
+    desc.publishedBusFingerprint = CanonicalVolumeBusFingerprint(bus);
+    VnPreviewBusVolumeV2 volume{VN_BUS_MASTER, 0, 0};
+    VnPreviewProjectDescV4 project{};
+    desc.structSize = sizeof(project);
+    project.base.base = {desc, &volume, 1, 0, profile.profileVintage, rate, profile.mixLayout,
+                         profile.deviceLayout, profile.runtimeCapabilityMask};
+    project.busFaderAfterSlots = &bus.busDefinitionBusesV2.front().faderAfterSlot;
+    project.busFaderCount = 1;
+    ASSERT_EQ(VN_PREVIEW_PREPARE_OK, VnPreview_PrepareProjectV4(&project, &handle));
+    std::fill(body.begin(), body.end(), 0);
+    const float* planes[] = {f.samples.data(), f.samples.data() + rate};
+    VnPCMDesc pcm{sizeof(pcm), rate, 2, VN_PCM_LAYOUT_PLANAR, VN_PCM_POLICY_COPY, 0, rate, nullptr, planes};
+    std::uint64_t revision = 0, generation = 0;
+    EXPECT_EQ(VN_PREVIEW_COMMIT_INVALID, VnPreview_CommitProject(handle, &generation));
+    EXPECT_EQ(0u, generation);
+    EXPECT_FALSE(VnPreview_HasAction(f.actionId));
+    ASSERT_EQ(VN_OK, VnPreview_RegisterPcm(f.soundId, &pcm, 0, 0, &revision));
+    ASSERT_EQ(Fixture::MediaRevision(f.samples), revision);
+    ASSERT_EQ(VN_PREVIEW_COMMIT_OK, VnPreview_CommitProject(handle, &generation));
+    for (unsigned i = 0; i < 16 && !VnPreview_ProjectIsOpen(generation); ++i) {
+        host.Render(1);
+        VnPreview_DrainProjectAcks();
+    }
+    ASSERT_TRUE(VnPreview_ProjectIsOpen(generation));
+    ASSERT_TRUE(VnPreview_HasAction(f.actionId));
+    VnPostActionDesc post{sizeof(post), 0, f.actionId};
+    ASSERT_EQ(VN_OK, Vn_PostAction(&post, &host.firing));
+    host.Render(24);
+    ASSERT_GT(host.pcm.back(), .1f);
+    ASSERT_EQ(VN_OK, Vn_SetValue(f.variableId, 1));
+    host.Render(24);
+    EXPECT_FLOAT_EQ(0, host.pcm.back());
+    ASSERT_EQ(VN_OK, Vn_SetValue(f.variableId, 0));
+    host.Render(24);
+    EXPECT_GT(host.pcm.back(), .1f);
+
+    VnPreviewPlayPlayableDescV2 play{sizeof(play), VN_PREVIEW_PLAYABLE_KIND_CONTAINER, f.rootId};
+    VnPreviewResetPlayableDescV2 reset{sizeof(reset), VN_PREVIEW_PLAYABLE_KIND_CONTAINER, f.rootId};
+    VnPreviewPlayableHandle instance = 0;
+    auto* engine = harken::detail::ActiveEngine();
+    ASSERT_NE(nullptr, engine);
+    engine->actionFirings.SetResultAllocationFailureForTests(true);
+    EXPECT_EQ(VN_PREVIEW_NO_VOICE, VnPreview_PlayPlayable(&play, &instance));
+    EXPECT_EQ(0u, instance);
+    EXPECT_EQ(VN_PREVIEW_NO_VOICE, VnPreview_ResetPlayable(&reset));
+    engine->actionFirings.SetResultAllocationFailureForTests(false);
+    ASSERT_NO_FATAL_FAILURE(host.Stop());
+
+    ASSERT_EQ(VN_PREVIEW_OK, VnPreview_PlayPlayable(&play, &instance));
+    ASSERT_NE(0u, instance);
+    VnPreviewPlayableStateV2 state{};
+    state.structSize = sizeof(state);
+    ASSERT_EQ(VN_PREVIEW_OK, VnPreview_QueryPlayable(instance, &state));
+    EXPECT_EQ(f.rootId, state.stableId);
+    EXPECT_EQ(generation, state.worldGeneration);
+    host.Render(24);
+    ASSERT_GT(host.pcm.back(), .1f);
+    VnPreviewProjectHandle invalid = 0;
+    EXPECT_EQ(VN_PREVIEW_PREPARE_INVALID_WORLD, VnPreview_PrepareProjectV4(&project, &invalid));
+    EXPECT_EQ(0u, invalid);
+    EXPECT_TRUE(VnPreview_ProjectIsOpen(generation));
+    EXPECT_TRUE(VnPreview_HasAction(f.actionId));
+
+    auto& retry = project.base.base.base;
+    retry.body = original.data();
+    retry.ownerBaseRevision = 1;
+    retry.ownerRevision = retry.authoringRevision = retry.submissionSerial = 2;
+    ASSERT_EQ(VN_PREVIEW_PREPARE_OK, VnPreview_PrepareProjectV4(&project, &handle));
+    std::uint64_t same = 0;
+    ASSERT_EQ(VN_PREVIEW_COMMIT_OK, VnPreview_CommitProject(handle, &same));
+    EXPECT_EQ(generation, same);
+    host.Render(16);
+    VnPreview_DrainProjectAcks();
+    EXPECT_TRUE(VnPreview_ProjectIsOpen(same));
+    EXPECT_GT(host.pcm.back(), .1f);
+    ASSERT_EQ(VN_PREVIEW_OK, VnPreview_QueryPlayable(instance, &state));
+    EXPECT_EQ(generation, state.worldGeneration);
+    ASSERT_EQ(VN_PREVIEW_OK, VnPreview_StopPlayable(instance, 0));
+    host.Render(24);
+    EXPECT_FLOAT_EQ(0, host.pcm.back());
+    EXPECT_EQ(VN_PREVIEW_OK, VnPreview_ResetPlayable(&reset));
+}
+
+void PreviewProjectTransaction::OpenMusic(harkentest::musichost::Host& host, VnPreviewProjectDescV1& music,
+                                          std::vector<std::uint8_t>& bytes, std::uint64_t& generation) {
+    using namespace harkentest::musichost;
+    auto& f = host.pack;
+    const auto score = f.music.View();
+    ContainerWorldInstallViewV1 world{};
+    world.identity.projectId = f.project;
+    world.sourceBodyVintage = kCurrentWorldBodyVintageV22;
+    world.musicProgram = &score;
+    world.playableProperties = f.properties.data();
+    world.playablePropertyCount = static_cast<std::uint32_t>(f.properties.size());
+    world.playableOccurrences = f.occurrences.data();
+    world.playableOccurrenceCount = static_cast<std::uint32_t>(f.occurrences.size());
+    world.identity.capabilityMask = detail::ComputeCurrentWorldLocalCapabilityMaskV1(world);
+    world.identity.runtimeSemanticFingerprint = ComputeCurrentWorldFingerprintV8(world);
+    ASSERT_TRUE(EncodeCurrentWorldBodyV22(world, bytes));
+    music = desc;
+    music.bodyVintage = kCurrentWorldBodyVintageV22;
+    music.body = bytes.data();
+    music.bodyBytes = bytes.size();
+    ASSERT_EQ(VN_PREVIEW_PREPARE_OK, VnPreview_PrepareProject(&music, &handle));
+    const float* planes[] = {f.samples.data(), f.samples.data() + rate};
+    VnPCMDesc pcm{sizeof(pcm), rate, 2, VN_PCM_LAYOUT_PLANAR, VN_PCM_POLICY_COPY, 0, rate, nullptr, planes};
+    std::uint64_t revision = 0;
+    ASSERT_EQ(VN_OK, VnPreview_RegisterPcm(f.soundId, &pcm, 0, 0, &revision));
+    ASSERT_EQ(VN_PREVIEW_COMMIT_OK, VnPreview_CommitProject(handle, &generation));
+    host.Render(16);
+    VnPreview_DrainProjectAcks();
+    ASSERT_TRUE(VnPreview_ProjectIsOpen(generation));
+}
+
+TEST_F(PreviewProjectTransaction, DirectAuditionsSeekOnlyTheSelectedInstance) {
+    using namespace harkentest::musichost;
+    ASSERT_EQ(VN_OK, Vn_Term());
+    config = HostConfig();
+    ASSERT_EQ(VN_OK, Vn_Init(&config));
+    Host host;
+    auto& f = host.pack;
+    auto samples = Fixture::Stereo(rate, .125f, 0);
+    std::fill_n(samples.begin() + rate / 4, rate / 4, .375f);
+    f.MakeSegment(std::move(samples));
+    ScoreBuilder builder(f);
+    builder.Group({f.music.nodes.front().self}, {}, {});
+    f.music.containers.back().mode = m::Mode::Single;
+    ASSERT_TRUE(f.RefreshReferences());
+    VnPreviewProjectDescV1 music{};
+    std::vector<std::uint8_t> bytes;
+    std::uint64_t generation = 0;
+    ASSERT_NO_FATAL_FAILURE(OpenMusic(host, music, bytes, generation));
+
+    VnActionFiringHandle firing = 99;
+    EXPECT_EQ(VN_PREVIEW_INVALID_ARG, VnPreview_QueryPlayableFiring(0, &firing));
+    EXPECT_EQ(0u, firing);
+    for (const auto& node : f.music.nodes) {
+        SCOPED_TRACE(static_cast<unsigned>(node.self.kind));
+        VnPreviewPlayPlayableDescV2 play{sizeof(play), static_cast<std::uint32_t>(node.self.kind), node.self.stableId};
+        VnPreviewPlayableHandle first = 0, second = 0;
+        ASSERT_EQ(VN_PREVIEW_OK, VnPreview_PlayPlayable(&play, &first));
+        ASSERT_EQ(VN_PREVIEW_OK, VnPreview_PlayPlayable(&play, &second));
+        ASSERT_NO_FATAL_FAILURE(host.Render(12));
+        ASSERT_FLOAT_EQ(.25f, host.pcm.back());
+        VnActionFiringHandle other = 0;
+        ASSERT_EQ(VN_PREVIEW_OK, VnPreview_QueryPlayableFiring(first, &other));
+        ASSERT_EQ(VN_PREVIEW_OK, VnPreview_QueryPlayableFiring(second, &firing));
+        ASSERT_NE(other, firing);
+        // The first quarter-second is .125 and the next is .375. Seeking
+        // only the second instance must leave the first contribution intact.
+        VnMusicActionControlV1 control{sizeof(control), VN_MUSIC_ACTION_SEEK, firing, rate / 4};
+        VnMusicActionStatusV1 status{sizeof(status)};
+        ASSERT_EQ(VN_OK, Vn_ControlMusicAction(&control, &status));
+        ASSERT_NO_FATAL_FAILURE(host.Render(16));
+        control.command = VN_MUSIC_ACTION_QUERY;
+        control.positionFrame = 0;
+        ASSERT_EQ(VN_OK, Vn_ControlMusicAction(&control, &status));
+        EXPECT_EQ(VN_MUSIC_ACTION_PLAYING, status.state);
+        EXPECT_EQ(VN_OK, status.result);
+        EXPECT_GE(status.positionFrame, rate / 4);
+        EXPECT_FLOAT_EQ(.5f, host.pcm.back());
+        control.firing = other;
+        ASSERT_EQ(VN_OK, Vn_ControlMusicAction(&control, &status));
+        EXPECT_LT(status.positionFrame, rate / 4);
+        ASSERT_EQ(VN_PREVIEW_OK, VnPreview_StopPlayable(second, 0));
+        ASSERT_NO_FATAL_FAILURE(host.Render(12));
+        EXPECT_FLOAT_EQ(.125f, host.pcm.back());
+        EXPECT_EQ(VN_PREVIEW_STALE_HANDLE, VnPreview_QueryPlayableFiring(second, &firing));
+        EXPECT_EQ(0u, firing);
+        ASSERT_EQ(VN_PREVIEW_OK, VnPreview_StopPlayable(first, 0));
+        ASSERT_NO_FATAL_FAILURE(host.Render(16));
+    }
+
+    VnPreviewPlayPlayableDescV2 sound{sizeof(sound), VN_PREVIEW_PLAYABLE_KIND_SOUND, f.soundId};
+    VnPreviewPlayableHandle instance = 0;
+    ASSERT_EQ(VN_PREVIEW_OK, VnPreview_PlayPlayable(&sound, &instance));
+    ASSERT_NO_FATAL_FAILURE(host.Render(12));
+    ASSERT_EQ(VN_PREVIEW_OK, VnPreview_QueryPlayableFiring(instance, &firing));
+    VnActionSeekDescV1 seek{sizeof(seek), 0, firing, 250.0, VN_ACTION_SEEK_ABSOLUTE};
+    VnActionSeekTicket ticket = 0;
+    ASSERT_EQ(VN_OK, Vn_SeekActionFiring(&seek, &ticket));
+    ASSERT_NO_FATAL_FAILURE(host.Render(16));
+    VnActionSeekInfoV1 info{sizeof(info)};
+    ASSERT_EQ(VN_OK, Vn_QueryActionSeek(ticket, &info));
+    EXPECT_EQ(VN_ACTION_SEEK_APPLIED, info.state);
+    EXPECT_FLOAT_EQ(.375f, host.pcm.back());
+    EXPECT_EQ(VN_OK, Vn_ReleaseActionSeek(ticket));
+    EXPECT_EQ(VN_PREVIEW_OK, VnPreview_StopPlayable(instance, 0));
+    ASSERT_NO_FATAL_FAILURE(host.Render(16));
+    EXPECT_EQ(VN_PREVIEW_STALE_HANDLE, VnPreview_QueryPlayableFiring(instance, &firing));
+    EXPECT_EQ(0u, firing);
+}
+
+TEST_F(PreviewProjectTransaction, MusicRootsWithoutActionsRetireBeforeReturningToLegacyPreview) {
+    using namespace harkentest::musichost;
+    ASSERT_EQ(VN_OK, Vn_Term());
+    config = HostConfig();
+    ASSERT_EQ(VN_OK, Vn_Init(&config));
+    Host host;
+    auto& f = host.pack;
+    f.MakeSegment(Fixture::Stereo(rate, .25f, 0));
+    ScoreBuilder builder(f);
+    const auto single = builder.Group({f.music.nodes.front().self}, {}, {});
+    f.music.containers.back().mode = m::Mode::Single;
+    f.music.rows.back().repeat = {2, 0};
+    ASSERT_TRUE(f.RefreshReferences());
+    VnPreviewProjectDescV1 music{};
+    std::vector<std::uint8_t> bytes;
+    std::uint64_t generation = 0;
+    ASSERT_NO_FATAL_FAILURE(OpenMusic(host, music, bytes, generation));
+    const auto score = f.music.View();
+    for (const auto& node : score.nodes) {
+        SCOPED_TRACE(static_cast<unsigned>(node.self.kind));
+        VnPreviewPlayPlayableDescV2 play{sizeof(play), static_cast<std::uint32_t>(node.self.kind), node.self.stableId};
+        VnPreviewPlayableHandle instance = 0;
+        ASSERT_EQ(VN_PREVIEW_OK, VnPreview_PlayPlayable(&play, &instance));
+        const auto before = host.Audible();
+        host.Render(224);
+        const auto expected = node.self.stableId == single.stableId ? rate : rate / 2;
+        EXPECT_EQ(expected, host.Audible() - before);
+    }
+    for (const auto& item : {f.music.nodes[0].self, f.music.nodes[1].self, f.music.children[1].target}) {
+        SCOPED_TRACE(static_cast<unsigned>(item.kind));
+        VnPreviewPlayPlayableDescV2 play{sizeof(play), static_cast<std::uint32_t>(item.kind), item.stableId};
+        VnPreviewPlayableHandle instance = 0;
+        const auto before = host.Audible();
+        ASSERT_EQ(VN_PREVIEW_OK, VnPreview_PlayPlayableAtPosition(&play, rate / 4, &instance));
+        VnActionFiringHandle borrowed = 0;
+        ASSERT_EQ(VN_PREVIEW_OK, VnPreview_QueryPlayableFiring(instance, &borrowed));
+        if (item.kind != Kind::Sound) {
+            VnMusicActionControlV1 query{sizeof(query), VN_MUSIC_ACTION_QUERY, borrowed, 0};
+            VnMusicActionStatusV1 state{};
+            state.structSize = sizeof(state);
+            ASSERT_EQ(VN_OK, Vn_ControlMusicAction(&query, &state));
+            EXPECT_EQ(rate / 4, state.positionFrame);
+        }
+        ASSERT_NE(0u, instance);
+        ASSERT_NO_FATAL_FAILURE(host.Render(160));
+        EXPECT_EQ(item.kind == Kind::Sound ? rate * 3 / 4 : rate / 4, host.Audible() - before);
+    }
+    desc.ownerBaseRevision = 1;
+    desc.ownerRevision = desc.authoringRevision = desc.submissionSerial = 2;
+    ASSERT_EQ(VN_PREVIEW_PREPARE_OK, VnPreview_PrepareProject(&desc, &handle));
+    std::uint64_t next = 0;
+    ASSERT_EQ(VN_PREVIEW_COMMIT_OK, VnPreview_CommitProject(handle, &next));
+    host.Render(16);
+    VnPreview_DrainProjectAcks();
+    EXPECT_TRUE(VnPreview_ProjectIsOpen(next));
+    EXPECT_FALSE(VnPreview_HasWorldGeneration(generation));
+
+    music.ownerBaseRevision = 2;
+    music.ownerRevision = music.authoringRevision = music.submissionSerial = 3;
+    ASSERT_EQ(VN_PREVIEW_PREPARE_OK, VnPreview_PrepareProject(&music, &handle));
+    ASSERT_EQ(VN_PREVIEW_COMMIT_OK, VnPreview_CommitProject(handle, &generation));
+    host.Render(16);
+    VnPreview_DrainProjectAcks();
+    ASSERT_GT(generation, next);
+    ASSERT_TRUE(VnPreview_ProjectIsOpen(generation));
+    VnPreviewPlayPlayableDescV2 play{sizeof(play), VN_PREVIEW_PLAYABLE_KIND_SEGMENT, f.rootId};
+    VnPreviewPlayableHandle instance = 0;
+    ASSERT_EQ(VN_PREVIEW_OK, VnPreview_PlayPlayable(&play, &instance));
+    VnPreviewPlayableStateV2 state{};
+    state.structSize = sizeof(state);
+    ASSERT_EQ(VN_PREVIEW_OK, VnPreview_QueryPlayable(instance, &state));
+    EXPECT_EQ(generation, state.worldGeneration);
+}
 
 TEST_F(PreviewProjectTransaction, PreparedInputIsOwnedAndCommitsOnlyOnce) {
     ASSERT_EQ(VN_PREVIEW_PREPARE_OK, VnPreview_PrepareProject(&desc, &handle));

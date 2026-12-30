@@ -55,6 +55,8 @@ harken_add_python_regen_target(
     --generate-code "${HARKEN_SCHEMA_GENERATED_CORE_DIR}"
     --publish "${HARKEN_SCHEMA_PUBLISHED_DIR}")
 
+# For harken_studio_cli and harken_studio only. Everything else in bin/ builds after the CLI and finds the snapshot there;
+# another copy of this step could run at the same time and fail, because both replace the same folder.
 function(harken_publish_studio_schema target)
     add_custom_command(TARGET ${target} POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E rm -rf "$<TARGET_FILE_DIR:${target}>/schema"
@@ -382,6 +384,7 @@ add_subdirectory(Source/Widgets/ConversionEditor)
 # Phase2 WP3: Grid Editor panel (leaf lib, Foundation only).
 add_subdirectory(Source/Widgets/GridEditor)
 add_subdirectory(Source/Widgets/Timeline)
+add_subdirectory(Source/Widgets/TransitionFade)
 # Phase0 WP3 batch C: shared project-tree skeleton (ProjectTreePanel +
 # ProjectTreeWidget); must come AFTER Common + Shared, BEFORE ProjectExplorer /
 # Hierarchy since both link it.

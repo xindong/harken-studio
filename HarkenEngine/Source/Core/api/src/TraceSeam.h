@@ -62,6 +62,7 @@ public:
                     std::uint16_t callId) noexcept;
     TraceCallScribe(TraceCallScribe&& other) noexcept;
     ~TraceCallScribe() noexcept;
+    std::uint64_t JournaledBlocksOr(std::uint64_t fallback) const noexcept;
     TraceCallScribe(const TraceCallScribe&) = delete;
     TraceCallScribe& operator=(const TraceCallScribe&) = delete;
     TraceCallScribe& operator=(TraceCallScribe&&) = delete;
@@ -99,6 +100,7 @@ public:
     // Only mark calls refused before observable command/state mutation;
     // replay skips the entire call, so this must never hide an applied effect.
     void MarkUnreplayable() noexcept;
+    void MarkAsyncMedia() noexcept;
 
 private:
     void Append(const void* bytes, std::size_t count) noexcept;
@@ -121,6 +123,7 @@ bool Active(const TraceRecorder* recorder) noexcept;
 void Stop(TraceRecorder* recorder) noexcept;
 void UpdateBegin(TraceRecorder* recorder) noexcept;
 void UpdateEnd(TraceRecorder* recorder) noexcept;
+void MarkAsyncMedia(TraceRecorder*) noexcept;
 bool DiscardUnreadablePack(TraceRecorder*, std::uint64_t) noexcept;
 std::uint64_t ObservePackSource(TraceRecorder*, std::shared_ptr<const StreamByteSource>&) noexcept;
 std::uint64_t ObserveRuntimeMediaOpens(TraceRecorder* recorder, const ExternalMediaLocator& locator) noexcept;
@@ -160,7 +163,8 @@ void RecordPreviewPlayPlayable(
     TraceRecorder* recorder, bool argsReadable, std::uint32_t structSize,
     std::uint32_t kind, VnObjectId stableId, std::uint64_t emitter,
     std::uint32_t flags, std::uint32_t reserved, std::int32_t result,
-    std::uint32_t returnedKind, std::uint64_t handle) noexcept;
+    std::uint32_t returnedKind, std::uint64_t handle,
+    const std::int64_t* position, VnActionFiringHandle firing) noexcept;
 void RecordPreviewResetPlayable(
     TraceRecorder* recorder, bool argsReadable, std::uint32_t structSize,
     std::uint32_t kind, VnObjectId stableId, std::uint64_t emitter,
@@ -183,6 +187,7 @@ class TraceCallScribe {
 public:
     TraceCallScribe(TraceRecorder*, std::uint16_t) noexcept {}
     TraceCallScribe(TraceCallScribe&&) noexcept {}
+    std::uint64_t JournaledBlocksOr(std::uint64_t fallback) const noexcept { return fallback; }
     TraceCallScribe(const TraceCallScribe&) = delete;
     TraceCallScribe& operator=(const TraceCallScribe&) = delete;
     TraceCallScribe& operator=(TraceCallScribe&&) = delete;
@@ -207,6 +212,7 @@ public:
     TraceCallScribe& PackDesc(const VnPackDesc*) noexcept { return *this; }
     TraceCallScribe& FileRef(const char*) noexcept { return *this; }
     void MarkUnreplayable() noexcept {}
+    void MarkAsyncMedia() noexcept {}
 };
 
 namespace tracing {
@@ -215,6 +221,7 @@ inline bool Active(const TraceRecorder*) noexcept { return false; }
 inline void Stop(TraceRecorder*) noexcept {}
 inline void UpdateBegin(TraceRecorder*) noexcept {}
 inline void UpdateEnd(TraceRecorder*) noexcept {}
+inline void MarkAsyncMedia(TraceRecorder*) noexcept {}
 inline bool DiscardUnreadablePack(TraceRecorder*, std::uint64_t) noexcept { return false; }
 inline std::uint64_t ObservePackSource(TraceRecorder*, std::shared_ptr<const StreamByteSource>&) noexcept { return 0; }
 inline std::uint64_t ObserveRuntimeMediaOpens(TraceRecorder*, const ExternalMediaLocator&) noexcept { return 0; }
@@ -241,7 +248,7 @@ inline void RecordSessionTerminate(TraceRecorder*) noexcept {}
 inline void RecordPreviewPlayPlayable(TraceRecorder*, bool, std::uint32_t, std::uint32_t,
                                       VnObjectId, std::uint64_t, std::uint32_t,
                                       std::uint32_t, std::int32_t, std::uint32_t,
-                                      std::uint64_t) noexcept {}
+                                      std::uint64_t, const std::int64_t*, VnActionFiringHandle) noexcept {}
 inline void RecordPreviewResetPlayable(TraceRecorder*, bool, std::uint32_t, std::uint32_t,
                                        VnObjectId, std::uint64_t, std::uint32_t,
                                        std::uint32_t, std::int32_t) noexcept {}

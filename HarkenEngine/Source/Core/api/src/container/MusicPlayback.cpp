@@ -794,7 +794,6 @@ QueueRootPlanStatus PrepareContainerMusicQueueRootPlan(harken::Engine& engine,
             if (!restore(key)) return Status::CapabilityUnavailable;
         } else if (!restore(*baseline)) return Status::CapabilityUnavailable;
         auto crop = context->sourceOffsetFrames;
-        if (crop != 0 && program.queueSplice != harken::QueueSpliceV1::Butt) return Status::CapabilityUnavailable;
         const bool pack = scratch->packLeaseOwned || scratch->packLeaseBorrowed;
         const auto durationFor = [&](const auto& world, std::uint64_t& duration,
                                      harken::PlayableProgramKey& source, bool measure) {
@@ -894,8 +893,7 @@ QueueRootPlanStatus PrepareContainerMusicQueueRootPlan(harken::Engine& engine,
                     (rule->sourceFade.active != 0 && rule->sourceFade.durationFrames > duration))
                     return Status::CapabilityUnavailable;
             }
-            if (program.queueSplice != harken::QueueSpliceV1::Butt ||
-                (duration == 0 && program.queueCycle != harken::QueueCycleV1::Once))
+            if (duration == 0 && program.queueCycle != harken::QueueCycleV1::Once)
                 return Status::CapabilityUnavailable;
             const auto reset = out->frontier.resetInitial;
             const auto current = out->frontier.initial;
@@ -1543,6 +1541,8 @@ bool PrepareImmediateActionSingleLeafPlay(
     }
     auto context = MakeActionContainerPreparationContext(plan, plannedStepIndex);
     ActionContainerPreparationOperations operations{plan, plannedStepIndex, context};
+    if (plan.startPosition && instanceKind == harken::PlayableKind::Sound)
+        context.soundStartFrame = static_cast<std::uint64_t>(*plan.startPosition);
     return PrepareContainerSingleLeaf(context, operations, scratch, root, selectedOrdinals, selectionCount, instanceKind, enablePendingImmediate, retainOriginalQueueCurrentSource);
 }
 

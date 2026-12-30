@@ -169,13 +169,13 @@ struct DiscreteGridResult
 // Conjunctive hit (absent cell = wildcard), then axis-order lexicographic
 // tie-break: first axis where exactly one contender holds a precise cell
 // decides; identical patterns keep the earlier row (duplicate rows take
-// first). Rows without a target never hit. No hit = silence, no implicit
-// default.
+// first). A row without a target selects None. No hit selects None as well, no
+// implicit default.
 DiscreteGridResult evalDiscreteGrid(const DiscreteGridDef& grid,
                                     const std::vector<float>& axisValues,
                                     const VariableLookup& variables = {});
 
-enum class GridLintKind : uint8_t { DuplicateRow = 0, UnreachableRow = 1, UnassignedRow = 2 };
+enum class GridLintKind : uint8_t { DuplicateRow = 0, UnreachableRow = 1 };
 
 struct GridLintFinding
 {

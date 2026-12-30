@@ -25,6 +25,11 @@ struct PlaybackPathObservation {
     PlaybackPath path{};
     std::uint32_t sendCount = 0;
     std::span<const TimelineVoiceSendInstall> sends{};
+    // Extended rows, like sends, are borrowed only for the visitor call.
+    std::span<const PlaybackPathRow> extended{};
+    std::span<const PlaybackPathRow> Rows() const noexcept {
+        return extended.empty() ? std::span<const PlaybackPathRow>(path.rows, path.rowCount) : extended;
+    }
 };
 
 bool ObserveCurrentPlaybackPaths(
@@ -93,6 +98,7 @@ struct PlayableStartRequest {
     std::uint64_t emitter = 0;
     HARKEN_MONITOR_FIELD MonitorRequestContext playbackRequest{};
     HARKEN_MONITOR_FIELD MonitorEmitterOrigin emitterOrigin{};
+    std::uint64_t soundStartFrame = 0;
 };
 
 struct PlayableStartResult {
@@ -185,7 +191,8 @@ PlayableStartResult StartCurrentPlayable(
     const PlayableStartRequest& request) noexcept;
 PlayableStartResult StartCurrentPlayableByIdentity(
     PlayableKindV1 kind, VnObjectId stableId,
-    std::uint64_t emitter, const MonitorRequestContext& playbackRequest = {}) noexcept;
+    std::uint64_t emitter, const MonitorRequestContext& playbackRequest = {},
+    std::uint64_t soundStartFrame = 0) noexcept;
 PlayableResetStatus ResetCurrentPlayableByIdentity(
     PlayableKindV1 kind, VnObjectId stableId,
     std::uint64_t emitter, const MonitorControlCause& cause = {}) noexcept;
@@ -199,7 +206,8 @@ void RecordPreviewPlayPlayable(
     bool argsReadable, std::uint32_t structSize, std::uint32_t kind,
     VnObjectId stableId, std::uint64_t emitter, std::uint32_t flags,
     std::uint32_t reserved, std::int32_t result,
-    std::uint32_t returnedKind, std::uint64_t handle) noexcept;
+    std::uint32_t returnedKind, std::uint64_t handle,
+    const std::int64_t* position = nullptr, VnActionFiringHandle firing = 0) noexcept;
 void RecordPreviewResetPlayable(
     bool argsReadable, std::uint32_t structSize, std::uint32_t kind,
     VnObjectId stableId, std::uint64_t emitter, std::uint32_t flags,
