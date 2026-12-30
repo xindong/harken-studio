@@ -2,7 +2,7 @@
 
 ## Studio 如何写入音乐分区
 
-- 在每个平台解析列表、声部归属和继承后的速度与拍号。Segment 以 Entry 为零，弱起使用负 tick，每四分音符 960 tick。独立段落 Track 的坐标和交接淡变的偏移、时长用纳秒。单独播放声部要通过 isolatedStems 提供所属 Segment 的时间上下文和祖先链。即使父 Container 的播放列表未使用该声部，它的 Action Pack 也能和整个 Segment 的 Pack 一起加载。已加载的祖先必须与声部声明的身份、指纹和时钟一致。
+- 在每个平台解析列表和声部归属，速度与拍号取自各 Segment。Segment 以 Entry 为零，弱起使用负 tick，每四分音符 960 tick。独立段落 Track 的坐标和交接淡变的偏移、时长用纳秒。单独播放声部要通过 isolatedStems 提供所属 Segment 的时间上下文和祖先链。即使父 Container 的播放列表未使用该声部，它的 Action Pack 也能和整个 Segment 的 Pack 一起加载。已加载的祖先必须与声部声明的身份、指纹和时钟一致。
 - 用 MusicProgramView 表达节点、子项、列表行、规则和曲线。规则端点区分 Any、None、Child。列表行的 Repeat 和 Queue 的 Loop 分开，有限次数写总播放次数，无限写 total 为 0、infinite 为 1。Match Live 响应带时间戳的变量写入，evaluationPeriodFrames 保持为 0。
 - 先确定子对象引用和指纹，再由子向父更新 expectedMusicFingerprint 和 ComputeMusicProgramFingerprint。将视图交给 ContainerWorldInstallViewV1.musicProgram，设置 kCurrentWorldBodyVintageV22 和 kWorldCapabilityMusic。用 EncodeCurrentWorldBodyV22 编码整个分区，编码器会验证并写入音乐数据。同一分区不能再写旧 Track、Segment、Container 和 Transition 表。
 - 正式导出时，内容 Pack 使用 V22，Init 使用 V21。用 Vn_ActivateCanonicalPackSetV2 检查同批文件及激活报告。
@@ -35,7 +35,7 @@ Blend 选择 Fixed 时，按起播时的变量值确定各子对象的增益，�
 
 - 嵌套按音乐树的实际路径、选择工作量、并发实例和声部预算核验。不要把旧表的默认 8 层作为 V22 的编辑限制。区分缺少功能 VN_CAPABILITY_UNAVAILABLE、容量不足 VN_PACK_RESIDENT_CAPACITY 和暂时无法提交 VN_BACKPRESSURE。
 - 兼容的试听修订保留已经排定的交接和正在播放的实例。后续交接读取新规则，新实例读取新内容。
-- Vn_ControlMusicAction 和 Unity 的 ActionFiring.ControlMusic 控制整组播放。暂停冻结逻辑时间，恢复后继续。Query 和 Seek 的 positionFrame 都从该音乐内容的起点计数，包含弱起。Seek 使旧的待执行交接失效，按指定位置和变量重新定位。Stop 结束持续监听的 Match Live 和 Live By Region。
+- Vn_ControlMusicAction 和 Unity 的 ActionFiring.ControlMusic 控制整组播放。暂停冻结逻辑时间，恢复后继续。Query 和 Seek 的 positionFrame 都从该音乐内容的起点计数，包含弱起。Vn_ControlMusicActionV2 和 ActionFiring.ControlMusicAtEntry 改从 Entry 计数，弱起为负。Vn_PostActionAtPosition 和 Actions.PostAtPosition 用同一坐标从指定位置开播，只接受一个立即执行的 Play，目标为 Segment、独立 Track 或 Sound，Sound 按源文件位置计算。Seek 使旧的待执行交接失效，按指定位置和变量重新定位。Stop 结束持续监听的 Match Live 和 Live By Region。
 
 ## 如何核对一次切换
 

@@ -4,8 +4,8 @@
 
 | 对象 | 位置 | 内容与操作 |
 |---|---|---|
-| Sound | Basic → Source | Name、Waveform、Original、Active。按语言分组，组内排序与切换激活音频源 |
-| Container | Basic → Selection | Mode 与当前平台的 Selections 预览，列表在 Selection Editor 编辑 |
+| Sound | Basic → Source | Name、Waveform、Original、Active。按语言分组，组内排序与切换激活音频源。Loop 为播放总次数，可设为 Inf |
+| Container | Basic → Selection | Mode、Variable Response、Play Type 与当前平台的 Selections 预览，列表在 Selection Editor 编辑。Queue 另有 Resume From Last 与 Loop |
 | Track | Basic → Clip | Clips 按行引用 Child，移动行保留片段时间，起止位置在时间线上编辑 |
 | Action | Basic → Step | Type、Target、Delay，展开编辑详情。支持 Play、Stop、Set Variable、Post Action、Reset |
 | Attenuation | Basic → Dimension | 按 Property 编辑衰减曲线 |
