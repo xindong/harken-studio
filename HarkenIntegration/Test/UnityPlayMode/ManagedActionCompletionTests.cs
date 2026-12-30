@@ -60,6 +60,39 @@ public sealed class ManagedActionCompletionTests
         yield return null;
     }
 
+    [Test]
+    public void UnknownVariableReportsEveryResultWithoutConsoleErrors()
+    {
+        var variable = runtime.gameObject.AddComponent<HarkenVariable>();
+        JsonUtility.FromJsonOverwrite("{\"variableName\":\"Monster\",\"projectId\":\"" +
+            runtime.Session.ProjectId + "\",\"setOnEnable\":false}", variable);
+        int observed = 0;
+        runtime.OperationCompleted += (_, operation, result) =>
+        {
+            if (operation == "HarkenVariable.SetValue(Monster)" && result == VnResult.VN_UNKNOWN_ID)
+                ++observed;
+        };
+        for (int i = 0; i < 8; ++i)
+            Assert.AreEqual(VnResult.VN_UNKNOWN_ID, variable.SetValue(i));
+        Assert.AreEqual(8, observed);
+        Assert.AreEqual(VnResult.VN_UNKNOWN_ID, variable.LastResult);
+        Assert.AreEqual(VnResult.VN_UNKNOWN_ID, runtime.LastResult);
+        Assert.AreEqual("HarkenVariable.SetValue(Monster)", runtime.LastOperation);
+        LogAssert.NoUnexpectedReceived();
+    }
+
+    [Test]
+    public void ActionPreparationErrorIdentifiesTheRequestedAction()
+    {
+        const string name = "MissingAction";
+        LogAssert.Expect(LogType.Error, "Harken operation failed: " + Actions.Describe(VnResult.VN_CONTENT_NOT_LOADED, name));
+        Assert.AreEqual(VnResult.VN_CONTENT_NOT_LOADED,
+            runtime.PlayAction(name, runtime.Session.ProjectId, out var firing));
+        Assert.IsFalse(firing.IsValid);
+        Assert.AreEqual("HarkenAudioSystem.PlayAction", runtime.LastOperation);
+        Assert.AreEqual(VnResult.VN_CONTENT_NOT_LOADED, runtime.LastResult);
+    }
+
     private ActionFiring Play(string name)
     {
         Assert.AreEqual(VnResult.VN_OK, runtime.PlayAction(name, runtime.Session.ProjectId, out var firing), name);
