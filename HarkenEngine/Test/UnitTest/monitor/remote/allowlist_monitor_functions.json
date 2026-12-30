@@ -19,6 +19,7 @@
     "Vn_MonitorGetEffectiveCapturePlan",
     "Vn_MonitorPoll",
     "Vn_MonitorGetConsumerStatus",
+    "Vn_MonitorReadMusicTransition",
     "Vn_MonitorBeginHostSession",
     "Vn_MonitorEndHostSession",
     "Vn_MonitorRegisterHost",

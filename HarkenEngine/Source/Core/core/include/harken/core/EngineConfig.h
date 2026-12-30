@@ -135,6 +135,12 @@ struct EngineConfig {
     bool automaticArena = false;
     bool nullDevice = true;
     bool automaticRenderVoices = false;
+    // Timeline sources keep their control identity when they yield a render
+    // seat. Storage is committed on demand, independently of the DSP budget.
+    std::uint32_t VoiceSourceCapacity() const noexcept {
+        return audibilityParkEnabled || voiceStealPolicy
+            ? voiceCapacity.Logical() : voiceCapacity.Render();
+    }
     std::uint32_t InitialRenderVoices() const noexcept {
         return automaticRenderVoices ? VoiceCapacityModel::kInitialRenderVoices : voiceCapacity.Render();
     }
@@ -181,6 +187,7 @@ struct EngineConfig {
     std::uint64_t topologyPlanPoolBytes = 0;
     std::uint64_t preparedTopologyPlanPoolBytes = 0;
     std::uint32_t streamRingFrames = 16384;
+    std::uint64_t streamWindowSpareBytes = 0; // Per physical slot after reserving nominal storage.
     std::uint32_t maxStreams = 0; // Zero grows stream slots as playback needs them.
     std::uint32_t prebufferMs = 100;
     std::uint32_t starvationCooldownBlocks = 32;
@@ -200,6 +207,9 @@ struct EngineConfig {
     std::uint32_t emitterVariableSlots = 8;
     std::uint32_t voiceStealPolicy = 0; // 0 = refuse
     std::uint32_t audibilityParkEnabled = 0;
+    bool elapsedVoiceParkEnabled = false;
+    bool dynamicVoiceScheduling = false;
+    std::uint32_t streamReturnWindowFrames = 0;
     float parkThresholdDb = -60.0f; // resolved from a zero config field
     std::uint32_t randomSeed = 0;   // 0 resolves to a constant where the PRNG seeds
     std::uint32_t voiceSendSlots = 2;

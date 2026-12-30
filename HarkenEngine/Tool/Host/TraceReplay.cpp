@@ -361,8 +361,11 @@ struct BlobStore {
         return range;
     }
 
+    bool asyncMedia = false;
     bool IndexRuntimeMediaOpens(ByteReader records) {
         // Opens can occur inside Update, whose begin barrier replays the entire call.
+        // Check both kinds of Pack images even if the I/O clock prevents playback.
+        std::uint64_t nextPack = 1;
         while (records.Remaining() >= harken::kTraceRecordHeaderBytes) {
             const auto size = records.U32();
             const auto type = records.U16();
@@ -370,20 +373,27 @@ struct BlobStore {
             (void)records.Bytes(harken::kTraceRecordHeaderBytes - 8);
             const auto* payload = records.Bytes(size);
             if (!payload) break;
+            if (flags & harken::kTraceFlagAsyncMedia) {
+                if (type != harken::kTraceRecordApiCall && type != harken::kTraceRecordEnd) return false;
+                asyncMedia = true;
+            }
             if (type == harken::kTraceRecordEnd && (flags & harken::kTraceFlagArgsUnreplayable)) {
                 std::fprintf(stderr, "error: external runtime media changed during a recorded stream read\n");
                 return false;
             }
-            if (type == harken::kTraceRecordPackBytes && (flags & harken::kTraceFlagRuntimeMediaObservedReads)) {
+            if (type == harken::kTraceRecordPackBytes) {
                 ByteReader record{payload, size};
                 const auto token = record.U64();
                 const auto hash = record.U64();
                 const auto count = record.U64();
-                if (record.failed || !(token & harken::kTracePackObserved) || count != record.Remaining()) return false;
+                if (record.failed || count != record.Remaining()) return false;
                 const auto* bytes = record.Bytes(static_cast<std::size_t>(count));
-                const VnPackByteSpan span{sizeof(VnPackByteSpan), 0, bytes, count};
-                if (hash != harken::Fnv1a64(bytes, static_cast<std::size_t>(count)) ||
-                    !observedPacks.emplace(token, span).second) return false;
+                if (hash != harken::Fnv1a64(bytes, static_cast<std::size_t>(count))) return false;
+                if (flags & harken::kTraceFlagRuntimeMediaObservedReads) {
+                    const VnPackByteSpan span{sizeof(VnPackByteSpan), 0, bytes, count};
+                    if (!(token & harken::kTracePackObserved) || !observedPacks.emplace(token, span).second)
+                        return false;
+                } else if (!count || token != nextPack++) return false;
                 continue;
             }
             if (type != harken::kTraceRecordRuntimeMediaOpen) continue;
@@ -684,6 +694,8 @@ private:
 struct ReplayStats {
     std::uint64_t calls = 0;
     std::uint64_t callsNotOk = 0;
+    std::uint64_t musicCommands = 0;
+    std::uint64_t musicQueries = 0;
     std::uint64_t skippedUnreplayable = 0;
     std::uint64_t blocks = 0;
     std::uint64_t updates = 0;
@@ -2869,6 +2881,40 @@ int ExecuteCall(std::uint16_t callId, ByteReader& r, BlobStore& blobs,
         }
         break;
     }
+    case harken::kTraceCallControlMusicAction: {
+        if (r.U32() != 1) return 1;
+        const auto recordedFiring = r.U64();
+        VnMusicActionControlV1 desc{};
+        desc.structSize = sizeof(desc);
+        desc.command = r.U32();
+        desc.positionFrame = r.U64();
+        const auto expected = static_cast<VnResult>(static_cast<std::int32_t>(r.U32()));
+        if (r.failed || !recordedFiring || desc.command > VN_MUSIC_ACTION_SEEK ||
+            (desc.command != VN_MUSIC_ACTION_SEEK && desc.positionFrame) ||
+            desc.positionFrame > INT64_MAX ||
+            !TryRemapActionFiringHandle(actionFiringHandles, recordedFiring, &desc.firing)) {
+            return 1;
+        }
+        VnMusicActionStatusV1 status{};
+        status.structSize = sizeof(status);
+        result = Vn_ControlMusicAction(&desc, &status);
+        if (result != expected) return 1;
+        if (result == VN_OK) {
+            VnActionFiringHandle firing = 0;
+            if (!TryRemapActionFiringHandle(actionFiringHandles, r.U64(), &firing) ||
+                firing != status.firing || r.U32() != status.state ||
+                r.U32() != static_cast<std::uint32_t>(status.result) ||
+                r.U64() != status.transportGeneration || r.U64() != status.positionFrame ||
+                r.U64() != status.effectiveMixFrame || r.U32() != status.rootCount ||
+                r.U32() != status.mixRate || r.failed) {
+                std::fprintf(stderr, "trace-replay: music action status mismatch\n");
+                return 1;
+            }
+        }
+        if (desc.command == VN_MUSIC_ACTION_QUERY) ++stats.musicQueries;
+        else ++stats.musicCommands;
+        break;
+    }
     case harken::kTraceCallStopActionFiring: {
         if (r.U32() != 1) {
             return 1;
@@ -3597,6 +3643,20 @@ int RunTraceReplay(int argc, char** argv) {
     config.logCallback = nullptr;
     config.logUserData = nullptr;
 
+    BlobStore blobs;
+    if (!blobs.IndexRuntimeMediaOpens(r)) {
+        std::fprintf(stderr, "error: invalid Pack or runtime media record\n");
+        return 1;
+    }
+    if (blobs.asyncMedia) {
+        // A partial image may contain an unfinished header at TraceStop.
+        // Reissuing that open synchronously would manufacture a different
+        // result. Validate the recorded media first, then decline execution.
+        std::fprintf(stderr, "trace-replay: asynchronous I/O clock unavailable; "
+                             "limited to media inspection, NOT ordinary replay proof\n");
+        return 3;
+    }
+
     const VnResult initResult = Vn_Init(&config);
     if (initResult != VN_OK) {
         std::fprintf(stderr, "error: Vn_Init failed (%d) replaying '%s'\n",
@@ -3643,12 +3703,6 @@ int RunTraceReplay(int argc, char** argv) {
     }
 
     ReplayStats stats;
-    BlobStore blobs;
-    if (!blobs.IndexRuntimeMediaOpens(r)) {
-        std::fprintf(stderr, "error: invalid external runtime media open record\n");
-        Vn_Term();
-        return 1;
-    }
     VoiceHandleMap voiceHandles;
     PackHandleMap packHandles;
     ActionFiringHandleMap actionFiringHandles;
@@ -3762,17 +3816,13 @@ int RunTraceReplay(int argc, char** argv) {
         case harken::kTraceRecordPackBytes: {
             if (flags & harken::kTraceFlagRuntimeMediaObservedReads) break; // Indexed before playback.
             const auto id = rec.U64();
-            const auto hash = rec.U64();
+            (void)rec.U64(); // Content hash checked during media indexing.
             const auto count = rec.U64();
             if (rec.failed || id != blobs.packs.size() + 1 || count == 0 || count != rec.Remaining()) {
                 exitCode = 1;
                 break;
             }
             const auto* bytes = rec.Bytes(static_cast<std::size_t>(count));
-            if (rec.failed || harken::Fnv1a64(bytes, static_cast<std::size_t>(count)) != hash) {
-                exitCode = 1;
-                break;
-            }
             blobs.packs.push_back({sizeof(VnPackByteSpan), 0, bytes, count});
             break;
         }
@@ -3790,7 +3840,8 @@ int RunTraceReplay(int argc, char** argv) {
             if (((callId >= harken::kTraceCallPostAction &&
                   callId <= harken::kTraceCallReleaseActionFiring) ||
                  (callId >= harken::kTraceCallSeekActionFiring &&
-                  callId <= harken::kTraceCallReleaseActionSeek)) &&
+                  callId <= harken::kTraceCallReleaseActionSeek) ||
+                 callId == harken::kTraceCallControlMusicAction) &&
                 reserved != 0) {
                 std::fprintf(stderr,
                              "error: malformed argument stream in call "
@@ -4651,6 +4702,11 @@ int RunTraceReplay(int argc, char** argv) {
                 static_cast<unsigned long long>(stats.skippedUnreplayable),
                 static_cast<unsigned long long>(
                     replayCaptureTruncationCount));
+    if (stats.musicCommands || stats.musicQueries) {
+        std::printf("trace-replay: music_commands=%llu music_queries=%llu\n",
+                    static_cast<unsigned long long>(stats.musicCommands),
+                    static_cast<unsigned long long>(stats.musicQueries));
+    }
     std::printf("trace-replay: render fnv1a64=%016llx frames=%llu "
                 "peak=%.6f\n",
                 static_cast<unsigned long long>(capture.hash),

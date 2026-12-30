@@ -95,6 +95,9 @@ public:
         bool Read(std::uint64_t frame, std::uint32_t frames,
                   std::uint32_t renderThread, PCMView& output) noexcept override;
         StreamDecodeResult ReadStream(StreamRing&, std::uint32_t, std::uint32_t, PCMView&) noexcept override;
+        // Private prepared stream only. Preserve decoded PCM for the first
+        // real render without borrowing a live mixer workspace.
+        StreamDecodeResult PrimeStream(StreamRing&, VorbisWorkspace&, std::uint32_t& frames) noexcept;
         void Restart() noexcept;
         bool Decode(VorbisWorkspace& workspace, const std::uint8_t* packet, std::size_t bytes,
                     const float* (&pcm)[8], unsigned& frames, std::uint64_t generation = 0) noexcept;
@@ -103,6 +106,7 @@ public:
         friend class VorbisStatePool;
         friend class VorbisResident;
         friend class VorbisStreamMedia;
+        StreamDecodeResult ReadPacket(StreamRing&, std::uint32_t, VorbisWorkspace&, PCMView&) noexcept;
         VorbisStatePool* pool = nullptr;
         VorbisCodec* codec = nullptr;
         const VorbisResident* resident = nullptr;

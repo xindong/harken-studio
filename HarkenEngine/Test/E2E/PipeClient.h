@@ -171,6 +171,32 @@ public:
         }
     }
 
+    // True once unread server output has filled the pipe: the backlog is
+    // non-empty and has stopped growing for `stalledMs`.
+    bool WaitForStalledBacklog(int stalledMs, int timeoutMs) {
+        const ULONGLONG start = GetTickCount64();
+        ULONGLONG grownAt = start;
+        DWORD backlog = 0;
+        for (;;) {
+            DWORD available = 0;
+            if (!PeekNamedPipe(pipe_, nullptr, 0, nullptr, &available, nullptr)) {
+                return false;
+            }
+            const ULONGLONG now = GetTickCount64();
+            if (available != backlog) {
+                backlog = available;
+                grownAt = now;
+            } else if (backlog != 0 &&
+                       now - grownAt >= static_cast<ULONGLONG>(stalledMs)) {
+                return true;
+            }
+            if (now - start >= static_cast<ULONGLONG>(timeoutMs)) {
+                return false;
+            }
+            Sleep(5);
+        }
+    }
+
     bool WriteFrame(const harkenremote::WireFrame& frame, int timeoutMs = 5000) {
         std::vector<std::uint8_t> bytes;
         harkenremote::AppendFrameBytes(frame, &bytes);

@@ -1,4 +1,5 @@
 #include "harken/core/LogicAllocCheckpoint.h"
+#include "harken/core/MusicProgram.h"
 #include "SignalPublication.h"
 #include "Engine.h"
 #include "HarkenApiInternal.h"
@@ -204,6 +205,7 @@ WorldInstallStatus PreparePackSignals(Engine& engine, const PackComposition::Pub
                     if (found == context.endpoints.end() || std::pair(found->kind, found->stableId) != key ||
                         (found->expectedPropertyFingerprint != fingerprint && found->expectedPropertyFingerprint != equivalent)) return;
                     if (endpointKind == SignalEndpointKindV1::Container &&
+                        music::ProgramFingerprint(owner.definitionView, id) != found->expectedProgramFingerprint &&
                         !view.ResolveContainer(id, found->expectedProgramFingerprint)) return;
                     context.retained.push_back({endpointKind, id, fingerprint, source, equivalent});
                 };
@@ -417,12 +419,16 @@ bool PrepareTopologyActivity(Engine& engine, const TopologyPlanView& topology,
             signals = topology.signals->PrepareProjection(selection.signalNodes, topology.slotCount, busBindings);
             const bool continuous = signals != nullptr && previous != nullptr &&
                 topology.signals->SameContinuityDomain(*previous);
+            const auto* alternate = continuous ? engine.buses.AcceptedActivityAlternate() : nullptr;
             if (!signals || !signals->ConfigurePublication(engine.buses.NextActivitySignalPublication(previous),
                     topology.signals->ContentIdentity(), previous,
                     (static_cast<std::uint64_t>(engine.config.mixRate.SampleRate()) * 10 + 999) / 1000,
-                    continuous ? engine.buses.AcceptedActivityAlternate() : nullptr) ||
-                (continuous && (!engine.buses.PrepareDormantSignalContinuity(*signals, *previous) ||
-                    !engine.buses.PreparePendingSleepContinuity(*signals)))) return false;
+                    alternate)) return false;
+            // Previously acknowledged components can wake on either branch. The pending
+            // capture belongs only to the branch where audio accepts this sleep.
+            if (continuous && (!engine.buses.PrepareDormantSignalContinuity(*signals, *previous) ||
+                (alternate && !engine.buses.PrepareDormantSignalContinuity(*signals, *alternate)) ||
+                !engine.buses.PreparePendingSleepContinuity(*signals))) return false;
         }
         const bool replace = previous != nullptr &&
             (signals == nullptr || !signals->SameContinuityDomain(*previous));

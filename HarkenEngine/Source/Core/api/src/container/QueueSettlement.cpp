@@ -837,6 +837,13 @@ RowStep PromoteCommittedQueueDecision(PlaybackVisit& visit) noexcept {
                 row.capturedVoice = {};
                 row.usesCapturedVoice = false;
                 row.leaf = {};
+                // The predecessor bank may be reclaimed once it stops being current.
+                // This successor has no leaf program to replace the row views into it.
+                row.runtimeProgram = {};
+                row.schedule.runtimeProgram = {};
+                row.schedule.events = nullptr;
+                row.schedule.eventCount = 0;
+                row.schedule.armToken = {};
                 row.startFrame = row.QueueFiling().queueSuccessorZeroWorkCompletionFrame;
                 const auto* bank = row.QueueFiling().queueSuccessorProgramBank;
                 if (bank != nullptr && bank->logicalChild != 0)
@@ -991,8 +998,7 @@ RowStep PromoteCommittedQueueDecision(PlaybackVisit& visit) noexcept {
                 } else {
                     harken::TimelineArmObservation currentSource{};
                     const auto* currentChild = FindQueueChild(*queueProgram, row.QueueNextState().currentChildOrdinal);
-                    const bool sourceCompleted = currentChild != nullptr &&
-                        currentChild->playable.kind == harken::PlayableKindV1::Sound &&
+                    const bool sourceCompleted = IsCurrentQueueSound(row, queueWorld, *queueProgram, currentChild) &&
                         row.QueuePayload().queueCurrentScheduleLeafCount <= 1u &&
                         ObservePlayableSourceLifecycle(engine, row, &currentSource) &&
                         currentSource.logicalCompletionSequence != 0 &&

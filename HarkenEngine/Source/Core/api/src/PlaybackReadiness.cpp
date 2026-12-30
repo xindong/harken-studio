@@ -3,6 +3,7 @@
 #include "Engine.h"
 
 #include <algorithm>
+#include <span>
 #include <vector>
 
 namespace {
@@ -62,12 +63,11 @@ std::uint32_t DeferredCount(const Engine& engine, VnActionFiringHandle firing) n
     return count;
 }
 
-const EnginePlayableServiceRow* FindOwner(Engine& engine,
-    const EngineTimelineVoiceInstallIdentity& installation, VnActionFiringHandle firing) noexcept {
+const EnginePlayableServiceRow* FindOwner(std::span<const EnginePlayableServiceRow* const> owners,
+    const EngineTimelineVoiceInstallIdentity& installation) noexcept {
     const EnginePlayableServiceRow* candidate = nullptr;
-    for (std::uint32_t cursor = 0; auto* row = engine.NextOccupiedPlayableService(&cursor);) {
-        if (!row->InvocationValid() || row->rootInstance != installation.rootInstance ||
-            !BelongsToFiring(engine, firing, row->Invocation().actionFiring)) continue;
+    for (const auto* row : owners) {
+        if (row->rootInstance != installation.rootInstance) continue;
         if (row->renderHandle == installation.renderHandle) return row;
         if (candidate == nullptr || row->ownerInstance == installation.rootInstance) candidate = row;
     }
@@ -76,9 +76,17 @@ const EnginePlayableServiceRow* FindOwner(Engine& engine,
 
 void CaptureMembers(Engine& engine, VnActionFiringHandle firing,
     std::vector<VnPlaybackReadinessMemberV1>& members) {
+    // Resolve this firing tree once. A large scene may have thousands of
+    // unrelated installations, each with its own playable service.
+    std::vector<const EnginePlayableServiceRow*> owners;
+    for (std::uint32_t cursor = 0; auto* row = engine.NextOccupiedPlayableService(&cursor);) {
+        if (row->InvocationValid() && BelongsToFiring(engine, firing, row->Invocation().actionFiring))
+            owners.push_back(row);
+    }
+    if (owners.empty()) return;
     for (const auto& installation : engine.timelineVoiceInstallIdentities) {
         if (installation.renderHandle == 0) continue;
-        const auto* row = FindOwner(engine, installation, firing);
+        const auto* row = FindOwner(owners, installation);
         if (row == nullptr) continue;
         auto value = EmptyMember();
         value.firing = row->Invocation().actionFiring;
@@ -94,13 +102,20 @@ void CaptureMembers(Engine& engine, VnActionFiringHandle firing,
         value.state = VN_PLAYBACK_READINESS_READY;
         TimelineArmObservation arm{};
         const bool observed = engine.timelineArms.Observe(installation.startArm, &arm);
-        std::uint64_t ringToken = installation.stream.ringToken;
+        std::uint64_t ringToken = 0;
+        bool installed = true;
         if (installation.streamed) {
-            // Capture the currently installed generation after a recovery/seek.
-            (void)engine.voices.CaptureStreamRingToken(installation.renderHandle, &ringToken);
-            CaptureStream(engine, ringToken, value);
+            installed = engine.voices.CaptureStreamRingToken(installation.renderHandle, &ringToken);
+            if (!installed) {
+                // The old onset belongs to a retired ring. The replacement
+                // has no fixed application frame until audio accepts it.
+                ringToken = engine.voices.PendingReturnRingToken(installation.renderHandle);
+                value.scheduledFrame = UINT64_MAX;
+            }
+            if (ringToken) CaptureStream(engine, ringToken, value);
+            else value.state = VN_PLAYBACK_READINESS_UNKNOWN;
         }
-        if (observed && arm.startedBlockSequence != 0 && value.state != VN_PLAYBACK_READINESS_FAILED &&
+        if (installed && observed && arm.startedBlockSequence != 0 && value.state != VN_PLAYBACK_READINESS_FAILED &&
             value.state != VN_PLAYBACK_READINESS_UNKNOWN && value.state != VN_PLAYBACK_READINESS_CANCELLED) {
             value.state = VN_PLAYBACK_READINESS_APPLIED;
             if (installation.streamed && ringToken != installation.stream.ringToken)
@@ -154,9 +169,8 @@ void CaptureMembers(Engine& engine, VnActionFiringHandle firing,
     }
     // Preserve unknown semantics for accepted work not yet materialized. This
     // inspects existing owners only and never expands a random/queue frontier.
-    for (std::uint32_t cursor = 0; auto* row = engine.NextOccupiedPlayableService(&cursor);) {
-        if (!row->InvocationValid() || row->phase == EnginePlayableStartPhase::Started ||
-            !BelongsToFiring(engine, firing, row->Invocation().actionFiring)) continue;
+    for (const auto* row : owners) {
+        if (row->phase == EnginePlayableStartPhase::Started) continue;
         const bool represented = std::any_of(engine.timelineVoiceInstallIdentities.begin(),
             engine.timelineVoiceInstallIdentities.end(), [&](const auto& identity) {
                 return identity.renderHandle != 0 && identity.rootInstance == row->rootInstance;

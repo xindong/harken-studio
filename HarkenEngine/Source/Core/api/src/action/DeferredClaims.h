@@ -17,11 +17,13 @@ bool ReleaseActionDeferredTargetLease(
 bool RetryActionDeferredClaim(
     Engine& engine, DeferredIntentToken poolToken,
     ActionDeferredRecordToken recordToken,
-    std::uint64_t retryQuantum) noexcept;
+    std::uint64_t retryQuantum, bool waitingForOpen = false) noexcept;
 
 bool TransitionActionDeferredStep(
     Engine& engine, const ActionDeferredRecord& record,
     const ActionFiringStepResult& result) noexcept;
+
+bool StopAllActionTrees(Engine& engine, const MonitorControlCause& cause) noexcept;
 
 bool CancelActionDeferredTree(Engine& engine,
                               ActionFiringHandle root) noexcept;

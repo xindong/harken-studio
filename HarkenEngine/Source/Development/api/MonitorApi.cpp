@@ -3,6 +3,7 @@
 
 #include "Engine.h"
 #include "MonitorCaptureHub.h"
+#include "container/MusicRuntime.h"
 #include "HarkenApiInternal.h"
 #include "harken/core/MonitorVocabulary.h"
 
@@ -182,6 +183,23 @@ VnResult Vn_MonitorPoll(VnMonitorSessionHandle handle,
                         const VnMonitorPollDesc* desc,
                         VnMonitorPollResult* outResult) {
     return harken::monitor::Poll(handle, desc, outResult);
+}
+
+VnResult Vn_MonitorReadMusicTransition(uint64_t afterSequence, VnMusicTransitionV1* outRecord) {
+    harken::detail::TimelineControlScope control;
+    if (!outRecord || outRecord->structSize != sizeof(*outRecord)) return VN_INVALID_ARG;
+    *outRecord = {};
+    outRecord->structSize = sizeof(*outRecord);
+    auto* engine = harken::detail::EngineForCurrentOperation();
+    if (!engine || engine->callbackFatalSticky) return VN_NOT_INITIALIZED;
+    if (!engine->musicSession) return VN_OK;
+    const auto& journal = engine->musicSession->journal;
+    if (afterSequence >= journal.last || journal.records.empty()) return VN_OK;
+    const auto first = journal.last > journal.records.size() ? journal.last - journal.records.size() + 1 : 1;
+    const auto next = std::max<uint64_t>(first, afterSequence + 1);
+    *outRecord = journal.records[(next - 1) % journal.records.size()];
+    outRecord->droppedBefore = next - afterSequence - 1;
+    return VN_OK;
 }
 
 VnResult Vn_MonitorGetConsumerStatus(VnMonitorSessionHandle handle,

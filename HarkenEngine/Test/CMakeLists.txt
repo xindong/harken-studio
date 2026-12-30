@@ -257,7 +257,14 @@ add_executable(harken_runtime_tests
     UnitTest/PackV2FormatTest.cpp
     UnitTest/PackCanonicalFormatTest.cpp
     UnitTest/CanonicalPackSetActivateTest.cpp
+    UnitTest/ElapsedVoiceTest.cpp
+    UnitTest/VoiceLimitTest.cpp
+    UnitTest/VoiceLimitMusicTest.cpp
+    UnitTest/VoiceLimitModelTest.cpp
     UnitTest/PackCompositionTest.cpp
+    UnitTest/MusicAudioTest.cpp
+    UnitTest/MusicMediaTest.cpp
+    UnitTest/MusicRenderTest.cpp
     UnitTest/StreamRoundtripTest.cpp
     UnitTest/EffectChainGoldenTest.cpp
     UnitTest/LoopSeamGoldenTest.cpp
@@ -297,6 +304,7 @@ add_executable(harken_runtime_tests
     UnitTest/ResamplerAdvanceTest.cpp
     UnitTest/CompletionProgressRenderTest.cpp
     UnitTest/KnownCompletionTest.cpp
+    UnitTest/MusicPlanTest.cpp
     UnitTest/CompletionOwnerTest.cpp
     UnitTest/CompletionMutationGuardTest.cpp
     UnitTest/DecisionGroupTest.cpp
@@ -333,6 +341,19 @@ add_executable(harken_runtime_tests
     UnitTest/ScheduledTransactionPoolTest.cpp
     UnitTest/MarkerIndexTest.cpp
     UnitTest/MusicPlaybackTimelineTest.cpp
+    UnitTest/MusicProgramTest.cpp
+    UnitTest/MusicPackTest.cpp
+    UnitTest/MusicTransitionHostTest.cpp
+    UnitTest/MusicPlaybackRegressionTest.cpp
+    UnitTest/MusicRevisionHostCases.cpp
+    UnitTest/MusicQueueHostCases.cpp
+    UnitTest/MusicStemHostCases.cpp
+    UnitTest/MusicNestedHostCases.cpp
+    UnitTest/MusicBlendHostCases.cpp
+    UnitTest/MusicStreamHostCases.cpp
+    UnitTest/MusicLiveHostCases.cpp
+    UnitTest/MusicBufferBoundaryHostCases.cpp
+    UnitTest/MusicSelectionHostCases.cpp
     UnitTest/SamePositionResolverTest.cpp
     UnitTest/TimelinePlannerTest.cpp
     UnitTest/TimelineExecutorTest.cpp
@@ -518,6 +539,7 @@ add_executable(harken_release_runtime_tests
     UnitTest/ImmediateActionLaneTest.cpp
     UnitTest/JsonReaderTest.cpp
     UnitTest/KnownCompletionTest.cpp
+    UnitTest/MusicPlanTest.cpp
     UnitTest/HostRenderTest.cpp
     UnitTest/LifecycleTest.cpp
     UnitTest/LogRingTest.cpp
@@ -536,6 +558,19 @@ add_executable(harken_release_runtime_tests
     UnitTest/MonitorModelOnlyTest.cpp
     UnitTest/MultichannelPanGoldenTest.cpp
     UnitTest/MusicPlaybackTimelineTest.cpp
+    UnitTest/MusicProgramTest.cpp
+    UnitTest/MusicPackTest.cpp
+    UnitTest/MusicTransitionHostTest.cpp
+    UnitTest/MusicPlaybackRegressionTest.cpp
+    UnitTest/MusicRevisionHostCases.cpp
+    UnitTest/MusicQueueHostCases.cpp
+    UnitTest/MusicStemHostCases.cpp
+    UnitTest/MusicNestedHostCases.cpp
+    UnitTest/MusicBlendHostCases.cpp
+    UnitTest/MusicStreamHostCases.cpp
+    UnitTest/MusicLiveHostCases.cpp
+    UnitTest/MusicBufferBoundaryHostCases.cpp
+    UnitTest/MusicSelectionHostCases.cpp
     UnitTest/NearfieldShelfGoldenTest.cpp
     UnitTest/NotificationQueueTest.cpp
     UnitTest/OccurrencePathBindingTest.cpp

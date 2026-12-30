@@ -19,6 +19,10 @@
 #include "../TimelineCapacityOverrideForTest.h"
 #include "../TopologySlotPlan.h"
 #include "../action/ActionAdmissionPlan.h"
+#if HARKEN_ENGINE_DEV
+#include "../action/ActionControl.h"
+#include "../container/MusicRuntime.h"
+#endif
 #include "../action/ActionPublication.h"
 #include "../action/ActionQueueReset.h"
 #include "../action/ActionReservation.h"
@@ -488,14 +492,15 @@ std::recursive_mutex g_timelineControl;
 std::recursive_mutex& TimelineControlMutex() noexcept { return g_timelineControl; }
 
 Engine* g_engine = nullptr;
-// A replacement engine can reuse the same address, including in the release edition.
-static std::uint64_t g_engineLifetime = 0;
+// A replacement engine can reuse the same address. Zero denotes a call
+// that began without a session, such as inspection before initialization.
+static std::uint64_t g_engineLifetime = 1;
 
 thread_local ApiCallScope* g_apiCall = nullptr;
 
 ApiCallScope::ApiCallScope() noexcept : previous_(g_apiCall) {
-    faultedAtEntry = g_engine != nullptr && g_engine->runtimeRecreateRequired ? g_engine : nullptr;
-    faultedInstanceAtEntry = g_engineLifetime;
+    faultedAtEntry = g_engine != nullptr && g_engine->runtimeRecreateRequired;
+    faultedInstanceAtEntry = g_engine ? g_engineLifetime : 0;
     g_apiCall = this;
 }
 
@@ -506,7 +511,7 @@ VnResult NormalizeApiResult(VnResult result) noexcept {
     // The operation or a callback may have ended or replaced the engine.
     if (result == VN_RUNTIME_RECREATE_REQUIRED ||
         (g_engine != nullptr && g_engine->runtimeRecreateRequired &&
-         (g_engine != g_apiCall->faultedAtEntry ||
+         (!g_apiCall->faultedAtEntry ||
           g_engineLifetime != g_apiCall->faultedInstanceAtEntry)))
         return VN_RUNTIME_RECREATE_REQUIRED;
     return g_apiCall->Failure().site == LogicAllocSite::None ? result : VN_OUT_OF_MEMORY;
@@ -514,7 +519,8 @@ VnResult NormalizeApiResult(VnResult result) noexcept {
 
 VnResult ResolveApiResult(VnResult result, const LogicAllocFailure& failure) noexcept {
     const auto resolved = NormalizeApiResult(result);
-    if (result != VN_OK && failure.site != LogicAllocSite::None && g_engine != nullptr) {
+    if (result != VN_OK && failure.site != LogicAllocSite::None && g_engine && g_apiCall &&
+        g_apiCall->faultedInstanceAtEntry == g_engineLifetime) {
         LogRecord record{};
         record.level = VN_LOG_ERROR;
         record.code = kLogCodeLogicAllocFailure;
@@ -533,7 +539,10 @@ bool CanonicalSetMutationBlocked() noexcept {
 namespace {
 #if defined(_WIN32)
 bool HasFixedOutputFormat(const VnConfig& config) noexcept {
-    return config.structSize == sizeof(VnConfig) && config.sampleRate != 0 &&
+    // The pre-open contract shipped with the scheduling fields. Appending
+    // voice options must not demote an existing fixed-format 2.0 caller.
+    return config.structSize >= offsetof(VnConfig, maxTransactionSpanFrames) +
+               sizeof(VnConfig::maxTransactionSpanFrames) && config.sampleRate != 0 &&
            config.mixChannelLayout != VN_CHANNEL_LAYOUT_DEFAULT &&
            config.deviceChannelLayout != VN_CHANNEL_LAYOUT_DEFAULT;
 }
@@ -760,6 +769,7 @@ void TeardownEngine(Engine* engine) {
     engine->actionSeeks.CancelAllAfterAudioJoin(VN_NOT_INITIALIZED);
     harken::monitor::OnEngineTeardown(engine);
     engine->voices.DiscardAllStreamParkMailboxes();
+    engine->voices.ServiceStreamWaits(engine->streams, true);
     if (engine->trace != nullptr) harken::tracing::RecordSessionTerminate(engine->trace.get());
     engine->variables.ReleaseOrdinaryReservations(*engine);
     engine->variables.TerminateSession();
@@ -782,7 +792,7 @@ void TeardownEngine(Engine* engine) {
     delete g_engineOwner;
     g_engineOwner = nullptr;
     g_engine = nullptr;
-    ++g_engineLifetime;
+    if (++g_engineLifetime == 0) ++g_engineLifetime;
     g_termPending = false;
     memguard::Uninstall();
 }
@@ -1212,7 +1222,8 @@ bool CanResetActionPlayScratchForTests(EngineActionPlayScratch& scratch) noexcep
 bool harken::detail::DirectWorldHasActionProgram(VnActionId actionId) noexcept {
     if (harken::IsNull(actionId))
         return false;
-    harken::Engine* engine = harken::detail::ActiveEngine();
+    std::lock_guard lock(TimelineControlMutex());
+    const auto* engine = EngineForCurrentOperation();
     if (engine == nullptr)
         return false;
     return FindCanonicalActionProgram(*engine, actionId) != nullptr;
@@ -1262,6 +1273,7 @@ VnResult harken::detail::PostActionWithValidation(
             if (ownerPackStableId) trace.U64(ownerPackStableId);
         }
 
+        const harken::VoiceManager::Batch voiceBatch(engine->voiceManager);
         const auto result = SubmitImmediateAction(engine, desc, outFiring, validator, context,
                                                   request, ownerPackStableId, trace);
         if (result == VN_OK && !engine->runtimeRecreateRequired)
@@ -2205,6 +2217,16 @@ VnResult Update(void) {
      * decrements the shared use counters; all freeing happens here on the
      * logic thread (stream file handles close on the streaming thread it
      * nudges). */
+#if HARKEN_ENGINE_DEV
+    if (engine->musicSession) {
+        std::erase_if(engine->musicSession->auditions, [&](VnActionFiringHandle firing) {
+            harken::ActionFiringSnapshot snapshot{};
+            if (!engine->actionFirings.Capture(firing, &snapshot)) return true;
+            return snapshot.state == harken::ActionFiringState::TerminalRetained &&
+                   ActionControl::ReleaseActionFiring(firing) == VN_OK;
+        });
+    }
+#endif
     SweepRetiredGenerations(*engine);
     /* Reclaim topology plans the audio thread retired when it installed a
      * superseded plan: the same logic-constructs/audio-consumes/audio-never-
@@ -2322,8 +2344,10 @@ VnResult Update(void) {
     (void)publisher.Publish(&CommandQueueFreeSlots, nullptr, engine, &PublishPropertyCommits);
     /* Audibility parking runs after the combine flush so each voice's metric
      * (the resolved per-voice volume) is current: eligible inaudible voices
-     * park (freeing their render slot), parked voices advance virtual time and
-     * end or return. Off unless enabled. */
+     * can skip rendering while the original source clock continues. Elapsed
+     * parking retains capacity for return. Off unless enabled. */
+    engine->voiceStolenCount += engine->voices.TakeTerminalDisplacements();
+    engine->voices.CollectResidentTransitions(engine->voiceParkedCount, engine->voiceReturnedCount);
     RunAudibilityPass(*engine);
     engine->variables.PublishPreparedPlaybackPages();
     /* Second logic-notification drain. The pass above is itself a

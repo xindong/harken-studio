@@ -111,7 +111,17 @@ struct ContainerPreparationContext {
     harken::EngineScheduleCohortSource* fixedGroupSource = nullptr;
     bool initialMediaWaitAllowed = false;
     bool directQueueSignalOnlyNoOverlap = false;
+    bool directQueueFixedStart = false;
     bool allowImmediateLane = true;
+    void ApplyDeferredVariables(const VnObjectId* ids, std::uint32_t count, float* values) const noexcept {
+        const auto* plan = actionQueueInitialization.plan;
+        if (!plan || !plan->deferredPlayInputs) return;
+        for (const auto& input : plan->deferredPlayInputs->variables) {
+            if (input.playOrdinal != actionQueueInitialization.executionOrdinal) continue;
+            for (std::uint32_t i = 0; i < count; ++i)
+                if (ids[i] == input.id) values[i] = input.value;
+        }
+    }
     harken::PlayableExecutionAuthority WorldAuthority() const noexcept {
         return worldAuthority == harken::PlayableExecutionAuthorityKind::FrozenWorld
             ? harken::PlayableExecutionAuthority::Frozen(world)
@@ -231,6 +241,7 @@ struct ActionContainerPreparationOperations {
         if (!firing.prepared.Valid()) return true;
         auto result = MakeImmediateActionStepResult(plan, planned, harken::ActionStepState::Active);
         result.producedPlayableInstance = PublicPlayableInstance(row);
+        result.producedServiceSlot = row.identity.slot;
         return plan.engine->actionFirings.SetPreparedStep(
             firing.prepared, planned.step->authoredEventIndex, result);
     }

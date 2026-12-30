@@ -13,6 +13,19 @@ namespace harken {
 template<class T>
 class StableSlotStorage {
 public:
+    // Keep the backing holds intact while an unreserved acquisition protects them.
+    class SuspendedPreparedUse {
+    public:
+        explicit SuspendedPreparedUse(StableSlotStorage& owner) noexcept
+            : owner_(owner), previous_(std::exchange(owner.preparedUsers_, 0u)) {}
+        ~SuspendedPreparedUse() { owner_.preparedUsers_ = previous_; }
+        SuspendedPreparedUse(const SuspendedPreparedUse&) = delete;
+        SuspendedPreparedUse& operator=(const SuspendedPreparedUse&) = delete;
+    private:
+        StableSlotStorage& owner_;
+        std::uint32_t previous_;
+    };
+
     class PreparedUse {
     public:
         explicit PreparedUse(StableSlotStorage* owner = nullptr) noexcept : owner_(owner) {

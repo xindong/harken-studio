@@ -52,6 +52,10 @@ bool ResolveImmediateActionStopFadeFrames(
     const harken::AuthoredTimeRationalV1& fade,
     std::uint32_t sampleRate, std::uint32_t* outFrames) noexcept;
 
+bool NeedsAsyncSoundOpen(const ImmediateActionPlan& plan,
+    const harken::ActionFiringOwnerStamp& owner, const harken::EngineActionStepPlanRow& step,
+    std::shared_ptr<const harken::PackMediaRange>& hotLease) noexcept;
+
 bool ActionDelayedFrameIsFar(const harken::Engine& engine,
                              std::uint64_t delayedFrame) noexcept;
 
@@ -59,7 +63,7 @@ std::uint64_t ActionImmediateStartFrame(const harken::Engine& engine) noexcept;
 
 bool EnsurePlayableTimelineWindowAtFrame(harken::Engine& engine,
     std::uint64_t needFrame, std::uint64_t* admittedFrame,
-    bool actionRecheck) noexcept;
+    bool actionRecheck, bool allowIdleReclaim = false) noexcept;
 
 bool EnsureImmediatePlayableTimelineWindow(harken::Engine& engine,
     std::uint64_t* admittedFrame, bool actionRecheck) noexcept;
@@ -114,7 +118,8 @@ bool ExpandImmediateAction(ImmediateActionPlan* plan,
                            std::uint32_t depth,
                            std::uint32_t* outFiringIndex,
                            harken::EngineOriginalPackIdentityLease* original = nullptr,
-                           std::uint64_t baseFrame = 0) noexcept;
+                           std::uint64_t baseFrame = 0,
+                           std::uint32_t firstOrdinal = 0) noexcept;
 
 bool ReserveImmediateActionCooldown(void* opaque,
                                     std::uint32_t count) noexcept;

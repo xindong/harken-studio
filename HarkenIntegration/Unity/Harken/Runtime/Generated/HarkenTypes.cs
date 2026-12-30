@@ -506,6 +506,73 @@ namespace Harken
         VN_ACTION_FIRING_TERMINAL_RETAINED = 2,
     }
 
+    public enum VnMusicActionCommand : uint
+    {
+        VN_MUSIC_ACTION_QUERY = 0,
+        VN_MUSIC_ACTION_PAUSE = 1,
+        VN_MUSIC_ACTION_RESUME = 2,
+        VN_MUSIC_ACTION_SEEK = 3,
+    }
+
+    public enum VnMusicActionState : uint
+    {
+        VN_MUSIC_ACTION_PLAYING = 0,
+        VN_MUSIC_ACTION_PAUSING = 1,
+        VN_MUSIC_ACTION_PAUSED = 2,
+        VN_MUSIC_ACTION_RESUMING = 3,
+        VN_MUSIC_ACTION_SEEKING = 4,
+        VN_MUSIC_ACTION_FAILED = 5,
+    }
+
+    internal enum VnMusicTransitionStage : uint
+    {
+        VN_MUSIC_TRANSITION_PREPARED = 0,
+        VN_MUSIC_TRANSITION_STARTED = 1,
+        VN_MUSIC_TRANSITION_SYNCED = 2,
+        VN_MUSIC_TRANSITION_COMPLETE = 3,
+        VN_MUSIC_TRANSITION_CANCELLED = 4,
+        VN_MUSIC_TRANSITION_WAITING = 5,
+        VN_MUSIC_TRANSITION_FAILED = 6,
+        VN_MUSIC_TRANSITION_FADE = 7,
+    }
+
+    internal enum VnMusicTransitionReason : uint
+    {
+        VN_MUSIC_REASON_NONE = 0,
+        VN_MUSIC_REASON_NO_SECTION = 1,
+        VN_MUSIC_REASON_NO_CLOCK = 2,
+        VN_MUSIC_REASON_NO_MORE_BEATS = 3,
+        VN_MUSIC_REASON_NO_EXIT = 4,
+        VN_MUSIC_REASON_PAST_EXIT = 5,
+        VN_MUSIC_REASON_NO_POSITION = 6,
+        VN_MUSIC_REASON_TARGET_TOO_SHORT = 7,
+        VN_MUSIC_REASON_FIXED_ONSET = 8,
+        VN_MUSIC_REASON_POSTPONED = 9,
+        VN_MUSIC_REASON_ELASTIC = 10,
+        VN_MUSIC_REASON_LATE_MEDIA = 11,
+        VN_MUSIC_REASON_SEGMENT_ENDED = 12,
+        VN_MUSIC_REASON_SUPERSEDED = 13,
+        VN_MUSIC_REASON_CANCELLED = 14,
+        VN_MUSIC_REASON_HARD_END = 15,
+        VN_MUSIC_REASON_STOPPED = 16,
+        VN_MUSIC_REASON_SOUGHT = 17,
+        VN_MUSIC_REASON_MEDIA_FAILURE = 18,
+    }
+
+    internal enum VnMusicExitAt : uint
+    {
+        VN_MUSIC_EXIT_IMMEDIATE = 0,
+        VN_MUSIC_EXIT_NEXT_BEAT = 1,
+        VN_MUSIC_EXIT_NEXT_MEASURE = 2,
+        VN_MUSIC_EXIT_EXIT_POINT = 3,
+    }
+
+    internal enum VnMusicEnterAt : uint
+    {
+        VN_MUSIC_ENTER_ENTRY_POINT = 0,
+        VN_MUSIC_ENTER_SAME_POSITION = 1,
+    }
+
     public enum VnActionSeekMode : uint
     {
         VN_ACTION_SEEK_ABSOLUTE = 0,
@@ -775,7 +842,7 @@ namespace Harken
     public static class VnConstants
     {
         public const uint VN_ABI_VERSION_MAJOR = 2u;
-        public const uint VN_ABI_VERSION_MINOR = 0u;
+        public const uint VN_ABI_VERSION_MINOR = 3u;
         internal const uint VN_EMITTER_CREATE_STATE_ONLY = 1u;
         public const uint VN_REMOTE_DEFAULT_DISCOVERY_PORT = 37840u;
         public static readonly VnObjectId VN_BUS_MASTER = new VnObjectId(0UL, 1UL);
@@ -812,6 +879,11 @@ namespace Harken
         public const int VN_BYTE_READ_IO_ERROR = 2;
         internal const uint VN_REMOTE_PROTOCOL_MAJOR = 3u;
         internal const uint VN_LOG_RUNTIME_RECREATE_REQUIRED = 34u;
+        public const uint VN_VOICE_LIMIT_REJECT_NEW = 0u;
+        public const uint VN_VOICE_LIMIT_STOP_OLDEST = 1u;
+        public const uint VN_VOICE_LIMIT_SCOPE_GLOBAL = 0u;
+        public const uint VN_VOICE_LIMIT_SCOPE_EMITTER = 1u;
+        public const uint VN_VOICE_LIMIT_SCOPE_PLATFORM = 2u;
     }
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
@@ -1123,6 +1195,10 @@ namespace Harken
     public uint reserved13;
     public ulong scheduleHorizonFrames;
     public ulong maxTransactionSpanFrames;
+    public uint elapsedVoiceParkEnabled;
+    public uint streamReturnWindowFrames;
+    public uint maxLogicalVoices;
+    public uint reserved14;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -1845,6 +1921,80 @@ namespace Harken
     public uint directStepTerminalCount;
     public uint childFiringCount;
     public uint livePlayableCount;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct VnMusicActionControlV1
+    {
+    public uint structSize;
+    public uint command;
+    public ulong firing;
+    public ulong positionFrame;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct VnMusicActionStatusV1
+    {
+    public uint structSize;
+    public uint state;
+    public ulong firing;
+    public ulong transportGeneration;
+    public ulong positionFrame;
+    public ulong effectiveMixFrame;
+    public uint rootCount;
+    public uint mixRate;
+    public int result;
+    public uint reserved0;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct VnMusicTransitionV1
+    {
+    public uint structSize;
+    public uint stage;
+    public ulong sequence;
+    public ulong droppedBefore;
+    public ulong firing;
+    public ulong root;
+    public ulong transportGeneration;
+    public ulong ownerInstance;
+    public ulong transition;
+    public ulong attempt;
+    public ulong contentRevision;
+    public ulong ruleRevision;
+    public VnObjectId ownerId;
+    public VnObjectId sourceId;
+    public VnObjectId targetId;
+    public ulong sourceInstance;
+    public ulong targetInstance;
+    public uint sourceOrdinal;
+    public uint targetOrdinal;
+    public uint ruleOrdinal;
+    public uint executionOrdinal;
+    public uint requestedExit;
+    public uint actualExit;
+    public uint requestedEnter;
+    public uint actualEnter;
+    public uint exitReason;
+    public uint enterReason;
+    public uint timingReason;
+    public int result;
+    public ulong receivedFrame;
+    public ulong dueFrame;
+    public ulong decisionFrame;
+    public ulong immutableThroughExclusive;
+    public ulong firstExecutionFrame;
+    public ulong lockFrame;
+    public ulong syncFrame;
+    public ulong sourceEndFrame;
+    public ulong hardEndFrame;
+    public ulong actualFadeFrame;
+    public ulong actualStartFrame;
+    public ulong actualSyncFrame;
+    public ulong observedFrame;
+    public ulong targetPositionFrame;
+    public uint beforeEntry;
+    public uint reserved0;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -2577,6 +2727,21 @@ namespace Harken
     public IntPtr userData;
     public IntPtr resolve;
     public IntPtr release;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct VnVoiceLimitEventV1
+    {
+    public VnObjectId soundId;
+    public VnObjectId limitId;
+    public ulong emitter;
+    public ulong instance;
+    public ulong order;
+    public ulong blockIndex;
+    public uint offsetFrames;
+    public uint behavior;
+    public uint scope;
+    public uint maxInstances;
     }
 
 }

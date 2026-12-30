@@ -429,6 +429,41 @@ TEST(PlayableInstanceTable, StartedObservationIsOncePerCommittedSoundGeneration)
 #endif
 
 #if HARKEN_ENGINE_DEV
+TEST(PlayableInstanceTable, PlaybackObservationIsCompleteOnlyForTheSameRootSoundGeneration) {
+    PlayableInstanceTable table(1);
+    const auto first = table.Acquire(PlayableKind::Sound, 0);
+    ASSERT_NE(0u, first);
+    EXPECT_FALSE(table.RootSoundPlaybackObserved(first));
+    table.ObserveStarted(first, 1, 0);
+    table.RecordPlaybackEnd(first, 4, 960, {PlayableTerminalKind::RequestedStop, VN_OK, 0, 0}, {});
+    EXPECT_FALSE(table.RootSoundPlaybackObserved(first));
+    table.ObserveFinished(first);
+    EXPECT_TRUE(table.RootSoundPlaybackObserved(first));
+    RetireFully(table, first);
+    EXPECT_FALSE(table.RootSoundPlaybackObserved(first));
+
+    const auto next = table.Acquire(PlayableKind::Sound, 0);
+    ASSERT_NE(0u, next);
+    ASSERT_NE(first, next);
+    ASSERT_EQ(static_cast<std::uint32_t>(first), static_cast<std::uint32_t>(next));
+    EXPECT_FALSE(table.RootSoundPlaybackObserved(next));
+    table.ObserveFinished(next);
+    EXPECT_FALSE(table.RootSoundPlaybackObserved(next));
+    RetireFully(table, next);
+
+    PlayableInstanceTable nested(2);
+    const auto parent = nested.Acquire(PlayableKind::Container, 0);
+    const auto child = nested.Acquire(PlayableKind::Sound, parent);
+    ASSERT_NE(0u, parent);
+    ASSERT_NE(0u, child);
+    nested.ObserveStarted(child, 7, 1536);
+    nested.ObserveFinished(child);
+    EXPECT_FALSE(nested.RootSoundPlaybackObserved(child));
+    EXPECT_FALSE(nested.RootSoundPlaybackObserved(parent));
+    RetireFully(nested, child);
+    RetireFully(nested, parent);
+}
+
 TEST(PlayableInstanceTable, PreparedProvenanceIsNotPublishedAndClearsOnRollbackReuse) {
     PlayableInstanceTable table(1);
     harken::PreparedPlayableInstance prepared;

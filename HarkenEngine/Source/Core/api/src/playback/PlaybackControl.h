@@ -36,7 +36,8 @@ PlayableControlStatus BeginPlayableCancellation(
     bool aggregatePreflight = false,
     const MonitorControlCause& requestCause = {},
     PreparedPlayableStopCommands* externalCommands = nullptr,
-    std::vector<CapturedStopTarget>* groupTargets = nullptr) noexcept;
+    std::vector<CapturedStopTarget>* groupTargets = nullptr,
+    EnginePlayableServiceRow* knownRoot = nullptr) noexcept;
 
 bool ResumePendingPlayableCancellation(Engine& engine, EnginePlayableServiceRow& row) noexcept;
 

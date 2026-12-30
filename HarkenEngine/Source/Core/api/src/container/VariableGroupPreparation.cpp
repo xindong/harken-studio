@@ -55,7 +55,7 @@ bool Engine::CapturePendingVariableQueueNativeOrigins(EngineActionPlayScratch& s
     if (scratch.frontierQueueCount == 0 && scratch.queueFutureAttemptCount == 0) return true;
     if (scratch.frontierQueueCount > scratch.storage.frontierQueues.size() ||
         scratch.queueFutureAttemptCount > scratch.storage.queueFutureAttempts.size()) return false;
-    const auto* attempt = FindImmediateEntryAttempt(*this, scratch.row->Invocation().actionFiring);
+    const auto* attempt = FindImmediateEntryAttempt(*this, scratch.row->PendingImmediateCohortRoot());
     if (attempt == nullptr || !MatchesPendingVariableQueueRecordChains(*attempt)) return false;
     auto& census = initialQueueLaneGroupsScratch;
     const auto count = timelinePool.CaptureLiveImmediateLaneCohortGroups(attempt->root, census.data(), census.size());
@@ -628,7 +628,7 @@ bool Engine::SealPendingVariableGroupInitialSideNativeGroup(EngineActionPlayScra
         !identity.Exact() || identity.committedRow >= originalQueueGroupHolders.size() ||
         !SameCanonicalDecision(identity.decision, input.decision) || identity.sliceIndex != input.sliceIndex ||
         !timelinePool.IsOriginalQueueFutureGroupRegistrationFor(
-            originalQueueGroupHolders[identity.committedRow], identity, scratch.row->Invocation().actionFiring) ||
+            originalQueueGroupHolders[identity.committedRow], identity, scratch.row->PendingImmediateCohortRoot()) ||
         !timelinePool.ResolveScheduleGroupSliceProducer(identity, &native) ||
         native.memberCount != input.memberCount || native.sourceControlCount != 0 || native.frontier != nullptr ||
         !armGroups.Capture(actualArms, &arms) || arms.memberCount != input.memberCount ||
@@ -1106,8 +1106,7 @@ bool Engine::MatchesPendingVariableGroupRetiredMemberStorage(const OriginalPendi
         schedule.events == record->events.data() && schedule.eventCount == 1 &&
         SameOriginalSingleArm(schedule.armToken, original.arm) &&
         !member.source.Valid() && member.resourcesRetired && member.completedSource.kind != SourceTerminalKind::None &&
-        member.completedSource.kind != SourceTerminalKind::ProducerFailure &&
-        member.completedSource.kind != SourceTerminalKind::IntegrityAbort &&
+        SourceFailureResult(member.completedSource.kind) == VN_OK &&
         member.sourceRender == original.render && SameOriginalSingleArm(member.sourceStartArm, original.arm) &&
         member.sourceStartedBlockSequence == 0 && member.sourceReleaseSequence != 0 &&
         mixer.BlocksRendered() > member.sourceReleaseSequence && sourceTerminals.Resolve(original.source) == nullptr &&
@@ -2352,7 +2351,7 @@ bool Engine::MatchesPendingVariableReplacementQueueIssuer(EngineActionPlayScratc
         original != nullptr && service->InvocationValid() && original->InvocationValid() &&
         service->invocation == original->invocation &&
         service->invocationGeneration == original->invocationGeneration &&
-        service->Invocation().actionFiring == root && service->PendingImmediateCohortRoot() == root &&
+        service->BelongsToImmediateCohort(root) &&
         service->queueInitialCohortEntryFrame == child.pendingVariableReplacementAnchorFrame &&
         playablePartitions.Owns(service->partition, service->identity) && queueToken.Valid() &&
         queueToken.slot == service->queueInstance.slot && queueToken.generation == service->queueInstance.generation;

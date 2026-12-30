@@ -12,9 +12,9 @@ namespace {
 
 using harkentest::MakeNullConfig;
 
-constexpr std::array<std::uint32_t, 17> kConfigVintages = {
+constexpr std::array<std::uint32_t, 19> kConfigVintages = {
     32, 64, 80, 88, 112, 184, 192, 208, 224, 232, 240, 264, 280, 288, 344,
-    352, 376,
+    352, 376, 384, 392,
 };
 constexpr std::array<std::uint32_t, 19> kSnapshotVintages = {
     1832, 2560, 2568, 2656, 2680, 2752,
@@ -50,7 +50,11 @@ static_assert(offsetof(VnConfig, scheduleLeadBlocks) == 352);
 static_assert(offsetof(VnConfig, reserved13) == 356);
 static_assert(offsetof(VnConfig, scheduleHorizonFrames) == 360);
 static_assert(offsetof(VnConfig, maxTransactionSpanFrames) == 368);
-static_assert(sizeof(VnConfig) == 376);
+static_assert(offsetof(VnConfig, elapsedVoiceParkEnabled) == 376);
+static_assert(offsetof(VnConfig, streamReturnWindowFrames) == 380);
+static_assert(offsetof(VnConfig, maxLogicalVoices) == 384);
+static_assert(offsetof(VnConfig, reserved14) == 388);
+static_assert(sizeof(VnConfig) == 392);
 static_assert(sizeof(VnPackLoadDesc) == 56);
 static_assert(offsetof(VnPackLoadDesc, structSize) == 0);
 static_assert(offsetof(VnPackLoadDesc, flags) == 4);
@@ -231,6 +235,41 @@ TEST(AbiVintageContract, ConfigAcceptsOnlyDeclaredDiscreteSizes) {
     VnConfig oversized = MakeNullConfig(2, 256, 48000);
     oversized.structSize = (std::numeric_limits<std::uint32_t>::max)();
     EXPECT_EQ(VN_INVALID_ARG, Vn_Init(&oversized));
+}
+
+TEST(AbiVintageContract, DynamicCapacityRequiresAnUnambiguousCurrentConfig) {
+    auto config = MakeNullConfig(1, 256, 48000);
+    config.maxLogicalVoices = 2;
+    EXPECT_EQ(VN_INVALID_CONFIG, Vn_Init(&config));
+    config.audibilityParkEnabled = 1;
+    config.elapsedVoiceParkEnabled = 1;
+    for (auto* field : {&config.maxParkedVoices, &config.voiceStealPolicy}) {
+        *field = 1;
+        EXPECT_EQ(VN_INVALID_CONFIG, Vn_Init(&config));
+        *field = 0;
+    }
+    config.maxVoices = 0;
+    EXPECT_EQ(VN_INVALID_CONFIG, Vn_Init(&config));
+    config.maxVoices = 1;
+    for (auto invalid : {1u, 16386u, UINT32_MAX}) {
+        config.maxLogicalVoices = invalid;
+        EXPECT_EQ(VN_INVALID_CONFIG, Vn_Init(&config));
+    }
+    config.reserved14 = 1;
+    EXPECT_EQ(VN_INVALID_ARG, Vn_Init(&config));
+    config.structSize = offsetof(VnConfig, maxLogicalVoices);
+    ASSERT_EQ(VN_OK, Vn_Init(&config));
+    Vn_Term();
+}
+
+TEST(AbiVintageContract, ElapsedParkingRequiresAnExplicitBooleanInTheCompleteTail) {
+    auto config = MakeNullConfig(2, 256, 48000);
+    config.elapsedVoiceParkEnabled = 2;
+    config.streamReturnWindowFrames = 8192;
+    EXPECT_EQ(VN_INVALID_CONFIG, Vn_Init(&config));
+    config.structSize = offsetof(VnConfig, elapsedVoiceParkEnabled);
+    ASSERT_EQ(VN_OK, Vn_Init(&config));
+    EXPECT_EQ(VN_OK, Vn_Term());
 }
 
 TEST(AbiVintageContract, SnapshotAcceptsOnlyDeclaredDiscreteSizesAndPreservesTail) {

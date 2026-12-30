@@ -3,6 +3,8 @@
 #include <harken/Harken.h>
 
 namespace harken_api::ActionControl {
+VnResult DrainVoiceLimitEvents(VnVoiceLimitEventV1* events, uint32_t capacity,
+                              uint32_t* outCount, uint64_t* outDropped);
 VnResult QueryActionFiring(VnActionFiringHandle firing,
                               VnActionFiringInfo* outInfo);
 VnResult SeekActionFiring(const VnActionSeekDescV1* desc,

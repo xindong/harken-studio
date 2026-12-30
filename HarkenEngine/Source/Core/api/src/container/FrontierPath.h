@@ -76,6 +76,7 @@ struct PreparedFrontierPath {
     harken::EnginePlayableServiceReference rootService{};
     harken::EnginePlayableServiceReference resourceService{};
     std::uint32_t adoptedSelectionCount = 0;
+    bool queueOwnsSource = false;
 };
 
 template <typename WorldView>
@@ -196,7 +197,10 @@ bool PrepareFrontierContainerPath(
         auto* serviceParent = engine.ResolvePlayableService(node.service);
         if (serviceParent == nullptr) return false;
         const bool adoptedRoot = adopted && node.depth == 0 && node.instance == parentService.ownerInstance;
-        auto* service = adoptedRoot ? &parentService : nullptr;
+        // The root Queue's bank can own a static one-shot path directly.
+        // Keep its instance and selection records without a second service.
+        if (result.queueOwnsSource && (adopted || queue || program->childCount != 1)) return false;
+        auto* service = adoptedRoot || result.queueOwnsSource ? &parentService : nullptr;
         if (!adoptedRoot && adopted) {
             for (auto& existing : engine.playableServices) {
                 if (existing.partition.Valid() && existing.ownerInstance == node.instance &&
@@ -211,11 +215,10 @@ bool PrepareFrontierContainerPath(
         if (service == nullptr) service = PrepareFrontierPathService(engine, scratch, *serviceParent,
             node.instance, node.instanceEpoch, *program);
         if (service == nullptr) return false;
-        service->ordinaryLifecycleOwned = !control;
-        if (!adoptedRoot && node.depth != 0)
-            service->parentChildOrdinal = result.ordinals[node.depth - 1u];
+        if (!result.queueOwnsSource) service->ordinaryLifecycleOwned = !control;
         node.service = PlayableServiceReference(*service);
-        if (!adoptedRoot) {
+        if (!adoptedRoot && !result.queueOwnsSource) {
+            if (node.depth != 0) service->parentChildOrdinal = result.ordinals[node.depth - 1u];
             if (!result.rootService.Valid()) result.rootService = node.service;
             else if (!serviceParent->variableControlInstance.Valid())
                 serviceParent->frontierChildService = node.service;
@@ -291,6 +294,7 @@ bool PrepareFrontierContainerPath(
         next.service = node.service;
     }
     if (result.terminalParent == 0) return false;
+    if (result.queueOwnsSource) return result.terminal.kind == harken::PlayableKindV1::Sound;
     for (std::uint32_t index = 0; index < workspace.count; ++index) {
         const auto& node = workspace.nodes[index];
         if (node.instance == 0) continue;

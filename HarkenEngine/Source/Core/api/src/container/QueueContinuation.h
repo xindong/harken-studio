@@ -99,6 +99,8 @@ bool BindScheduledQueueChildPrograms(harken::Engine& engine, harken::EngineActio
 
 std::uint64_t QueueEarliestContinuationFrame(
     const harken::Engine& engine) noexcept;
+std::uint64_t QueueEarliestContinuationFrame(
+    const harken::Engine& engine, std::uint64_t sequence) noexcept;
 
 std::uint64_t NativeQueueMusicPreparationFloor(const harken::Engine& engine) noexcept;
 
@@ -112,6 +114,18 @@ void RestoreQueueChainFuture(harken::Engine& engine, harken::EnginePlayableServi
 
 bool HasAuthoredQueueRoot(const harken::EnginePlayableServiceRow& row,
     const harken::ContainerProgramViewV3& program) noexcept;
+
+bool IsStandaloneDirectQueue(const harken::EnginePlayableServiceRow& row,
+    const harken::ContainerProgramViewV3& program) noexcept;
+
+bool NeedsDirectQueueSignal(harken::Engine& engine, const harken::EnginePlayableServiceRow& row,
+    const harken::PlayableWorldViewV1& world, const harken::ContainerProgramViewV3& program,
+    const harken::EffectiveQueueState& current, const harken::EffectiveQueueState& next,
+    std::uint64_t earliest) noexcept;
+
+bool IsCurrentQueueSound(const harken::EnginePlayableServiceRow& row,
+    const harken::PlayableWorldViewV1& world, const harken::ContainerProgramViewV3& program,
+    const harken::ContainerChildProgramViewV2* child) noexcept;
 
 void PrepareQueueLookahead(harken::Engine& engine, harken::EnginePlayableServiceRow& row,
     const harken::PlayableWorldViewV1& world, const harken::ContainerProgramViewV3& program) noexcept;

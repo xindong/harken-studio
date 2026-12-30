@@ -7,26 +7,31 @@
 #include "../Engine.h"
 #include "../HarkenApiInternal.h"
 #include "../PrivateVcPageCohortFaultForTest.h"
+#include "../container/MusicPlanService.h"
 #include "../container/TraversalPlan.h"
 #include "../playback/ChildHandoff.h"
 #include "../playback/PlaybackControl.h"
 #include "../playback/PreparationContracts.h"
+#include "../playback/StreamPreparation.h"
 #include "../schedule/MaterializedSchedule.h"
 #include "../schedule/TimelineWorker.h"
 #include "ActionAdmissionPlan.h"
 #include "ActionPublication.h"
 #include "ActionQueueReset.h"
 #include "ActionReservation.h"
+#include "../container/MusicActionHistory.h"
 #include "ActionSelection.h"
 #include "DeferredClaims.h"
 #include "DeferredExecution.h"
 #include "EntryOwnership.h"
 #include "ImmediatePlan.h"
 
+#include "harken/core/LogicAllocCheckpoint.h"
 #include "harken/core/MonitorLifecycleSink.h"
 #include "harken/core/PackComposition.h"
 #include "harken/core/PlayablePropertyCut.h"
 #include "harken/media/PackLogicImage.h"
+#include "harken/media/DeferredStreamBatch.h"
 
 #include <algorithm>
 #include <bit>
@@ -51,7 +56,7 @@ TimelineDeferredMaterializeStatus MaterializeActionDeferredPostAction(
     ActionDeferredRecordToken recordToken,
     const ActionDeferredRecord& record,
     const ActionFiringSnapshot& firing,
-    std::uint64_t currentQuantum) noexcept;
+    std::uint64_t currentQuantum, std::uint64_t* newPageStartBlocker) noexcept;
 
 ActionTerminalReason ActionDeferredTerminalReason(VnResult result) noexcept {
     switch (result) {
@@ -60,6 +65,9 @@ ActionTerminalReason ActionDeferredTerminalReason(VnResult result) noexcept {
         return ActionTerminalReason::TargetGone;
     case VN_NO_VARIABLE:
     case VN_VARIABLE_TRANSACTION_EXHAUSTED:
+    case VN_NO_VOICE:
+    case VN_NO_STREAM:
+    case VN_OUT_OF_MEMORY:
     case VN_BACKPRESSURE:
         return ActionTerminalReason::Capacity;
     case VN_CAPABILITY_UNAVAILABLE:
@@ -174,8 +182,8 @@ bool ReleaseActionDeferredTargetLease(
 bool RetryActionDeferredClaim(
     Engine& engine, DeferredIntentToken poolToken,
     ActionDeferredRecordToken recordToken,
-    std::uint64_t retryQuantum) noexcept {
-    return engine.timelineDeferred.Retry(poolToken, retryQuantum) ==
+    std::uint64_t retryQuantum, bool waitingForOpen) noexcept {
+    return engine.timelineDeferred.Retry(poolToken, retryQuantum, waitingForOpen) ==
                DeferredIntentRefusal::None &&
            engine.actionDeferredRecords.RetryClaim(recordToken);
 }
@@ -186,6 +194,20 @@ bool TransitionActionDeferredStep(
     if (engine.actionFirings.TransitionStep(
             record.firing, record.stepIndex,
             ActionStepState::AwaitingMaterialization, result)) {
+        if (record.TracksPendingStops() && result.state == ActionStepState::Active) {
+            const auto root = result.producedPlayableInstance;
+            engine.actionDeferredRecords.BindPendingStops(record.firing, record.stepIndex,
+                root, engine.playableInstances.Classify(root).scheduleEpoch);
+        }
+        if (record.playInputs && result.state != ActionStepState::Active) {
+            // A refused or cancelled root never gets a completion callback.
+            // Release only that root's reservation on the later Stop.
+            for (const auto& stop : record.playInputs->stops) {
+                if (!stop.separatelyScheduled && stop.playOrdinal == record.executionOrdinal &&
+                    !engine.actionFirings.SettleDeferredStopLeaf(record.firing,
+                        stop.step.authoredEventIndex, false, VN_OK, ActionTerminalReason::None)) return false;
+            }
+        }
         return true;
     }
     ActionFiringStepResult current{};
@@ -198,6 +220,73 @@ bool TransitionActionDeferredStep(
            current.state == ActionStepState::Suppressed ||
            current.state == ActionStepState::Failed ||
            current.state == ActionStepState::Cancelled;
+}
+
+static bool FinishStoppedPlay(Engine& engine, const ActionDeferredRecord& member) noexcept {
+    engine.actionFirings.ObserveStepExecution(member.firing, member.stepIndex);
+    const auto result = DeferredActionResult(member, ActionStepState::Succeeded,
+                                             VN_OK, ActionTerminalReason::None);
+    return TransitionActionDeferredStep(engine, member, result);
+}
+
+// Only direct Sound identities are known before actual selection. A
+// composite opens its selected leaves in the original reservation below.
+static VnResult PrepareSoundGroupSources(Engine& engine, ImmediateActionPlan& plan,
+                                        const ActionDeferredRecord& record) noexcept try {
+    bool waiting = false;
+    for (std::uint32_t i = 0; i < plan.playCount; ++i) {
+        const auto& step = *engine.actionStepPlanScratch[i].step;
+        if (step.target.kind != ActionTargetKindV1::Sound) continue;
+        PCMRegistry::PackReference reference;
+        const auto found = engine.packs.LookupExactClosureReference(record.owner.pack.resourceClosureToken,
+            step.target.stableId, engine.registry, &reference);
+        if (found != VN_OK) return found;
+        const auto range = reference.Range();
+        if (!range) continue;
+        StreamManager::StreamFacts facts{};
+        std::shared_ptr<const PackMediaRange> prepared;
+        const auto rc = detail::ResolveScheduledStream(engine, record.owner.pack, range, &facts, &prepared);
+        if (rc == VN_BACKPRESSURE) waiting = true;
+        else if (rc != VN_OK) return rc;
+        else if (prepared) plan.additionalHotLeases.push_back(std::move(prepared));
+    }
+    return waiting ? VN_BACKPRESSURE : VN_OK;
+} catch (const std::bad_alloc&) {
+    detail::RecordCurrentLogicAllocFailure(detail::LogicAllocSite::EngineStorage);
+    return VN_OUT_OF_MEMORY;
+}
+
+static bool DeferredCapacityRefused(VnResult result) noexcept {
+    return result == VN_BACKPRESSURE || result == VN_NO_VOICE ||
+           result == VN_NO_ACTION || result == VN_NO_VARIABLE ||
+           result == VN_VARIABLE_TRANSACTION_EXHAUSTED;
+}
+
+static bool DeferredCapacityDeadlineReached(const Engine& engine, std::uint64_t frame) noexcept {
+    if (frame == 0) return false;
+    const auto rendered = engine.mixer.BlocksRendered();
+    const auto block = engine.config.blockFrames;
+    const auto target = frame / block;
+    if (rendered > target) return true;
+
+    // A retry holds publication from the target page onward. Leave time to arm
+    // starts already committed to the current or next page.
+    const auto floor = target * block;
+    const auto through = rendered >= UINT64_MAX / block - 2u
+        ? UINT64_MAX : (rendered + 2u) * block;
+    return engine.timelinePool.LastCommittedPageEnd(floor, through) > floor;
+}
+
+static void BlockNewPageStart(const EnginePlayableServiceRow* row,
+                              std::uint64_t* newPageStartBlocker) noexcept {
+    if (newPageStartBlocker == nullptr || row == nullptr ||
+        row->phase != EnginePlayableStartPhase::AwaitingArmAck ||
+        row->pendingImmediateEntry || row->immediateLane.Valid() ||
+        row->zeroWorkMarker || row->queueTimingPending ||
+        row->variableControlIndependentFrontier ||
+        row->parentService.Valid() || !row->arm.Valid()) return;
+    *newPageStartBlocker = std::min(*newPageStartBlocker,
+                                    row->startFrame);
 }
 
 TimelineDeferredMaterializeStatus MaterializeActionDeferredPlayOrStop(
@@ -226,34 +315,150 @@ TimelineDeferredMaterializeStatus MaterializeActionDeferredPlayOrStop(
     plan.playCount = record.step.opcode == ActionOpcodeV1::Play ? 1u : 0u;
     plan.stopCount = record.step.opcode == ActionOpcodeV1::Stop ? 1u : 0u;
     plan.materializingDeferred = true;
+    if (record.soundGroup || (record.step.opcode == ActionOpcodeV1::Play && !record.intendedBoundaryFrame))
+        plan.rootHandle = record.firing;
     plan.deferredRecordToken = recordToken;
-    if (record.step.opcode == ActionOpcodeV1::Play &&
+    if (record.soundGroup) {
+        plan.materializingSoundGroup = true;
+        plan.stepCount = plan.playCount = static_cast<std::uint32_t>(record.soundGroup->size());
+        if (plan.stepCount < 2 || plan.stepCount > engine.actionStepPlanScratch.size())
+            return TimelineDeferredMaterializeStatus::NotOwned;
+    }
+    if (!record.soundGroup && record.step.opcode == ActionOpcodeV1::Play &&
         record.step.target.kind == ActionTargetKindV1::Container &&
         record.targetPackLease.leaseToken != 0) {
-        const auto* target = engine.packComposition.FindContainerAtLease(
-            record.targetPackLease, record.step.target.stableId);
-        plan.deferredContainerOwnerRequested = target != nullptr &&
-            target->mode == ContainerModeV1::VariableControl;
-        if (plan.deferredContainerOwnerRequested) {
-            plan.deferredPoolToken = claim.token;
-            plan.deferredRecordToken = recordToken;
-            plan.deferredFiring = record.firing;
-            plan.deferredStepIndex = record.stepIndex;
-        }
+        plan.deferredContainerOwnerRequested = true;
+        plan.deferredPoolToken = claim.token;
+        plan.deferredFiring = record.firing;
+        plan.deferredStepIndex = record.stepIndex;
     }
 
     auto& firingScratch = engine.actionFiringPlanScratch[0];
     firingScratch.handle = record.firing;
     firingScratch.owner = record.owner;
     firingScratch.parentIndex = UINT32_MAX;
+    const auto memberCount = plan.stepCount;
+    const auto rendered = engine.mixer.BlocksRendered();
+    const auto earliest = record.TracksPendingStops() ? ActionImmediateStartFrame(engine) : 0;
+    const auto target = record.intendedBoundaryFrame / engine.config.blockFrames;
+    const auto installLead = std::max<std::uint64_t>(
+        engine.timelinePool.PublishLeadQuanta(), 2 * std::max<std::uint64_t>(1, engine.controlUpdateQuanta));
+    // At the last opportunity to install a fixed group, reserve only the
+    // siblings which can sound. Keep the selected members on the original
+    // claim until the Stop is rendered or its owner withdraws it.
+    const bool lastGroupPass = record.soundGroup && record.intendedBoundaryFrame &&
+        (rendered >= target || target - rendered <= installLead);
+    // A Stop after a missed fixed onset must not turn a deadline failure
+    // into success, even if several blocks elapsed during this service pass.
+    const auto cutoff = !record.intendedBoundaryFrame ? earliest
+        : lastGroupPass ? record.intendedBoundaryFrame : std::min(record.intendedBoundaryFrame, earliest);
+    bool selectionChanged = false;
+    bool pruneStoppedSources = false;
+    bool awaitingStop = false;
+    bool retainedMembers = false;
+    plan.stepCount = 0;
+    for (std::uint32_t i = 0; i < memberCount; ++i) {
+        const auto& step = record.soundGroup ? (*record.soundGroup)[i].step : record.step;
+        const auto ordinal = record.soundGroup ? (*record.soundGroup)[i].executionOrdinal : record.executionOrdinal;
+        // A fixed Stop can outlive the open. Retire only its own Play
+        // before considering any further reads or publishing a late onset.
+        if (record.TracksPendingStops() && record.playInputs) {
+            ActionFiringStepResult play{};
+            if (!engine.actionFirings.CaptureStep(record.firing, step.authoredEventIndex, &play))
+                return TimelineDeferredMaterializeStatus::NotOwned;
+            // A previously stopped or installed sibling must not be selected
+            // again while other members wait for their Stop to be rendered.
+            if (play.state != ActionStepState::AwaitingMaterialization) {
+                // A withdrawal may have settled the member between service passes.
+                pruneStoppedSources |= play.state == ActionStepState::Succeeded && !play.producedPlayableInstance;
+                --plan.playCount;
+                continue;
+            }
+            const auto stop = engine.actionDeferredRecords.StopBeforeOnset(engine.timelineDeferred,
+                record.firing, step.authoredEventIndex, cutoff, rendered, engine.config.blockFrames);
+            if (stop == PendingStopState::AwaitingRender) {
+                if (lastGroupPass) {
+                    retainedMembers = selectionChanged = true;
+                    --plan.playCount;
+                    continue;
+                }
+                awaitingStop = true;
+            }
+            if (stop == PendingStopState::Applied) {
+                auto member = record;
+                member.step = step;
+                member.stepIndex = step.authoredEventIndex;
+                member.executionOrdinal = ordinal;
+                if (!FinishStoppedPlay(engine, member))
+                    return TimelineDeferredMaterializeStatus::NotOwned;
+                selectionChanged = true;
+                --plan.playCount;
+                continue;
+            }
+        }
+        auto& row = engine.actionStepPlanScratch[plan.stepCount++];
+        row = {};
+        row.step = &step;
+        row.firingIndex = 0;
+        row.executionOrdinal = ordinal;
+        row.depth = record.depth;
+        row.deferredFrame = record.intendedBoundaryFrame;
+        row.capturedFadeStartFrame = record.firstRowFrame;
+    }
+    const auto retainMissedMembers = [&]() noexcept {
+        return engine.actionDeferredRecords.RetryFixedPlayPair(
+            &engine.timelineDeferred, claim.token, recordToken, rendered, false, false, true)
+            ? TimelineDeferredMaterializeStatus::Retry : TimelineDeferredMaterializeStatus::NotOwned;
+    };
+    if (!plan.stepCount && retainedMembers) return retainMissedMembers();
+    if (!plan.stepCount)
+        return FinalizeOrRetainActionDeferredClaim(engine, claim.token, recordToken, record);
+    if (selectionChanged && record.playInputs->prebuffer) record.playInputs->prebuffer->Reselect();
+    if (selectionChanged || pruneStoppedSources) {
+        if (auto* worker = detail::ActionTimelineWorker::CurrentService())
+            worker->PruneUnselectedOpens(recordToken, record.owner.pack, plan.playCount);
+    }
+    plan.deferredPlayInputs = record.playInputs.get();
+    if (record.playInputs) {
+        for (const auto& stop : record.playInputs->stops) {
+            if (stop.separatelyScheduled) continue;
+            bool survives = false;
+            for (std::uint32_t i = 0; i < plan.playCount; ++i)
+                survives |= engine.actionStepPlanScratch[i].executionOrdinal == stop.playOrdinal;
+            if (!survives) continue;
+            bool added = false;
+            for (std::uint32_t i = plan.playCount; i < plan.stepCount; ++i)
+                added |= engine.actionStepPlanScratch[i].executionOrdinal == stop.executionOrdinal;
+            if (added) continue;
+            if (plan.stepCount >= engine.actionStepPlanScratch.size())
+                return TimelineDeferredMaterializeStatus::NotOwned;
+            auto& row = engine.actionStepPlanScratch[plan.stepCount++];
+            row = {};
+            row.step = &stop.step;
+            row.firingIndex = 0;
+            row.executionOrdinal = stop.executionOrdinal;
+            row.depth = record.depth;
+            row.fadeFrames = stop.fadeFrames;
+            row.deferredFrame = stop.deferredFrame;
+            row.quantizeBaseFrame = stop.quantizeBaseFrame;
+            ++plan.stopCount;
+        }
+    }
     auto& planned = engine.actionStepPlanScratch[0];
-    planned = {};
-    planned.step = &record.step;
-    planned.firingIndex = 0;
-    planned.executionOrdinal = record.executionOrdinal;
-    planned.depth = record.depth;
-    planned.deferredFrame = record.intendedBoundaryFrame;
-    planned.capturedFadeStartFrame = record.firstRowFrame;
+    const auto forEachStep = [&](auto&& visit) noexcept {
+        if (!record.soundGroup) {
+            visit(record, 0u);
+            return;
+        }
+        ActionDeferredRecord member = record;
+        for (std::uint32_t i = 0; i < plan.playCount; ++i) {
+            const auto& source = engine.actionStepPlanScratch[i];
+            member.step = *source.step;
+            member.stepIndex = member.step.authoredEventIndex;
+            member.executionOrdinal = source.executionOrdinal;
+            visit(member, i);
+        }
+    };
     plan.deferredStopRoot = record.rootPlayable;
     plan.deferredStopScheduleEpoch = record.rootScheduleEpoch;
     plan.deferredStopRootCaptured =
@@ -266,6 +471,7 @@ engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
         }
     };
     const auto finalize = [&]() noexcept {
+        if (retainedMembers) return retainMissedMembers();
         return FinalizeOrRetainActionDeferredClaim(engine, claim.token, recordToken, record);
     };
     const auto keepLease = [&]() noexcept {
@@ -274,7 +480,7 @@ engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
                    ? TimelineDeferredMaterializeStatus::Consumed
                    : TimelineDeferredMaterializeStatus::NotOwned;
     };
-    const auto retry = [&]() noexcept {
+    const auto retry = [&](bool beforeMediaProbe = false) noexcept {
         const std::uint64_t stamp =
             record.step.opcode == ActionOpcodeV1::Play &&
                     record.intendedBoundaryFrame != 0
@@ -283,54 +489,72 @@ engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
         const std::uint64_t next = stamp == UINT64_MAX
                                        ? UINT64_MAX
                                        : stamp + 1u;
+        // A transient timeline or ordering rejection does not cancel an
+        // outstanding read. Only a new media probe can change its status.
+        const bool waitingForOpen =
+            awaitingStop || (beforeMediaProbe && claim.intent.mediaWait == DeferredMediaWait::Opening) ||
+            detail::ActionTimelineWorker::WaitingForOpen(recordToken) ||
+            (record.intendedBoundaryFrame && record.playInputs && record.playInputs->prebuffer &&
+             record.playInputs->prebuffer->Waiting());
         const bool retried =
             record.step.opcode == ActionOpcodeV1::Play &&
                     record.intendedBoundaryFrame != 0
                 ? engine.actionDeferredRecords.RetryFixedPlayPair(
-                      &engine.timelineDeferred, claim.token, recordToken, next)
+                      &engine.timelineDeferred, claim.token, recordToken, next, false, waitingForOpen)
                 : RetryActionDeferredClaim(engine, claim.token, recordToken,
-                                           next);
+                                           next, waitingForOpen);
         return retried
                    ? TimelineDeferredMaterializeStatus::Retry
                    : TimelineDeferredMaterializeStatus::NotOwned;
     };
-    const auto boundedBackpressure = [&](VnResult result) noexcept {
-        return result == VN_BACKPRESSURE || result == VN_NO_VOICE ||
-               result == VN_NO_ACTION || result == VN_NO_VARIABLE ||
-               result == VN_VARIABLE_TRANSACTION_EXHAUSTED;
-    };
     const auto failPlay = [&](VnResult result,
                               ActionTerminalReason reason) noexcept {
-        const ActionFiringStepResult step =
-            DeferredActionResult(record, ActionStepState::Failed, result,
-                                 reason);
-        (void)TransitionActionDeferredStep(engine, record, step);
+        forEachStep([&](const auto& member, std::uint32_t) {
+            const auto step = DeferredActionResult(member, ActionStepState::Failed, result, reason);
+            if (!TransitionActionDeferredStep(engine, member, step))
+                engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
+        });
     };
+    const auto blocksCommittedPage = [&]() noexcept {
+        if (!record.intendedBoundaryFrame) return false;
+        const auto block = engine.config.blockFrames;
+        const auto current = engine.mixer.BlocksRendered();
+        const auto floor = target * block;
+        const auto pageEnd = [&](std::uint64_t count) noexcept {
+            return current >= UINT64_MAX / block - count ? UINT64_MAX : (current + count) * block;
+        };
+        // A retry holds every page from the target onwards. After another
+        // render quantum the current and next pages can no longer be armed.
+        const auto& pool = engine.timelinePool;
+        if (pool.LastCommittedPageEnd(floor, pageEnd(2)) > floor) return true;
+        // A fixed music binding cannot return its slot in the middle of
+        // a page. Do not withhold a committed start for an impossible retry.
+        return plan.result == VN_NO_VOICE &&
+            pool.LastCommittedPageEnd(floor, pageEnd(pool.PublishLeadQuanta())) > floor &&
+            MusicHoldsAllVoicesThrough(engine, floor);
+    };
+    auto* prebuffer = record.playInputs ? record.playInputs->prebuffer.get() : nullptr;
+    // Readiness can change a media wait into a voice retry. The original
+    // installation deadline still applies to the same private streams.
+    const bool installingStream = claim.intent.mediaWait == DeferredMediaWait::Opening ||
+        (claim.intent.notBeforeQuantum && prebuffer && prebuffer->HasStreams());
     const auto delayedPlayExpired = [&]() noexcept {
-        return record.step.opcode == ActionOpcodeV1::Play &&
-            record.intendedBoundaryFrame != 0 &&
-            engine.mixer.BlocksRendered() >
-                record.intendedBoundaryFrame / engine.config.blockFrames;
-    };
-    const auto blockNewPageStart = [&](
-        const EnginePlayableServiceRow* row) noexcept {
-        if (newPageStartBlocker == nullptr || row == nullptr ||
-            row->phase != EnginePlayableStartPhase::AwaitingArmAck ||
-            row->pendingImmediateEntry || row->immediateLane.Valid() ||
-            row->zeroWorkMarker || row->queueTimingPending ||
-            row->variableControlIndependentFrontier ||
-            row->parentService.Valid() || !row->arm.Valid()) return;
-        *newPageStartBlocker = std::min(*newPageStartBlocker,
-                                        row->startFrame);
+        if (record.step.opcode != ActionOpcodeV1::Play || !record.intendedBoundaryFrame) return false;
+        const auto target = record.intendedBoundaryFrame / engine.config.blockFrames;
+        const auto rendered = engine.mixer.BlocksRendered();
+        if (rendered > target || claim.intent.mediaWait == DeferredMediaWait::Missed) return true;
+        const auto reserve = std::max<std::uint64_t>(engine.timelinePool.PublishLeadQuanta(),
+                                                     engine.controlUpdateQuanta + 1u);
+        return installingStream && target - rendered < reserve;
     };
     const auto failOwnedContainer = [&](EngineActionPlayScratch* owned,
-                                        VnResult result) noexcept {
+                                        VnResult result, ActionTerminalReason reason) noexcept {
         if (owned == nullptr ||
             !owned->storage.deferredContainerOwner.active) {
             engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
             return TimelineDeferredMaterializeStatus::NotOwned;
         }
-        failPlay(result, ActionDeferredTerminalReason(result));
+        failPlay(result, reason);
         owned->storage.deferredContainerOwner.allowFinalization = true;
         (void)ReleaseImmediateActionPlay(engine, owned, &plan);
         if (owned->storage.deferredContainerOwner.active) {
@@ -384,14 +608,26 @@ engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
                  ActionTerminalReason::GenerationExhausted);
         return finalize();
     };
+    if (record.pendingPlayFiring) {
+        ActionFiringStepResult play{};
+        if (engine.actionFirings.CaptureStep(record.pendingPlayFiring, record.pendingPlayStepIndex, &play) &&
+            play.state == ActionStepState::AwaitingMaterialization) return retry();
+        engine.actionFirings.ObserveStepExecution(record.firing, record.stepIndex);
+        settleStopLeaf(record.stoppedBeforeOnset, VN_OK, ActionTerminalReason::None);
+        if (record.stoppedBeforeOnset &&
+            !engine.actionFirings.CompleteAuthoredStop(record.firing, record.executionOrdinal))
+            engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
+        return finalize();
+    }
     if (record.step.opcode == ActionOpcodeV1::Stop &&
-        record.rootPlayable == 0) {
+        plan.deferredStopRoot == 0) {
         engine.actionFirings.ObserveStepExecution(record.firing, record.stepIndex);
         return finalize();
     }
     if (record.intendedBoundaryFrame != 0 &&
         (engine.timelinePool.PublishCutoffFrame() >
              record.intendedBoundaryFrame || delayedPlayExpired())) {
+        if (awaitingStop) return retainMissedMembers();
         if (record.step.opcode == ActionOpcodeV1::Stop) {
             settleStopLeaf(false, VN_BACKPRESSURE,
                            ActionTerminalReason::Deadline);
@@ -418,7 +654,20 @@ engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
             engine.hasDeferredPairFault = true;
             return TimelineDeferredMaterializeStatus::NotOwned;
         }
-        if (prerequisiteHeld) return retry();
+        if (prerequisiteHeld) return retry(true);
+        // Leave the last slot for an earlier music decision while another
+        // host interval still leaves this entry its full installation lead.
+        // A retired slot has no playback owner. Let the stream batch watch
+        // for detachment instead of deferring past the last viable host pull.
+        if (record.pendingMediaEntry && target > rendered && engine.musicSession) {
+            const auto interval = std::max<std::uint64_t>(1, engine.controlUpdateQuanta);
+            const auto lead = std::max<std::uint64_t>(engine.timelinePool.PublishLeadQuanta(), interval + 1);
+            const bool needsStream = prebuffer && !prebuffer->HasStreams();
+            if (target - rendered >= lead + interval &&
+                (EarlierMusicNeedsCapacity(engine, record.intendedBoundaryFrame, plan.playCount, needsStream) ||
+                 (needsStream && engine.config.maxStreams &&
+                  engine.streams.FreeOrRetiringSlotCount() <= engine.pendingStreamReservations))) return retry(true);
+        }
         const std::uint64_t targetFrame =
             record.intendedBoundaryFrame != 0
                 ? record.intendedBoundaryFrame
@@ -428,46 +677,127 @@ engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
         if (record.intendedBoundaryFrame != 0 &&
             (engine.timelinePool.PublishCutoffFrame() >
                  record.intendedBoundaryFrame || delayedPlayExpired())) {
+            if (awaitingStop) return retainMissedMembers();
             failPlay(VN_BACKPRESSURE, ActionTerminalReason::Deadline);
             return finalize();
         }
-        if (!plan.pageWindowAdmitted) return retry();
+        if (!plan.pageWindowAdmitted) return retry(true);
     }
 
-    if (!ReserveImmediateActionPlays(&plan, 1)) {
+    std::shared_ptr<EngineFixedSoundStart> fixed;
+    if (record.soundGroup) {
+        const auto sources = PrepareSoundGroupSources(engine, plan, record);
+        if (sources == VN_BACKPRESSURE) return retry();
+        if (sources != VN_OK) {
+            failPlay(sources, ActionDeferredTerminalReason(sources));
+            return finalize();
+        }
+        if (record.intendedBoundaryFrame != 0 &&
+            std::all_of(record.soundGroup->begin(), record.soundGroup->end(), [](const auto& member) {
+                return member.step.target.kind == ActionTargetKindV1::Sound;
+            })) {
+            try {
+                fixed = std::make_shared<EngineFixedSoundStart>();
+                fixed->members.reserve(plan.playCount);
+                fixed->arms.reserve(plan.playCount);
+            } catch (const std::bad_alloc&) {
+                detail::RecordCurrentLogicAllocFailure(detail::LogicAllocSite::EngineStorage);
+                failPlay(VN_OUT_OF_MEMORY, ActionDeferredTerminalReason(VN_OUT_OF_MEMORY));
+                return finalize();
+            }
+        }
+    }
+    if (prebuffer && prebuffer->HasReadiness()) {
+        const auto ready = prebuffer->Readiness();
+        if (ready == VN_BACKPRESSURE) return retry();
+        if (ready != VN_OK) {
+            failPlay(ready, ActionDeferredTerminalReason(ready));
+            return finalize();
+        }
+    }
+    const bool reserved = [&]() noexcept {
+        DeferredStreamBatch::Scope scope(prebuffer);
+        if (!ReserveImmediateActionPlays(&plan, plan.playCount + plan.stopCount)) return false;
+        const auto ready = prebuffer ? prebuffer->Readiness() : VN_OK;
+        if (ready != VN_OK || awaitingStop) {
+            ReleaseImmediateActionPlays(&plan, plan.playCount + plan.stopCount);
+            plan.result = ready == VN_OK ? VN_BACKPRESSURE : ready;
+            return false;
+        }
+        if (prebuffer) prebuffer->TransferToVoices();
+        return true;
+    }();
+    auto* container = plan.deferredContainerOwnerRequested
+        ? FindImmediateActionPlay(plan, 0) : nullptr;
+    const bool ownsContainer = container && container->storage.deferredContainerOwner.active;
+    if (!reserved) {
         if (record.step.opcode == ActionOpcodeV1::Stop) {
             settleStopLeaf(false, plan.result,
                            ActionDeferredTerminalReason(plan.result));
             return finalize();
         }
-        auto* owned = plan.deferredContainerOwnerRequested
-            ? FindImmediateActionPlay(plan, 0) : nullptr;
-        if (owned != nullptr &&
-            owned->storage.deferredContainerOwner.active &&
-            (plan.queueProgramCapacityRefused ||
-             !boundedBackpressure(plan.result))) {
-            return failOwnedContainer(owned, plan.result);
-        }
-        if (!plan.queueProgramCapacityRefused && boundedBackpressure(plan.result)) {
-            return retryOwnedContainer(owned);
-        }
-        failPlay(plan.result, ActionDeferredTerminalReason(plan.result));
+        const bool retryable = !plan.queueProgramCapacityRefused && DeferredCapacityRefused(plan.result);
+        if (retryable && !blocksCommittedPage()) return retryOwnedContainer(container);
+        const VnResult result = retryable ? VN_BACKPRESSURE : plan.result;
+        const auto reason = retryable ? ActionTerminalReason::Deadline : ActionDeferredTerminalReason(result);
+        if (ownsContainer) return failOwnedContainer(container, result, reason);
+        failPlay(result, reason);
         return finalize();
     }
 
+    // Opening a source can overlap a host burst. Recheck after reservation,
+    // while the new voices and their commands can still roll back together.
+    if (installingStream &&
+        claim.intent.soundTiming == DeferredSoundTiming::Fixed && !ownsContainer &&
+        delayedPlayExpired()) {
+        ReleaseImmediateActionPlays(&plan, plan.playCount + plan.stopCount);
+        failPlay(VN_BACKPRESSURE, ActionTerminalReason::Deadline);
+        return finalize();
+    }
+    if (record.soundGroup) {
+        forEachStep([&](const auto& member, std::uint32_t) {
+            engine.actionFirings.ObserveStepExecution(member.firing, member.stepIndex);
+        });
+        CommitImmediateActionPlays(&plan, plan.playCount + plan.stopCount, firing.acceptedLogicSequence);
+        CommitImmediateActionCommandHead(&plan, 0, firing.acceptedLogicSequence);
+        if (!plan.playCommitSucceeded || !plan.commandHeadCommitSucceeded) {
+            failPlay(VN_RUNTIME_RECREATE_REQUIRED, ActionTerminalReason::GenerationExhausted);
+            return finalize();
+        }
+        forEachStep([&](const auto& member, std::uint32_t index) {
+            auto* attempt = FindImmediateActionPlay(plan, index);
+            if (!attempt || !attempt->row || !attempt->row->rootInstance ||
+                attempt->row->phase == EnginePlayableStartPhase::Free) {
+                engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
+                return;
+            }
+            auto& row = *attempt->row;
+            if (fixed && !row.zeroWorkMarker) {
+                fixed->members.push_back({row.identity, row.ownerInstance, row.ownerEpoch, row.invocationGeneration});
+                fixed->arms.push_back(row.arm);
+                row.pendingFixedSoundPrebuffer = row.usesCapturedVoice && row.capturedVoice.Facts().streamed;
+                row.fixedSoundStart = fixed;
+            }
+            BlockNewPageStart(attempt->row, newPageStartBlocker);
+            auto result = DeferredActionResult(member, ActionStepState::Active, VN_OK, ActionTerminalReason::None);
+            result.producedPlayableInstance = PublicPlayableInstance(*attempt->row);
+            result.producedServiceSlot = attempt->row->identity.slot;
+            if (!TransitionActionDeferredStep(engine, member, result) || !TransferFrontierAttempt(engine, *attempt))
+                engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
+        });
+        return finalize();
+    }
     if (record.step.opcode == ActionOpcodeV1::Play &&
         record.targetPackLease.leaseToken != 0) {
         const VnResult retagged = engine.RetagOriginalDeferredPack(
             recordToken, record.targetPackLease);
         if (retagged == VN_BACKPRESSURE) {
-            ReleaseImmediateActionPlays(&plan, 1);
+            ReleaseImmediateActionPlays(&plan, plan.playCount + plan.stopCount);
             return retryOwnedContainer(FindImmediateActionPlay(plan, 0));
         }
         if (retagged != VN_OK) {
-            if (plan.deferredContainerOwnerRequested)
-                return failOwnedContainer(FindImmediateActionPlay(plan, 0),
-                                          retagged);
-            ReleaseImmediateActionPlays(&plan, 1);
+            if (ownsContainer) return failOwnedContainer(container, retagged, ActionDeferredTerminalReason(retagged));
+            ReleaseImmediateActionPlays(&plan, plan.playCount + plan.stopCount);
             failPlay(retagged, ActionDeferredTerminalReason(retagged));
             return finalize();
         }
@@ -513,7 +843,7 @@ engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
         scratch.row->privateOrdinaryDeferredRollbackGeneration =
             scratch.storage.generation;
         engine.actionFirings.ObserveStepExecution(record.firing, record.stepIndex);
-        CommitImmediateActionPlays(&plan, 1, firing.acceptedLogicSequence);
+        CommitImmediateActionPlays(&plan, plan.playCount + plan.stopCount, firing.acceptedLogicSequence);
         CommitImmediateActionCommandHead(&plan, 0, firing.acceptedLogicSequence);
         const bool startLive =
             plan.playCommitSucceeded && scratch.row != nullptr &&
@@ -523,11 +853,16 @@ engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
             scratch.row->privateOrdinaryDeferredRollbackSlot = UINT32_MAX;
             scratch.row->privateOrdinaryDeferredRollbackGeneration = 0;
             retained.active = false;
-            blockNewPageStart(scratch.row);
+            scratch.row->pendingFixedSoundPrebuffer =
+                claim.intent.soundTiming == DeferredSoundTiming::Fixed && record.step.target.kind == ActionTargetKindV1::Sound &&
+                detail::ActionTimelineWorker::CurrentService() &&
+                scratch.row->usesCapturedVoice && scratch.row->capturedVoice.Facts().streamed;
+            BlockNewPageStart(scratch.row, newPageStartBlocker);
             ActionFiringStepResult result = DeferredActionResult(
                 record, ActionStepState::Active, VN_OK,
                 ActionTerminalReason::None);
             result.producedPlayableInstance = PublicPlayableInstance(*scratch.row);
+            result.producedServiceSlot = scratch.row->identity.slot;
             (void)TransitionActionDeferredStep(engine, record, result);
             if (!TransferFrontierAttempt(engine, scratch))
 engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
@@ -549,7 +884,7 @@ engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
     }
 
     engine.actionFirings.ObserveStepExecution(record.firing, record.stepIndex);
-    CommitImmediateActionPlays(&plan, 1, firing.acceptedLogicSequence);
+    CommitImmediateActionPlays(&plan, plan.playCount + plan.stopCount, firing.acceptedLogicSequence);
     CommitImmediateActionCommandHead(&plan, 0, firing.acceptedLogicSequence);
     if (!plan.playCommitSucceeded) {
         if (record.step.opcode == ActionOpcodeV1::Stop) {
@@ -559,7 +894,7 @@ engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
             failPlay(VN_RUNTIME_RECREATE_REQUIRED,
                      ActionTerminalReason::GenerationExhausted);
         }
-        if (plan.deferredContainerOwnerRequested) {
+        if (ownsContainer) {
             auto* owned = FindImmediateActionPlay(plan, 0);
             if (owned == nullptr ||
                 !owned->storage.deferredContainerOwner.active) {
@@ -594,10 +929,11 @@ engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
         return finalize();
     }
     auto& scratch = *attempt;
-    blockNewPageStart(scratch.row);
+    BlockNewPageStart(scratch.row, newPageStartBlocker);
     ActionFiringStepResult result = DeferredActionResult(
         record, ActionStepState::Active, VN_OK, ActionTerminalReason::None);
     result.producedPlayableInstance = PublicPlayableInstance(*scratch.row);
+    result.producedServiceSlot = scratch.row->identity.slot;
     (void)TransitionActionDeferredStep(engine, record, result);
     if (!TransferFrontierAttempt(engine, scratch)) {
         if (scratch.storage.deferredContainerOwner.active) {
@@ -695,7 +1031,7 @@ engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
     }
     if (record.step.opcode == ActionOpcodeV1::PostAction) {
         return MaterializeActionDeferredPostAction(
-            engine, claim, recordToken, record, firing, currentQuantum);
+            engine, claim, recordToken, record, firing, currentQuantum, newPageStartBlocker);
     }
     if (record.step.opcode != ActionOpcodeV1::SetVariable) {
         const ActionFiringStepResult result = DeferredActionResult(
@@ -741,20 +1077,24 @@ engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
                   record.executionOrdinal, engine.emitters, &prepared,
                   VariableWriterIdentityV1::Action);
     }
+    bool missedDeadline = false;
     if (accepted.result == VN_OUT_OF_MEMORY || accepted.result == VN_BACKPRESSURE ||
         accepted.result == VN_NO_VARIABLE ||
         accepted.result == VN_VARIABLE_TRANSACTION_EXHAUSTED) {
-        const std::uint64_t retryQuantum =
-            currentQuantum == UINT64_MAX ? UINT64_MAX : currentQuantum + 1u;
-        return RetryActionDeferredClaim(engine, claim.token, recordToken,
-                                        retryQuantum)
-                   ? TimelineDeferredMaterializeStatus::Retry
-                   : TimelineDeferredMaterializeStatus::NotOwned;
+        if (!DeferredCapacityDeadlineReached(engine, record.intendedBoundaryFrame)) {
+            const auto next = currentQuantum == UINT64_MAX ? UINT64_MAX : currentQuantum + 1u;
+            return RetryActionDeferredClaim(engine, claim.token, recordToken, next)
+                       ? TimelineDeferredMaterializeStatus::Retry
+                       : TimelineDeferredMaterializeStatus::NotOwned;
+        }
+        // Preserve allocation failure as the cause when the retry window closes.
+        missedDeadline = accepted.result != VN_OUT_OF_MEMORY;
+        if (missedDeadline) accepted.result = VN_BACKPRESSURE;
     }
     if (accepted.result != VN_OK) {
         const ActionFiringStepResult result = DeferredActionResult(
             record, ActionStepState::Failed, accepted.result,
-            ActionDeferredTerminalReason(accepted.result));
+            missedDeadline ? ActionTerminalReason::Deadline : ActionDeferredTerminalReason(accepted.result));
 #if HARKEN_ENGINE_DEV
         MonitorVariableResultFacts facts{};
         facts.request = firing.playbackRequest;
@@ -829,12 +1169,8 @@ TimelineDeferredMaterializeStatus MaterializeActionDeferredReset(
         (void)TransitionActionDeferredStep(engine, record, step);
         return FinalizeOrRetainActionDeferredClaim(engine, claim.token, recordToken, record);
     };
-    if (container == nullptr ||
-        container->programSemanticFingerprint !=
-            record.step.target.expectedProgramSemanticFingerprint) {
-        return finish(ActionStepState::Failed, VN_BAD_CURRENT_WORLD,
-                      ActionTerminalReason::TargetGone);
-    }
+    if (container && container->programSemanticFingerprint != record.step.target.expectedProgramSemanticFingerprint)
+        return finish(ActionStepState::Failed, VN_BAD_CURRENT_WORLD, ActionTerminalReason::TargetGone);
     if (record.intendedBoundaryFrame != 0 &&
         engine.timelinePool.PublishCutoffFrame() >
             record.intendedBoundaryFrame) {
@@ -854,6 +1190,19 @@ TimelineDeferredMaterializeStatus MaterializeActionDeferredReset(
                    ? TimelineDeferredMaterializeStatus::Retry
                    : TimelineDeferredMaterializeStatus::NotOwned;
     };
+    const auto retryCapacity = [&]() noexcept {
+        if (DeferredCapacityDeadlineReached(engine, record.intendedBoundaryFrame))
+            return finish(ActionStepState::Failed, VN_BACKPRESSURE, ActionTerminalReason::Deadline);
+        return retry();
+    };
+    if (!container) {
+        const auto status = ScheduleDeferredMusicReset(engine, record, sequence);
+        if (status == VN_BACKPRESSURE) return retryCapacity();
+        if (status != VN_OK)
+            return finish(ActionStepState::Failed, status, ActionTerminalReason::TargetGone);
+        engine.actionFirings.ObserveStepExecution(record.firing, record.stepIndex);
+        return finish(ActionStepState::Succeeded, VN_OK, ActionTerminalReason::None);
+    }
     if (container->mode == ContainerModeV1::VariableControl) {
         engine.actionFirings.ObserveStepExecution(record.firing, record.stepIndex);
         return finish(ActionStepState::NoOp, VN_OK, ActionTerminalReason::None);
@@ -880,7 +1229,7 @@ TimelineDeferredMaterializeStatus MaterializeActionDeferredReset(
             engine, key, sequence, selectionEvent,
             record.intendedBoundaryFrame, &idempotent,
             harken::MakeMonitorControlCause(firing.playbackRequest, record.firing, 0, record.executionOrdinal), record.stepIndex);
-        if (status == SelectionMemoryStatusV1::Capacity) return retry();
+        if (status == SelectionMemoryStatusV1::Capacity) return retryCapacity();
         if (status != SelectionMemoryStatusV1::Ok) {
             return finish(ActionStepState::Failed, VN_DEVICE_ERROR,
                           ActionTerminalReason::RuntimeError);
@@ -907,7 +1256,7 @@ TimelineDeferredMaterializeStatus MaterializeActionDeferredReset(
         bool idempotent = false;
         const auto status = MaterializeClaimedQueueReset(engine, claim, recordToken,
             record, firing, *container, &idempotent);
-        if (status == VN_BACKPRESSURE) return retry();
+        if (status == VN_BACKPRESSURE) return retryCapacity();
         if (status != VN_OK)
             return finish(ActionStepState::Failed, status, ActionDeferredTerminalReason(status));
         return finish(idempotent ? ActionStepState::NoOp
@@ -918,12 +1267,52 @@ TimelineDeferredMaterializeStatus MaterializeActionDeferredReset(
                   ActionTerminalReason::CapabilityUnavailable);
 }
 
-bool CancelActionDeferred(Engine& engine, ActionDeferredCancelMatch match,
-                          std::uint64_t value,
-                          ActionTerminalReason reason) noexcept {
+// A host can withdraw the observer after rendering its Stop but before
+// the worker sees that block. Settle just the original pending Play now.
+// The next claim still owns the media batch, sibling selection and leases.
+static bool PreserveRenderedStop(Engine& engine, const ActionDeferredRecord& stop,
+                                 std::uint64_t rendered) noexcept {
+    if (rendered <= stop.intendedBoundaryFrame / engine.config.blockFrames) return true;
+    ActionFiringStepResult step{};
+    if (!engine.actionFirings.CaptureStep(stop.pendingPlayFiring, stop.pendingPlayStepIndex, &step) ||
+        step.state != ActionStepState::AwaitingMaterialization) return true;
+    auto& table = engine.actionDeferredRecords;
+    for (std::uint32_t slot = 0; slot < table.Capacity(); ++slot) {
+        ActionDeferredRecordToken token{};
+        ActionDeferredRecord play{};
+        ActionDeferredRecordState state{};
+        if (!table.CaptureAt(slot, &token, &play, &state) || state != ActionDeferredRecordState::Held ||
+            !play.TracksPendingStops() || play.firing != stop.pendingPlayFiring ||
+            engine.OriginalDeferredHeldCancellationPending(token)) continue;
+        if (play.soundGroup) {
+            const auto member = std::find_if(play.soundGroup->begin(), play.soundGroup->end(),
+                [&](const auto& row) { return row.step.authoredEventIndex == stop.pendingPlayStepIndex; });
+            if (member == play.soundGroup->end()) continue;
+            play.step = member->step;
+            play.stepIndex = member->step.authoredEventIndex;
+            play.executionOrdinal = member->executionOrdinal;
+        } else if (play.stepIndex != stop.pendingPlayStepIndex) continue;
+        if (play.intendedBoundaryFrame && stop.intendedBoundaryFrame > play.intendedBoundaryFrame) return true;
+        const auto status = table.StopBeforeOnset(engine.timelineDeferred, play.firing, play.stepIndex,
+            stop.intendedBoundaryFrame, rendered, engine.config.blockFrames);
+        if (status != PendingStopState::Applied || !FinishStoppedPlay(engine, play)) return false;
+        // Reselect once. Subsequent retries must keep waiting on the same
+        // borrowed streams of the surviving group members.
+        if (play.soundGroup && play.playInputs && play.playInputs->prebuffer)
+            play.playInputs->prebuffer->Reselect();
+        return true;
+    }
+    return true;
+}
+
+static bool CancelDeferredRange(Engine& engine, ActionDeferredCancelMatch match,
+    std::uint64_t value, ActionTerminalReason reason, std::uint32_t first,
+    std::uint32_t end, bool indexed) noexcept {
     bool ok = true;
-    for (std::uint32_t slot = 0;
-         slot < engine.actionDeferredRecords.Capacity(); ++slot) {
+    const auto rendered = engine.mixer.BlocksRendered();
+    for (std::uint32_t i = first; i < end; ++i) {
+        const auto* target = indexed ? &engine.deferredStopScratch[i] : nullptr;
+        const auto slot = target ? target->token.slot : i;
         ActionDeferredRecordToken recordToken{};
         ActionDeferredRecord record{};
         ActionDeferredRecordState state = ActionDeferredRecordState::Free;
@@ -931,6 +1320,7 @@ bool CancelActionDeferred(Engine& engine, ActionDeferredCancelMatch match,
                 slot, &recordToken, &record, &state)) {
             continue;
         }
+        if (target && target->token.generation != recordToken.generation) continue;
         const bool matches =
             match == ActionDeferredCancelMatch::All ||
             (match == ActionDeferredCancelMatch::Tree &&
@@ -962,6 +1352,9 @@ bool CancelActionDeferred(Engine& engine, ActionDeferredCancelMatch match,
         if (state == ActionDeferredRecordState::CancelRequested) {
             continue;
         }
+        if (match == ActionDeferredCancelMatch::Tree && state == ActionDeferredRecordState::Held &&
+            record.pendingPlayFiring && !engine.actionFirings.BelongsToTree(value, record.pendingPlayFiring) &&
+            !PreserveRenderedStop(engine, record, rendered)) ok = false;
         const ActionDeferredCancelOwnership ownership =
             engine.actionDeferredRecords.RequestCancel(recordToken);
         if (ownership == ActionDeferredCancelOwnership::Claimant) {
@@ -986,6 +1379,53 @@ bool CancelActionDeferred(Engine& engine, ActionDeferredCancelMatch match,
         }
         engine.ForgetFinalizedOriginalDeferredPack(recordToken);
         if (!engine.actionFirings.ReleaseDeferred(record.firing)) ok = false;
+    }
+    return ok;
+}
+
+bool CancelActionDeferred(Engine& engine, ActionDeferredCancelMatch match,
+                          std::uint64_t value, ActionTerminalReason reason) noexcept {
+    if (!engine.actionDeferredRecords.LiveCount()) return true;
+    return CancelDeferredRange(engine, match, value, reason, 0,
+        engine.actionDeferredRecords.Capacity(), false);
+}
+
+bool StopAllActionTrees(Engine& engine, const MonitorControlCause& cause) noexcept {
+    // Snapshot only identities, not leases or media. Preserve the original
+    // root and slot order for rendered Stops that refer to a different tree.
+    auto& targets = engine.deferredStopScratch;
+    std::uint32_t count = 0;
+    if (engine.actionDeferredRecords.LiveCount()) {
+        for (std::uint32_t slot = 0; slot < engine.actionDeferredRecords.Capacity(); ++slot) {
+            ActionDeferredRecordToken token{};
+            ActionDeferredRecord record{};
+            ActionDeferredRecordState state{};
+            if (!engine.actionDeferredRecords.CaptureAt(slot, &token, &record, &state)) continue;
+            ActionFiringSnapshot member{};
+            if (!engine.actionFirings.Capture(record.firing, &member)) continue;
+            if (count >= targets.size()) return false;
+            targets[count++] = {member.root, token};
+        }
+        std::sort(targets.begin(), targets.begin() + count, [](const auto& a, const auto& b) {
+            return a.root != b.root ? a.root < b.root : a.token.slot < b.token.slot;
+        });
+    }
+    bool ok = true;
+    for (std::uint32_t slot = 0; slot < engine.actionFirings.Capacity(); ++slot) {
+        const auto firing = engine.actionFirings.ActiveRootAt(slot);
+        if (!firing) continue;
+        if (!engine.actionFirings.MarkTreeStopping(firing, ActionTerminalReason::StopRequested, cause)) {
+            ok = false;
+            continue;
+        }
+        if (!count) continue;
+        const auto first = std::lower_bound(targets.begin(), targets.begin() + count, firing,
+            [](const auto& target, ActionFiringHandle root) { return target.root < root; });
+        auto end = first;
+        while (end != targets.begin() + count && end->root == firing) ++end;
+        if (first != end && !CancelDeferredRange(engine, ActionDeferredCancelMatch::Tree, firing,
+                ActionTerminalReason::None, static_cast<std::uint32_t>(first - targets.begin()),
+                static_cast<std::uint32_t>(end - targets.begin()), true)) ok = false;
     }
     return ok;
 }
@@ -1140,7 +1580,7 @@ TimelineDeferredMaterializeStatus MaterializeActionDeferredPostAction(
     ActionDeferredRecordToken recordToken,
     const ActionDeferredRecord& record,
     const ActionFiringSnapshot& firing,
-    std::uint64_t currentQuantum) noexcept {
+    std::uint64_t currentQuantum, std::uint64_t* newPageStartBlocker) noexcept {
     ImmediateActionPlan plan{};
     plan.playbackRequest = firing.playbackRequest;
     plan.emitterOrigin = firing.emitterOrigin;
@@ -1157,11 +1597,8 @@ TimelineDeferredMaterializeStatus MaterializeActionDeferredPostAction(
         }
         return ReleaseImmediateActionPlanOwnerLeases(plan);
     };
-    const auto finish = [&](ActionStepState state, VnResult result,
-                            ActionTerminalReason reason,
-                            ActionFiringHandle child = 0) noexcept {
-        const auto released = cleanup();
-        if (released != VN_OK) { state = ActionStepState::Failed; result = released; reason = ActionTerminalReason::GenerationExhausted; }
+    const auto settle = [&](ActionStepState state, VnResult result,
+                            ActionTerminalReason reason, ActionFiringHandle child = 0) noexcept {
         ActionFiringStepResult step =
             DeferredActionResult(record, state, result, reason);
         step.childFiring = child;
@@ -1170,6 +1607,13 @@ TimelineDeferredMaterializeStatus MaterializeActionDeferredPostAction(
             return FinalizeActionDeferredClaimKeepLease(engine, claim.token, recordToken, record)
                 ? TimelineDeferredMaterializeStatus::Consumed : TimelineDeferredMaterializeStatus::NotOwned;
         return FinalizeOrRetainActionDeferredClaim(engine, claim.token, recordToken, record);
+    };
+    const auto finish = [&](ActionStepState state, VnResult result,
+                            ActionTerminalReason reason, ActionFiringHandle child = 0) noexcept {
+        const auto released = cleanup();
+        if (released != VN_OK)
+            return settle(ActionStepState::Failed, released, ActionTerminalReason::GenerationExhausted);
+        return settle(state, result, reason, child);
     };
     ActionProgramHandleV1 child{};
     if (record.targetPackLease.leaseToken != 0) {
@@ -1220,26 +1664,38 @@ TimelineDeferredMaterializeStatus MaterializeActionDeferredPostAction(
         return finish(ActionStepState::Failed, VN_RUNTIME_RECREATE_REQUIRED,
                       ActionTerminalReason::GenerationExhausted);
     }
-    if (!ExpandImmediateAction(&plan, child, childOwner, false, UINT32_MAX, 1,
-                               &childIndex, nullptr, record.intendedBoundaryFrame) ||
-        childIndex != 0) {
-        if (!plan.queueProgramCapacityRefused && (plan.result == VN_BACKPRESSURE ||
-            plan.result == VN_NO_ACTION ||
-            plan.result == VN_NO_VOICE ||
-            plan.result == VN_NO_VARIABLE ||
-            plan.result == VN_VARIABLE_TRANSACTION_EXHAUSTED)) {
-            const auto returned = cleanup();
-            if (returned != VN_OK) return finish(ActionStepState::Failed, returned, ActionTerminalReason::GenerationExhausted);
-            const std::uint64_t next = currentQuantum == UINT64_MAX
-                                           ? UINT64_MAX
-                                           : currentQuantum + 1u;
-            return RetryActionDeferredClaim(engine, claim.token, recordToken,
-                                            next)
-                       ? TimelineDeferredMaterializeStatus::Retry
-                       : TimelineDeferredMaterializeStatus::NotOwned;
+    const auto failedAttempt = [&]() noexcept {
+        if (plan.deferredPackLeaseRefused || plan.queueProgramCapacityRefused ||
+            !DeferredCapacityRefused(plan.result)) {
+            return finish(ActionStepState::Failed,
+                          plan.result == VN_OK ? VN_DEVICE_ERROR : plan.result,
+                          ActionDeferredTerminalReason(plan.result));
         }
-        return finish(ActionStepState::Failed, plan.result,
-                      ActionDeferredTerminalReason(plan.result));
+        if (DeferredCapacityDeadlineReached(engine, record.intendedBoundaryFrame))
+            return finish(ActionStepState::Failed, VN_BACKPRESSURE, ActionTerminalReason::Deadline);
+        const auto returned = cleanup();
+        if (returned != VN_OK)
+            return settle(ActionStepState::Failed, returned, ActionTerminalReason::GenerationExhausted);
+        const auto next = currentQuantum == UINT64_MAX ? UINT64_MAX : currentQuantum + 1u;
+        return RetryActionDeferredClaim(engine, claim.token, recordToken, next)
+                   ? TimelineDeferredMaterializeStatus::Retry
+                   : TimelineDeferredMaterializeStatus::NotOwned;
+    };
+    if (!ExpandImmediateAction(&plan, child, childOwner, false, UINT32_MAX, 1,
+                               &childIndex, nullptr, record.intendedBoundaryFrame, record.executionOrdinal + 1u) ||
+        childIndex != 0) {
+        return failedAttempt();
+    }
+    // Only resolved, audible starts can make the atomic child impossible.
+    // A delayed or quantized start can still be in the future after a hitch.
+    const auto rendered = engine.mixer.BlocksRendered();
+    for (std::uint32_t index = 0; index < plan.stepCount; ++index) {
+        const auto& step = engine.actionStepPlanScratch[index];
+        if (step.step != nullptr && step.step->opcode == ActionOpcodeV1::Play &&
+            !step.cooldownSuppressed && !step.quantizeSuppressed && step.deferredFrame != 0 &&
+            rendered > step.deferredFrame / engine.config.blockFrames) {
+            return finish(ActionStepState::Failed, VN_BACKPRESSURE, ActionTerminalReason::Deadline);
+        }
     }
     ActionCommitBundle& bundle = engine.actionCommitBundle;
     if (!bundle.Reset()) {
@@ -1282,7 +1738,7 @@ TimelineDeferredMaterializeStatus MaterializeActionDeferredPostAction(
     plan.nativeMusicResetPlaysFirst = PreparePlaysBeforeNativeMusicReset(plan);
     if (!bundle.AddStep(firingParticipant, plan.firingCount) ||
         !bundle.AddStep(cooldownParticipant, plan.cooldownCount) ||
-        !bundle.AddStep(selectionParticipant, plan.selectionResetCount) ||
+        !bundle.AddStep(selectionParticipant, plan.selectionResetCount + plan.musicResetCount) ||
         !bundle.AddStep(variableParticipant, plan.variableWriteCount) ||
         (plan.nativeMusicResetPlaysFirst && !bundle.AddStep(playParticipant, plan.playCount + plan.stopCount)) ||
         !bundle.AddStep(queueReplacementParticipant, plan.queueResetCount) ||
@@ -1292,24 +1748,7 @@ TimelineDeferredMaterializeStatus MaterializeActionDeferredPostAction(
         !bundle.AddStep(deferredParticipant, plan.deferredCount) ||
         !bundle.AddStep(commandHeadParticipant, 0) ||
         !bundle.Reserve()) {
-        if (!plan.queueProgramCapacityRefused && (plan.result == VN_BACKPRESSURE ||
-            plan.result == VN_NO_ACTION ||
-            plan.result == VN_NO_VOICE ||
-            plan.result == VN_NO_VARIABLE ||
-            plan.result == VN_VARIABLE_TRANSACTION_EXHAUSTED)) {
-            const auto returned = cleanup();
-            if (returned != VN_OK) return finish(ActionStepState::Failed, returned, ActionTerminalReason::GenerationExhausted);
-            const std::uint64_t next = currentQuantum == UINT64_MAX
-                                           ? UINT64_MAX
-                                           : currentQuantum + 1u;
-            return RetryActionDeferredClaim(engine, claim.token, recordToken,
-                                            next)
-                       ? TimelineDeferredMaterializeStatus::Retry
-                       : TimelineDeferredMaterializeStatus::NotOwned;
-        }
-        return finish(ActionStepState::Failed,
-                      plan.result == VN_OK ? VN_DEVICE_ERROR : plan.result,
-                      ActionDeferredTerminalReason(plan.result));
+        return failedAttempt();
     }
     if (!SealImmediateActionVariableSources(plan)) {
         bundle.Abandon();
@@ -1339,6 +1778,12 @@ TimelineDeferredMaterializeStatus MaterializeActionDeferredPostAction(
     if (!plan.originalActionFiringCommitSucceeded) {
         engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
         return TimelineDeferredMaterializeStatus::NotOwned;
+    }
+    // Immediate descendants share this plan. Keep their earliest page open
+    // until the next service pass can observe the new starts.
+    for (std::uint32_t index = 0; index < plan.preparedPlayCount; ++index) {
+        const auto* play = FindImmediateActionPlay(plan, index);
+        if (play != nullptr) BlockNewPageStart(play->row, newPageStartBlocker);
     }
     TransferImmediateActionPlanOwnerLeases(plan);
     return finish(ActionStepState::Succeeded, VN_OK,

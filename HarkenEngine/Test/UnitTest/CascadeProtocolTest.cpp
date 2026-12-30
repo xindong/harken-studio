@@ -4,6 +4,7 @@
 // protocol visibility; the last case exercises the same fade path through
 // the public Vn_Stop.
 #include "Common/ObjectIdTestSupport.h"
+#include "harken/core/MusicAudio.h"
 #include "harken/core/SnapshotBuffer.h"
 #include "harken/render/Voice.h"
 
@@ -735,6 +736,163 @@ TEST(CascadeProtocol, FutureTimelineEnvelopeDoesNotAffectEarlierSamples) {
         }
         EXPECT_EQ(harness.masterL[eventOffset], 0.0f);
     }
+}
+
+TEST(CascadeProtocol, VirtualPcmKeepsTheTimelineStartCursorThroughRecoveryAndEnd) {
+    std::vector<float> samples(722);
+    for (std::size_t i = 0; i < samples.size(); ++i)
+        samples[i] = static_cast<float>(i) / 1024.f;
+    for (bool startVirtual : {false, true}) {
+        SCOPED_TRACE(startVirtual);
+        CascadeHarness harness(samples);
+        auto& ctx = harness.ctx;
+        ctx.timelineGated = true;
+        ctx.virtualized = startVirtual;
+        ctx.timelineEvents.eventCount = 2;
+        auto& cursor = ctx.timelineEvents.events[0];
+        cursor = harken::VoiceTimelineEvent{harken::TimelineEventKind::SetStartCursor};
+        cursor.value = 128;
+        ctx.timelineEvents.events[1] = harken::VoiceTimelineEvent{harken::TimelineEventKind::Start};
+        harness.RenderBlock();
+        if (!startVirtual) EXPECT_FLOAT_EQ(samples[128], harness.masterL[0]);
+        ctx.timelineEvents.eventCount = 0;
+        ctx.timelineEvents.quantumIndex = 1;
+        ctx.virtualized = true;
+        harness.RenderBlock();
+        EXPECT_EQ(640u, ctx.srcCursor);
+        ctx.timelineEvents.quantumIndex = 2;
+        ctx.virtualized = false;
+        const auto result = harness.RenderBlock();
+        EXPECT_FLOAT_EQ(samples[640], harness.masterL[0]);
+        EXPECT_EQ(82u, result.framesProduced);
+        EXPECT_EQ(harken::SourceTerminalKind::Natural, ctx.stagedSourceTerminal);
+        EXPECT_EQ(82u, ctx.stagedSourceTerminalOffset);
+    }
+}
+
+TEST(CascadeProtocol, SplitMusicWindowEndsAtItsOwnBoundary) {
+    using namespace harken::music;
+    constexpr VnVoiceHandle handle = 0x100000003ULL;
+    const auto samples = harkentest::MakeDC(2000, .5f);
+    for (bool natural : {true, false}) for (auto end : {160u, 192u, 224u, 255u}) {
+        SCOPED_TRACE(natural);
+        SCOPED_TRACE(end);
+        MusicPlaybackKey key{};
+        key.sequence = key.attempt = 1;
+        MusicAudioBinding binding{handle, MusicVoiceRole::Target, 0, natural ? end : kNoMusicFrame};
+        MusicAudioOperation operation;
+        MusicAudioQueue queue;
+        ASSERT_EQ(VN_OK, operation.Prepare({key, 0, 0, 0, natural ? kNoMusicFrame : end, {&binding, 1}}));
+        ASSERT_EQ(VN_OK, queue.Publish(operation));
+        queue.BeginQuantum(0, kBlock);
+        CascadeHarness harness(samples);
+        auto& ctx = harness.ctx;
+        ctx.musicView = queue.View(handle);
+        ctx.renderUntil = 192;
+        const auto prefix = harness.RenderBlock();
+        EXPECT_EQ(std::min(192u, end), prefix.framesProduced);
+        EXPECT_EQ(end > 192 ? SourcePhase::Active : SourcePhase::Done, prefix.phase);
+        harken::FinishRenderHandoff(ctx, kBlock);
+        const auto expected = natural ? harken::SourceTerminalKind::Natural : harken::SourceTerminalKind::Stop;
+        EXPECT_EQ(SourcePhase::Done, ctx.phase);
+        EXPECT_EQ(end, ctx.logicalSourceOutputFramesThisBlock);
+        EXPECT_EQ(expected, ctx.stagedSourceTerminal);
+        EXPECT_EQ(end, ctx.stagedSourceTerminalOffset);
+        EXPECT_EQ(expected, ctx.stagedPlaybackEnd);
+        EXPECT_EQ(end, ctx.stagedPlaybackEndOffset);
+        if (!natural && end > 192) {
+            CascadeHarness victim(samples);
+            auto& old = victim.ctx;
+            old.musicView = queue.View(handle);
+            old.renderUntil = 192;
+            old.fadeTotalFrames = 192;
+            old.displaced = old.fading = true;
+            EXPECT_EQ(SourcePhase::Done, victim.RenderBlock().phase);
+            harken::FinishRenderHandoff(old, kBlock);
+            EXPECT_EQ(harken::SourceTerminalKind::Capacity, old.stagedPlaybackEnd);
+            EXPECT_EQ(192u, old.stagedPlaybackEndOffset);
+        }
+        queue.EndQuantum();
+        ASSERT_EQ(VN_OK, queue.Retire(operation));
+        queue.Collect();
+    }
+}
+
+TEST(CascadeProtocol, CoveredTimelineStopWinsOverDisplacementFade) {
+    const auto samples = harkentest::MakeDC(2000, .5f);
+    CascadeHarness harness(samples);
+    auto& ctx = harness.ctx;
+    ctx.displaced = ctx.fading = true;
+    ctx.fadeTotalFrames = kBlock;
+    ctx.timelineEvents.eventCount = 2;
+    auto& envelope = ctx.timelineEvents.events[0];
+    envelope = harken::VoiceTimelineEvent{harken::TimelineEventKind::Envelope};
+    envelope.envelopeDirection = harken::TimelineEnvelopeDirection::FadeOut;
+    envelope.endFrame = 128;
+    auto& stop = ctx.timelineEvents.events[1];
+    stop = harken::VoiceTimelineEvent{harken::TimelineEventKind::Stop};
+    stop.offset = 128;
+    stop.authoredFadeOutCandidate = true;
+    const auto result = harness.RenderBlock();
+    EXPECT_EQ(128u, result.framesProduced);
+    EXPECT_EQ(SourcePhase::Done, result.phase);
+    EXPECT_EQ(harken::SourceTerminalKind::Stop, ctx.stagedSourceTerminal);
+    EXPECT_EQ(128u, ctx.stagedSourceTerminalOffset);
+    EXPECT_EQ(harken::SourceTerminalKind::Stop, ctx.stagedPlaybackEnd);
+    EXPECT_EQ(128u, ctx.stagedPlaybackEndOffset);
+}
+
+TEST(CascadeProtocol, TailHandoffKeepsTheOriginalSourceTerminalFrame) {
+    const auto samples = harkentest::MakeDC(100, .5f);
+    CascadeHarness harness(samples);
+    auto& ctx = harness.ctx;
+    ctx.fxSlots[0].process = AddOffsetProcess;
+    ctx.fxSlots[0].tailFrames = FixedTail300;
+    ctx.renderUntil = 192;
+    ASSERT_EQ(SourcePhase::Draining, harness.RenderBlock().phase);
+    ASSERT_EQ(harken::SourceTerminalKind::Natural, ctx.stagedSourceTerminal);
+    ASSERT_EQ(100u, ctx.stagedSourceTerminalOffset);
+    harken::FinishRenderHandoff(ctx, kBlock);
+    EXPECT_EQ(harken::SourceTerminalKind::Natural, ctx.stagedSourceTerminal);
+    EXPECT_EQ(100u, ctx.stagedSourceTerminalOffset);
+    EXPECT_EQ(100u, ctx.logicalSourceOutputFramesThisBlock);
+    EXPECT_EQ(192u, ctx.stagedPlaybackEndOffset);
+}
+
+TEST(CascadeProtocol, VirtualSuffixOwnsControlEventsOnTheHandoffFrame) {
+    const auto dc = harkentest::MakeDC(2000, 1.0f);
+    CascadeHarness harness(dc);
+    auto& ctx = harness.ctx;
+    ctx.renderUntil = 192;
+    ctx.timelineEvents.eventCount = 3;
+    auto& weight = ctx.timelineEvents.events[0];
+    weight = harken::VoiceTimelineEvent{harken::TimelineEventKind::VariableWeight};
+    weight.offset = 192;
+    auto& segment = weight.Weight().variableWeight;
+    segment.startFrame = 192;
+    segment.endFrame = 224;
+    segment.startWeight = 0;
+    segment.endWeight = 1;
+    segment.segmentGeneration = 1;
+    segment.decision = {3, 5};
+    segment.bank = {7, 11};
+    auto& envelope = ctx.timelineEvents.events[1];
+    envelope = harken::VoiceTimelineEvent{harken::TimelineEventKind::Envelope};
+    envelope.offset = envelope.frame = 192;
+    envelope.endFrame = 224;
+    auto& stop = ctx.timelineEvents.events[2];
+    stop = harken::VoiceTimelineEvent{harken::TimelineEventKind::Stop};
+    stop.offset = 192;
+    ASSERT_EQ(192u, harness.RenderBlock().framesProduced);
+    EXPECT_FALSE(ctx.variableWeightActive);
+    EXPECT_FALSE(ctx.timelineStopPending);
+    harken::FinishRenderHandoff(ctx, kBlock);
+    EXPECT_TRUE(ctx.variableWeightActive);
+    EXPECT_EQ(1u, ctx.variableWeightSegment.segmentGeneration);
+    EXPECT_TRUE(ctx.timelineEnvelopes[0].active);
+    EXPECT_EQ(harken::SourceTerminalKind::Stop, ctx.stagedSourceTerminal);
+    EXPECT_EQ(192u, ctx.stagedSourceTerminalOffset);
+    EXPECT_EQ(192u, ctx.logicalSourceOutputFramesThisBlock);
 }
 
 TEST(CascadeProtocol,

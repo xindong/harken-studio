@@ -1,10 +1,12 @@
 #ifndef HARKEN_CORE_SOURCE_TERMINAL_RECORD_H
 #define HARKEN_CORE_SOURCE_TERMINAL_RECORD_H
 
+#include "harken/Harken.h"
 #include "harken/core/LogicAllocCheckpoint.h"
 #include "harken/core/PlayableInstanceTable.h"
 #include "harken/core/RuntimeWorkIndex.h"
 
+#include <algorithm>
 #include <atomic>
 #include <cstdint>
 #include <vector>
@@ -18,8 +20,19 @@ struct VoiceReleaseObserver {
 };
 
 enum class SourceTerminalKind : std::uint8_t {
-    None, Natural, Stop, Cancelled, ProducerFailure, IntegrityAbort, Parked
+    None, Natural, Stop, Cancelled, ProducerFailure, IntegrityAbort, Parked, Capacity, StreamReturnTimeout
 };
+
+// Keep playback, monitor and parent retirement on the same failure vocabulary.
+constexpr VnResult SourceFailureResult(SourceTerminalKind kind) noexcept {
+    switch (kind) {
+    case SourceTerminalKind::Capacity:            return VN_NO_VOICE;
+    case SourceTerminalKind::StreamReturnTimeout: return VN_BACKPRESSURE;
+    case SourceTerminalKind::IntegrityAbort:      return VN_BAD_STREAM_FILE;
+    case SourceTerminalKind::ProducerFailure:     return VN_RUNTIME_RECREATE_REQUIRED;
+    default:                                     return VN_OK;
+    }
+}
 
 struct SourceTerminalToken {
     std::uint32_t slot = UINT32_MAX;
@@ -76,13 +89,38 @@ public:
         return records_.ConstructThrough(count, [this](std::uint32_t required) {
             for (std::uint64_t slot = records_.size() / 256u * 256u; slot < required; slot += 256u)
                 if (!active_.Prepare({1, static_cast<std::uint32_t>(slot), 0})) return false;
-            return true;
+            return renderKeys_.ConstructThrough(required) && serviceKeys_.ConstructThrough(required);
         });
     }
     std::uint32_t Capacity() const noexcept {
         return static_cast<std::uint32_t>(records_.size());
     }
     std::uint32_t OccupiedCount() const noexcept { return occupiedCount_; }
+
+    // Render and service identities do not change between Reserve and Release.
+    // Only independent leaves without a source record need this reverse check.
+    bool ConflictsWithUntrackedSource(std::uint64_t render, std::uint32_t service) noexcept {
+        if (!occupiedCount_) return false;
+        if (!keysCurrent_) {
+            std::uint32_t count = 0;
+            for (std::uint32_t cursor = 0;;) {
+                const auto token = NextOccupied(&cursor);
+                if (!token.Valid()) break;
+                const auto& record = records_[token.slot];
+                renderKeys_[count] = record.render;
+                serviceKeys_[count] = record.resourceOwner.serviceSlot;
+                ++count;
+            }
+            if (count != occupiedCount_) return true;
+            std::sort(renderKeys_.begin(), renderKeys_.begin() + count);
+            std::sort(serviceKeys_.begin(), serviceKeys_.begin() + count);
+            keysCurrent_ = true;
+        }
+        const bool conflict = std::binary_search(renderKeys_.begin(), renderKeys_.begin() + occupiedCount_, render) ||
+            std::binary_search(serviceKeys_.begin(), serviceKeys_.begin() + occupiedCount_, service);
+        if (conflict) keysCurrent_ = false;
+        return conflict;
+    }
     SourceTerminalRecord* At(std::uint32_t slot) noexcept {
         return slot < records_.size() ? &records_[slot] : nullptr;
     }
@@ -141,6 +179,7 @@ public:
             return {};
         }
         ++occupiedCount_;
+        keysCurrent_ = false;
         return {slot, record->generation};
     }
     bool Release(SourceTerminalToken token) noexcept {
@@ -149,6 +188,7 @@ public:
         if (!SetActive(token, false)) return false;
         record->occupied = false;
         --occupiedCount_;
+        keysCurrent_ = false;
         if (record->generation == UINT32_MAX) record->quarantined = true;
         else ++record->generation;
         return true;
@@ -170,6 +210,9 @@ private:
             });
     }
     GrowingRowStorage<SourceTerminalRecord> records_;
+    GrowingRowStorage<std::uint64_t> renderKeys_;
+    GrowingRowStorage<std::uint32_t> serviceKeys_;
+    bool keysCurrent_ = false;
     RuntimeActivityIndex<ActiveFamily> active_;
     std::uint32_t occupiedCount_ = 0;
 };

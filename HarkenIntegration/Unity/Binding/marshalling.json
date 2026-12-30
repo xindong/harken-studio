@@ -962,6 +962,16 @@
         "wire": "u32"
       }
     ],
+    "Vn_ControlMusicAction": [
+      {
+        "wire": "desc",
+        "type": "VnMusicActionControlV1"
+      },
+      {
+        "wire": "outstruct",
+        "type": "VnMusicActionStatusV1"
+      }
+    ],
     "Vn_SeekActionFiring": [
       {
         "wire": "desc",
@@ -1259,6 +1269,15 @@
         "type": "VnMonitorPollResult"
       }
     ],
+    "Vn_MonitorReadMusicTransition": [
+      {
+        "wire": "u64"
+      },
+      {
+        "wire": "outstruct",
+        "type": "VnMusicTransitionV1"
+      }
+    ],
     "Vn_MonitorGetConsumerStatus": [
       {
         "wire": "u64"
@@ -1410,6 +1429,22 @@
         "wire": "u32"
       }
     ],
+    "Vn_DrainVoiceLimitEvents": [
+      {
+        "wire": "outrows",
+        "type": "VnVoiceLimitEventV1",
+        "capacityParam": "capacity"
+      },
+      {
+        "wire": "u32"
+      },
+      {
+        "wire": "outu32"
+      },
+      {
+        "wire": "out"
+      }
+    ],
     "VnPreview_PlayPlayable": [
       {
         "wire": "desc",
@@ -1487,6 +1522,15 @@
       {
         "wire": "desc",
         "type": "VnPreviewProjectDescV4"
+      },
+      {
+        "wire": "out"
+      }
+    ],
+    "VnPreview_PrepareProjectV5": [
+      {
+        "wire": "desc",
+        "type": "VnPreviewProjectDescV5"
       },
       {
         "wire": "out"

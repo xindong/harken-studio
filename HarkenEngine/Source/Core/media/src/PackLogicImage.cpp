@@ -1057,6 +1057,7 @@ bool CanonicalKindLegal(std::uint32_t entryKind, std::uint32_t packKind,
             (packKind == HK_PACK_KIND_CANONICAL_CONTENT && sharedResidentOwner);
     case HK_PACK_ENTRY_KIND_BINDING_DEFINITION:
     case HK_PACK_ENTRY_KIND_BINDING_ATTACHMENT:
+    case HK_PACK_ENTRY_KIND_VOICE_LIMITS:
         return PackIsCanonicalKind(packKind);
     case HK_PACK_ENTRY_KIND_CANONICAL_DEFINITION_PARTITION:
     case HK_PACK_ENTRY_KIND_PACK_REQUIREMENT_BLOCK:
@@ -1593,7 +1594,7 @@ VnResult ParsePackCanonicalCore(Source& source, PackCanonicalImage* out,
                 return VN_BAD_PACK;
             }
             const ContainerWorldInstallViewV1 decodedView = *body.ProductionView();
-            if (partitionHeader.bodyVintage == kCurrentWorldBodyVintageV21 &&
+            if (UsesSharedInit(partitionHeader.bodyVintage) &&
                 header.packKind != HK_PACK_KIND_INIT && decodedView.variableCount != 0) {
                 return VN_BAD_PACK;
             }
@@ -1714,6 +1715,15 @@ VnResult ParsePackCanonicalCore(Source& source, PackCanonicalImage* out,
                 return parsed;
             }
             image.hasVariableRequirements = true;
+            break;
+        }
+        case HK_PACK_ENTRY_KIND_VOICE_LIMITS: {
+            if (image.voiceLimits || !IsNull(entry.id) || entry.relationOrdinal ||
+                entry.size > SIZE_MAX) return VN_BAD_PACK;
+            const auto status = DecodeVoiceLimits({payload, static_cast<std::size_t>(entry.size)},
+                header.packKind == HK_PACK_KIND_INIT ? VoiceLimitSource::Init : VoiceLimitSource::Content,
+                image.staging, image.voiceLimits);
+            if (status != VN_OK) return status;
             break;
         }
         case HK_PACK_ENTRY_KIND_SOUND_MEDIA_REFERENCE: {
@@ -1885,7 +1895,7 @@ VnResult ParsePackCanonicalCore(Source& source, PackCanonicalImage* out,
         return VN_BAD_PACK;
     }
     // The partition can follow the binding rows in the directory.
-    const bool v21 = image.hasPartition && image.partitionHeader.bodyVintage == kCurrentWorldBodyVintageV21;
+    const bool v21 = image.hasPartition && UsesSharedInit(image.partitionHeader.bodyVintage);
     if (v21) {
         // Attachment lookup must be unambiguous. A null ID is an internal inheritance sentinel.
         std::vector<VnBindingId> ids;
@@ -2012,6 +2022,18 @@ VnResult ParsePackCanonicalCore(Source& source, PackCanonicalImage* out,
         }
         if (std::find(used.begin(), used.end(), 0) != used.end()) return VN_BAD_PACK;
         source.SetRuntimeMediaIdentity(Fnv1a64(bytes, kPackBytes<HkPackFileHeader>));
+    }
+    if (image.voiceLimits && image.packKind == HK_PACK_KIND_CANONICAL_CONTENT) {
+        // A content image describes exactly its own referenced Sounds,
+        // including explicit empty chains. Omitted and non-empty bindings
+        // cannot disagree silently across two owners of the same Sound.
+        const auto& sounds = image.voiceLimits->sounds;
+        if (sounds.size() != image.media.size()) return VN_BAD_PACK;
+        for (const auto& media : image.media) {
+            const auto found = std::lower_bound(sounds.begin(), sounds.end(), media.soundId,
+                [](const auto& row, VnObjectId id) { return row.id < id; });
+            if (found == sounds.end() || found->id != media.soundId) return VN_BAD_PACK;
+        }
     }
     const auto finished = source.Finish(image, ranges);
     if (finished != VN_OK) return finished;

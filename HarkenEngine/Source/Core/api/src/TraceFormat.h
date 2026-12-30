@@ -55,11 +55,13 @@ inline constexpr std::uint32_t kTraceFormatVersion = 8;
 //   u64      cpuTicksPerSecond    recorder QPC rate; analysis aid only
 inline constexpr std::uint32_t kTraceFixedHeaderBytes = 4 + 4 + 4 + 4 + 8 + 8;
 inline constexpr std::uint32_t kTraceConfigSchemaVersion = 1;
-inline constexpr std::uint32_t kTraceConfigVintageCount = 17;
+inline constexpr std::uint32_t kTraceConfigVintageCount = 19;
 // Vintage 14 appends one 32-bit firing-capacity field to the unchanged
 // vintage-13 image. Vintage 15 appends the Pack catalog/resident budgets.
 // Vintage 16 appends the Action cooldown capacity.
 // Vintage 17 appends the scheduling lead, horizon and transaction span.
+// Vintage 18 appends elapsed-time parking and the stream return window.
+// Vintage 19 appends dynamic scheduling.
 // Reserved native fields are never serialized.
 inline constexpr std::uint32_t kTraceConfigWireBytesV13 =
     4 + 4 + 2 * 4 + 49 * 4 + 8;
@@ -69,8 +71,10 @@ inline constexpr std::uint32_t kTraceConfigWireBytesV15 =
     kTraceConfigWireBytesV14 + 4 + 6 * 8;
 inline constexpr std::uint32_t kTraceConfigWireBytesV16 =
     kTraceConfigWireBytesV15 + 4;
-inline constexpr std::uint32_t kTraceConfigWireBytes =
+inline constexpr std::uint32_t kTraceConfigWireBytesV17 =
     kTraceConfigWireBytesV16 + 4 + 2 * 8;
+inline constexpr std::uint32_t kTraceConfigWireBytesV18 = kTraceConfigWireBytesV17 + 8;
+inline constexpr std::uint32_t kTraceConfigWireBytes = kTraceConfigWireBytesV18 + 4;
 // Repository history emitted VTRC v2 before and after the append-only
 // Bus-topology VnConfig tail. These are the only full config-image sizes a v2
 // reader may accept. A future VnConfig append requires VTRC v3.
@@ -143,6 +147,8 @@ inline constexpr std::uint16_t kTraceFlagCallbackContext = 0x0002;
 inline constexpr std::uint16_t kTraceFlagRawReadableAttempt = 0x0004;
 // runtime media and Pack images with this flag contain observed reads, with zero-filled gaps.
 inline constexpr std::uint16_t kTraceFlagRuntimeMediaObservedReads = 0x0008;
+// The null replayer has no real-time I/O completion clock.
+inline constexpr std::uint16_t kTraceFlagAsyncMedia = 0x0010;
 
 // VTRC v3+ argument encodings are field-wise, fixed-width little-endian. Every
 // descriptor begins with a semantic descriptor vintage; pointer values,
@@ -348,6 +354,7 @@ enum : std::uint16_t {
     kTraceCallSetListenerDistanceReference = 200, // u64 emitter ordinal (0 clears)
     kTraceCallRegisterResidentVorbis = 201,
     kTraceCallRemoved202 = 202,
+    kTraceCallControlMusicAction = 203,
 };
 
 enum class TraceCurrentWorldImageTagV1 : std::uint32_t {

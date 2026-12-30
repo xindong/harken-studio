@@ -767,7 +767,7 @@ auto Engine::OriginalPendingVariableGroupForPreparing(
     if (!MatchesOriginalPlayableServiceStorage(row) || !row.InvocationValid() ||
         (attempt.privateVcProducerCount == 0 &&
             (row.identity != attempt.initialService || row.invocationGeneration != attempt.initialInvocationGeneration)) ||
-        row.Invocation().actionFiring != attempt.root || row.PendingImmediateCohortRoot() != attempt.root ||
+        !row.BelongsToImmediateCohort(attempt.root) ||
         (row.phase != EnginePlayableStartPhase::PendingImmediateEntry &&
          !(retirementAbort && row.phase == EnginePlayableStartPhase::Cancelling)) ||
         (!row.pendingImmediateEntry && !retirementAbort) ||

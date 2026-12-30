@@ -1754,8 +1754,7 @@ bool PreparePendingVariableQueueRootTiming(harken::Engine& engine,
             expected.expectedContinuationGeneration = first ? holder->ownerEpoch : holder->invocationGeneration;
             expected.sliceCount = static_cast<std::uint16_t>(sliceCount);
             expected.transitionGate = timing.privateTimingTransition;
-            if (!holder->InvocationValid() ||
-                holder->Invocation().actionFiring != attempt.root ||
+            if (!holder->BelongsToImmediateCohort(attempt.root) ||
                 holder->invocationGeneration != owner.invocationGeneration ||
                 (first ? (timing.groupCount != 2u && timing.groupCount != 3u) : timing.groupCount != 2u) ||
                 holder->QueuePayload().queueUnplacedGroupCount != timing.groupCount ||
@@ -2928,7 +2927,7 @@ bool PublishPendingVariableControlLane(harken::Engine& engine,
         const auto* service = engine.ResolvePlayableService(side.service);
         if (service == nullptr || !service->InvocationValid() ||
             &service->Invocation() != &row.Invocation() ||
-            service->Invocation().actionFiring != attempt.root ||
+            !service->BelongsToImmediateCohort(attempt.root) ||
             !(service->frontierLifetimeEntry == descriptor.entry)) return false;
         if (service != &row &&
             (service->phase != harken::EnginePlayableStartPhase::AwaitingArmAck ||
@@ -3589,8 +3588,7 @@ harken::EnginePlayableServiceRow* ResolveInitialQueueTimingEntry(
     harken::Engine& engine, harken::EnginePlayableServiceRow& member,
     const harken::EngineImmediateEntryAttempt* attempt) noexcept {
     const auto firing = member.PendingImmediateCohortRoot();
-    if (firing == 0 || !member.InvocationValid() ||
-        member.Invocation().actionFiring != firing) return nullptr;
+    if (!member.BelongsToImmediateCohort(firing)) return nullptr;
     auto* current = &member;
     harken::EnginePlayableServiceRow* entry = nullptr;
     for (std::size_t depth = 0; depth < engine.playableServices.size(); ++depth) {

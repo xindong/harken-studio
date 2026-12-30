@@ -17,6 +17,7 @@
 #include "../container/ContainerSelection.h"
 #include "../container/MusicCandidate.h"
 #include "../container/MusicPlayback.h"
+#include "../container/MusicPlanService.h"
 #include "../container/MusicTransition.h"
 #include "../container/NestedVariableFrontier.h"
 #include "../container/PendingVariableControl.h"
@@ -1878,8 +1879,7 @@ bool FreezePrivateImmediateVcProducerChain(ImmediateActionPlan& plan) noexcept {
             held.laneMemberCount > attempt->originalLaneDemand.members - firstMember ||
             held.originalLane.slot != attempt->lane.slot ||
             held.originalLane.generation != attempt->lane.generation ||
-            !row.partition.Valid() || !row.InvocationValid() ||
-            row.Invocation().actionFiring != attempt->root || row.invocationGeneration == 0 ||
+            !row.partition.Valid() || !row.BelongsToImmediateCohort(attempt->root) ||
             held.rootProducerGeneration != 0 || held.rootProducerNext.slot != UINT32_MAX ||
             held.rootProducerNext.generation != 0 || held.rootProducerPartition.Valid() ||
             held.rootProducerInvocationGeneration != 0) return false;
@@ -2030,7 +2030,8 @@ bool PreparePrivateInitialVcPageCohorts(ImmediateActionPlan& plan) noexcept {
         held.backing = row.pendingImmediateEntry
             ? harken::EngineActionPlayScratch::PrivateInitialVcPageCohort::Backing::ImmediateLane
             : harken::EngineActionPlayScratch::PrivateInitialVcPageCohort::Backing::Page;
-        held.cohortRoot = row.Invocation().actionFiring;
+        held.cohortRoot = row.pendingImmediateEntry
+            ? row.PendingImmediateCohortRoot() : row.Invocation().actionFiring;
         held.sequence = sequence;
         held.frame = row.startFrame;
         held.attemptGeneration = scratch.storage.generation;
@@ -2191,8 +2192,7 @@ bool DeclareAcceptedPrivateInitialVcCohort(ImmediateActionPlan& plan,
             held.laneOwnedGroupCount != 0 || held.laneEntryOrdinal != UINT32_MAX ||
             held.cohortRoot != attempt->root || held.attemptGeneration != producer->storage.generation ||
             held.originalLane.slot != attempt->lane.slot || held.originalLane.generation != attempt->lane.generation ||
-            row.ticket != sequence || !row.pendingImmediateEntry || !row.InvocationValid() ||
-            row.Invocation().actionFiring != attempt->root ||
+            row.ticket != sequence || !row.pendingImmediateEntry || !row.BelongsToImmediateCohort(attempt->root) ||
             !CapturePrivateInitialVcPreparedOwner(engine, *producer, &owner) ||
             owner != producer->frontierDescriptor.entry.owner) return false;
         observe(*producer, 82);
@@ -3033,6 +3033,7 @@ bool CommitInitialPlayableAttempt(
     if (row.scheduleAggregate != nullptr)
         return CommitPreparedScheduleAggregate(engine, scratch, sequence, publishLinks);
     if (scratch.variableControl) {
+        if (row.pendingImmediateEntry && !row.BelongsToImmediateCohort(cohortRoot)) return false;
         if (vcPageBatchCommitAttempted != nullptr)
             *vcPageBatchCommitAttempted = *vcPageBatchCommitAttempted ||
                 scratch.privateInitialVcPageCohort.pageTransferRequired;
@@ -3042,10 +3043,8 @@ bool CommitInitialPlayableAttempt(
             scratch.privateInitialVcPageCohort.laneAcceptedOriginals)
             engine.privateInitialVcLaneTransferHookForTest(engine, scratch, committed ? 78u : 79u,
                 engine.privateInitialVcLaneTransferContextForTest);
-        if (committed && row.pendingImmediateEntry) {
-            engine.SetPlayableServiceCohortRoot(row, cohortRoot);
+        if (committed && row.pendingImmediateEntry)
             row.phase = harken::EnginePlayableStartPhase::PendingImmediateEntry;
-        }
         return committed;
     }
     ok = PrepareOriginalSingleNonVariableOwners(engine, scratch, sequence) && ok;
@@ -3182,7 +3181,8 @@ bool CommitInitialPlayableAttempt(
       if (scratch.initialForestPublication || delegatesScheduleChild || row.zeroWorkMarker ||
           (row.scheduleLeafCount == 0 && row.hasZeroWorkCompletion && scratch.voiceStartCount == 0)) {
         postedAll = true;
-      } else if (row.pendingImmediateEntry || row.pendingDirectStartBinding || row.scheduleSourceCohort != nullptr) {
+      } else if (row.pendingImmediateEntry || row.pendingDirectStartBinding || row.scheduleSourceCohort != nullptr ||
+                 row.HasFixedQueueStart()) {
         postedAll = true;
       } else if (scratch.queueCurrentStartTransactions.Valid() || !scratch.queueCurrentDeferredStarts.empty()) {
         postedAll = !scratch.queueCurrentStartTransactions.Valid() || engine.timelinePool.CommitPreparedTransactionBatch(
@@ -3347,6 +3347,12 @@ engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
             engine.actionStepPlanScratch[attempt->plannedStepIndex].deferredFrame != 0;
         ok = CommitInitialPlayableAttempt(engine, *attempt, sequence, plan->rootHandle,
             refuseLate, &plan->privatePageBatchCommitAttempted);
+        if (ok && attempt->plainStartCancelled) {
+            // Commit the Play without posting a standalone start. Its Stop
+            // still owns cancellation, voice retirement and step completion.
+            attempt->row->pendingImmediateEntry = false;
+            attempt->row->pendingImmediateRetry = false;
+        }
     }
     if (ok && engine.initialQueueEntryDecisionOwnerCount != 0) {
         const auto& owners = engine.initialQueueEntryDecisionOwnersScratch;
@@ -3645,8 +3651,8 @@ engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
             continue;
         }
         if (!scratch.prepared || scratch.row == nullptr ||
-            !engine.playableInstances.CommitPreparedCancellation(
-                &scratch.cancellation, MonitorCauseForInstance(engine, scratch.row->rootInstance, scratch.controlCause))) {
+            (scratch.treeObserver && !engine.playableInstances.CommitPreparedCancellation(
+                &scratch.cancellation, MonitorCauseForInstance(engine, scratch.publicInstance, scratch.controlCause)))) {
             ok = false;
             continue;
         }
@@ -3660,6 +3666,7 @@ engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
         row.controlLifecycle = harken::PlayableControlLifecycle::Cancelling;
         row.phase = harken::EnginePlayableStartPhase::Cancelling;
         row.pendingFutureCount = 0;
+        StopMusicTree(engine, row, scratch.silenceFrame > scratch.fadeStartFrame);
         if (scratch.commandCount == 0) (void)AbortTimelineArm(engine, row.arm);
         for (std::uint32_t commandIndex = 0;
              commandIndex < scratch.commandCount; ++commandIndex) {
@@ -3686,7 +3693,7 @@ engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
                 planned.step->opcode == harken::ActionOpcodeV1::Play &&
                 !planned.cooldownSuppressed &&
                 !planned.quantizeSuppressed &&
-                (!planned.deferred || plan->materializingDeferred)) {
+                !planned.deferred) {
                 ++livePlayableCount;
             }
         }
@@ -3982,6 +3989,8 @@ void CommitImmediateActionCommandHead(void* opaque, std::uint32_t count,
             ServicePendingImmediateEntries(engine, &publicationFrame, nullptr, row, plan->stepCount != 1);
         }
     }
+    if (ownersCommitted) CommitInitialMusicAudio(*plan);
+    else plan->initialMusic.reset();
     if (plan->playCommandsReserved) {
         if (ownersCommitted)
             PublishVoiceCommandBatch(engine, &plan->playCommands,

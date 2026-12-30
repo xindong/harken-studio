@@ -86,6 +86,11 @@ struct VoicePoolReleaseTestAccess {
         pool.m_cancelTimelineReadHook.store(hook, std::memory_order_release);
     }
 #if defined(HARKEN_TEST_VOICE_RELEASE_HOOK)
+    // Install while quiescent and leave unchanged until the callback joins.
+    static void SetPressureReadHook(VoicePool& pool, void (*hook)(void*, bool), void* context) {
+        pool.m_pressureReadHookForTest = hook;
+        pool.m_pressureReadContextForTest = context;
+    }
     static void SetReleaseHeldHook(VoicePool& pool, void (*hook)(void*), void* context) {
         pool.m_releaseHeldContextForTest.store(context, std::memory_order_relaxed);
         pool.m_releaseHeldHookForTest.store(hook, std::memory_order_release);

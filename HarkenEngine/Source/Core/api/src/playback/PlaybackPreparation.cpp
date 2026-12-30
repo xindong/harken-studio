@@ -924,7 +924,8 @@ bool CommitPreparedActionResourceOwner(
 bool HasMusicScheduleAncestor(harken::Engine& engine, const harken::EnginePlayableServiceRow& row) noexcept {
     const auto* ancestor = &row;
     for (std::size_t depth = 0; ancestor != nullptr && depth < engine.playableServices.size(); ++depth) {
-        if (ancestor->scheduleAggregate != nullptr && ancestor->scheduleAggregate->music != nullptr) return true;
+        if (ancestor->scheduleAggregate && (ancestor->scheduleAggregate->music ||
+            ancestor->scheduleAggregate->musicTree)) return true;
         ancestor = engine.ResolvePlayableService(ancestor->parentService);
     }
     return false;
@@ -1861,6 +1862,7 @@ bool MatchesPendingScheduleEntryRecord(harken::Engine& engine,
     if (parent.scheduleAggregate != nullptr) {
         if (!parent.scheduleAggregate->committed ||
             (actual.kind != harken::PlayableKind::Track && actual.kind != harken::PlayableKind::Segment &&
+             !(actual.kind == harken::PlayableKind::Container && parent.scheduleAggregate->musicTree) &&
              !(actual.kind == harken::PlayableKind::Container && parent.scheduleAggregate->ordinary != nullptr &&
                (parent.scheduleAggregate->ordinary->mode == static_cast<std::uint8_t>(harken::ContainerModeV1::Random) ||
                 parent.scheduleAggregate->ordinary->mode == static_cast<std::uint8_t>(harken::ContainerModeV1::Sequence))))) return false;
@@ -2328,8 +2330,7 @@ bool MatchesPrivateImmediateEntryReceiver(harken::Engine& engine,
         receiver.partition.slot == row.partition.slot &&
         receiver.partition.generation == row.partition.generation &&
         receiver.invocationGeneration == row.invocationGeneration &&
-        row.Invocation().actionFiring == receiver.root &&
-        row.PendingImmediateCohortRoot() == receiver.root &&
+        row.BelongsToImmediateCohort(receiver.root) &&
         receiver.entry.owner.child == row.ownerInstance &&
         receiver.entry.owner.childEpoch == row.ownerEpoch &&
         receiver.entry.owner.invocation == row.rootInstance &&
@@ -2353,9 +2354,7 @@ bool MonitorSourceFinishedIndependently(harken::Engine& engine,
     harken::SourceTerminalPayload payload{};
     if (!engine.sourceTerminals.Capture({slot, source->generation},
             engine.mixer.BlocksRendered(), &payload)) return false;
-    return payload.kind == harken::SourceTerminalKind::Natural ||
-        payload.kind == harken::SourceTerminalKind::ProducerFailure ||
-        payload.kind == harken::SourceTerminalKind::IntegrityAbort;
+    return payload.kind == harken::SourceTerminalKind::Natural || harken::SourceFailureResult(payload.kind) != VN_OK;
 }
 
 const harken::MonitorControlCause* MonitorCauseForInstance(harken::Engine& engine,
@@ -2365,6 +2364,13 @@ const harken::MonitorControlCause* MonitorCauseForInstance(harken::Engine& engin
 
 void WakePlayableServiceTree(harken::Engine& engine,
     const harken::EnginePlayableServiceRow& root) noexcept {
+    if (root.IsStandaloneSound()) {
+        if (auto* row = engine.ResolvePlayableService(root.identity, root.ownerInstance, root.ownerEpoch);
+            row == &root) {
+            engine.SetPlayableServiceNeedsWork(*row, true);
+            return;
+        }
+    }
     // Control must also reach descendants without an active render voice.
     for (std::uint32_t cursor = 0; auto* row = engine.NextOccupiedPlayableService(&cursor);)
         if (row == &root || IsPlayableServiceDescendant(engine, *row, root))
@@ -2599,7 +2605,7 @@ bool ValidatePrivateInitialVcLaneTransfer(harken::Engine& engine,
         scratch.row == nullptr ||
         held.sequence == 0 || held.attemptGeneration != scratch.storage.generation ||
         held.frame != scratch.row->startFrame ||
-        held.cohortRoot != scratch.row->Invocation().actionFiring) return false;
+        held.cohortRoot != scratch.row->PendingImmediateCohortRoot()) return false;
     const auto* attempt = FindImmediateEntryAttempt(engine, held.cohortRoot);
     if (attempt == nullptr || attempt->lane.slot != held.originalLane.slot ||
         attempt->lane.generation != held.originalLane.generation ||
@@ -3002,7 +3008,7 @@ bool CancelPrivateInitialVcPageCohort(harken::Engine& engine,
     if (held.attemptGeneration != scratch.storage.generation) return fail();
     if (held.backing == harken::EngineActionPlayScratch::PrivateInitialVcPageCohort::Backing::ImmediateLane) {
         if (held.cohortRoot == 0 || scratch.row == nullptr ||
-            held.cohortRoot != scratch.row->Invocation().actionFiring) return fail();
+            held.cohortRoot != scratch.row->PendingImmediateCohortRoot()) return fail();
         for (std::size_t side = held.laneSides.size(); side-- > 0;) {
             if (!held.laneSides[side].Exact()) continue;
             if (held.laneOriginals[side].Valid()) {

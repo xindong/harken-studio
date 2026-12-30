@@ -2,12 +2,17 @@
 
 namespace harken {
 VnResult Engine::ReleaseOriginalPackIdentityLease(OriginalPackIdentityLease& original) noexcept {
-    if (original.receiver_ != this || !original.native_.Valid()) return VN_STALE_HANDLE;
+    if (original.receiver_ != this || !packComposition.MatchesOriginalLease(original.native_))
+        return VN_STALE_HANDLE;
     const auto row = original.native_.index_;
+    // Only the last service can end the invocation, after returning its
+    // storage and clearing the last holder of this exact lease episode.
+    const bool invocationEnded = packComposition.originalLeaseRecords_[row].originalInvocationEnded;
     const auto token = original.native_.token_;
     const auto incarnation = original.native_.incarnation_;
     const auto result = ReleaseOriginalPackEpisode(original.native_);
-    if (result == VN_OK) {
+    if (result != VN_OK) return result;
+    if (!invocationEnded) {
         // Record only this actual owner's successful native disposal.
         for (auto& service : originalPlayableServiceLifetimeHolders) {
             if (service.engine_ != this || service.packDutyOwner_ != &original ||
@@ -16,9 +21,9 @@ VnResult Engine::ReleaseOriginalPackIdentityLease(OriginalPackIdentityLease& ori
             service.packDuty_ = OriginalPlayableServicePackDuty::Released;
             service.packDutyOwner_ = nullptr;
         }
-        original.receiver_ = nullptr;
     }
-    return result;
+    original.receiver_ = nullptr;
+    return VN_OK;
 }
 
 VnResult Engine::ReleaseOriginalPackEpisode(PackComposition::OriginalLeaseEpisode& original) noexcept {
@@ -181,6 +186,9 @@ auto Engine::CapturedTimelineStreamStartStatus(
             installed.startArm.renderSlot)) return VariableReadCutStatus::Failed;
     if (!installed.streamed) return installed.stream.ring == nullptr && installed.stream.ringToken == 0
         ? VariableReadCutStatus::Applied : VariableReadCutStatus::Failed;
+    if (!installed.stream.ring && !installed.stream.ringToken &&
+        voices.DynamicStatus(installed.renderHandle) != VoicePool::DynamicState::Off)
+        return VariableReadCutStatus::Applied;
     const auto state = streams.PromoteTransferredStream(installed.stream);
     return state == StreamManager::PreparationState::Ready ? VariableReadCutStatus::Applied :
         state == StreamManager::PreparationState::Preparing ? VariableReadCutStatus::Waiting :
@@ -222,10 +230,10 @@ bool Engine::AdoptOriginalActionFiringPack(ActionFiringHandle firing,
         root = actual.parent;
         if (!actionFirings.Capture(root, &actual)) return false;
     }
-    for (const auto& holder : originalActionFiringPackHolders)
-        if (holder.firing_ == firing) return false;
-    for (auto& holder : originalActionFiringPackHolders) {
+    for (std::uint32_t slot = 0; slot < originalActionFiringPackHolders.size(); ++slot) {
+        auto& holder = originalActionFiringPackHolders[slot];
         if (holder.firing_ != 0 || holder.original_.Valid()) continue;
+        if (!actionFirings.BindOriginalPackSlot(firing, slot)) return false;
         holder.original_ = std::move(original);
         holder.firing_ = firing; holder.root_ = root; holder.owner_ = owner;
         holder.returned_ = false;
@@ -270,8 +278,10 @@ bool Engine::OriginalDeferredPostActionTransferred(ActionDeferredRecordToken tok
     return false;
 }
 
-VnResult Engine::ReleaseOriginalActionFiringTree(ActionFiringHandle root) noexcept {
-    for (auto& holder : originalActionFiringPackHolders) {
+VnResult Engine::ReleaseOriginalActionFiringTree(OriginalActionPackRange packs) noexcept {
+    const auto root = packs.root;
+    for (auto slot = packs.first; slot < packs.end; ++slot) {
+        auto& holder = originalActionFiringPackHolders[slot];
         if (holder.firing_ == 0 || holder.root_ != root) continue;
         ActionFiringSnapshot actual{};
         if (!actionFirings.BelongsToTree(root, holder.firing_) ||
@@ -389,7 +399,7 @@ void Engine::ConsumeOriginalDeferredPackPreparation(EngineActionDeferredScratch&
 
 bool Engine::BindOriginalDeferredPlayAttempt(EngineActionPlayStorage& storage,
     ActionDeferredRecordToken token, const PackPartitionLease& lease) noexcept {
-    if (!MatchesOriginalDeferredPackRecord(token)) return true;
+    if (!MatchesOriginalDeferredPackRecord(token)) return false;
     auto& original = originalDeferredPackHolders[token.slot];
     if (!original.original_.Valid() || original.transferred_ || original.returned_ ||
         actionDeferredRecords.State(token) != ActionDeferredRecordState::Claimed ||
@@ -477,7 +487,7 @@ bool Engine::PrepareIdleTree(std::uint32_t slot, std::uint32_t width) noexcept {
     return storage.PrepareQueueLinks(width) && storage.PrepareControlChildren(width) &&
         storage.playableTreeExecutor->PrepareReservationCount(width) &&
         storage.ownerLedger.PrepareDomain(FrontierOwnerKind::Mode, width) &&
-        storage.ownerLedger.PrepareDomain(FrontierOwnerKind::Voice, std::min(width, config.voiceCapacity.Render()));
+        storage.ownerLedger.PrepareDomain(FrontierOwnerKind::Voice, std::min(width, voices.Capacity()));
 }
 
 bool Engine::PrepareDeferredTrees(DeferredTreeBacking& backing) noexcept {

@@ -441,8 +441,8 @@ Engine::OriginalPendingVariableGroupHolder* Engine::PreparedPendingVariableNativ
     const auto& cohort = producer.privateInitialVcPageCohort;
     if (group == nullptr || group->engine != this || group->accepted || !group->cut.Valid() ||
         !group->producer.Valid() || !group->service.Valid() || !group->root.Valid() ||
-        !row.actionPrepared || !row.pendingImmediateEntry || !row.InvocationValid() ||
-        row.Invocation().actionFiring != attempt.root || !cohort.laneAcceptedOriginals ||
+        !row.actionPrepared || !row.pendingImmediateEntry ||
+        !row.BelongsToImmediateCohort(attempt.root) || !cohort.laneAcceptedOriginals ||
         cohort.cohortRoot != attempt.root || cohort.attemptGeneration != producer.storage.generation ||
         cohort.originalLane.slot != attempt.lane.slot || cohort.originalLane.generation != attempt.lane.generation ||
         row.pendingImmediateTimeDomain != ImmediateLaneTimeDomain::RelativeToAnchor ||

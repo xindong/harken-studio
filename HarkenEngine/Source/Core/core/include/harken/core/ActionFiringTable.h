@@ -116,6 +116,9 @@ struct ActionFiringStepResult {
     std::uint32_t targetKind = 0;
     std::uint32_t capturedPlayableCount = 0;
     std::uint32_t remainingPlayableCount = 0;
+    // Lookup hint only. The service must still belong to the full instance
+    // and firing identities when a control operation consumes the result.
+    std::uint32_t producedServiceSlot = UINT32_MAX;
 };
 
 struct ActionFiringSnapshot {
@@ -138,6 +141,7 @@ struct ActionFiringSnapshot {
     std::uint32_t directStepTerminalCount = 0;
     std::uint32_t childFiringCount = 0;
     std::uint32_t livePlayableCount = 0;
+    std::uint32_t originalPackSlot = UINT32_MAX;
 };
 
 // Owned by the root firing until it settles or is abandoned. The playback
@@ -303,6 +307,7 @@ public:
         ActionFiringHandle handle,
         ActionFiringOutcome outcome = ActionFiringOutcome::Succeeded,
         ActionTerminalReason reason = ActionTerminalReason::Natural) noexcept;
+    bool BindOriginalPackSlot(ActionFiringHandle handle, std::uint32_t slot) noexcept;
     bool ReleaseRoot(ActionFiringHandle handle) noexcept;
     bool Capture(ActionFiringHandle handle,
                  ActionFiringSnapshot* out) const noexcept;
@@ -367,6 +372,7 @@ private:
         HARKEN_MONITOR_FIELD MonitorEmitterOrigin emitterOrigin{};
         HARKEN_MONITOR_FIELD MonitorControlCause controlCause{};
         SlotState state = SlotState::Free;
+        std::uint32_t originalPackSlot = UINT32_MAX;
         std::uint64_t generation = 0;
         VnObjectId actionId{};
         std::uint64_t programSemanticFingerprint = 0;

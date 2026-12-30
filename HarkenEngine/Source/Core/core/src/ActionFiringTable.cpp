@@ -1145,6 +1145,7 @@ bool ActionFiringTable::Recycle(std::uint32_t slot, Row& row) noexcept {
     row.programSemanticFingerprint = 0;
     row.worldGeneration = 0;
     row.owner = {};
+    row.originalPackSlot = UINT32_MAX;
     row.cancellationEpoch = 0;
     row.rootCancellationEpoch = 0;
     row.acceptedLogicSequence = 0;
@@ -1423,6 +1424,15 @@ bool ActionFiringTable::ReleaseTerminalSubtree(
     return true;
 }
 
+bool ActionFiringTable::BindOriginalPackSlot(ActionFiringHandle handle, std::uint32_t slot) noexcept {
+    if (memguard::IsAudioTagged()) return false;
+    auto* row = Resolve(handle);
+    if (!row || row->owner.kind != ActionFiringOwnerKind::Pack || slot == UINT32_MAX ||
+        row->originalPackSlot != UINT32_MAX) return false;
+    row->originalPackSlot = slot;
+    return true;
+}
+
 bool ActionFiringTable::ReleaseRoot(ActionFiringHandle handle) noexcept {
     if (memguard::IsAudioTagged()) return false;
     Row* row = Resolve(handle);
@@ -1462,6 +1472,7 @@ bool ActionFiringTable::Capture(ActionFiringHandle handle,
     snapshot.emitterOrigin = row->emitterOrigin;
     snapshot.controlCause = row->controlCause;
     snapshot.root = row->root;
+    snapshot.originalPackSlot = row->originalPackSlot;
     snapshot.outcome = row->outcome;
     snapshot.terminalReason = row->terminalReason;
     snapshot.actionId = row->actionId;

@@ -5,7 +5,11 @@
 #include "../container/TraversalPlan.h"
 #include "../playback/PreparationContracts.h"
 
+namespace harken::music { struct SelectionHistory; }
+
 namespace harken_api {
+
+struct InitialMusicAudio;
 
 struct ImmediateActionPlan {
     harken::MonitorRequestContext playbackRequest{};
@@ -14,6 +18,11 @@ struct ImmediateActionPlan {
     const harken::PackComposition::PublishedView* pinnedPublished = nullptr;
     const harken::PackPartitionLease* postedActionLease = nullptr;
     harken::PackPartitionLease targetPackLease{};
+    std::shared_ptr<const harken::PackMediaRange> hotLease;
+    harken::ActionDeferredRecordToken coldEntry{};
+    std::shared_ptr<InitialMusicAudio> initialMusic;
+    std::shared_ptr<harken::music::SelectionHistory> musicHistory;
+    std::vector<std::shared_ptr<const harken::PackMediaRange>> additionalHotLeases;
     VnEmitterHandle emitter = 0;
     std::uint64_t callerSeed = 0;
     VnObjectId rootActionStableId{};
@@ -47,6 +56,7 @@ struct ImmediateActionPlan {
     std::uint32_t deferredPreparedCount = 0;
     std::uint32_t cooldownCount = 0;
     std::uint32_t selectionResetCount = 0;
+    std::uint32_t musicResetCount = 0;
     bool nativeFixedSelection = false;
     bool nativeMusicSelection = false;
     bool fixedSelectionCommitReady = false;
@@ -71,8 +81,20 @@ struct ImmediateActionPlan {
     harken::CommandQueue::BatchReservation queueReplacementCommands{};
     bool queueReplacementCommandsReserved = false;
     bool queueProgramCapacityRefused = false;
+    bool deferredPackLeaseRefused = false;
     VnActionFiringHandle rootHandle = 0;
     bool materializingDeferred = false;
+    bool materializingSoundGroup = false;
+    const harken::DeferredPlayInputs* deferredPlayInputs = nullptr;
+    struct PendingStopTarget {
+        std::uint32_t stopIndex;
+        harken::ActionDeferredRecordToken play;
+        std::uint32_t step;
+        std::shared_ptr<const harken::DeferredPlayInputs> inputs{};
+    };
+    std::vector<PendingStopTarget> pendingStopTargets;
+    std::vector<std::shared_ptr<const harken::DeferredSoundGroup>> soundGroups;
+    std::shared_ptr<const std::vector<VnObjectId>> independentSounds;
     bool deferredContainerOwnerRequested = false;
     harken::DeferredIntentToken deferredPoolToken{};
     harken::ActionDeferredRecordToken deferredRecordToken{};
@@ -92,6 +114,18 @@ struct ImmediateActionPlan {
     bool originalActionFiringFactoryCommitted = false;
     bool originalActionFiringCommitSucceeded = true;
     VnResult result = VN_DEVICE_ERROR;
+
+    // Only a single deferred Play can borrow its record's lease. A deferred
+    // PostAction transfers that lease to the child firing. For grouped Sounds the
+    // record keeps its own pin. Each play in either case acquires its own lease
+    // through the captured firing's exact resource closure.
+    bool BorrowsDeferredPlayLease() const noexcept {
+        return materializingDeferred && deferredParentFiring == 0 && !materializingSoundGroup;
+    }
+
+    VnResult AcquirePackLease(VnObjectId target, harken::PackLeaseSlice slice,
+        harken::PackIdentityLookup* lookup, harken::EngineOriginalPackIdentityLease* original,
+        const harken::PackPartitionLease& caller) noexcept;
 };
 
 enum class ImmediateActionReleaseWait : std::uint8_t {

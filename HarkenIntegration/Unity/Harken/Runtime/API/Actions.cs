@@ -35,6 +35,10 @@ namespace Harken
             (uint)Marshal.SizeOf<VnActionStepResult>();
         private static readonly uint SeekDescSize =
             (uint)Marshal.SizeOf<VnActionSeekDescV1>();
+        private static readonly uint MusicControlSize =
+            (uint)Marshal.SizeOf<VnMusicActionControlV1>();
+        private static readonly uint MusicStatusSize =
+            (uint)Marshal.SizeOf<VnMusicActionStatusV1>();
 
         public readonly ulong Handle;
 
@@ -59,6 +63,23 @@ namespace Harken
             VnResult result = HarkenNative.Vn_SeekActionFiring(in desc, out ulong handle);
             ticket = new ActionSeekTicket(handle);
             return result;
+        }
+
+        /// <summary>
+        /// Controls all music roots of a live firing. Seek positions are absolute
+        /// output frames. Query again to observe completion or an asynchronous error.
+        /// </summary>
+        public VnResult ControlMusic(VnMusicActionCommand command,
+            out VnMusicActionStatusV1 status, ulong positionFrame = 0)
+        {
+            VnMusicActionControlV1 desc = default;
+            desc.structSize = MusicControlSize;
+            desc.command = (uint)command;
+            desc.firing = Handle;
+            desc.positionFrame = positionFrame;
+            status = default;
+            status.structSize = MusicStatusSize;
+            return HarkenNative.Vn_ControlMusicAction(in desc, ref status);
         }
 
         public VnResult Query(out VnActionFiringInfo info)

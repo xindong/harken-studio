@@ -238,6 +238,43 @@ TEST_F(AbiExceptionFirewallSweep, NestedCallsIsolateAllocationFailures) {
     }));
 }
 
+TEST_F(AbiExceptionFirewallSweep, InspectionDoesNotLogOldAllocationFailuresToAnotherEngine) {
+    LogicAllocLogCapture capture;
+    auto config = harkentest::MakeNullConfig();
+    config.logCallback = &LogicAllocLogCapture::Callback;
+    config.logUserData = &capture;
+    harkentest::EngineSession session(config);
+    ASSERT_EQ(VN_OK, session.InitResult());
+    struct Provider {
+        const VnConfig& config;
+        bool replace;
+    } provider{config};
+    VnPackLoadDesc load{};
+    load.structSize = sizeof(load);
+    load.flags = VN_PACK_LOAD_FLAG_PROVIDER;
+    load.providerUserData = &provider;
+    load.provide = [](void* data, std::uint64_t, const char*, std::uint32_t,
+                      std::uint64_t, VnPackByteSpan*) -> VnResult {
+        auto& provider = *static_cast<Provider*>(data);
+        harken::detail::RecordLogicAllocFailure(LogicAllocSite::PackStorage);
+        if (provider.replace) {
+            EXPECT_EQ(VN_OK, Vn_Term());
+            EXPECT_EQ(VN_OK, Vn_Init(&provider.config));
+        }
+        return VN_DEVICE_ERROR;
+    };
+    for (bool replace : {false, true}) {
+        capture.sawFailure = false;
+        provider.replace = replace;
+        VnInitPackInspectReport report{};
+        report.structSize = sizeof(report);
+        EXPECT_EQ(VN_OUT_OF_MEMORY, Vn_InspectInitPack(&load, &report));
+        EXPECT_EQ(VN_OUT_OF_MEMORY, report.result);
+        ASSERT_EQ(VN_OK, Vn_Update());
+        EXPECT_EQ(!replace, capture.sawFailure);
+    }
+}
+
 TEST_F(AbiExceptionFirewallSweep, SuccessfulCallsAndRecreationTakePriority) {
     using harken::detail::InvokeApi;
     using harken::detail::RecordLogicAllocFailure;

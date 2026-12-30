@@ -207,6 +207,7 @@ struct VariableControlRetargetTreeScratch {
 };
 
 struct EngineActionStopScratch {
+    PlayableInstanceHandle publicInstance = 0;
     EnginePlayableServiceRow* row = nullptr;
     PreparedPlayableCancellation cancellation{};
     EnginePreparedAuthoredStop authoredStop{};
