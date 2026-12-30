@@ -35,8 +35,6 @@ public:
 
     QFont getFont(FontRole role, FontEmphasis emphasis = FontEmphasis::Normal) const;
 
-    QFont getFont(FontRole role, int sizePtOverride) const;
-
     QFont getFont(const ThemeSnapshotPtr& snapshot, FontRole role,
                   FontEmphasis emphasis = FontEmphasis::Normal) const;
     ResolvedFontFamily familyFor(const ThemeSnapshotPtr& snapshot, FontRole role) const;
@@ -52,8 +50,6 @@ public:
 
     const QString& monoFamily() const { return monoFamily_; }
 
-
-    qreal scaleFactor() const { const auto snapshot = snapshot_.lock(); return snapshot ? snapshot->uiScale : 1.0; }
 
 signals:
     void fontChanged();

@@ -65,9 +65,12 @@ PreviewModeToggle::PreviewModeToggle(QWidget* parent)
 
 QFont PreviewModeToggle::labelFont() const
 {
-    const auto snapshot = ThemeManager::instance().snapshot();
-    QFont font = FontManager::instance().getFont(snapshot, FontRole::Caption, FontEmphasis::Strong);
-    font.setPixelSize(qRound(9 * snapshot->uiScale));
+    constexpr qreal rowFill = 0.9;
+    const auto& theme = ThemeManager::instance();
+    QFont font = FontManager::instance().getFont(theme.snapshot(), FontRole::Caption, FontEmphasis::Strong);
+    const qreal rowHeight = qreal(theme.widgetAppearance().visual(this, QStyle::State_Enabled).minimum.height()) / rows_.size();
+    const qreal captionHeight = font.pointSizeF() * logicalDpiY() / 72.0;
+    font.setPointSizeF(font.pointSizeF() * qMin(1.0, rowHeight * rowFill / captionHeight));
     return font;
 }
 

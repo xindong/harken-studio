@@ -38,6 +38,8 @@ public:
     // current viewport centre and emits zoomChanged.
     void setZoomFactor(double factor);
     double zoomFactor() const;
+    // Fits the bounds into the viewport without enlarging them.
+    void zoomToFit(const QRectF& bounds);
 
 signals:
     void zoomChanged(double factor);

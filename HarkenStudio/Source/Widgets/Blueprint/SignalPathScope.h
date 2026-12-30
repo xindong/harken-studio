@@ -13,6 +13,9 @@ struct SignalPathScope
     bool operator==(const SignalPathScope&) const = default;
 };
 
+// Every place in the project that sound can start from.
+std::vector<SignalPathIdentity> projectSignalPathSources(const ProjectData& project, PlatformScope scope);
+
 SignalPathGraph buildProjectSignalPathGraph(const ProjectData& project, FieldGroupScope platform = {},
     std::shared_ptr<const FieldGroupEffectiveSnapshot> groups = {});
 

@@ -298,8 +298,6 @@ void ProjectTreePanel::initPanel()
              || propertyName == QLatin1String("sends")) && treeWidget_)
             treeWidget_->viewport()->update();
     });
-    connect(&AppSettings::instance(), &AppSettings::fontSizeChanged,
-            this, &ProjectTreePanel::onFontSettingsChanged);
     connect(&ThemeManager::instance(), &ThemeManager::themeChanged, this,
             [this]() {
                 const int extent = ThemeManager::instance().metrics().iconExtent;
@@ -331,10 +329,8 @@ void ProjectTreePanel::initPanel()
                 for (auto* tree : trees_) tree->viewport()->update();
             });
 
-    connect(&FontManager::instance(), &FontManager::fontChanged, this, [this] {
-        onFontSettingsChanged(settingsPanelId_, AppSettings::instance().panelFontSize(settingsPanelId_));
-    });
-    onFontSettingsChanged(settingsPanelId_, AppSettings::instance().panelFontSize(settingsPanelId_));
+    connect(&FontManager::instance(), &FontManager::fontChanged, this, &ProjectTreePanel::applyFont);
+    applyFont();
 
     if (ProjectManager::instance().isProjectOpen())
     {
@@ -2434,13 +2430,10 @@ QTreeWidgetItem* ProjectTreePanel::createTreeItem(ProjectItem* item)
     return treeItem;
 }
 
-void ProjectTreePanel::onFontSettingsChanged(PanelId panelId, int size)
+void ProjectTreePanel::applyFont()
 {
-    if (panelId == settingsPanelId_)
-    {
-        QFont font = FontManager::instance().getFont(FontRole::Body, size);
-        for (auto* tree : trees_) tree->setFont(font);
-    }
+    const QFont font = FontManager::instance().getFont(FontRole::Body);
+    for (auto* tree : trees_) tree->setFont(font);
 }
 
 }

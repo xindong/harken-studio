@@ -4,7 +4,6 @@
 #include "Core/FontManager.h"
 
 #include <QPainterPath>
-#include <QLinearGradient>
 #include <algorithm>
 #include <cmath>
 
@@ -19,46 +18,6 @@ AmplitudeScale WaveformRenderer::amplitudeScale(const WaveformStyle& style, doub
 {
     return {kAmplitudeFloorDb, style.amplitudeScale > 0.0
         ? -20.0 * std::log10(style.amplitudeScale) : kAmplitudeFloorDb, exponent};
-}
-
-
-WaveformRenderer::ResolvedChannel WaveformRenderer::resolveChannel(
-    WaveChannelSource source, uint32_t numChannels, bool hasMidSideData)
-{
-    ResolvedChannel rc;
-    switch (source) {
-        case WaveChannelSource::Mono:
-            rc.ch = -1;
-            rc.isMono = true;
-            break;
-        case WaveChannelSource::Left:
-            rc.ch = 0;
-            rc.isMono = false;
-            break;
-        case WaveChannelSource::Right:
-            rc.ch = (numChannels > 1) ? 1 : 0;
-            rc.isMono = false;
-            break;
-        case WaveChannelSource::Mid:
-            if (hasMidSideData) {
-                rc.isMidSide = true;
-                rc.msChannel = 0;
-            } else {
-                rc.ch = -1;
-                rc.isMono = true;
-            }
-            break;
-        case WaveChannelSource::Side:
-            if (hasMidSideData) {
-                rc.isMidSide = true;
-                rc.msChannel = 1;
-            } else {
-                rc.ch = -1;
-                rc.isMono = true;
-            }
-            break;
-    }
-    return rc;
 }
 
 
@@ -80,12 +39,8 @@ void WaveformRenderer::render(QPainter& painter,
         return std::copysign(scale.amplitudeToPosition(std::abs(sample)) * (h / 2), sample);
     };
 
-    auto rc = resolveChannel(options.channel, data.numChannels, data.hasMidSideData());
-    if (options.channelIndex >= 0) {
-        rc = {};
-        rc.ch = std::min(options.channelIndex, static_cast<int>(data.numChannels) - 1);
-        rc.isMono = false;
-    }
+    const bool mixDown = options.channelIndex < 0 && data.numChannels > 1;
+    const uint32_t channel = std::min(static_cast<uint32_t>(std::max(0, options.channelIndex)), data.numChannels - 1);
     uint32_t numPeaks = data.numPeaks;
     uint32_t numCh = data.numChannels;
     const double dataFrames = std::round(data.durationSec * data.sampleRate);
@@ -103,7 +58,6 @@ void WaveformRenderer::render(QPainter& painter,
         const int first = std::max(0, static_cast<int>(std::floor(startFrame)));
         const int last = std::min(static_cast<int>(numPeaks) - 1,
             static_cast<int>(std::ceil(startFrame + frameCount)));
-        const uint32_t channel = static_cast<uint32_t>(std::max(0, rc.ch));
         const QColor color = options.accentColor.isValid()
             ? options.accentColor : style.staticMode.peak;
         painter.save();
@@ -113,7 +67,7 @@ void WaveformRenderer::render(QPainter& painter,
         QPainterPath path;
         for (int frame = first; frame <= last; ++frame) {
             float sample = data.peaks[channel * numPeaks * 2 + frame * 2];
-            if (rc.isMono && numCh > 1) {
+            if (mixDown) {
                 for (uint32_t ch = 1; ch < numCh; ++ch)
                     sample += data.peaks[ch * numPeaks * 2 + frame * 2];
                 sample /= numCh;
@@ -158,17 +112,7 @@ void WaveformRenderer::render(QPainter& painter,
 
         float pixelMin, pixelMax;
 
-        if (rc.isMidSide) {
-            uint32_t msBase = rc.msChannel * numPeaks * 2;
-            pixelMin =  1.0f;
-            pixelMax = -1.0f;
-
-            for (int p = peakStart; p < peakEnd && p < static_cast<int>(numPeaks); ++p) {
-                uint32_t off = msBase + p * 2;
-                if (data.midSidePeaks[off] < pixelMin) pixelMin = data.midSidePeaks[off];
-                if (data.midSidePeaks[off + 1] > pixelMax) pixelMax = data.midSidePeaks[off + 1];
-            }
-        } else if (rc.isMono && numCh > 1) {
+        if (mixDown) {
             pixelMin =  1.0f;
             pixelMax = -1.0f;
             float inv = 1.0f / static_cast<float>(numCh);
@@ -186,14 +130,11 @@ void WaveformRenderer::render(QPainter& painter,
                 if (monoMax > pixelMax) pixelMax = monoMax;
             }
         } else {
-            uint32_t ch = static_cast<uint32_t>(std::max(0, rc.ch));
-            if (ch >= numCh) ch = 0;
-
             pixelMin =  1.0f;
             pixelMax = -1.0f;
 
             for (int p = peakStart; p < peakEnd && p < static_cast<int>(numPeaks); ++p) {
-                uint32_t off = ch * numPeaks * 2 + p * 2;
+                uint32_t off = channel * numPeaks * 2 + p * 2;
                 if (data.peaks[off] < pixelMin) pixelMin = data.peaks[off];
                 if (data.peaks[off + 1] > pixelMax) pixelMax = data.peaks[off + 1];
             }
@@ -209,86 +150,25 @@ void WaveformRenderer::render(QPainter& painter,
         int barH = std::max(1, yMin - yMax);
 
         QColor col;
-        switch (options.colorMode) {
-            case WaveColorMode::Static: {
-                float amp = std::clamp(std::max(std::abs(pixelMin), std::abs(pixelMax)), 0.0f, 1.0f);
-                if (options.accentColor.isValid()) {
-                    const auto& sm = style.staticMode;
-                    int a = sm.accentQuietAlpha
-                        + static_cast<int>(amp * (sm.accentPeakAlpha - sm.accentQuietAlpha));
-                    col = options.accentColor;
-                    col.setAlphaF(col.alphaF() * a / 255.0);
-                } else {
-                    const QColor& quiet = style.staticMode.quiet;
-                    const QColor& peak = style.staticMode.peak;
-                    col = QColor(
-                        quiet.red() + static_cast<int>(amp * (peak.red() - quiet.red())),
-                        quiet.green() + static_cast<int>(amp * (peak.green() - quiet.green())),
-                        quiet.blue() + static_cast<int>(amp * (peak.blue() - quiet.blue())),
-                        quiet.alpha() + static_cast<int>(amp * (peak.alpha() - quiet.alpha())));
-                }
-                break;
-            }
-            case WaveColorMode::ColorMap: {
-                float normTop = static_cast<float>(centerY - static_cast<int>(offset(pixelMax)) - rect.y())
-                    / static_cast<float>(h);
-                float normBot = static_cast<float>(centerY - static_cast<int>(offset(pixelMin)) - rect.y())
-                    / static_cast<float>(h);
-                float normMid = (normTop + normBot) * 0.5f;
-                float distFromCenter = std::abs(normMid - 0.5f) * 2.0f;
-                const auto& cm = style.colorMapMode;
-                int ri = static_cast<int>(255 * std::clamp(cm.offset[0] + distFromCenter * cm.slope[0], 0.0f, 1.0f));
-                int gi = static_cast<int>(255 * std::clamp(cm.offset[1] + distFromCenter * cm.slope[1], 0.0f, 1.0f));
-                int bi = static_cast<int>(255 * std::clamp(cm.offset[2] + distFromCenter * cm.slope[2], 0.0f, 1.0f));
-                int ai = static_cast<int>(255 * std::clamp(cm.offset[3] + distFromCenter * cm.slope[3], 0.0f, 1.0f));
-                col = QColor(ri, gi, bi, ai);
-                break;
-            }
+        const float amp = std::clamp(std::max(std::abs(pixelMin), std::abs(pixelMax)), 0.0f, 1.0f);
+        if (options.accentColor.isValid()) {
+            const auto& sm = style.staticMode;
+            const int a = sm.accentQuietAlpha
+                + static_cast<int>(amp * (sm.accentPeakAlpha - sm.accentQuietAlpha));
+            col = options.accentColor;
+            col.setAlphaF(col.alphaF() * a / 255.0);
+        } else {
+            const QColor& quiet = style.staticMode.quiet;
+            const QColor& peak = style.staticMode.peak;
+            col = QColor(
+                quiet.red() + static_cast<int>(amp * (peak.red() - quiet.red())),
+                quiet.green() + static_cast<int>(amp * (peak.green() - quiet.green())),
+                quiet.blue() + static_cast<int>(amp * (peak.blue() - quiet.blue())),
+                quiet.alpha() + static_cast<int>(amp * (peak.alpha() - quiet.alpha())));
         }
 
         painter.fillRect(rect.x() + x, yMax, 1, barH, col);
     }
-}
-
-
-void WaveformRenderer::renderSplitStereo(QPainter& painter,
-                                          const QRect& rect,
-                                          const WaveformPeakData& data,
-                                          const WaveformStyle& style,
-                                          WaveColorMode colorMode,
-                                          double amplitudeExponent)
-{
-    if (!data.isValid() || data.numChannels < 2) return;
-
-    int halfH = rect.height() / 2;
-
-    QRect topRect(rect.x(), rect.y(), rect.width(), halfH);
-    WaveformRenderOptions options;
-    options.colorMode = colorMode;
-    options.channel = WaveChannelSource::Left;
-    options.amplitudeExponent = amplitudeExponent;
-    render(painter, topRect, data, style, options);
-    drawDbScale(painter, topRect, style, amplitudeExponent);
-
-    int divY = rect.y() + halfH;
-    painter.setPen(QPen(style.splitStereo.divider, style.splitStereo.dividerWidth));
-    painter.drawLine(rect.x(), divY, rect.right(), divY);
-
-    QRect botRect(rect.x(), divY, rect.width(), rect.height() - halfH);
-    options.channel = WaveChannelSource::Right;
-    render(painter, botRect, data, style, options);
-    drawDbScale(painter, botRect, style, amplitudeExponent);
-
-    QFont labelFont = FontManager::instance().getFont(
-        FontRole::Caption, FontEmphasis::Strong);
-    painter.setFont(labelFont);
-    painter.setPen(style.splitStereo.label);
-    painter.drawText(rect.x() + rect.width() - style.splitStereo.labelRightInset,
-                     rect.y() + style.splitStereo.labelBaselineOffset,
-                     QStringLiteral("L"));
-    painter.drawText(rect.x() + rect.width() - style.splitStereo.labelRightInset,
-                     divY + style.splitStereo.labelBaselineOffset,
-                     QStringLiteral("R"));
 }
 
 

@@ -5,9 +5,13 @@
 
 #include "BlueprintCanvasWidget.h"
 #include "BlueprintVisibilityMenu.h"
+#include "RouteCanvasWidget.h"
 #include "Core/FontManager.h"
+#include "Core/PropertyEditSession.h"
+#include "Core/QtControlSkin.h"
 #include "Core/ThemeAssetCatalog.h"
 #include "Core/ThemeManager.h"
+#include "Widgets/Common/ToolBarComboBox.h"
 #include "Widgets/Meter/MeterPanel.h"
 
 #include <QAction>
@@ -19,6 +23,7 @@
 #include <QMenu>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QSettings>
 #include <QToolButton>
 
 #include <algorithm>
@@ -31,6 +36,8 @@ BlueprintPanel::BlueprintPanel(QWidget* parent)
     setObjectName(QStringLiteral("BlueprintPanel"));
     setAttribute(Qt::WA_StyledBackground);
     canvas_ = new BlueprintCanvasWidget(this);
+    routeCanvas_ = new RouteCanvasWidget(this);
+    if (QSettings().value(QStringLiteral("Blueprint/Mode")) == QLatin1String("Route")) mode_ = Mode::Route;
 
     auto* toolbar = new QFrame(this);
     toolbar_ = toolbar;
@@ -67,6 +74,7 @@ BlueprintPanel::BlueprintPanel(QWidget* parent)
     connect(modes, &QButtonGroup::idClicked, canvas_, [this](int index) {
         canvas_->setInteractionMode(index == 0 ? BlueprintCanvasView::InteractionMode::Select
                                              : BlueprintCanvasView::InteractionMode::Pan);
+        routeCanvas_->setInteractionMode(canvas_->interactionMode());
     });
     connect(canvas_, &BlueprintCanvasView::interactionModeChanged, this, syncMode);
 
@@ -87,13 +95,26 @@ BlueprintPanel::BlueprintPanel(QWidget* parent)
     connect(snapButton_, &QToolButton::toggled, canvas_, &BlueprintCanvasWidget::setGridSnapEnabled);
     connect(canvas_, &BlueprintCanvasWidget::gridSnapEnabledChanged, snapButton_, &QToolButton::setChecked);
 
+    modeSelector_ = new ToolBarComboBox(toolbar);
+    modeSelector_->setObjectName(QStringLiteral("BlueprintModeSelector"));
+    modeSelector_->setAccessibleName(tr("Blueprint Mode"));
+    modeSelector_->setToolTip(tr("Blueprint Mode"));
+    modeSelector_->setFocusPolicy(Qt::TabFocus); // like the tool buttons, a click does not take the keyboard
+    modeSelector_->setSizeAdjustPolicy(QComboBox::AdjustToContents);
+    QtControlSkin::setPopupIconColumn(modeSelector_, PopupIconColumn::Reserved);
+    modeSelector_->addItem(tr("Route Mode"), static_cast<int>(Mode::Route));
+    modeSelector_->addItem(tr("Signal Chain Mode"), static_cast<int>(Mode::SignalChain));
+    connect(modeSelector_, &QComboBox::currentIndexChanged, this,
+            [this](int index) { setMode(static_cast<Mode>(modeSelector_->itemData(index).toInt())); });
+
     filterMenu_ = new QMenu(tr("Viewport Filter"), this);
     filterMenu_->setObjectName(QStringLiteral("BlueprintViewportFilterMenu"));
     filterMenu_->installEventFilter(this);
     filterSoundsAction_ = filterMenu_->addAction(tr("Filter Out All Sounds"));
     filterSoundsAction_->setObjectName(QStringLiteral("BlueprintFilterSoundsAction"));
     filterSoundsAction_->setCheckable(true);
-    connect(filterSoundsAction_, &QAction::toggled, canvas_, &BlueprintCanvasWidget::setSoundsFiltered);
+    const auto filterSounds = [this](bool filtered) { canvas()->setSoundsFiltered(filtered); };
+    connect(filterSoundsAction_, &QAction::toggled, this, filterSounds);
     filterButton_ = new QToolButton(toolbar);
     filterButton_->setObjectName(QStringLiteral("BlueprintViewportFilterButton"));
     filterButton_->setText(tr("Viewport Filter"));
@@ -105,6 +126,7 @@ BlueprintPanel::BlueprintPanel(QWidget* parent)
         filterButton_->setChecked(canvas_->soundsFiltered());
     });
     connect(canvas_, &BlueprintCanvasWidget::viewportFilterChanged, this, &BlueprintPanel::syncFilter_);
+    connect(routeCanvas_, &RouteCanvasWidget::soundsFilteredChanged, this, filterSounds);
 
     visibilityMenu_ = new BlueprintVisibilityMenu(this);
     visibilityMenu_->installEventFilter(this);
@@ -118,10 +140,10 @@ BlueprintPanel::BlueprintPanel(QWidget* parent)
     connect(visibilityMenu_, &QMenu::aboutToHide, this, [this]() {
         visibilityButton_->setChecked(canvas_->nodeContentFields() != kAllNodeContentFields);
     });
-    connect(visibilityMenu_, &BlueprintVisibilityMenu::fieldsToggled, canvas_,
+    connect(visibilityMenu_, &BlueprintVisibilityMenu::fieldsToggled, this,
             [this](NodeContentFields fields) {
         const auto current = canvas_->nodeContentFields();
-        canvas_->setNodeContentFields((current & fields) == fields
+        canvas()->setNodeContentFields((current & fields) == fields
             ? current & ~fields : current | fields);
     });
     for (auto* button : {filterButton_, visibilityButton_}) {
@@ -141,21 +163,26 @@ BlueprintPanel::BlueprintPanel(QWidget* parent)
     syncFilter_();
     syncVisibility_();
     connect(canvas_, &BlueprintCanvasWidget::nodeContentFieldsChanged, this, &BlueprintPanel::syncVisibility_);
-    auto* separator = new QFrame(toolbar);
-    separator->setObjectName(QStringLiteral("BlueprintToolSeparator"));
-    ThemeManager::instance().bindMetrics(separator, [separator](const ThemeMetrics& metrics) {
-        separator->setFixedSize(metrics.borderWidth, metrics.control.smallIconExtent);
-    });
     auto* toolLayout = new QHBoxLayout(toolbar);
     ThemeLayout::margins(toolLayout, ThemeLayout::Space::Panel, ThemeLayout::Space::Tight, ThemeLayout::Space::Panel, ThemeLayout::Space::Tight);
     ThemeLayout::spacing(toolLayout, ThemeLayout::Space::Tight);
+    const auto addSeparator = [toolbar, toolLayout] {
+        auto* separator = new QFrame(toolbar);
+        separator->setObjectName(QStringLiteral("BlueprintToolSeparator"));
+        ThemeManager::instance().bindMetrics(separator, [separator](const ThemeMetrics& metrics) {
+            separator->setFixedSize(metrics.borderWidth, metrics.control.smallIconExtent);
+        });
+        ThemeLayout::addSpacing(toolLayout, ThemeLayout::Space::Control);
+        toolLayout->addWidget(separator);
+        ThemeLayout::addSpacing(toolLayout, ThemeLayout::Space::Control);
+    };
     toolLayout->addWidget(selectButton_);
     toolLayout->addWidget(panButton_);
-    ThemeLayout::addSpacing(toolLayout, ThemeLayout::Space::Control);
-    toolLayout->addWidget(separator);
-    ThemeLayout::addSpacing(toolLayout, ThemeLayout::Space::Control);
+    addSeparator();
     toolLayout->addWidget(snapButton_);
     toolLayout->addStretch();
+    toolLayout->addWidget(modeSelector_);
+    addSeparator();
     toolLayout->addWidget(filterButton_);
     toolLayout->addWidget(visibilityButton_);
     for (auto* button : {selectButton_, panButton_, snapButton_, filterButton_, visibilityButton_})
@@ -175,10 +202,11 @@ BlueprintPanel::BlueprintPanel(QWidget* parent)
 
     resetButton_ = new QToolButton(statusBar);
     resetButton_->setText(tr("Reset Layout"));
-    resetButton_->setToolTip(tr("Reset node positions to auto layout"));
     resetButton_->setCursor(Qt::PointingHandCursor);
-    connect(resetButton_, &QToolButton::clicked,
-            canvas_, &BlueprintCanvasWidget::resetNodeLayout);
+    connect(resetButton_, &QToolButton::clicked, this, [this] {
+        if (mode_ == Mode::Route) routeCanvas_->resetLayout();
+        else canvas_->resetNodeLayout();
+    });
 
     zoomButton_ = new QToolButton(statusBar);
     zoomButton_->setObjectName(QStringLiteral("BlueprintZoomButton"));
@@ -196,20 +224,21 @@ BlueprintPanel::BlueprintPanel(QWidget* parent)
 
     auto* zoomMenu = new QMenu(zoomButton_);
     QAction* fitAct = zoomMenu->addAction(tr("Zoom to Fit"));
-    connect(fitAct, &QAction::triggered,
-            canvas_, &BlueprintCanvasWidget::zoomToFit);
+    connect(fitAct, &QAction::triggered, this, [this] {
+        if (mode_ == Mode::Route) routeCanvas_->zoomToFit();
+        else canvas_->zoomToFit();
+    });
     zoomMenu->addSeparator();
     for (int pct : {10, 20, 25, 40, 50, 75, 100, 125, 150, 200, 400}) {
         QAction* act = zoomMenu->addAction(QStringLiteral("%1%").arg(pct));
-        connect(act, &QAction::triggered, canvas_, [this, pct]() {
-            canvas_->setZoomFactor(pct / 100.0);
+        connect(act, &QAction::triggered, this, [this, pct]() {
+            activeCanvas_()->setZoomFactor(pct / 100.0);
         });
     }
     zoomButton_->setMenu(zoomMenu);
     zoomButton_->setText(QStringLiteral("400%"));
     zoomButton_->ensurePolished();
     zoomButton_->setFixedWidth(zoomButton_->sizeHint().width());
-    zoomButton_->setText(QStringLiteral("100%"));
 
     auto* barLayout = new QHBoxLayout(statusBar);
     barLayout->setContentsMargins(0, 0, 0, 0);
@@ -228,6 +257,7 @@ BlueprintPanel::BlueprintPanel(QWidget* parent)
     layout->addWidget(meter_, 0, 0, 2, 1);
     layout->addWidget(toolbar, 0, 1);
     layout->addWidget(canvas_, 1, 1);
+    layout->addWidget(routeCanvas_, 1, 1);
     layout->addWidget(statusBar, 2, 0, 1, 2);
     layout->setRowStretch(1, 1);
     layout->setColumnStretch(1, 1);
@@ -248,13 +278,114 @@ BlueprintPanel::BlueprintPanel(QWidget* parent)
     connect(meter_, &MeterPanel::embeddedHeaderHeightChanged, this, &BlueprintPanel::updateHeaderHeight_);
     positionMeterHandle_();
 
-    connect(canvas_, &BlueprintCanvasView::zoomChanged,
-            this, &BlueprintPanel::updateZoomText_);
+    connect(canvas_, &BlueprintCanvasView::zoomChanged, this, &BlueprintPanel::updateZoomText_);
+    connect(routeCanvas_, &BlueprintCanvasView::zoomChanged, this, &BlueprintPanel::updateZoomText_);
+    connect(canvas_, &BlueprintCanvasWidget::nodeSelected, this, [this](const QUuid& object) {
+        routeCanvas_->setSelectedProjectItems(canvas_->selectedProjectItems());
+        emit nodeSelected(object);
+    });
+    connect(routeCanvas_, &RouteCanvasWidget::nodeSelected, this, [this](const QUuid& object) {
+        canvas_->setSelectedProjectItems(routeCanvas_->selectedProjectItems());
+        emit nodeSelected(object);
+    });
+    connect(canvas_, &BlueprintCanvasWidget::selectionCleared, this, [this] {
+        routeCanvas_->setSelectedProjectItems({});
+        emit selectionCleared();
+    });
+    connect(routeCanvas_, &RouteCanvasWidget::selectionCleared, this, [this] {
+        canvas_->setSelectedProjectItems({});
+        emit selectionCleared();
+    });
+    connect(canvas_, &BlueprintCanvasWidget::nodeDoubleClicked, this, &BlueprintPanel::nodeDoubleClicked);
+    connect(routeCanvas_, &RouteCanvasWidget::nodeDoubleClicked, this, &BlueprintPanel::nodeDoubleClicked);
+    connect(canvas_, &BlueprintCanvasWidget::auditionTargetLockRequested,
+            this, &BlueprintPanel::auditionTargetLockRequested);
+    connect(routeCanvas_, &RouteCanvasWidget::auditionTargetLockRequested,
+            this, &BlueprintPanel::auditionTargetLockRequested);
+    showMode_();
+}
+
+BlueprintCanvasWidget* BlueprintPanel::canvas() const
+{
+    canvas_->catchUp();
+    return canvas_;
+}
+
+BlueprintCanvasView* BlueprintPanel::activeCanvas_() const
+{
+    return mode_ == Mode::Route ? static_cast<BlueprintCanvasView*>(routeCanvas_) : canvas_;
+}
+
+void BlueprintPanel::showMode_()
+{
+    const bool route = mode_ == Mode::Route;
+    modeSelector_->setCurrentIndex(modeSelector_->findData(static_cast<int>(mode_)));
+    ContextInfo::tag(modeSelector_, ContextTopic::forPanel(route ? QStringLiteral("blueprint.routeMode")
+                                                                : QStringLiteral("blueprint.signalChainMode")));
+    canvas_->setRefreshSuspended(route);
+    canvas_->setVisible(!route);
+    routeCanvas_->setVisible(route);
+    snapButton_->setEnabled(!route); // Route Mode places everything itself
+    resetButton_->setToolTip(route ? tr("Collapse all objects, expand all Buses and close their fields")
+                                   : tr("Reset node positions to auto layout"));
+    updateZoomText_();
+}
+
+void BlueprintPanel::setMode(Mode mode)
+{
+    if (mode_ == mode) return;
+    PropertyEditSession::finishAllActive(true);
+    const bool focused = activeCanvas_()->hasFocus();
+    mode_ = mode;
+    QSettings().setValue(QStringLiteral("Blueprint/Mode"),
+        mode == Mode::Route ? QStringLiteral("Route") : QStringLiteral("SignalChain"));
+    showMode_();
+    if (focused) activeCanvas_()->setFocus(Qt::OtherFocusReason);
+    const auto* item = routeCanvas_->leadItem();
+    if (!item) return;
+    if (mode == Mode::Route) routeCanvas_->centerOnItem(*item);
+    else canvas_->centerOnItem(*item);
+}
+
+bool BlueprintPanel::focusItem(ProjectItem* item)
+{
+    if (mode_ == Mode::Route) {
+        if (!routeCanvas_->focusItem(item)) return false;
+        canvas_->setSelectedProjectItems({item});
+    } else {
+        if (!canvas_->focusItem(item)) return false;
+        routeCanvas_->setSelectedProjectItems({item});
+    }
+    return true;
+}
+
+QList<ProjectItem*> BlueprintPanel::selectedProjectItems() const
+{
+    return mode_ == Mode::Route ? routeCanvas_->selectedProjectItems() : canvas_->selectedProjectItems();
+}
+
+void BlueprintPanel::setSelectedProjectItems(const QList<ProjectItem*>& items)
+{
+    canvas_->setSelectedProjectItems(items);
+    routeCanvas_->setSelectedProjectItems(items);
+}
+
+void BlueprintPanel::setAuditionTarget(const QUuid& guid, bool locked)
+{
+    canvas_->setAuditionTarget(guid, locked);
+    routeCanvas_->setAuditionTarget(guid, locked);
 }
 
 void BlueprintPanel::refreshIcons_()
 {
     auto& theme = ThemeManager::instance();
+    const auto refreshMode = [&](Mode mode, const char* asset) {
+        const ThemeAssetVariant variant{modeSelector_->iconSize(), modeSelector_->devicePixelRatioF(), 0, QColor()};
+        modeSelector_->setItemIcon(modeSelector_->findData(static_cast<int>(mode)),
+                                   theme.resolveIcon(QString::fromLatin1(asset), variant).icon);
+    };
+    refreshMode(Mode::Route, ThemeAssetIds::BlueprintRouteMode);
+    refreshMode(Mode::SignalChain, ThemeAssetIds::BlueprintSignalChainMode);
     const auto refresh = [&theme](QToolButton* button, const char* asset) {
         const ThemeAssetVariant variant{button->iconSize(), button->devicePixelRatioF(), 0,
             button->isChecked() ? theme.colors().activated : QColor()};
@@ -270,12 +401,14 @@ void BlueprintPanel::refreshIcons_()
 void BlueprintPanel::syncVisibility_()
 {
     const auto fields = canvas_->nodeContentFields();
+    routeCanvas_->setNodeContentFields(fields);
     visibilityMenu_->setFields(fields);
     visibilityButton_->setChecked(fields != kAllNodeContentFields || visibilityMenu_->isVisible());
 }
 
 void BlueprintPanel::syncFilter_()
 {
+    routeCanvas_->setSoundsFiltered(canvas_->soundsFiltered());
     filterSoundsAction_->setChecked(canvas_->soundsFiltered());
     filterButton_->setChecked(canvas_->soundsFiltered() || filterMenu_->isVisible());
 }
@@ -302,7 +435,9 @@ void BlueprintPanel::positionMeterHandle_()
     const QRect meter = meter_->geometry();
     meterResizeHandle_->setGeometry(meter.right() + 1 - 3, meter.top(), 6, meter.height());
     meterResizeHandle_->raise();
-    canvas_->setNavigationViewportMargins(QMargins(meterResizeHandle_->isHidden() ? 0 : 3, 0, 0, 0));
+    const QMargins margins(meterResizeHandle_->isHidden() ? 0 : 3, 0, 0, 0);
+    canvas_->setNavigationViewportMargins(margins);
+    routeCanvas_->setNavigationViewportMargins(margins);
 }
 
 bool BlueprintPanel::eventFilter(QObject* watched, QEvent* event)
@@ -352,11 +487,9 @@ bool BlueprintPanel::eventFilter(QObject* watched, QEvent* event)
     return QWidget::eventFilter(watched, event);
 }
 
-void BlueprintPanel::updateZoomText_(double factor)
+void BlueprintPanel::updateZoomText_()
 {
-    if (zoomButton_ != nullptr) {
-        zoomButton_->setText(QStringLiteral("%1%").arg(qRound(factor * 100.0)));
-    }
+    zoomButton_->setText(QStringLiteral("%1%").arg(qRound(activeCanvas_()->zoomFactor() * 100.0)));
 }
 
 }

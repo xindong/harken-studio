@@ -33,7 +33,7 @@ const std::array<ThemeMetricToken, 18>& themeMetricTokens()
          QT_TRANSLATE_NOOP("harken::studio::AppearancePage", "Sets the left and right margins around content at the bottom of the startup window."),
          0, &Metrics::spacingXLarge},
         {"radius.compact", radius, QT_TRANSLATE_NOOP("harken::studio::AppearancePage", "Compact"),
-         QT_TRANSLATE_NOOP("harken::studio::AppearancePage", "Rounds flat icon buttons and slider grooves."),
+         QT_TRANSLATE_NOOP("harken::studio::AppearancePage", "Rounds flat icon buttons, the Blueprint mode selector, and slider grooves."),
          0, &Metrics::radiusCompact},
         {"radius.small", radius, QT_TRANSLATE_NOOP("harken::studio::AppearancePage", "Small"),
          QT_TRANSLATE_NOOP("harken::studio::AppearancePage", "Rounds tool buttons, menu-bar items, and the top corners of tabs."),

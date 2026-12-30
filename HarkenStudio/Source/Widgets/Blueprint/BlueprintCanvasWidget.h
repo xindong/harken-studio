@@ -38,12 +38,12 @@ class QMouseEvent;
 class QWidget;
 class QPainter;
 class QGraphicsPathItem;
-class QLabel;
 class QVariantAnimation;
 
 namespace harken::studio {
 class SignalPathGainEditSession;
 class ToastPresenter;
+class ConnectHint;
 struct SignalPathConnectPlan;
 
 struct ProjectData;
@@ -68,18 +68,21 @@ public:
     ContextTopic contextTopicAt(const QPoint& pos) const override;
 
     void rebuildFromProject();
+    // While suspended, changes are left for the next `catchUp()`.
+    void setRefreshSuspended(bool suspended);
+    void catchUp();
 
     void useSignalChain(ProjectItem* item);
     void useSignalChain(ProjectItem* item, const PlacementContext& placement);
     void useSignalPaths(const ProjectData& project, SignalPathGraph graph);
     bool focusItem(ProjectItem* item, const PlacementContext* placement = nullptr);
+    // Keeps the zoom. An object that is not shown is where the nearest shown one above it is.
+    void centerOnItem(const ProjectItem& item);
     bool pingProjectItem(ProjectItem* item);
     void setAuditionTarget(const QUuid& guid, bool locked);
     void setNavigationViewportMargins(const QMargins& margins);
     QList<ProjectItem*> selectedProjectItems() const;
-    void setSelectedProjectItems(const QList<ProjectItem*>& items,
-                                 const PlacementContext* placement = nullptr);
-    std::optional<PlacementContext> selectedPlacementContext() const;
+    void setSelectedProjectItems(const QList<ProjectItem*>& items);
     IBlueprintSource::Scope currentScope() const;
 
     void useSignalChainForBus(const QUuid& busGuid);
@@ -244,6 +247,7 @@ private:
     bool pathRefreshPending_ = false;
     bool pathContentOnlyRefresh_ = false;
     bool pathRefreshScheduled_ = false;
+    bool refreshSuspended_ = false;
     QSet<size_t> pathContentRefreshNodes_;
     std::vector<QSizeF> pathNodeLayoutSizes_;
     bool chainRefreshPending_ = false;
@@ -305,8 +309,6 @@ private:
     void refreshContentPresentations_();
     void installNodeEditor_(NodeItem* node, const BlueprintNodeDesc& desc);
     void installGainEditor_(NodeItem* node);
-    ContextTopic contentFieldTopic_(NodeContentField field, ProjectItem* item) const;
-    void tagContentEditor_(NodeContentEditor* editor, ProjectItem* item);
     ProjectItem* routeGainTopicItem_(size_t edgeIndex) const;
     void refreshNodeContent_(ProjectItem* item, const QString& propertyName);
     void refreshOutputVolumePreview_(ProjectItem* item, const DefinitionFieldGroups& groups);
@@ -319,9 +321,7 @@ private:
     void populateNodeContextMenu_(QMenu& menu, NodeItem* node);
     PathEdgeKey signalPathEdgeKey_(size_t index) const;
     void setSignalPathEdgeSelected_(size_t index, bool selected);
-    bool signalPathEdgeDeletable_(size_t index) const;
     std::vector<size_t> selectedSignalPathEdges_(bool deletableOnly) const;
-    void populateCreationMenu_(QMenu& menu, const QPointF& position);
     void showCreatedItem_(ProjectItem* item, std::optional<QPointF> position);
 
     void paintLocationPing_(QPainter* painter);
@@ -352,8 +352,7 @@ private:
     bool dragAddsSend_ = false;
     QPoint connectStartPosition_;
     QPoint connectPosition_;
-    QLabel* connectHint_ = nullptr;
-    QString connectHintText_;
+    ConnectHint* connectHint_ = nullptr;
     NodeItem* nodeDragOrigin_ = nullptr;
     QPoint nodeDragStart_;
     QUuid selectionClickObjectGuid_;
@@ -368,7 +367,6 @@ private:
     QString connectPreviewText_(const NodeItem* target, const SignalPathConnectPlan& plan) const;
     void beginConnectionDrag_(const QPoint& position);
     void updateConnectPreview_(const QPoint& position);
-    void positionConnectHint_();
     void updateNodeDropPreview_(const QPoint& position);
     void restoreNodeDragPositions_();
     void cancelConnection_();

@@ -20,15 +20,6 @@ QString colorValue(const QColor& color)
     return color.name(QColor::HexArgb).toUpper();
 }
 
-QString rgba(const QColor& color, qreal opacity)
-{
-    return QStringLiteral("rgba(%1, %2, %3, %4)")
-        .arg(color.red())
-        .arg(color.green())
-        .arg(color.blue())
-        .arg(QString::number(color.alphaF() * opacity, 'g', 6));
-}
-
 }
 
 QtAdsThemeAdapter::QtAdsThemeAdapter(ThemeSnapshotPtr snapshot)
@@ -259,7 +250,7 @@ ads--CResizeHandle {
     result.replace(QStringLiteral("@INACTIVE_TAB_TEXT@"), colorValue(colors.textSecondary));
     result.replace(QStringLiteral("@TEXT_PRIMARY@"), colorValue(colors.textPrimary));
     result.replace(QStringLiteral("@CLOSE_BUTTON_HOVER@"), colorValue(colors.error));
-    result.replace(QStringLiteral("@DROP_OVERLAY@"), rgba(colors.activated, style.dropOverlayOpacity));
+    result.replace(QStringLiteral("@DROP_OVERLAY@"), colorValue(colors.dropTargetOverlay));
     result.replace(QStringLiteral("@HIGHLIGHT_STOPS@"), highlightLineStyleStops(colors.highlightFirst, colors.highlightSecond));
 
     const auto number = [&result](const char* token, int value) {

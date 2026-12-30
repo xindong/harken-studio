@@ -339,7 +339,6 @@ TimelineStyleView TimelineCanvas::styleView() const
     const auto snapshot = ThemeManager::instance().snapshot();
     style.canvasBackground = snapshot->ui.colors.canvasBackground;
     style.canvasBorder = snapshot->domains.timeline.border;
-    style.placeholderText = snapshot->ui.colors.textSecondary;
     style.axisText = snapshot->ui.colors.textSecondary;
     style.timeline = snapshot->domains.timeline;
     style.music = snapshot->domains.music;
@@ -534,7 +533,6 @@ TimelineRenderData TimelineCanvas::buildRenderData(const QRect& exposed, bool li
             TimelineClipItem item;
             fillClipItem(item, clip.laneIndex, clipIndex, area, clip.guid, start,
                          clip.duration);
-            item.residual = false;
             item.state = TimelineClipVisualState::Selected;
             data.clipItems.append(item);
         }

@@ -142,8 +142,6 @@ TEST(ThemeManager, UserScaleIsDerivedFromTheThemeWithoutAccumulation)
             EXPECT_EQ(fonts.getFont(active, role).pointSizeF(),
                       fonts.getFont(base, role).pointSizeF() * scale);
         }
-        for (int overrideSize : {6, 24})
-            EXPECT_EQ(fonts.getFont(harken::studio::FontRole::Body, overrideSize).pointSizeF(), overrideSize * scale);
         EXPECT_EQ(editor.font().pointSizeF(), fonts.getFont(active, harken::studio::FontRole::Body).pointSizeF());
         EXPECT_EQ(editor.selectedText(), QStringLiteral("finis"));
         EXPECT_EQ(active->ui.metrics.controlHeight, qRound(base->ui.metrics.controlHeight * scale));
@@ -183,7 +181,6 @@ TEST(ThemeManager, ScalingPreservesNonSpatialThemeValuesAndAutomaticRecipeBounds
               base.domains.meter.peakMeter.metrics.gradientErrorStop);
     EXPECT_EQ(scaled.domains.waveform.amplitudeScale, base.domains.waveform.amplitudeScale);
     EXPECT_EQ(scaled.domains.waveform.staticMode, base.domains.waveform.staticMode);
-    EXPECT_EQ(scaled.thirdParty.qtAds.dropOverlayOpacity, base.thirdParty.qtAds.dropOverlayOpacity);
     EXPECT_EQ(scaled.ui.recipes.entries.first().items.first().minimum, -1);
     EXPECT_EQ(scaled.ui.recipes.entries.first().items.first().maximum, -1);
     EXPECT_EQ(scaled.ui.recipes.entries.first().items.first().preferred, qRound(17 * 1.75));
@@ -312,8 +309,10 @@ TEST(ThemeManager, TypographyInheritsSharedFamilyWeightAndBodySize)
         EXPECT_EQ(font.stretch(), QFont::Unstretched);
         EXPECT_EQ(font.letterSpacing(), 0);
         EXPECT_EQ(font.wordSpacing(), 0);
-        EXPECT_EQ(fonts.getFont(snapshot, role, harken::studio::FontEmphasis::Strong).weight(),
-                  theme.ui.typography.title.weight);
+        const auto strong = fonts.getFont(snapshot, role, harken::studio::FontEmphasis::Strong);
+        EXPECT_EQ(strong.weight(), font.weight() + 300);
+        EXPECT_EQ(strong.family(), font.family());
+        EXPECT_EQ(strong.pointSizeF(), font.pointSizeF());
     }
     EXPECT_EQ(fonts.getFont(snapshot, harken::studio::FontRole::Caption).weight(), body.weight());
     EXPECT_EQ(fonts.getFont(snapshot, harken::studio::FontRole::Mono).weight(), body.weight());

@@ -33,7 +33,6 @@ AppSettings::AppSettings(QObject* parent)
           SettingsStorageFactory::StorageType::QSettings,
           "HarkenSound", "HarkenStudio"))
 {
-    panelFontSizes_.fill(DEFAULT_FONT_SIZE);
     load();
 }
 
@@ -52,23 +51,6 @@ void AppSettings::load()
     globalUIZoomLevel_ = zoomLevelForScale(
         storage_->value("GlobalUIScale", DEFAULT_GLOBAL_SCALE).toDouble());
     
-    PanelRegistry::forEach([this](const PanelInfo& panel) {
-        const QString key = QStringLiteral("PanelFontSizePt_%1").arg(panel.key);
-        int fontSize = storage_->value(key, 0).toInt();
-        if (!storage_->contains(key)) {
-            const std::array<int, PanelRegistry::PANEL_COUNT> previousDefaults{13, 12, 12, 11, 11, 12, 12};
-            QString previousKey = QStringLiteral("PanelFontSize_%1").arg(panel.key);
-            if (panel.id == PanelId::Assistant && !storage_->contains(previousKey))
-                previousKey = QStringLiteral("PanelFontSize_ai_assistant");
-            const int previousDefault = previousDefaults[static_cast<size_t>(panel.id)];
-            fontSize = storage_->value(previousKey, previousDefault).toInt();
-            if (fontSize == previousDefault) fontSize = 0;
-            else if (panel.id == PanelId::Assistant) fontSize = qRound(fontSize * 0.75);
-        }
-        if (fontSize != 0) fontSize = qBound(MIN_FONT_SIZE, fontSize, MAX_FONT_SIZE);
-        panelFontSizes_[static_cast<size_t>(panel.id)] = fontSize;
-    });
-
     language_ = storage_->value("Language", QStringLiteral("en")).toString();
 
     storage_->endGroup();
@@ -88,12 +70,6 @@ void AppSettings::save()
     
     storage_->setValue("GlobalUIScale", globalUIScale());
     
-    PanelRegistry::forEach([this](const PanelInfo& panel) {
-        QString key = QStringLiteral("PanelFontSizePt_%1").arg(panel.key);
-        int fontSize = panelFontSizes_[static_cast<size_t>(panel.id)];
-        storage_->setValue(key, fontSize);
-    });
-
     storage_->setValue("Language", language_);
 
     storage_->endGroup();
@@ -192,64 +168,15 @@ void AppSettings::setLanguage(const QString& code)
     }
 }
 
-int AppSettings::panelFontSize(PanelId panelId) const
-{
-    if (panelId == PanelId::Count) {
-        return DEFAULT_FONT_SIZE;
-    }
-    return panelFontSizes_[static_cast<size_t>(panelId)];
-}
-
-void AppSettings::setPanelFontSize(PanelId panelId, int size)
-{
-    if (panelId == PanelId::Count) {
-        return;
-    }
-    
-    if (size != 0) size = qBound(MIN_FONT_SIZE, size, MAX_FONT_SIZE);
-    
-    size_t index = static_cast<size_t>(panelId);
-    if (panelFontSizes_[index] != size)
-    {
-        panelFontSizes_[index] = size;
-        emit fontSizeChanged(panelId, size);
-        emit fontSizeChangedLegacy(PanelRegistry::key(panelId), size);
-        emit settingsChanged();
-    }
-}
-
-int AppSettings::effectiveFontSize(PanelId panelId) const
-{
-    int baseSize = panelFontSize(panelId);
-    if (baseSize == 0) return 0;
-    
-    return qRound(baseSize * globalUIScale() / 100.0);
-}
-
-int AppSettings::defaultFontSize(PanelId)
-{
-    return DEFAULT_FONT_SIZE;
-}
-
 void AppSettings::resetToDefaults()
 {
     globalUIZoomLevel_ = 0;
     developerMode_ = false;
     language_ = QStringLiteral("en");
 
-    PanelRegistry::forEach([this](const PanelInfo& panel) {
-        panelFontSizes_[static_cast<size_t>(panel.id)] = DEFAULT_FONT_SIZE;
-    });
-
     emit globalUIScaleChanged(globalUIScale());
     emit developerModeChanged(developerMode_);
     emit languageChanged(language_);
-    
-    PanelRegistry::forEach([this](const PanelInfo& panel) {
-        int fontSize = panelFontSizes_[static_cast<size_t>(panel.id)];
-        emit fontSizeChanged(panel.id, fontSize);
-        emit fontSizeChangedLegacy(panel.key, fontSize);
-    });
     
     emit settingsChanged();
     

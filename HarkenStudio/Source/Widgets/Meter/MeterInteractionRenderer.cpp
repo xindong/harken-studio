@@ -16,11 +16,6 @@ void MeterInteractionRenderer::render(QPainter& painter,
     if (!overlay.visible)
         return;
 
-    painter.setPen(QPen(style.colors.accentGuide,
-                        style.metrics.accentGuideLineWidth));
-    for (const QLineF& guide : overlay.accentGuides)
-        painter.drawLine(guide);
-
     painter.setPen(QPen(style.colors.crosshair,
                         style.metrics.crosshairLineWidth));
     painter.drawLine(QPointF(overlay.position.x(), overlay.plotBounds.top()),

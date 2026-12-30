@@ -15,18 +15,18 @@ namespace harken::studio {
 
 struct WaveformPeakData;
 
-enum class WaveColorMode {
-    Static,
-    ColorMap
-};
+inline QColor trimmedRangeFill(QColor background)
+{
+    background.setAlphaF(background.alphaF() * 178 / 255.0);
+    return background;
+}
 
-enum class WaveChannelSource {
-    Mono,
-    Left,
-    Right,
-    Mid,
-    Side
-};
+inline QColor selectedRangeFill(const WaveformStyle& style)
+{
+    QColor fill = style.trimHandle;
+    fill.setAlphaF(fill.alphaF() * ThemeSoftTintAlpha / 255.0);
+    return fill;
+}
 
 enum class WaveformSourceExtent {
     FullFile,
@@ -35,8 +35,6 @@ enum class WaveformSourceExtent {
 
 struct WaveformRenderOptions
 {
-    WaveColorMode colorMode = WaveColorMode::Static;
-    WaveChannelSource channel = WaveChannelSource::Mono;
     QColor accentColor;
     int channelIndex = -1;
     double startFrame = 0.0;
@@ -57,29 +55,11 @@ public:
                        const WaveformStyle& style,
                        const WaveformRenderOptions& options = {});
 
-    static void renderSplitStereo(QPainter& painter,
-                                  const QRect& rect,
-                                  const WaveformPeakData& data,
-                                  const WaveformStyle& style,
-                                  WaveColorMode colorMode = WaveColorMode::Static,
-                                  double amplitudeExponent = 1.0);
-
     static void drawDbScale(QPainter& painter, const QRect& rect,
                             const WaveformStyle& style, double amplitudeExponent = 1.0);
 
     static AmplitudeScale amplitudeScale(const WaveformStyle& style,
                                          double exponent = 1.0);
-
-private:
-    struct ResolvedChannel {
-        int ch = 0;
-        bool isMono = true;
-        bool isMidSide = false;
-        int msChannel = 0;
-    };
-    static ResolvedChannel resolveChannel(WaveChannelSource source,
-                                           uint32_t numChannels,
-                                           bool hasMidSideData);
 };
 
 }
