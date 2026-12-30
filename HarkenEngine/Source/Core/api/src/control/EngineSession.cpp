@@ -1276,7 +1276,7 @@ VnResult harken::detail::PostActionWithValidation(
         const harken::VoiceManager::Batch voiceBatch(engine->voiceManager);
         if (position) trace.MarkUnreplayable();
         const auto result = SubmitImmediateAction(engine, desc, outFiring, validator, context,
-                                                  request, ownerPackStableId, trace, position);
+                                                  request, ownerPackStableId, trace, position, observation);
         if (result == VN_OK && !engine->runtimeRecreateRequired)
             engine->AcceptSourceCommandPublications();
         if (journalCall) {
