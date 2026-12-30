@@ -14,7 +14,7 @@ and this package adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- Unity startup uses automatic render capacity and ignores saved **Max Voices** values. The selected platform Pack defines playback limits. Code that passes an explicit capacity to the low-level engine API keeps its existing behavior.
+- Unity startup uses automatic render capacity and ignores saved **Max Voices** values. When the selected platform Packs include a voice limit table, the engine applies its limits. Packs without this table keep their previous behavior. Code that passes an explicit capacity to the low-level engine API keeps its existing behavior.
 
 - `HarkenEditorCatalog.RefreshPlatformDirectory(root, platformName, basePlatform, language)` refreshes a directory by platform name. The released `RefreshPlatform` overload still takes a platform ID as its second argument. Code written against the unreleased four-argument, name-based overload should call `RefreshPlatformDirectory` to keep its platform and language selection.
 

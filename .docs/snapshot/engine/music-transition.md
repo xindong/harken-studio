@@ -1,13 +1,17 @@
 # 互动音乐交接与验收
 
-## Studio 如何写入音乐分区
+当前 Studio 导出的 Init 和内容 Pack 都使用 V21 定义分区，见 [Studio 分区版本](../../../HarkenStudio/Source/Tooling/PackBuild/include/harken_studio_build/PackFormatV2.h)。重新导出工程仍会得到 V21。引擎可以加载和试听 V22 音乐分区，当前 Studio 尚未接入这种编排的导出和试听。
+
+以下说明供实现 V22 导出器和试听接入时使用。V21、V22 指定义分区的 `bodyVintage`，与 Pack 文件头的 `formatVersion` 分开。
+
+## V22 音乐分区的输入要求
 
 - 在每个平台解析列表、声部归属和继承后的速度与拍号。Segment 以 Entry 为零，弱起使用负 tick，每四分音符 960 tick。独立段落 Track 的坐标和交接淡变的偏移、时长用纳秒。单独播放声部要通过 isolatedStems 提供所属 Segment 的时间上下文和祖先链。即使父 Container 的播放列表未使用该声部，它的 Action Pack 也能和整个 Segment 的 Pack 一起加载。已加载的祖先必须与声部声明的身份、指纹和时钟一致。
 - 用 MusicProgramView 表达节点、子项、列表行、规则和曲线。规则端点区分 Any、None、Child。列表行的 Repeat 和 Queue 的 Loop 分开，有限次数写总播放次数，无限写 total 为 0、infinite 为 1。Match Live 响应带时间戳的变量写入，evaluationPeriodFrames 保持为 0。
-- 先确定子对象引用和指纹，再由子向父更新 expectedMusicFingerprint 和 ComputeMusicProgramFingerprint。将视图交给 ContainerWorldInstallViewV1.musicProgram，设置 kCurrentWorldBodyVintageV22 和 kWorldCapabilityMusic。用 EncodeCurrentWorldBodyV22 编码整个分区，编码器会验证并写入音乐数据。同一分区不能再写旧 Track、Segment、Container 和 Transition 表。
-- 正式导出时，内容 Pack 使用 V22，Init 使用 V21。用 Vn_ActivateCanonicalPackSetV2 检查同批文件及激活报告。
+- 先确定子对象引用和指纹，再由子向父更新 expectedMusicFingerprint 和 ComputeMusicProgramFingerprint。将视图交给 ContainerWorldInstallViewV1.musicProgram，设置 kCurrentWorldBodyVintageV22 和 kWorldCapabilityMusic。引擎内的 `EncodeCurrentWorldBodyV22` 可用于校验和编码整个分区，导出器的写入布局见 [PackMusicBody.h](../../../HarkenEngine/Schema/Pack/current/PackMusicBody.h)。同一分区不能再写旧 Track、Segment、Container 和 Transition 表。
+- 接入 V22 音乐编排时，内容 Pack 的定义分区使用 V22，Init 的定义分区保持 V21。用 Vn_ActivateCanonicalPackSetV2 检查同批文件及激活报告。
 
-## Studio 如何提交实时试听
+## 引擎接收 V22 实时试听数据的方式
 
 沿用 VnPreview_PrepareProjectV4，在最内层描述符中设置 bodyVintage = 22，body 和 bodyBytes 指向一份完整的 V22 工程数据。复用导出的编排转换，补齐本次试听所需的变量、属性、引用对象和 Action。Preview 不读取 Pack 文件头，也不会另行查找 Init 或其他内容包。总线、音量、发送和效果器仍通过原有的工程描述符提交。
 
@@ -50,4 +54,4 @@ Blend 选择 Fixed 时，按起播时的变量值确定各子对象的增益，�
 
 时间戳为绝对混音帧，未发生的帧为 UINT64_MAX。Complete 表示 Source 结束，可能早于或晚于 Synced。关闭 Post-Exit 后若目标的弱起跨过源的 Exit，源应在 Exit 停止，目标继续，交接点仍落在目标的 Entry。
 
-联合验收时用同批导出的 Init、内容和外置媒体，在 Studio 与 Unity 重放相同的变量序列。逐项核对 18 个案例的声部、拍点、尾音、弱起、取消和定位，补测不同平台列表、常驻与流式切换及长时间循环。引擎宿主的 PCM 回归不能代替这些工程和听感验收。
+Studio 接入 V22 后，联合验收时用同批导出的 Init、内容和外置媒体，在 Studio 与 Unity 重放相同的变量序列。逐项核对 18 个案例的声部、拍点、尾音、弱起、取消和定位，补测不同平台列表、常驻与流式切换及长时间循环。引擎宿主的 PCM 回归不能代替这些工程和听感验收。

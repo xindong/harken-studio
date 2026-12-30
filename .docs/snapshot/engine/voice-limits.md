@@ -2,7 +2,9 @@
 
 一条 Action 可以触发多个 Sound。每个 Sound 到达实际起播帧时独立判断。源文件直接试听、未到点的排程和预读中的媒体都不占名额。
 
-## Pack 写入
+当前 Studio 可以编辑限声设置，导出时尚未写入限声表，试听仍调用 `VnPreview_PrepareProjectV4`。这类无表包保持旧行为，平台不会自动套用 256 声上限。下文说明导出器写入限声表和接入 Preview V5 时需要提供的数据。普通 Sound 的动态调度可通过 `VnConfig` 单独启用。
+
+## 限声表的写入要求
 
 公共定义见 [PackVoiceLimits.h](../../../HarkenEngine/Schema/Pack/current/PackVoiceLimits.h) 和 [PackFile.h](../../../HarkenEngine/Schema/Pack/current/PackFile.h)。目录项为 `HK_PACK_ENTRY_KIND_VOICE_LIMITS`（32），vintage 1，条目 ID 和 relationOrdinal 均为零。启用时 Init 和每个内容包各写一项。整批均无此项时保留旧包行为。禁止混用。整批切回无表时，已排程的声音在起播点仍须通过物理容量检查，尚在播放的旧声也继续占用渲染资源。
 
@@ -57,7 +59,7 @@ config.streamReturnWindowFrames = 8192;
 - 首次从虚态变为可渲染时才判断。已经起播的实例转虚、受压等待或普通流欠载时保留原顺序、名额和初始 Emitter 代次。默认 Emitter 单独成组。等待期间被替换的声音不会回来。
 - 被拒的起播不补播。其余层、选择历史、Queue 的名义时长、音乐 Marker 和交接继续按原时间线推进。仅因业务限制而全拒仍按成功的 firing 查询和释放。
 - `Vn_ActivateCanonicalPackSetV2` 成功发布整批规则。下一音频块按稳定 Sound ID 使用新链。把 5 声改成上限 3 时，改值本身不停声。下一次起播若采用停止最老，会选出 3 个旧声。
-- 试听调用 `VnPreview_PrepareProjectV5`，在嵌套的 `structSize` 填写 V5 的完整大小，传入合并镜像、字节数和 vintage，`reserved0` 为零。镜像只在 Prepare 期间借用。成功后调用 `VnPreview_CommitProject` 或 `VnPreview_CancelProject`。取消和准备失败保留现行规则。
+- 试听需要提交限声表时，调用 `VnPreview_PrepareProjectV5`，在嵌套的 `structSize` 填写 V5 的完整大小，传入合并镜像、字节数和 vintage，`reserved0` 为零。镜像只在 Prepare 期间借用。成功后调用 `VnPreview_CommitProject` 或 `VnPreview_CancelProject`。取消和准备失败保留现行规则。
 
 ## 调用与诊断
 
