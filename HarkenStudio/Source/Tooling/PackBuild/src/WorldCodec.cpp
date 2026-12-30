@@ -230,11 +230,8 @@ struct CurrentWorldBodyImage::Impl {
 
     struct OwnedTransition {
         TransitionProgramViewV1 view{};
-        std::vector<StableAuthoredPathStepV1> downwardPathSteps;
         std::vector<TransitionRuleViewV1> rules;
         void Refresh() noexcept {
-            view.downwardPathStepCount = static_cast<std::uint32_t>(downwardPathSteps.size());
-            view.downwardPathSteps = downwardPathSteps.empty() ? nullptr : downwardPathSteps.data();
             view.ruleCount = static_cast<std::uint32_t>(rules.size());
             view.rules = rules.empty() ? nullptr : rules.data();
         }
@@ -497,11 +494,6 @@ struct PackBodyWriteContainer : PackBodyWriteRow<ContainerProgramViewV3> {
 };
 
 struct PackBodyWriteTransition : PackBodyWriteRow<TransitionProgramViewV1> {
-    bool PreparePath(std::uint64_t count) noexcept {
-        return CountPointer(static_cast<std::uint32_t>(count), value.downwardPathSteps,
-                            kHardPlayablePropertyChildRowCapacity);
-    }
-    const auto& Path(std::uint64_t i) noexcept { return value.downwardPathSteps[i]; }
     bool PrepareRules(std::uint64_t count) noexcept {
         return CountPointer(static_cast<std::uint32_t>(count), value.rules,
                             kHardPlayablePropertyChildRowCapacity);
@@ -571,7 +563,6 @@ struct PackBodyReadState {
     std::uint32_t placements = 0;
     std::uint32_t markers = 0;
     std::uint32_t transitionRules = 0;
-    std::uint32_t transitionPath = 0;
     std::uint64_t actionSteps = 0;
     std::uint32_t bodyVintage = kCurrentWorldShippingBodyVintage;
 
@@ -805,11 +796,6 @@ template <class Owned>
 struct PackBodyReadTransition : PackBodyReadRow<TransitionProgramViewV1> {
     Owned& owned;
     PackBodyReadState& state;
-    bool PreparePath(std::uint64_t count) noexcept {
-        return AddCount(static_cast<std::uint32_t>(count), kHardPlayablePropertyChildRowCapacity, state.transitionPath) &&
-               state.Resize(owned.downwardPathSteps, count, kHardPlayablePropertyChildRowCapacity);
-    }
-    auto& Path(std::uint64_t i) noexcept { return owned.downwardPathSteps[static_cast<std::size_t>(i)]; }
     bool PrepareRules(std::uint64_t count) noexcept {
         return AddCount(static_cast<std::uint32_t>(count), kHardPlayablePropertyChildRowCapacity, state.transitionRules) &&
                state.Resize(owned.rules, count, kHardPlayablePropertyChildRowCapacity);
@@ -1051,15 +1037,16 @@ bool EncodeCurrentWorldBodyImpl(const ContainerWorldInstallViewV1 &world,
                 return false;
             }
         }
+        // Legacy partitions cannot represent music paths or marker-aligned splices.
+        for (std::uint32_t i = 0; i < world.containerCount; ++i) {
+            if (world.containers[i].queueSplice != QueueSpliceV1::Butt) return false;
+        }
         std::uint32_t transitionRuleTotal = 0;
-        std::uint32_t transitionPathTotal = 0;
         for (std::uint32_t i = 0; i < world.transitionCount; ++i) {
             const auto &row = world.transitions[i];
             if (!CountPointer(row.ruleCount, row.rules, kTraceWorldChildCap) ||
-                !CountPointer(row.downwardPathStepCount, row.downwardPathSteps,
-                              kTraceWorldChildCap) ||
                 !AddCount(row.ruleCount, kTraceWorldChildCap, transitionRuleTotal) ||
-                !AddCount(row.downwardPathStepCount, kTraceWorldChildCap, transitionPathTotal)) {
+                ClassifyTransitionProgramV1(row) != TransitionProgramClassV1::Basic) {
                 return false;
             }
         }
