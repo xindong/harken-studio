@@ -249,6 +249,12 @@ TimelineEditorPanel::TimelineEditorPanel(QWidget* parent,
     laneRow->setSpacing(0);
     headerColumn_ = new TimelineHeaderColumn(this, laneHost_);
     canvas_ = new TimelineCanvas(this, laneHost_);
+    for (QWidget* scope : {static_cast<QWidget*>(headerColumn_), static_cast<QWidget*>(canvas_)})
+        for (const auto& [key, direction] : {std::pair{Qt::Key_Up, -1}, std::pair{Qt::Key_Down, 1}}) {
+            auto* shortcut = new QShortcut(QKeySequence(Qt::ALT | key), scope);
+            shortcut->setContext(Qt::WidgetWithChildrenShortcut);
+            connect(shortcut, &QShortcut::activated, this, [this, step = direction] { stepLane(selectedLane(), step); });
+        }
     for (const auto& [widget, topic] : std::initializer_list<std::pair<QWidget*, const char*>>{
              {timeBar_, "timeline.tempo"}, {ruler_, "timeline.ruler"}, {addPartButton_, "timeline.parts"},
              {headerColumn_, "timeline.parts"}, {canvas_, "timeline.clips"}})
@@ -734,6 +740,31 @@ int TimelineEditorPanel::laneIndex(const QUuid& guid) const
     return row == lanes_.end() ? -1 : static_cast<int>(row - lanes_.begin());
 }
 
+int TimelineEditorPanel::selectedLane() const
+{
+    return viewKind_ == ViewKind::Segment ? laneIndex(selectedLaneGuid_) : -1;
+}
+
+bool TimelineEditorPanel::isLaneSelected(int index) const
+{
+    const int selected = selectedLane();
+    return selected >= 0 && index >= selected && index <= lanes_[selected].last;
+}
+
+void TimelineEditorPanel::selectLane(int index)
+{
+    const QUuid guid = laneGuid(index);
+    if (selectedLaneGuid_ == guid) return;
+    selectedLaneGuid_ = guid;
+    headerColumn_->showSelection();
+    canvas_->update();
+}
+
+void TimelineEditorPanel::renameSelectedLane()
+{
+    headerColumn_->renameLane(laneGuid(selectedLane()));
+}
+
 QUuid TimelineEditorPanel::laneGuid(int index) const
 {
     const TimelineLane* row = lane(index);
@@ -1078,6 +1109,7 @@ QVariantMap TimelineEditorPanel::snapshotState() const
         {QStringLiteral("laneHeaderWidth"), laneHeaderWidth_},
         {QStringLiteral("verticalScroll"), scrollArea_->verticalScrollBar()->value()},
         {QStringLiteral("segmentVerticalZoom"), segmentVerticalZoom_},
+        {QStringLiteral("selectedLane"), selectedLaneGuid_.toString(QUuid::WithoutBraces)},
         {QStringLiteral("timelineViewport"), QVariantMap{
             {QStringLiteral("startCoordinate"), QString::number(viewStart_.nanoseconds)},
             {QStringLiteral("startFraction"), viewStart_.fraction}}}
@@ -1121,6 +1153,7 @@ void TimelineEditorPanel::bindOwner(ProjectItem* owner)
     if (boundItem_ == owner && boundGuid_ == owner->guid()) return;
     drillPath_.clear();
     selectedMarkerGuid_ = QUuid();
+    selectedLaneGuid_ = QUuid();
     canvas_->restoreSelectedClips({}, {});
     boundItem_ = owner;
     boundGuid_ = owner->guid();
@@ -1148,6 +1181,7 @@ void TimelineEditorPanel::clearEditor()
     laneHeights_.clear();
     drillPath_.clear();
     selectedMarkerGuid_ = QUuid();
+    selectedLaneGuid_ = QUuid();
     if (canvas_)
         canvas_->restoreSelectedClips({}, QUuid());
     boundGuid_ = QUuid();
@@ -1585,6 +1619,7 @@ void TimelineEditorPanel::restoreViewport(const QVariantMap& state)
     }
     refreshHorizontalRange();
     moveEditCursor(state.value(QStringLiteral("cursor")).toLongLong(), true);
+    selectLane(laneIndex(QUuid::fromString(state.value(QStringLiteral("selectedLane")).toString())));
     QSet<QUuid> clips;
     for (const auto& value : state.value(QStringLiteral("selectedClips")).toList())
         clips.insert(QUuid::fromString(value.toString()));

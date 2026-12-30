@@ -49,7 +49,7 @@ Preferences → Appearance 中的内置主题 Harken 提供 Dark（默认）和 
 |---|---|---|
 | Toolbar | 播放源、远程、采集和复位各有颜色 | Play / Stop 跟随 Playing / Stop，锁定试听跟随 Activated。Light 的工具栏底色和控件跟随全局面板与按钮，Dark 使用独立颜色 |
 | Blueprint | 节点标题、主体、端口、连线、网格、阴影 | 画布跟随 Canvas，端口底色与符号跟随 Activated / Opposite。选中节点用渐变描边，播放状态单独着色 |
-| Timeline | 标尺主刻度与副刻度的底色、轨道头、轨道正文、片段、Entry 与 Exit、Offset（片段内延迟发声的位置） | Light 的轨道头和正文跟随 Fields / Canvas，Dark 独立。标尺主刻度的底色也用于淡变编辑器的标尺。标尺四周使用 Table.Background.Shell，空轨道区使用 Canvas，游标跟随 Playing |
+| Timeline | 标尺主刻度与副刻度的底色、轨道头、轨道正文、选中的轨道、片段、Entry 与 Exit、Offset（片段内延迟发声的位置） | Light 的轨道头和正文跟随 Fields / Canvas，Dark 独立。标尺主刻度的底色也用于淡变编辑器的标尺。标尺四周使用 Table.Background.Shell，空轨道区使用 Canvas，游标跟随 Playing |
 | Waveform | Quiet / Peak 按振幅着色，Trim 控制裁剪手柄和循环区，Ruler 是音源编辑器波形上方的时间标尺 | File Viewer、音源编辑器和蓝图共用波形颜色。标尺跟随 Table.Background.Shell，淡入淡出使用 Curve 的 Fade |
 | Curve | Volume、Pitch、Fade、Filter | 曲线、端点和手柄同色，悬停时叠加 Overlay · Hover。Fade 同时控制音源淡变和 Transition 的曲线，Filter 控制滤波器的总响应曲线。播放头跟随 Playing，变量绑定曲线按 Series 的七色循环 |
 | Meter | Peak、Spectrum、Spectrogram 的渐变与保持线 | Peak 和 Loudness 共用正常、警告、过载色。网格独立，十字线跟随 Crosshair |

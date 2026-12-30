@@ -49,6 +49,7 @@ QColor timelineGridColor(const ThemeSnapshot& theme);
 struct TimelineLaneRect
 {
     QRect rect;
+    bool selected = false;
     bool dropTarget = false;
     QColor accent;
 };
@@ -79,6 +80,7 @@ struct TimelineClipItem
     QIcon typeIcon;
     QColor objectColor;
     TimelineClipVisualState state = TimelineClipVisualState::Normal;
+    bool trackSelected = false;
     int clipIndex = -1;
     QUuid guid;
     std::optional<int> emergencePixel;

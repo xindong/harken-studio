@@ -490,6 +490,7 @@ TimelineRenderData TimelineCanvas::buildRenderData(const QRect& exposed, bool li
         if (!panel_->isRow(lane) || panel_->isLaneLifted(lane) != lifted
             || rect.rect.bottom() < exposed.top() || rect.rect.top() > exposed.bottom())
             continue;
+        rect.selected = panel_->isLaneSelected(lane);
         rect.dropTarget = !data.frameless && dropVisible_ && dropLegal_ && dropLane_ == lane;
         const ProjectItem* colored = data.frameless ? nullptr : panel_->lane(lane)->item;
         while (colored && colored != panel_->boundItem() && colored->color == 0) colored = colored->parent();
@@ -516,6 +517,7 @@ TimelineRenderData TimelineCanvas::buildRenderData(const QRect& exposed, bool li
                 continue;
             TimelineClipItem item;
             fillClipItem(item, lane, i, area, guid, start, duration);
+            item.trackSelected = panel_->isLaneSelected(lane);
             data.clipItems.append(item);
         }
 
@@ -534,6 +536,7 @@ TimelineRenderData TimelineCanvas::buildRenderData(const QRect& exposed, bool li
             fillClipItem(item, clip.laneIndex, clipIndex, area, clip.guid, start,
                          clip.duration);
             item.state = TimelineClipVisualState::Selected;
+            item.trackSelected = panel_->isLaneSelected(previewLaneForClip(clip));
             data.clipItems.append(item);
         }
     }
@@ -547,6 +550,7 @@ TimelineRenderData TimelineCanvas::buildRenderData(const QRect& exposed, bool li
             fillClipItem(item, activeLane_, clipIndex, area, activeGuid_,
                          originalStart_, previewDuration_);
             item.state = TimelineClipVisualState::Selected;
+            item.trackSelected = panel_->isLaneSelected(activeLane_);
             data.clipItems.append(item);
         }
     }
@@ -664,6 +668,7 @@ void TimelineCanvas::mousePressEvent(QMouseEvent* event)
     }
     panel_->setSelectedMarker({});
     const Hit hit = hitAt(event->position().toPoint());
+    panel_->selectLane(hit.laneIndex);
     if (hit.clipIndex < 0) {
         lassoActive_ = true;
         lassoStart_ = event->position().toPoint();
@@ -830,6 +835,7 @@ void TimelineCanvas::contextMenuEvent(QContextMenuEvent* event)
         return;
     }
     const Hit hit = hitAt(event->pos());
+    panel_->selectLane(hit.laneIndex);
     const int64_t position = panel_->coordinateAtViewportPixel(
         std::max(0, hit.laneIndex),
         event->pos().x());
@@ -870,6 +876,11 @@ void TimelineCanvas::keyPressEvent(QKeyEvent* event)
     if (event->key() == Qt::Key_Escape && isGestureActive()) {
         cancelGesture();
         update();
+        event->accept();
+        return;
+    }
+    if (event->key() == Qt::Key_F2 && panel_->selectedLane() >= 0) {
+        panel_->renameSelectedLane();
         event->accept();
         return;
     }
@@ -1137,8 +1148,10 @@ void TimelineCanvas::commitDrag()
     for (const GestureClip& clip : gestureClips_)
         moves.push_back({panel_->laneGuid(clip.laneIndex), panel_->laneGuid(previewLaneForClip(clip)), clip.guid,
             saturatingAdd(previewStart_, saturatingSubtract(clip.start, originalStart_))});
+    const QUuid destination = panel_->laneGuid(previewLane_);
     cancelGesture();
-    panel_->commitClipMoves(moves);
+    if (panel_->commitClipMoves(moves))
+        panel_->selectLane(panel_->laneIndex(destination));
 }
 
 void TimelineCanvas::cancelClipDrag()

@@ -79,6 +79,11 @@ public:
     int laneIndex(const QUuid& guid) const;
     bool moveLane(int index, int position);
     bool stepLane(int index, int direction);
+    // The track that was clicked or reached with Tab, a Container together with its parts. It exists only in this view.
+    int selectedLane() const;
+    bool isLaneSelected(int index) const;
+    void selectLane(int index);
+    void renameSelectedLane();
     void addTrack(ProjectItem* parent);
     void addContainer(ProjectItem* parent, SelectionMode mode);
     bool wrapLane(int index, SelectionMode mode);
@@ -459,6 +464,7 @@ private:
     QToolButton* verticalZoomOutButton_ = nullptr;
     QScrollBar* verticalScrollBar_ = nullptr;
     QUuid selectedMarkerGuid_;
+    QUuid selectedLaneGuid_;
     QUuid hoveredMarkerGuid_;
     std::optional<MarkerDrag> markerDrag_;
     QTimer* markerEdgeScroll_ = nullptr;

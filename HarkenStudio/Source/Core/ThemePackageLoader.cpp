@@ -1342,6 +1342,7 @@ auto domainColorSlot(const QString& key, Snapshot& theme)
     COLOR_SLOT("timeline.rulerMinorBackground", domains.timeline.rulerMinorBackground);
     COLOR_SLOT("timeline.trackBackground", domains.timeline.trackBackground);
     COLOR_SLOT("timeline.trackHeaderBackground", domains.timeline.trackHeaderBackground);
+    COLOR_SLOT("timeline.trackSelected", domains.timeline.trackSelected);
     COLOR_SLOT("timeline.clip", domains.timeline.clip);
     COLOR_SLOT("timeline.emergenceMarker", domains.timeline.emergenceMarker);
     COLOR_SLOT("music.beatGridMajor", domains.music.beatGridMajor);
@@ -1915,6 +1916,7 @@ QMap<QString, QString> inheritedColorSources(const SemanticDocuments& documents,
         inherit(QStringLiteral("timeline.trackBackground"), QStringLiteral("container.canvasBackground"));
     inherit(QStringLiteral("timeline.trackHeaderBackground"), QStringLiteral("container.fieldsBackground"));
     inherit(QStringLiteral("timeline.trackHeaderBackground"), QStringLiteral("content.background"));
+    inherit(QStringLiteral("timeline.trackSelected"), QStringLiteral("interaction.selected"));
     inherit(QStringLiteral("waveform.grid"), QStringLiteral("border.tick"));
     inherit(QStringLiteral("waveform.rulerTick"), QStringLiteral("waveform.grid"));
     inherit(QStringLiteral("waveform.rulerTick"), QStringLiteral("border.tick"));

@@ -233,6 +233,7 @@ ThemeSnapshot createBuiltinDarkTheme()
     domains.timeline.rulerMajorBackground = QColor("#1B1D20");
     domains.timeline.rulerMinorBackground = QColor("#1B1D20");
     domains.timeline.exit = colors.error;
+    domains.timeline.trackSelected = QColor("#22252A");
     domains.timeline.clip = QColor(54, 105, 168);
     domains.timeline.emergenceMarker = QColor(255, 190, 64);
 
@@ -368,6 +369,7 @@ ThemeSnapshot createBuiltinLightTheme()
     timeline.rulerMajorBackground = QColor("#F4F7FA");
     timeline.rulerMinorBackground = QColor("#D3DCE6");
     timeline.exit = colors.error;
+    timeline.trackSelected = QColor("#E6EBF0");
     timeline.clip = QColor("#C6DDF0");
     timeline.emergenceMarker = QColor("#AF7915");
 

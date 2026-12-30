@@ -27,6 +27,7 @@
 
 #include <gtest/gtest.h>
 
+#include <QAction>
 #include <QApplication>
 #include <QCoreApplication>
 #include <QDialog>
@@ -43,6 +44,7 @@
 #include <QMouseEvent>
 #include <QPointer>
 #include <QScopeGuard>
+#include <QShortcut>
 #include <QTemporaryDir>
 #include <QTimer>
 #include <QToolButton>
@@ -1080,6 +1082,190 @@ TEST_F(TimelinePartsTest, SteppedLanesKeepTheKeyboardFocus)
     }
 }
 
+class TimelineTrackSelectionTest : public TimelinePartsTest
+{
+protected:
+    using Items = std::vector<harken::studio::ProjectItem*>;
+
+    void SetUp() override
+    {
+        TimelinePartsTest::SetUp();
+        if (HasFatalFailure()) return;
+        auto& themes = harken::studio::ThemeManager::instance();
+        auto look = themes.appearance();
+        look.colors[look.themeId][look.paletteId].insert(QStringLiteral("local.timeline.track.selected"), color_);
+        ASSERT_TRUE(themes.previewAppearance(look).ok());
+        canvas_ = panel_->findChild<harken::studio::TimelineCanvas*>("timelineLaneViewport");
+        header_ = panel_->findChild<harken::studio::TimelineHeaderColumn*>();
+        ASSERT_TRUE(canvas_ && header_);
+        panel_->activateWindow();
+        drainEvents();
+    }
+
+    void TearDown() override
+    {
+        harken::studio::ThemeManager::instance().cancelAppearancePreview();
+        TimelinePartsTest::TearDown();
+    }
+
+    // The tracks drawn as selected. Header and body have to agree.
+    Items shown() const
+    {
+        const auto filled = [this](QWidget* widget, const QRect& area) {
+            const QImage image = widget->grab().toImage();
+            int count = 0;
+            for (int x = area.left(); x <= area.right(); ++x)
+                count += image.valid(x, area.top() + 1) && image.pixelColor(x, area.top() + 1) == color_;
+            return count > area.width() / 2;
+        };
+        Items items;
+        for (int lane = 0; lane < panel_->laneCount(); ++lane) {
+            auto* item = panel_->lane(lane)->item;
+            const bool header = filled(header_, cellOf(item)->geometry());
+            if (panel_->isRow(lane)) {
+                const QRect row = panel_->laneRect(lane);
+                EXPECT_EQ(filled(canvas_, {canvas_->width() - 20, row.top(), 20, row.height()}), header)
+                    << item->name().toStdString();
+            }
+            if (header) items.push_back(item);
+        }
+        return items;
+    }
+
+    void click(QWidget* widget, const QPoint& point, Qt::MouseButton button = Qt::LeftButton)
+    {
+        QWidget* target = widget->childAt(point) ? widget->childAt(point) : widget;
+        const QPoint local = target->mapFrom(widget, point);
+        sendMouse(target, QEvent::MouseButtonPress, local, button, button);
+        sendMouse(target, QEvent::MouseButtonRelease, local, button, Qt::NoButton);
+        drainEvents();
+    }
+
+    void clickHeader(const harken::studio::ProjectItem* item, Qt::MouseButton button = Qt::LeftButton)
+    {
+        const QRect cell = cellOf(item)->geometry();
+        click(header_, {cell.right() - 3, cell.top() + 3}, button);
+    }
+
+    void clickBlank(const harken::studio::ProjectItem* item)
+    {
+        click(canvas_, {canvas_->width() - 3, rectOf(item).center().y()});
+    }
+
+    QPoint clipOn(const harken::studio::ProjectItem* item) const
+    {
+        const int lane = panel_->laneIndex(item->guid());
+        return {panel_->viewportPixelAtCoordinate(lane, panel_->clipDuration(lane, 0) / 2), rectOf(item).center().y()};
+    }
+
+    void clickClip(const harken::studio::ProjectItem* item) { click(canvas_, clipOn(item)); }
+
+    void pressKey(QWidget* widget, Qt::Key key)
+    {
+        QKeyEvent event(QEvent::KeyPress, key, Qt::NoModifier);
+        QApplication::sendEvent(widget, &event);
+        drainEvents();
+    }
+
+    void step(QWidget* scope, Qt::Key key)
+    {
+        for (auto* shortcut : scope->findChildren<QShortcut*>(Qt::FindDirectChildrenOnly))
+            if (shortcut->key() == QKeySequence(Qt::ALT | key)) emit shortcut->activated();
+        drainEvents();
+    }
+
+    const QColor color_{255, 0, 255};
+    harken::studio::TimelineCanvas* canvas_ = nullptr;
+    harken::studio::TimelineHeaderColumn* header_ = nullptr;
+};
+
+TEST_F(TimelineTrackSelectionTest, AClickSelectsTheTrackAndNothingOutsideTheTimeline)
+{
+    ASSERT_TRUE(panel_->placeItem(sound_, panel_->laneIndex(track_->guid()), 0, true));
+    drainEvents();
+    int left = 0;
+    QObject::connect(panel_.get(), &harken::studio::TimelineEditorPanel::inspectionRequested, [&] { ++left; });
+    QObject::connect(panel_.get(), &harken::studio::TimelineEditorPanel::auditionTargetRequested, [&] { ++left; });
+    QObject::connect(panel_.get(), &harken::studio::TimelineEditorPanel::blueprintRequested, [&] { ++left; });
+
+    EXPECT_EQ(shown(), Items{});
+    clickHeader(last_);
+    EXPECT_EQ(shown(), Items{last_});
+    clickBlank(low_);
+    EXPECT_EQ(shown(), Items{low_});
+    clickClip(track_);
+    EXPECT_EQ(shown(), Items{track_});
+    EXPECT_EQ(panel_->selectedClipGuids().size(), 1);
+    clickHeader(group_);
+    EXPECT_EQ(shown(), (Items{group_, low_, high_}));
+    EXPECT_EQ(panel_->selectedClipGuids().size(), 1);
+    clickHeader(high_, Qt::RightButton);
+    EXPECT_EQ(shown(), Items{high_});
+    click(canvas_, {canvas_->width() / 2, rectOf(last_).bottom() + 10});
+    EXPECT_EQ(shown(), Items{});
+
+    clickHeader(track_);
+    const QVariantMap view = panel_->snapshotState();
+    auto* other = harken::studio::ProjectManager::instance().createItem(nullptr, QStringLiteral("Other"), Type::Segment);
+    drainEvents();
+    panel_->bindItem(other);
+    panel_->bindItem(host_);
+    drainEvents();
+    EXPECT_EQ(shown(), Items{});
+    panel_->restoreState(view);
+    drainEvents();
+    EXPECT_EQ(shown(), Items{track_});
+    EXPECT_EQ(left, 0);
+}
+
+TEST_F(TimelineTrackSelectionTest, KeysActOnTheSelectedTrackHoweverItWasSelected)
+{
+    const auto editor = [&] { return panel_->findChild<harken::studio::InlineRenameEdit*>(); };
+    const auto renames = [&](const harken::studio::ProjectItem* item) {
+        pressKey(QApplication::focusWidget(), Qt::Key_F2);
+        if (!editor()) return false;
+        const bool right = editor()->text() == item->name();
+        pressKey(editor(), Qt::Key_Escape);
+        return right;
+    };
+    cellOf(high_)->setFocus(Qt::TabFocusReason);
+    EXPECT_EQ(shown(), Items{high_});
+    EXPECT_TRUE(renames(high_));
+    clickBlank(track_);
+    EXPECT_EQ(shown(), Items{track_});
+    EXPECT_TRUE(renames(track_));
+    clickHeader(last_);
+    EXPECT_TRUE(renames(last_));
+
+    step(header_, Qt::Key_Up);
+    EXPECT_EQ(childrenOf(host_), (Items{track_, last_, group_}));
+    EXPECT_EQ(shown(), Items{last_});
+    clickBlank(low_);
+    step(canvas_, Qt::Key_Down);
+    EXPECT_EQ(childrenOf(group_), (Items{high_, low_}));
+    EXPECT_EQ(shown(), Items{low_});
+
+    const auto before = rows();
+    for (QAction* action : canvas_->actions()) action->trigger();
+    drainEvents();
+    EXPECT_EQ(rows(), before) << "Delete is for clips and markers";
+}
+
+TEST_F(TimelineTrackSelectionTest, TheSelectionGoesWithAClipThatIsDraggedToAnotherTrack)
+{
+    ASSERT_TRUE(panel_->placeItem(sound_, panel_->laneIndex(track_->guid()), 0, true));
+    drainEvents();
+    const QPoint from = clipOn(track_);
+    const QPoint to(from.x(), rectOf(last_).center().y());
+    sendMouse(canvas_, QEvent::MouseButtonPress, from, Qt::LeftButton, Qt::LeftButton);
+    EXPECT_EQ(shown(), Items{track_});
+    sendMouse(canvas_, QEvent::MouseMove, to, Qt::NoButton, Qt::LeftButton);
+    sendMouse(canvas_, QEvent::MouseButtonRelease, to, Qt::LeftButton, Qt::NoButton);
+    drainEvents();
+    EXPECT_EQ(panel_->clipCount(panel_->laneIndex(last_->guid())), 1);
+    EXPECT_EQ(shown(), Items{last_});
+}
+
 TEST_F(TimelinePartsTest, RevealingAClipInATrackTallerThanTheViewKeepsTheView)
 {
     ASSERT_TRUE(panel_->placeItem(sound_, 0, 0, true));
@@ -1188,7 +1374,9 @@ TEST_F(TimelinePartsTest, RowsKeepTheirColorUnlessTheyAcceptADrop)
     panel_->setEditCursorVisible(false);
     drainEvents();
     auto* canvas = panel_->findChild<harken::studio::TimelineCanvas*>("timelineLaneViewport");
-    const QColor background = harken::studio::ThemeManager::instance().snapshot()->domains.timeline.trackBackground;
+    const auto colors = harken::studio::ThemeManager::instance().snapshot()->domains.timeline;
+    const QColor background = colors.trackBackground;
+    const QColor selected = colors.trackSelected;
     int blank = 0;
     const QImage still = canvas->grab().toImage();
     while (still.pixelColor(blank, rectOf(low_).center().y()) != background) ++blank;
@@ -1198,7 +1386,7 @@ TEST_F(TimelinePartsTest, RowsKeepTheirColorUnlessTheyAcceptADrop)
     const QPoint clip(panel_->viewportPixelAtCoordinate(0, panel_->clipDuration(0, 0) / 2), rectOf(track_).center().y());
     const QPoint low(clip.x(), rectOf(low_).center().y());
     sendMouse(canvas, QEvent::MouseButtonPress, clip, Qt::LeftButton, Qt::LeftButton);
-    EXPECT_EQ(colorOf(track_), background);
+    EXPECT_EQ(colorOf(track_), selected);
     sendMouse(canvas, QEvent::MouseMove, low, Qt::NoButton, Qt::LeftButton);
     EXPECT_EQ(colorOf(low_), background);
     sendMouse(canvas, QEvent::MouseMove, clip, Qt::NoButton, Qt::LeftButton);
@@ -1206,7 +1394,7 @@ TEST_F(TimelinePartsTest, RowsKeepTheirColorUnlessTheyAcceptADrop)
 
     grabHandle(track_);
     dragHandleBy(40);
-    EXPECT_EQ(colorOf(track_), background);
+    EXPECT_EQ(colorOf(track_), selected);
     dragHandleBy(0);
     releaseHandle();
 
