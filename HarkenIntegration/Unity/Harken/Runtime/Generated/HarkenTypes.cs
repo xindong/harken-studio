@@ -563,7 +563,7 @@ namespace Harken
     {
         VN_MUSIC_EXIT_IMMEDIATE = 0,
         VN_MUSIC_EXIT_NEXT_BEAT = 1,
-        VN_MUSIC_EXIT_NEXT_MEASURE = 2,
+        VN_MUSIC_EXIT_NEXT_BAR = 2,
         VN_MUSIC_EXIT_EXIT_POINT = 3,
     }
 

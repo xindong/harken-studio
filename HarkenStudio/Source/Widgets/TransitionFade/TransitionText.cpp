@@ -14,7 +14,7 @@ QString name(TransitionExitAt value)
     switch (value) {
     case TransitionExitAt::Immediate: return QObject::tr("Immediate");
     case TransitionExitAt::NextBeat: return QObject::tr("Next Beat");
-    case TransitionExitAt::NextMeasure: return QObject::tr("Next Measure");
+    case TransitionExitAt::NextBar: return QObject::tr("Next Bar");
     case TransitionExitAt::ExitPoint: return QObject::tr("Exit Point");
     }
     Q_UNREACHABLE_RETURN({});
@@ -39,7 +39,7 @@ QString description(TransitionExitAt value)
     case TransitionExitAt::NextBeat:
         return QObject::tr("Changes on the next beat.\n"
                            "Needs a beat that is still to come. Otherwise acts as Immediate.");
-    case TransitionExitAt::NextMeasure:
+    case TransitionExitAt::NextBar:
         return QObject::tr("Changes on the next bar line.\n"
                            "Needs a bar line that is still to come. Otherwise acts as Immediate.");
     case TransitionExitAt::ExitPoint:

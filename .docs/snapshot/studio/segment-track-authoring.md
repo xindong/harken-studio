@@ -16,7 +16,7 @@
 
 | 对象或操作 | 当前行为 |
 |---|---|
-| 时间尺 | 默认 Seconds with Measure-Beats，可改为 Seconds、Measure-Beats 或 Measure-Beats with Seconds。双行时下行为主刻度，网格与吸附跟随主刻度。音乐网格每四分音符 960 tick，最细至十六分音符（240 tick）。独立 Track 只有 Seconds |
+| 时间尺 | 默认 Seconds with Bars-Beats，可改为 Seconds、Bars-Beats 或 Bars-Beats with Seconds。双行时下行为主刻度，网格与吸附跟随主刻度。音乐网格每四分音符 960 tick，最细至十六分音符（240 tick）。独立 Track 只有 Seconds |
 | 声部 | 每条 Track 占一行。Container 把自己的声部收在同一行，可逐层嵌套，各声部的名称下写明播放条件，没有列表行指向时为 Not used |
 | 加入声部 | 左上角加号和右键菜单可新建 Track 或指定模式的 Container。对象可从对象树拖到空白处或 Container 的名称格，放下前预览新增的行 |
 | 顺序与行高 | 左侧把手只在同一层内换位。拖行的下边缘改高度，拖 Container 的下边缘时其中各行按比例变化，双击恢复默认。独立 Track 随窗口高度调整 |
@@ -71,7 +71,7 @@ Queue 与响应为 Live 的 Match 在 Selection Editor 中编辑交接规则，M
 | 规则项 | 可选 | 默认与限制 |
 |---|---|---|
 | Source / Target | 直属子对象、None、`* (Any)` | 每组端点一条规则，先比较 Source 再比较 Target，写得更具体的优先。`* → *` 始终存在，None → None 不可用。子对象删除或移走时，指向它的规则一并移除 |
-| Exit At | Immediate、Next Beat、Next Measure、Exit Point | 默认 Exit Point，Segment 内默认 Next Beat。Queue 固定为 Exit Point。Segment 外 Source 为 None 时固定为 Immediate，对 Queue 同样如此 |
+| Exit At | Immediate、Next Beat、Next Bar、Exit Point | 默认 Exit Point，Segment 内默认 Next Beat。Queue 固定为 Exit Point。Segment 外 Source 为 None 时固定为 Immediate，对 Queue 同样如此 |
 | Enter At | Entry Point、Same Position | 默认 Entry Point。Segment 内固定为 Same Position。Queue 固定为 Entry Point，Segment 外 Source 为 None 时也是 |
 | Post-Exit / Pre-Entry | 开、关 | 默认开。分别决定 Source 的尾音和 Target 的弱起能否发声 |
 | Fade | 淡出与淡入各自的起点、时长和曲线 | 默认关闭，起点以交接点为准。单击打开淡变编辑器，拖动两端手柄和曲线，吸附到交接点、标记和另一条淡变 |

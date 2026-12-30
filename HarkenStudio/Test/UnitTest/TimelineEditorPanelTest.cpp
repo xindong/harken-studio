@@ -456,12 +456,12 @@ TEST_F(TimelineEditorPanelTest, AxesCoverNegativeTimeAndSurviveClockChanges)
         drainEvents();
         const auto clock = settings.clock();
         const int64_t bar = harken::studio::TimelineSemantics::ticksPerBeat(clock) * settings.numerator;
-        for (const auto mode : {Mode::Seconds, Mode::MeasureBeats,
-                                Mode::SecondsWithMeasureBeats, Mode::MeasureBeatsWithSeconds}) {
+        for (const auto mode : {Mode::Seconds, Mode::BarsBeats,
+                                Mode::SecondsWithBarsBeats, Mode::BarsBeatsWithSeconds}) {
             SCOPED_TRACE(::testing::Message() << settings.tempo() << ' ' << settings.numerator << '/'
                 << settings.denominator << " mode " << static_cast<int>(mode));
             panel.setAxisMode(mode);
-            const bool barsArePrimary = panel.hasMeasureBeatsPrimaryAxis();
+            const bool barsArePrimary = panel.hasBarsBeatsPrimaryAxis();
             const auto primary = panel.timeTicks();
             const auto secondary = panel.secondaryTicks();
             const auto& bars = barsArePrimary ? primary : secondary;
@@ -491,7 +491,7 @@ TEST_F(TimelineEditorPanelTest, AxesCoverNegativeTimeAndSurviveClockChanges)
                     EXPECT_EQ(tick.label.toLongLong(), beats < 0 ? beats / bar : beats / bar + 1);
             }
             EXPECT_EQ(bars.ticks.isEmpty(), mode == Mode::Seconds);
-            EXPECT_EQ(times.ticks.isEmpty(), mode == Mode::MeasureBeats);
+            EXPECT_EQ(times.ticks.isEmpty(), mode == Mode::BarsBeats);
             for (const auto& tick : primary.ticks)
                 EXPECT_EQ(panel.snapCoordinate(0, tick.coordinate, false), tick.coordinate);
         }
@@ -573,7 +573,7 @@ TEST_F(TimelineEditorPanelTest, TheRulerMenuKeepsTheScaleApartFromTheTimeBase)
     EXPECT_EQ(base(), harken::studio::TimeBase::Musical);
     EXPECT_EQ(panel.axisMode(), mode);
     EXPECT_EQ(undo.undoStack()->count(), 1);
-    choice("timelineAxisMeasureBeats")->trigger();
+    choice("timelineAxisBarsBeats")->trigger();
     EXPECT_EQ(base(), harken::studio::TimeBase::Musical);
     EXPECT_NE(panel.axisMode(), mode);
     EXPECT_EQ(undo.undoStack()->count(), 1);
@@ -722,14 +722,14 @@ TEST_F(TimelinePartsTest, ScalesReadTheSameWhicheverOneIsPrimary)
     for (const double zoom : {100.0, 700.0, 4000.0}) {
         SCOPED_TRACE(zoom);
         panel_->setZoomPercent(zoom);
-        panel_->setAxisMode(Mode::SecondsWithMeasureBeats);
+        panel_->setAxisMode(Mode::SecondsWithBarsBeats);
         const QStringList seconds = labels(panel_->timeTicks());
-        const QStringList measures = labels(panel_->secondaryTicks());
+        const QStringList bars = labels(panel_->secondaryTicks());
         EXPECT_FALSE(seconds.isEmpty());
-        EXPECT_FALSE(measures.isEmpty());
-        panel_->setAxisMode(Mode::MeasureBeatsWithSeconds);
+        EXPECT_FALSE(bars.isEmpty());
+        panel_->setAxisMode(Mode::BarsBeatsWithSeconds);
         EXPECT_EQ(labels(panel_->secondaryTicks()), seconds);
-        EXPECT_EQ(labels(panel_->timeTicks()), measures);
+        EXPECT_EQ(labels(panel_->timeTicks()), bars);
     }
 }
 

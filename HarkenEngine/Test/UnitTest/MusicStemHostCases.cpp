@@ -124,8 +124,8 @@ struct Score {
         const auto lead = Match(low, high, {
             {.stableRuleOrdinal = 1, .exitAt = m::ExitAt::NextBeat, .enterAt = m::EnterAt::SamePosition,
              .fadeOut = shortFade, .fadeIn = shortFade},
-            {.stableRuleOrdinal = 2, .to = none, .exitAt = m::ExitAt::NextMeasure, .fadeOut = shortFade},
-            {.stableRuleOrdinal = 3, .from = none, .exitAt = m::ExitAt::NextMeasure,
+            {.stableRuleOrdinal = 2, .to = none, .exitAt = m::ExitAt::NextBar, .fadeOut = shortFade},
+            {.stableRuleOrdinal = 3, .from = none, .exitAt = m::ExitAt::NextBar,
              .enterAt = m::EnterAt::SamePosition, .fadeIn = shortFade}
         });
         f.rootId = Repeat(Battle(lead)).stableId;
@@ -135,8 +135,8 @@ struct Score {
         const auto calm = Repeat(Segment({Track(Marked(false))}));
         const auto tense = Repeat(Segment({Track(Marked(true))}));
         const auto cue = Match(calm, tense, {
-            {.stableRuleOrdinal = 1, .exitAt = m::ExitAt::NextMeasure},
-            {.stableRuleOrdinal = 2, .to = none, .exitAt = m::ExitAt::NextMeasure,
+            {.stableRuleOrdinal = 1, .exitAt = m::ExitAt::NextBar},
+            {.stableRuleOrdinal = 2, .to = none, .exitAt = m::ExitAt::NextBar,
              .fadeOut = {.enabled = 1, .durationNs = 2'000'000'000}}
         });
         f.rootId = Segment({Track(cue, {{5, 40}})}, 48).stableId;
@@ -274,8 +274,8 @@ TEST(MusicStemHost, Case18OneStoredRuleFollowsTheCurrentParentAndKeepsNone) {
         const auto low = voice(false);
         const auto high = voice(true);
         const auto lead = score.Match(low, high, {
-            {.stableRuleOrdinal = 1, .exitAt = m::ExitAt::NextMeasure, .enterAt = m::EnterAt::EntryPoint},
-            {.stableRuleOrdinal = 2, .to = none, .exitAt = m::ExitAt::NextMeasure, .fadeOut = shortFade}
+            {.stableRuleOrdinal = 1, .exitAt = m::ExitAt::NextBar, .enterAt = m::EnterAt::EntryPoint},
+            {.stableRuleOrdinal = 2, .to = none, .exitAt = m::ExitAt::NextBar, .fadeOut = shortFade}
         });
         host.pack.rootId = (stem ? score.Battle(lead) : lead).stableId;
         harkentest::EngineSession session(HostConfig());
@@ -360,7 +360,7 @@ TEST(MusicStemHost, Case15EmptyTrackUsesItsOwnRuleAndAnUnmatchedValueUsesNone) {
         s.music.tracks.emplace_back();
         const auto off = s.Node(Kind::Track, index, {});
         const auto lead = s.Match(low, off, {
-            {.stableRuleOrdinal = 2, .to = {m::EndpointKind::Child, 1}, .exitAt = m::ExitAt::NextMeasure,
+            {.stableRuleOrdinal = 2, .to = {m::EndpointKind::Child, 1}, .exitAt = m::ExitAt::NextBar,
              .enterAt = m::EnterAt::SamePosition},
             {.stableRuleOrdinal = 1, .exitAt = m::ExitAt::NextBeat, .enterAt = m::EnterAt::SamePosition}
         });

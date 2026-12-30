@@ -341,7 +341,7 @@ QString unrestrictedSystemPrompt()
         "together without an automatic crossfade. New Segments have an Entry marker at the start "
         "and an Exit marker at the end of the initial timeline. Custom marker authoring is hidden. "
         "Transition rules of a Queue or a Live Match set when one child leaves for the next: "
-        "immediately, on the next beat or measure, or at its Exit marker, with fades. Marker and Transition "
+        "immediately, on the next beat or bar, or at its Exit marker, with fades. Marker and Transition "
         "execution support depends on the operation and target; consult runtime "
         "capability results. "
         "Bus forms the mixing and routing tree. Action carries ordered Play, Stop, "

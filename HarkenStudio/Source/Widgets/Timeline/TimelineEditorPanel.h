@@ -60,7 +60,7 @@ class TimelineEditorPanel final : public QWidget
 
 public:
     enum class ViewKind { Empty, Track, Segment };
-    enum class AxisMode { Seconds, MeasureBeats, SecondsWithMeasureBeats, MeasureBeatsWithSeconds };
+    enum class AxisMode { Seconds, BarsBeats, SecondsWithBarsBeats, BarsBeatsWithSeconds };
     Q_ENUM(AxisMode)
 
     explicit TimelineEditorPanel(QWidget* parent = nullptr,
@@ -133,7 +133,7 @@ public:
     TimeAxisTicks secondaryTicks() const;
     AxisMode axisMode() const;
     void setAxisMode(AxisMode mode);
-    bool hasMeasureBeatsPrimaryAxis() const;
+    bool hasBarsBeatsPrimaryAxis() const;
     bool hasSecondaryAxis() const;
     int64_t viewOriginCoordinate() const;
     TimelineSpan contentExtent() const;
@@ -415,7 +415,7 @@ private:
     SegmentTimeSpec followedTime_;
     mutable QHash<QUuid, ProjectItem*> clipTargets_;
     mutable std::optional<AxesCache> axesCache_;
-    AxisMode axisMode_ = AxisMode::SecondsWithMeasureBeats;
+    AxisMode axisMode_ = AxisMode::SecondsWithBarsBeats;
     std::vector<DrillFrame> drillPath_;
     QString lastInteractionError_;
     QString statusMessage_;

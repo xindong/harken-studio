@@ -942,13 +942,13 @@ double TimelineEditorPanel::horizontalScroll() const
 
 TimeAxisTicks TimelineEditorPanel::timeTicks() const
 {
-    return hasMeasureBeatsPrimaryAxis() ? axes().measures.ticks : axes().seconds.ticks;
+    return hasBarsBeatsPrimaryAxis() ? axes().bars.ticks : axes().seconds.ticks;
 }
 
 TimeAxisTicks TimelineEditorPanel::secondaryTicks() const
 {
     if (!hasSecondaryAxis()) return {};
-    return hasMeasureBeatsPrimaryAxis() ? axes().seconds.ticks : axes().measures.ticks;
+    return hasBarsBeatsPrimaryAxis() ? axes().seconds.ticks : axes().bars.ticks;
 }
 
 TimelineEditorPanel::AxisMode TimelineEditorPanel::axisMode() const
@@ -965,16 +965,16 @@ void TimelineEditorPanel::setAxisMode(AxisMode mode)
     refreshStatusBar();
 }
 
-bool TimelineEditorPanel::hasMeasureBeatsPrimaryAxis() const
+bool TimelineEditorPanel::hasBarsBeatsPrimaryAxis() const
 {
     const auto mode = axisMode();
-    return mode == AxisMode::MeasureBeats || mode == AxisMode::MeasureBeatsWithSeconds;
+    return mode == AxisMode::BarsBeats || mode == AxisMode::BarsBeatsWithSeconds;
 }
 
 bool TimelineEditorPanel::hasSecondaryAxis() const
 {
     const auto mode = axisMode();
-    return mode == AxisMode::SecondsWithMeasureBeats || mode == AxisMode::MeasureBeatsWithSeconds;
+    return mode == AxisMode::SecondsWithBarsBeats || mode == AxisMode::BarsBeatsWithSeconds;
 }
 
 int64_t TimelineEditorPanel::previewedOrigin() const
@@ -1539,7 +1539,7 @@ void TimelineEditorPanel::restoreViewport(const QVariantMap& state)
     bool validAxisMode = false;
     const int axisMode = QMetaEnum::fromType<AxisMode>().keyToValue(
         state.value(QStringLiteral("axisMode")).toString().toLatin1().constData(), &validAxisMode);
-    axisMode_ = validAxisMode ? static_cast<AxisMode>(axisMode) : AxisMode::SecondsWithMeasureBeats;
+    axisMode_ = validAxisMode ? static_cast<AxisMode>(axisMode) : AxisMode::SecondsWithBarsBeats;
     releaseHeldView();
     laneHeights_.clear();
     const auto heights = state.value(QStringLiteral("laneHeights")).toMap();
@@ -2165,10 +2165,10 @@ int64_t TimelineEditorPanel::snapCoordinate(int, int64_t coordinate,
         return coordinate;
     }
     CoordinateResult snapped;
-    if (hasMeasureBeatsPrimaryAxis()) {
+    if (hasBarsBeatsPrimaryAxis()) {
         const SegmentTimeSpec time = timeSpec();
         const auto ticks = TimelineCoordinates::nanosecondsToTicks(coordinate, time);
-        const auto onGrid = ticks ? TimelineCoordinates::snap(ticks.value, axes().measures.grid) : ticks;
+        const auto onGrid = ticks ? TimelineCoordinates::snap(ticks.value, axes().bars.grid) : ticks;
         snapped = onGrid ? TimelineCoordinates::ticksToNanoseconds(onGrid.value, time) : onGrid;
     } else {
         snapped = TimelineCoordinates::snap(coordinate, axes().seconds.grid);

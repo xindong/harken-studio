@@ -14,7 +14,7 @@ struct Nested : ScoreBuilder {
         auto intro = Part(.125f, 0, 8, false, 2);
         auto one = Loop(Part(.25f, 0, 16));
         auto two = Loop(Part(.375f, 0, 16, true));
-        auto phases = Group({one, two}, inner, {{.exitAt = m::ExitAt::NextMeasure}});
+        auto phases = Group({one, two}, inner, {{.exitAt = m::ExitAt::NextBar}});
         auto fight = Group({intro, phases}, {}, {
             {.from = firstChild, .to = secondChild, .postExit = 0}, {}});
         auto victory = Part(0, .125f, 8);
@@ -34,7 +34,7 @@ struct Nested : ScoreBuilder {
              .fadeOut = oneSecond, .fadeIn = oneSecond}});
         auto cave = Loop(Part(.375f, 0, 32));
         auto region = Group({forest, cave}, pack.variableId, {
-            {.exitAt = m::ExitAt::NextMeasure, .whenLate = late}});
+            {.exitAt = m::ExitAt::NextBar, .whenLate = late}});
         pack.rootId = outer = region.stableId;
         phase = forest.stableId;
         inside = forest.stableId;
@@ -180,7 +180,7 @@ TEST(MusicNestedHost, SyncReevaluatesTheVariableWrittenDuringTheTargetsPickup) {
     const auto x = scene.Part(0, .25f, 8, true);
     const auto y = scene.Part(.375f, 0, 8);
     const auto inner = scene.Group({x, y}, scene.inner, {{.exitAt = m::ExitAt::NextBeat}});
-    const auto root = scene.Group({old, inner}, host.pack.variableId, {{.exitAt = m::ExitAt::NextMeasure}});
+    const auto root = scene.Group({old, inner}, host.pack.variableId, {{.exitAt = m::ExitAt::NextBar}});
     host.pack.rootId = root.stableId;
     harkentest::EngineSession session(HostConfig());
     ASSERT_EQ(VN_OK, session.InitResult());
@@ -215,7 +215,7 @@ TEST(MusicNestedHost, UnheardTargetReselectionDoesNotDoubleTheOldSourceFade) {
     const auto inner = scene.Group({x, y}, scene.inner, {});
     scene.music.containers.back().response = m::Response::Fixed;
     const auto root = scene.Group({old, inner}, host.pack.variableId, {
-        {.from = firstChild, .to = secondChild, .exitAt = m::ExitAt::NextMeasure,
+        {.from = firstChild, .to = secondChild, .exitAt = m::ExitAt::NextBar,
          .fadeOut = {.enabled = 1, .offsetNs = -1000000000, .durationNs = 1000000000}}, {}});
     host.pack.rootId = root.stableId;
     harkentest::EngineSession session(HostConfig());

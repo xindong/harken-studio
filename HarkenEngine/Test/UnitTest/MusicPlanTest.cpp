@@ -1323,11 +1323,11 @@ TEST(MusicPlan, TrackBudgetKeepsBothSidesOfAnEarlyFadeAndRebuildsAfterAPostponed
 }
 
 TEST(MusicPlan, Case6WithdrawBeforePickupAndReverseAfterItWithoutResurrection) {
-    for (auto back : {ExitAt::ExitPoint, ExitAt::NextMeasure, ExitAt::Immediate}) {
+    for (auto back : {ExitAt::ExitPoint, ExitAt::NextBar, ExitAt::Immediate}) {
         Score s;
         auto explore = s.Part(32);
         auto battle = s.Part(16, 0.5);
-        auto forward = Switch(ExitAt::NextMeasure, EnterAt::EntryPoint, 0, 1);
+        auto forward = Switch(ExitAt::NextBar, EnterAt::EntryPoint, 0, 1);
         forward.fadeOut = {1, absent, Ns(-0.5), 500000000};
         auto reverse = Switch(back, EnterAt::EntryPoint, 1, 0);
         auto music = s.Group(Mode::Match, {explore, battle}, {forward, reverse, Rule{}});
@@ -1358,7 +1358,7 @@ TEST(MusicPlan, Case6WithdrawBeforePickupAndReverseAfterItWithoutResurrection) {
         const auto& result = p.changes.back();
         EXPECT_EQ(battleInstance, result.source);
         EXPECT_NE(result.target, result.source);
-        const auto expected = back == ExitAt::ExitPoint ? 22.0 : back == ExitAt::NextMeasure ? 6.0 : 5.75;
+        const auto expected = back == ExitAt::ExitPoint ? 22.0 : back == ExitAt::NextBar ? 6.0 : 5.75;
         EXPECT_EQ(At(expected), result.sync);
         EXPECT_EQ(At(expected), p.leaves.back().need.required.first);
         if (back == ExitAt::Immediate) {
@@ -1379,7 +1379,7 @@ TEST(MusicPlan, Case14OuterClockLockReleasesToLatestInnerSelection) {
     auto forest = s.Group(Mode::Match, {day, night}, {inner});
     auto cave = s.Group(Mode::Queue, {s.Part(32)});
     s.rows.back().repeat.infinite = 1;
-    auto root = s.Group(Mode::Match, {forest, cave}, {Switch(ExitAt::NextMeasure)});
+    auto root = s.Group(Mode::Match, {forest, cave}, {Switch(ExitAt::NextBar)});
     TreePlan p;
     ASSERT_EQ(VN_OK, LocateAt(s.Read(), s.Start(root), {}, p));
     ASSERT_FALSE(p.leaves.empty());
@@ -1436,7 +1436,7 @@ TEST(MusicPlan, Case5LateMediaKeepsTheOriginalSyncOnlyForAnElasticPickup) {
         Score s;
         auto explore = s.Part(32);
         auto battle = s.Part(16, 0.5);
-        auto rule = Switch(ExitAt::NextMeasure, EnterAt::EntryPoint, 0, 1);
+        auto rule = Switch(ExitAt::NextBar, EnterAt::EntryPoint, 0, 1);
         rule.fadeOut = {1, absent, Ns(-0.5), 500000000};
         rule.whenLate = policy;
         auto root = s.Group(Mode::Match, {explore, battle}, {rule, Rule{}});
@@ -2066,7 +2066,7 @@ TEST(MusicPlan, NestRepeatFadeIsIndependentFromDepartingPostExitTail) {
 }
 
 TEST(MusicPlan, NestOuterExitTracksInnerSwitchPastItsPickup) {
-    for (const auto exit : {ExitAt::ExitPoint, ExitAt::NextMeasure}) {
+    for (const auto exit : {ExitAt::ExitPoint, ExitAt::NextBar}) {
         Score s;
         auto inner = s.Group(Mode::Match, {s.Part(10), s.Part(2, .5)}, {Switch(ExitAt::Immediate)});
         auto root = s.Group(Mode::Match, {inner, s.Part(4)}, {Switch(exit)});
@@ -2263,7 +2263,7 @@ TEST(MusicPlan, QueueDurationReselectionPreservesTheOuterCutUntilWithdrawal) {
         if (open) s.loops.back() = {0, 1};
         const auto choice = s.Group(Mode::Match, {s.Part(2), alternate}, {}, Response::Fixed);
         const auto inner = s.Group(Mode::Queue, {s.Part(2), choice});
-        auto exit = Switch(ExitAt::NextMeasure, EnterAt::EntryPoint, 0, 1);
+        auto exit = Switch(ExitAt::NextBar, EnterAt::EntryPoint, 0, 1);
         if (fade) exit.fadeOut = {1, absent, 0, 500000000};
         const auto source = wrapped ? s.Group(Mode::Match, {inner}, {}, Response::Fixed) : inner;
         const U32 axis = wrapped ? 2 : 1;
@@ -2620,7 +2620,7 @@ TEST(MusicPlan, FutureClipInsideReversibleCutRecoversItsNewUncutDurationOnCancel
     Score s;
     const auto match = s.Group(Mode::Match, {s.Sound(2), s.Sound(4)}, {}, Response::Fixed);
     const auto section = s.Section(6, {s.Lane(match, 1, 4, 0, true)});
-    const auto root = s.Group(Mode::Match, {section, s.Part(6)}, {Switch(ExitAt::NextMeasure)});
+    const auto root = s.Group(Mode::Match, {section, s.Part(6)}, {Switch(ExitAt::NextBar)});
     TreePlan p;
     ASSERT_EQ(VN_OK, LocateAt(s.Read(), s.Start(root), {}, p));
     ASSERT_EQ(VN_OK, Set(s, p, 1, 1, .25));
@@ -2659,10 +2659,10 @@ TEST(MusicPlan, Case7ExactRuleOutranksWildcardAndTailRetainsOriginalEnd) {
         Score s;
         auto beat = Switch(ExitAt::NextBeat, EnterAt::EntryPoint, absent, 2);
         beat.stableRuleOrdinal = 21;
-        auto measure = Switch(ExitAt::NextMeasure, EnterAt::EntryPoint, 0, 2);
-        measure.stableRuleOrdinal = 22;
+        auto bar = Switch(ExitAt::NextBar, EnterAt::EntryPoint, 0, 2);
+        bar.stableRuleOrdinal = 22;
         auto root = s.Group(Mode::Match, {s.Part(32), s.Part(32), s.Part(8, 0, 3)},
-                            {beat, measure, Rule{}});
+                            {beat, bar, Rule{}});
         if (variant == 1) s.values[0] = 1;
         TreePlan p;
         ASSERT_EQ(VN_OK, LocateAt(s.Read(), s.Start(root), {}, p));
@@ -2783,7 +2783,7 @@ TEST(MusicPlan, Case13BossExitLocksOnlyItsActualClockPath) {
     s.rows.back().repeat = {0, 1};
     auto p2 = s.Group(Mode::Queue, {s.Part(16, .5)});
     s.rows.back().repeat = {0, 1};
-    auto phase = s.Group(Mode::Match, {p1, p2}, {Switch(ExitAt::NextMeasure)});
+    auto phase = s.Group(Mode::Match, {p1, p2}, {Switch(ExitAt::NextBar)});
     auto noTail = Switch(ExitAt::ExitPoint, EnterAt::EntryPoint, 0, 1);
     noTail.postExit = 0;
     auto fight = s.Group(Mode::Queue, {intro, phase}, {noTail, Rule{}});
@@ -2810,7 +2810,7 @@ TEST(MusicPlan, Case14UnstartedTargetReselectsWithoutNestedEntryFade) {
         auto inner = Switch(ExitAt::NextBeat, EnterAt::SamePosition);
         inner.fadeIn = {1, absent, 0, 1000000000};
         auto forest = s.Group(Mode::Match, {s.Part(32), s.Part(32, .5)}, {inner});
-        auto outer = Switch(ExitAt::NextMeasure);
+        auto outer = Switch(ExitAt::NextBar);
         outer.whenLate = late;
         auto root = s.Group(Mode::Match, {forest, s.Part(32)}, {outer});
         s.values[1] = 1;
@@ -2845,9 +2845,9 @@ TEST(MusicPlan, Case16ClipUsesInnerGridUntilItsOwnHardEnd) {
     s.rows.back().repeat = {0, 1};
     auto second = s.Group(Mode::Queue, {s.Part(16)});
     s.rows.back().repeat = {0, 1};
-    auto leave = Switch(ExitAt::NextMeasure, EnterAt::EntryPoint, 1);
+    auto leave = Switch(ExitAt::NextBar, EnterAt::EntryPoint, 1);
     leave.fadeOut = {1, absent, 0, 2000000000};
-    auto score = s.Group(Mode::Match, {first, second}, {leave, Switch(ExitAt::NextMeasure)});
+    auto score = s.Group(Mode::Match, {first, second}, {leave, Switch(ExitAt::NextBar)});
     auto root = s.Lane(score, 5, 40, 60, false);
     TreePlan p;
     ASSERT_EQ(VN_OK, LocateAt(s.Read(), s.Start(root), {}, p));
@@ -2925,7 +2925,7 @@ TEST(MusicPlan, Case18TrackRoleSelectsClockAndFallbackWithoutChangingRule) {
     for (const auto defaults : {false, true}) {
         Score s;
         const auto table = defaults ? std::initializer_list<Rule>{}
-            : std::initializer_list<Rule>{Switch(ExitAt::NextMeasure, EnterAt::SamePosition)};
+            : std::initializer_list<Rule>{Switch(ExitAt::NextBar, EnterAt::SamePosition)};
         auto root = s.Group(Mode::Match, {s.Sound(16), s.Sound(16)}, table);
         TreePlan p;
         ASSERT_EQ(VN_OK, LocateAt(s.Read(), s.Start(root), {}, p));
@@ -3360,7 +3360,7 @@ TEST(MusicSelection, PickupUsesTheHistoryAtItsFirstAudibleFrame) {
         Score s;
         const auto single = s.Group(Mode::Single, {s.Part(1, .5), s.Part(1, shortSecond ? 0 : .5)});
         const auto root = path == Live
-            ? s.Group(Mode::Match, {s.Part(8), single}, {Switch(ExitAt::NextMeasure)})
+            ? s.Group(Mode::Match, {s.Part(8), single}, {Switch(ExitAt::NextBar)})
             : s.Group(Mode::Queue, {s.Sound(2), single});
         SelectionHistory history;
         TreePlan prior, p;
@@ -3405,7 +3405,7 @@ TEST(MusicSelection, PickupUsesTheHistoryAtItsFirstAudibleFrame) {
 TEST(MusicSelection, LiveTargetsSharingASingleDrawAtTheHandoff) {
     Score s;
     const auto single = s.Group(Mode::Single, {s.Sound(1), s.Sound(1)});
-    const auto live = s.Group(Mode::Match, {s.Part(8), single}, {Switch(ExitAt::NextMeasure)});
+    const auto live = s.Group(Mode::Match, {s.Part(8), single}, {Switch(ExitAt::NextBar)});
     const auto root = s.Lane(live, 0, 8, 8, false);
     for (U32 i = 1; i < 3; ++i) {
         auto clip = s.clips.back();
@@ -3692,7 +3692,7 @@ void CheckRemountedClip(bool repeated) {
     const auto single = s.Group(Mode::Single, {s.Sound(4), s.Sound(repeated ? 1 : 4)});
     if (repeated) s.rows.back().repeat.total = 3;
     const auto target = s.Lane(single, .5, 3.5, 4, false);
-    const auto late = s.Group(Mode::Match, {s.Part(8), target}, {Switch(ExitAt::NextMeasure, EnterAt::SamePosition)});
+    const auto late = s.Group(Mode::Match, {s.Part(8), target}, {Switch(ExitAt::NextBar, EnterAt::SamePosition)});
     const auto early = s.Group(Mode::Match, {s.Part(8), single}, {Switch(ExitAt::NextBeat)});
     const auto root = s.Lane(late, 0, 4, 4, false);
     s.children.push_back({1, early});
@@ -3757,7 +3757,7 @@ TEST(MusicSelection, LiveHandoffsUseAudibleOrderAndKeepTheirCutsAndFades) {
             rule.fadeOut = {1, absent, -Ns(.25), 250000000};
             return s.Group(Mode::Match, {s.Part(8), single}, {rule});
         };
-        const auto late = listener(ExitAt::NextMeasure);
+        const auto late = listener(ExitAt::NextBar);
         const auto early = listener(ExitAt::NextBeat);
         const auto root = s.Lane(late, 0, 2.75, 3, false);
         s.children.push_back({1, early});
@@ -3849,7 +3849,7 @@ TEST(MusicSelection, LiveTargetYieldsToTheRollingQueueAndResumesWithinBudget) {
         Score s;
         const auto single = pickup ? s.Group(Mode::Single, {s.Part(1), s.Part(1, .25)})
                                    : s.Group(Mode::Single, {s.Sound(1), s.Sound(1)});
-        auto rule = Switch(ExitAt::NextMeasure, bounded ? EnterAt::SamePosition : EnterAt::EntryPoint);
+        auto rule = Switch(ExitAt::NextBar, bounded ? EnterAt::SamePosition : EnterAt::EntryPoint);
         rule.preEntry = 1;
         const auto live = s.Group(Mode::Match, {s.Part(8), single}, {rule});
         const auto queue = s.Group(Mode::Queue, {s.Sound(.5), s.Sound(.5), single});
@@ -3912,7 +3912,7 @@ TEST(MusicSelection, LiveQueueAppliesAResetInsideTheTargetBeforeReservation) {
         const auto queue = s.Group(Mode::Queue, {s.Sound(1), s.Sound(1), s.Sound(1)});
         s.containers.back().order = random ? Order::Random : Order::Sequence;
         s.containers.back().resumeFromLast = !random;
-        const auto root = s.Group(Mode::Match, {s.Part(8), queue}, {Switch(ExitAt::NextMeasure)});
+        const auto root = s.Group(Mode::Match, {s.Part(8), queue}, {Switch(ExitAt::NextBar)});
         auto request = Firing(s, root, 3);
         request.service.through = At(5);
         TreePlan p;
@@ -5279,7 +5279,7 @@ TEST(MusicSelection, EarlierReservationPreemptsOnlyLaterUnstartedDrawsAndCanBeWi
 }
 
 TEST(MusicPlan, Case5ShortLookaheadKeepsTheNextGridAcrossARepeatAndClipsAPostponedExit) {
-    for (auto exit : {ExitAt::NextMeasure, ExitAt::NextBeat, ExitAt::ExitPoint}) {
+    for (auto exit : {ExitAt::NextBar, ExitAt::NextBeat, ExitAt::ExitPoint}) {
         for (const bool post : {false, true}) {
             Score s;
             auto explore = s.Group(Mode::Queue, {s.Part(16, 0, 2)});
@@ -5300,7 +5300,7 @@ TEST(MusicPlan, Case5ShortLookaheadKeepsTheNextGridAcrossARepeatAndClipsAPostpon
             m.received = m.due = At(when);
             ASSERT_EQ(VN_OK, Reconcile(s.Read(), p, m, {}, p));
             const auto& transition = p.changes.back();
-            const double sync = exit == ExitAt::NextMeasure ? 18 : exit == ExitAt::NextBeat ? 16.5 : 16.2;
+            const double sync = exit == ExitAt::NextBar ? 18 : exit == ExitAt::NextBeat ? 16.5 : 16.2;
             EXPECT_EQ(At(sync), transition.sync);
             EXPECT_EQ(At(sync - .5), transition.lock);
             EXPECT_EQ(Reason::Postponed, transition.timingReason);
@@ -5324,7 +5324,7 @@ TEST(MusicPlan, Case5ThirdPickupAlreadyStartedStopsOnItsBodyWhilePreviousTailFin
     s.rows.back().repeat.infinite = 1;
     auto battle = s.Group(Mode::Queue, {s.Part(16, .5, 1)});
     s.rows.back().repeat.infinite = 1;
-    auto enter = Switch(ExitAt::NextMeasure, EnterAt::EntryPoint, 0, 1);
+    auto enter = Switch(ExitAt::NextBar, EnterAt::EntryPoint, 0, 1);
     enter.fadeOut = {1, absent, Ns(-.5), 500000000};
     auto world = s.Group(Mode::Match, {explore, battle}, {enter, Rule{}});
     TreePlan p;
@@ -5835,7 +5835,7 @@ TEST(MusicSelection, ResetWhilePlayingRetainsTheSoundButRebuildsFutureRandomChoi
 TEST(MusicSelection, WithdrawnMatchTargetDoesNotSpendASequenceChoice) {
     Score s;
     auto single = s.Group(Mode::Single, {s.Sound(1), s.Sound(1)});
-    auto root = s.Group(Mode::Match, {s.Part(8), single}, {Switch(ExitAt::NextMeasure)});
+    auto root = s.Group(Mode::Match, {s.Part(8), single}, {Switch(ExitAt::NextBar)});
     TreePlan p;
     SelectionHistory h;
     ASSERT_EQ(VN_OK, LocateAt(s.Read(), s.Start(root, 3), h, p));
@@ -5878,7 +5878,7 @@ TEST(MusicSelection, UnheardSingleRereadsItsInnerMatchWithoutSpendingTheFirstCho
     const auto first = s.Sound(3), second = s.Sound(3), next = s.Sound(3);
     const auto match = s.Group(Mode::Match, {first, second}, {}, Response::Fixed);
     const auto single = s.Group(Mode::Single, {match, next});
-    const auto root = s.Group(Mode::Match, {s.Part(8), single}, {Switch(ExitAt::NextMeasure)});
+    const auto root = s.Group(Mode::Match, {s.Part(8), single}, {Switch(ExitAt::NextBar)});
     TreePlan p;
     SelectionHistory h;
     ASSERT_EQ(VN_OK, LocateAt(s.Read(), s.Start(root, 3), h, p));
@@ -5941,7 +5941,7 @@ TEST(MusicPlan, CancellingAcrossNestedRepeatsReversesOnlyTheOldFadeAndRestoresTh
     const auto pulse = s.Group(Mode::Queue, {s.Sound(.25)});
     s.rows.back().repeat.infinite = 1;
     const auto day = s.Section(4, {s.Lane(pulse, 0, 4, 0, true)});
-    auto rule = Switch(ExitAt::NextMeasure, EnterAt::EntryPoint, 0, 1);
+    auto rule = Switch(ExitAt::NextBar, EnterAt::EntryPoint, 0, 1);
     rule.fadeOut = {1, 0, Ns(-1), 1000000000};
     const auto world = s.Group(Mode::Match, {day, s.Part(4)}, {rule, Rule{}});
     Shape shape;
@@ -5976,7 +5976,7 @@ TEST(MusicPlan, CancellingAcrossNestedRepeatsReversesOnlyTheOldFadeAndRestoresTh
 
 TEST(MusicPlan, ImmediateReplacementStartsAtThePreviousGainOnTheNewCurve) {
     Score s;
-    auto early = Switch(ExitAt::NextMeasure, EnterAt::EntryPoint, 0, 1);
+    auto early = Switch(ExitAt::NextBar, EnterAt::EntryPoint, 0, 1);
     early.fadeOut = {1, 0, Ns(-1), 1000000000};
     auto replacement = Switch(ExitAt::Immediate, EnterAt::EntryPoint, 0, 2);
     replacement.fadeOut = {1, absent, 0, 1000000000};
@@ -6012,7 +6012,7 @@ TEST(MusicPlan, CancellingOuterFadeNeverRestoresAnAlreadyCutInnerSource) {
     innerRule.fadeOut = {1, absent, 0, 1500000000};
     innerRule.fadeIn = {1, absent, 0, 2000000000};
     auto inner = s.Group(Mode::Match, {s.Part(10), s.Part(10)}, {innerRule, Rule{}});
-    auto outerRule = Switch(ExitAt::NextMeasure, EnterAt::EntryPoint, 0, 1);
+    auto outerRule = Switch(ExitAt::NextBar, EnterAt::EntryPoint, 0, 1);
     outerRule.fadeOut = {1, absent, Ns(-1), 1000000000};
     const auto root = s.Group(Mode::Match, {inner, s.Part(10)}, {outerRule, Rule{}});
     TreePlan p;
@@ -6193,7 +6193,7 @@ TEST(MusicPlan, LateLiveTargetCannotReplaceAStoppedSourceWithAGap) {
 
 TEST(MusicPlan, ReadinessDeadlineIncludesSourceFadeAndDirectDeferralMovesTheWholeTree) {
     Score s;
-    auto rule = Switch(ExitAt::NextMeasure, EnterAt::EntryPoint, 0, 1);
+    auto rule = Switch(ExitAt::NextBar, EnterAt::EntryPoint, 0, 1);
     rule.fadeOut = {1, absent, Ns(-1), 1000000000};
     const auto root = s.Group(Mode::Match, {s.Part(16), s.Part(8, .5)}, {rule, Rule{}});
     TreePlan p;
@@ -6427,7 +6427,7 @@ TEST(MusicPlan, NextBeatIsStrictForMotiveButInclusiveAtTheFirstWritableFrame) {
 TEST(MusicPlan, PostponingPastLastGridDoesNotAdvanceIntoAnUnclockedSound) {
     Score s;
     const auto sequence = s.Group(Mode::Queue, {s.Part(16), s.Sound(2)});
-    const auto root = s.Group(Mode::Match, {sequence, s.Part(8, .5)}, {Switch(ExitAt::NextMeasure)});
+    const auto root = s.Group(Mode::Match, {sequence, s.Part(8, .5)}, {Switch(ExitAt::NextBar)});
     TreePlan p;
     ASSERT_EQ(VN_OK, LocateAt(s.Read(), s.Start(root), {}, p));
     ASSERT_EQ(VN_OK, Set(s, p, 0, 1, 15.75));
@@ -6440,7 +6440,7 @@ TEST(MusicPlan, PostponingPastLastGridDoesNotAdvanceIntoAnUnclockedSound) {
 
 TEST(MusicPlan, SilentBezierPrefixDoesNotRequireEarlierPlayback) {
     Score s;
-    auto enter = Switch(ExitAt::NextMeasure, EnterAt::EntryPoint, 0, 1);
+    auto enter = Switch(ExitAt::NextBar, EnterAt::EntryPoint, 0, 1);
     enter.fadeIn = {1, 0, Ns(-.5), 500000000};
     const auto root = s.Group(Mode::Match, {s.Part(16), s.Part(8, .5)}, {enter, Rule{}});
     Shape shape;
@@ -6597,7 +6597,7 @@ TEST(MusicPlan, ReselectionKeepsTheOriginalMotiveOnlyWhenItsHandoffStillFits) {
     for (const bool late : {false, true}) {
         Score s;
         auto inside = s.Group(Mode::Match, {s.Part(8), s.Part(8, late ? 1 : 0)}, {}, Response::Fixed);
-        auto rule = Switch(ExitAt::NextMeasure, EnterAt::EntryPoint, 0, 1);
+        auto rule = Switch(ExitAt::NextBar, EnterAt::EntryPoint, 0, 1);
         rule.fadeOut = {1, absent, Ns(-1), 1000000000};
         const auto root = s.Group(Mode::Match, {s.Part(16), inside}, {rule, Rule{}});
         TreePlan p;
@@ -6656,7 +6656,7 @@ TEST(MusicPlan, QueueReselectionMeasuresLeadFromTheVariableAndKeepsTheIncomingCl
 TEST(MusicPlan, SyncReleasesTheLiveTargetPathAndReevaluatesItsLatestSelection) {
     Score s;
     auto inside = s.Group(Mode::Match, {s.Part(8, .5), s.Part(8)}, {Switch(ExitAt::Immediate)});
-    const auto root = s.Group(Mode::Match, {s.Part(16), inside}, {Switch(ExitAt::NextMeasure)});
+    const auto root = s.Group(Mode::Match, {s.Part(16), inside}, {Switch(ExitAt::NextBar)});
     TreePlan p;
     ASSERT_EQ(VN_OK, LocateAt(s.Read(), s.Start(root), {}, p));
     ASSERT_EQ(VN_OK, Set(s, p, 1, 1, 4.5));
@@ -6779,7 +6779,7 @@ TEST(MusicPlan, EmptyListAcquiresItsFirstPlayableRowAfterRevision) {
         const auto list = s.Group(Mode::Queue, {child});
         s.containers.front().rows.count = 0;
         const auto root = placement == MatchTarget
-            ? s.Group(Mode::Match, {s.Part(8), list}, {Switch(ExitAt::NextMeasure)})
+            ? s.Group(Mode::Match, {s.Part(8), list}, {Switch(ExitAt::NextBar)})
             : placement == FutureClip ? s.Lane(list, 2, 2, 5, false) : s.Group(Mode::Queue, {s.Sound(2), list});
         TreePlan p;
         ASSERT_EQ(VN_OK, LocateAt(s.Read(), s.Start(root, 5), {}, p));
@@ -6829,7 +6829,7 @@ TEST(MusicPlan, PendingEmptyFixedTargetFollowsNewPackBeforeItsPickup) {
         Score s;
         auto fixed = s.Group(Mode::Match, {s.Part(8, .5)}, {}, Response::Fixed);
         auto target = nested ? s.Group(Mode::Match, {fixed}) : fixed;
-        auto root = s.Group(Mode::Match, {s.Part(8), target}, {Switch(ExitAt::NextMeasure)});
+        auto root = s.Group(Mode::Match, {s.Part(8), target}, {Switch(ExitAt::NextBar)});
         s.values[0] = 1;
         TreePlan p;
         ASSERT_EQ(VN_OK, LocateAt(s.Read(), s.Start(root, 5), {}, p));
@@ -6853,7 +6853,7 @@ TEST(MusicPlan, PendingEmptyFixedTargetFollowsNewPackBeforeItsPickup) {
 TEST(MusicPlan, PendingEmptyFixedTargetSurvivesAnEarlySourceEndReceipt) {
     Score s;
     auto fixed = s.Group(Mode::Match, {s.Part(8, .5)}, {}, Response::Fixed);
-    auto rule = Switch(ExitAt::NextMeasure);
+    auto rule = Switch(ExitAt::NextBar);
     rule.fadeOut = {1, absent, Ns(-1.), 250'000'000};
     auto root = s.Group(Mode::Match, {s.Part(8), fixed}, {rule});
     s.values[0] = 1;
@@ -6878,7 +6878,7 @@ TEST(MusicPlan, PendingEmptyFixedTargetSurvivesAnEarlySourceEndReceipt) {
 TEST(MusicPlan, PendingEmptyFixedTargetReevaluatesBeforeItsPickup) {
     Score s;
     auto fixed = s.Group(Mode::Match, {s.Part(8, .5)}, {}, Response::Fixed);
-    auto root = s.Group(Mode::Match, {s.Part(8), fixed}, {Switch(ExitAt::NextMeasure)});
+    auto root = s.Group(Mode::Match, {s.Part(8), fixed}, {Switch(ExitAt::NextBar)});
     s.values[0] = 1;
     TreePlan p;
     ASSERT_EQ(VN_OK, LocateAt(s.Read(), s.Start(root, 5), {}, p));
@@ -6930,7 +6930,7 @@ TEST(MusicPlan, EarlierReturnRetiresTheFirstHandoffAfterItsTargetHasAlreadyGone)
     Score s;
     const auto explore = s.Part(32);
     const auto battle = s.Group(Mode::Match, {s.Part(16, .5), s.Part(16)}, {Switch(ExitAt::Immediate)});
-    auto leave = Switch(ExitAt::NextMeasure, EnterAt::EntryPoint, 0, 1);
+    auto leave = Switch(ExitAt::NextBar, EnterAt::EntryPoint, 0, 1);
     leave.fadeOut = {1, absent, Ns(-.5), 500000000};
     const auto root = s.Group(Mode::Match, {explore, battle},
         {leave, Switch(ExitAt::Immediate, EnterAt::EntryPoint, 1, 0), Rule{}});
@@ -6968,7 +6968,7 @@ TEST(MusicPlan, EarlierReturnRetiresTheFirstHandoffAfterItsTargetHasAlreadyGone)
 
 TEST(MusicPlan, RepeatedWithdrawalsRetireControlEventsButKeepTheAudibleRecovery) {
     Score s;
-    auto rule = Switch(ExitAt::NextMeasure, EnterAt::EntryPoint, 0, 1);
+    auto rule = Switch(ExitAt::NextBar, EnterAt::EntryPoint, 0, 1);
     rule.fadeOut = {1, absent, Ns(-1), 1000000000};
     const auto root = s.Group(Mode::Match, {s.Part(200), s.Part(4)}, {rule, Rule{}});
     TreePlan p;

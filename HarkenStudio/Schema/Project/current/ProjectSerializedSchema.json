@@ -2050,7 +2050,7 @@
                 "enum": [
                   "Immediate",
                   "NextBeat",
-                  "NextMeasure",
+                  "NextBar",
                   "ExitPoint"
                 ],
                 "type": "string"

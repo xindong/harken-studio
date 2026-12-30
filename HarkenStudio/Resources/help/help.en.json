@@ -447,7 +447,7 @@
     },
     "transition.exitAt": {
       "title": "Exit At",
-      "body": "Where the source leaves, which is the sync point.\n\nImmediate starts the change at once; when the target has a pickup, it plays first. Next Beat and Next Measure wait for the next beat or bar line of the section that is playing; without a clock, or with no beat left to wait for, they act as Immediate. Exit Point waits for that section's Exit; without one, or once it has passed, it acts as Immediate.\n\nA Queue always uses Exit Point. Inside a Segment, beats and Exit are the Segment's own, and the default is Next Beat."
+      "body": "Where the source leaves, which is the sync point.\n\nImmediate starts the change at once; when the target has a pickup, it plays first. Next Beat and Next Bar wait for the next beat or bar line of the section that is playing; without a clock, or with no beat left to wait for, they act as Immediate. Exit Point waits for that section's Exit; without one, or once it has passed, it acts as Immediate.\n\nA Queue always uses Exit Point. Inside a Segment, beats and Exit are the Segment's own, and the default is Next Beat."
     },
     "transition.enterAt": {
       "title": "Enter At",
@@ -471,7 +471,7 @@
     },
     "timeline.tempo": {
       "title": "Tempo, Time Signature and Time Base",
-      "body": "Tempo is the number of quarter notes per minute. Time Signature is the beats per bar and the note value of a beat; it sets the bar lines, snapping, and where Next Measure lands. Click the Time Signature to change it. Every Segment has its own values, shared by all platforms.\n\nTime Base, in the menu in the corner, decides what stays in place when the tempo changes. Absolute keeps clips and markers at their time and redraws the bars under them, which suits recordings. Musical keeps them on their beat, which suits hits placed by the bar. Clips never change length, so with Musical, back-to-back clips leave a gap at a slower tempo and overlap at a faster one. An Exit that follows the content stays at its end. Changing the Time Base or the Time Signature moves nothing."
+      "body": "Tempo is the number of quarter notes per minute. Time Signature is the beats per bar and the note value of a beat; it sets the bar lines, snapping, and where Next Bar lands. Click the Time Signature to change it. Every Segment has its own values, shared by all platforms.\n\nTime Base, in the menu in the corner, decides what stays in place when the tempo changes. Absolute keeps clips and markers at their time and redraws the bars under them, which suits recordings. Musical keeps them on their beat, which suits hits placed by the bar. Clips never change length, so with Musical, back-to-back clips leave a gap at a slower tempo and overlap at a faster one. An Exit that follows the content stays at its end. Changing the Time Base or the Time Signature moves nothing."
     },
     "timeline.parts": {
       "title": "Parts",
