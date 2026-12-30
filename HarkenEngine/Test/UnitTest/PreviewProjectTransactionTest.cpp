@@ -72,7 +72,8 @@ TEST_F(PreviewProjectTransaction, MusicUsesRegisteredMediaAndRespondsToLiveVaria
     ASSERT_EQ(VN_OK, Vn_Init(&config));
     Host host;
     auto& f = host.pack;
-    f.MakeMatch(Fixture::Stereo(rate, .25f, 0));
+    // Each container adds a definition and an occurrence before the leaf.
+    f.MakeMatch(Fixture::Stereo(rate, .25f, 0), false, kPlaybackPathRowCapacity / 2);
     f.music.containers.front().rules = {0, 1};
     f.music.rules.push_back({.stableRuleOrdinal = 1, .exitAt = m::ExitAt::Immediate});
     ASSERT_TRUE(f.Build());
@@ -125,9 +126,21 @@ TEST_F(PreviewProjectTransaction, MusicUsesRegisteredMediaAndRespondsToLiveVaria
     ASSERT_EQ(VN_OK, Vn_PostAction(&post, &host.firing));
     host.Render(24);
     ASSERT_GT(host.pcm.back(), .1f);
+    auto* engine = harken::detail::ActiveEngine();
+    ASSERT_NE(nullptr, engine);
+    VnVoiceHandle voice = 0;
+    for (const auto& path : engine->playbackPaths) {
+        if (path.soundId != f.soundId || !engine->voices.IsAlive(path.voiceInstance)) continue;
+        ASSERT_GT(path.Rows().size(), kPlaybackPathRowCapacity);
+        voice = path.voiceInstance;
+        break;
+    }
+    ASSERT_NE(0u, voice);
+    EXPECT_EQ(generation, VnPreview_QueryVoiceWorldGeneration(voice));
     ASSERT_EQ(VN_OK, Vn_SetValue(f.variableId, 1));
     host.Render(24);
     EXPECT_FLOAT_EQ(0, host.pcm.back());
+    EXPECT_EQ(0u, VnPreview_QueryVoiceWorldGeneration(voice));
     ASSERT_EQ(VN_OK, Vn_SetValue(f.variableId, 0));
     host.Render(24);
     EXPECT_GT(host.pcm.back(), .1f);
@@ -135,8 +148,6 @@ TEST_F(PreviewProjectTransaction, MusicUsesRegisteredMediaAndRespondsToLiveVaria
     VnPreviewPlayPlayableDescV2 play{sizeof(play), VN_PREVIEW_PLAYABLE_KIND_CONTAINER, f.rootId};
     VnPreviewResetPlayableDescV2 reset{sizeof(reset), VN_PREVIEW_PLAYABLE_KIND_CONTAINER, f.rootId};
     VnPreviewPlayableHandle instance = 0;
-    auto* engine = harken::detail::ActiveEngine();
-    ASSERT_NE(nullptr, engine);
     engine->actionFirings.SetResultAllocationFailureForTests(true);
     EXPECT_EQ(VN_PREVIEW_NO_VOICE, VnPreview_PlayPlayable(&play, &instance));
     EXPECT_EQ(0u, instance);

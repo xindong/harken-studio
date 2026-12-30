@@ -755,10 +755,10 @@ uint64_t VnPreview_QueryVoiceWorldGeneration(uint64_t voiceInstance) {
     if (!engine || slot >= engine->playbackPaths.ConstructedCount() || !engine->voices.IsAlive(voiceInstance)) return 0;
     const auto& stored = engine->playbackPaths[slot];
     if (stored.voiceInstance != voiceInstance) return 0;
-    const auto path = stored.Capture();
-    for (std::uint32_t i = path.path.rowCount; i != 0; --i) {
-        const auto& row = path.path.rows[i - 1];
-        if (row.stableId != path.soundId || row.occurrenceOrdinal != UINT32_MAX) continue;
+    const auto rows = stored.Rows();
+    for (std::size_t i = rows.size(); i != 0; --i) {
+        const auto& row = rows[i - 1];
+        if (row.stableId != stored.soundId || row.occurrenceOrdinal != UINT32_MAX) continue;
         if (row.source.ownerStableId == 0 && row.source.leaseIdentity == 0) return row.source.worldGeneration;
         if (harken::PreviewMusicProject::Active(*engine) &&
             row.source.sourceBodyVintage == harken::kCurrentWorldBodyVintageV22)
