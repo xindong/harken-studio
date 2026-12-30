@@ -3521,6 +3521,45 @@ TEST(TraceReplayE2E, MusicNeverIssuedFiringIsExplicitlySkipped) {
     EXPECT_NE(std::string::npos, run.output.find("2 unreplayable skipped")) << run.output;
 }
 
+TEST(TraceReplayE2E, MusicControlSkipsAnIdentityFromAPreviousSession) {
+    using namespace harkentest::musichost;
+    VnActionFiringHandle previous{};
+    {
+        Host host;
+        host.pack.MakeSegment(Fixture::Stereo(rate, .25f, 0));
+        EngineSession session(HostConfig());
+        ASSERT_EQ(VN_OK, session.InitResult());
+        ASSERT_NO_FATAL_FAILURE(host.ActivateAndPlay());
+        previous = host.firing;
+    }
+    const auto path = TempPath("music_previous_session.vtrc");
+    {
+        Host host;
+        host.pack.MakeSegment(Fixture::Stereo(rate, .25f, 0));
+        auto config = HostConfig();
+        config.deviceMode = VN_DEVICE_NULL;
+        EngineSession session(config);
+        ASSERT_EQ(VN_OK, session.InitResult());
+        ASSERT_EQ(VN_OK, Vn_TraceStart(path.c_str()));
+        ASSERT_NO_FATAL_FAILURE(host.ActivateAndPlay());
+        ASSERT_NE(previous, host.firing);
+        VnMusicActionControlV1 desc{sizeof(desc), VN_MUSIC_ACTION_QUERY, previous, 0};
+        VnMusicActionStatusV1 status{};
+        status.structSize = sizeof(status);
+        ASSERT_EQ(VN_STALE_HANDLE, Vn_ControlMusicAction(&desc, &status));
+        desc.command = VN_MUSIC_ACTION_PAUSE;
+        ASSERT_EQ(VN_STALE_HANDLE, Vn_ControlMusicAction(&desc, &status));
+        desc.firing = host.firing;
+        desc.command = VN_MUSIC_ACTION_QUERY;
+        ASSERT_EQ(VN_OK, Vn_ControlMusicAction(&desc, &status));
+        ASSERT_EQ(VN_OK, Vn_TraceStop());
+    }
+    const auto run = RunHost("trace-replay " + path);
+    ASSERT_EQ(0, run.exitCode) << run.output;
+    EXPECT_NE(std::string::npos, run.output.find("2 unreplayable skipped")) << run.output;
+    EXPECT_NE(std::string::npos, run.output.find("music_commands=0 music_queries=1")) << run.output;
+}
+
 TEST(TraceReplayE2E, MusicReplayUsesPublishedClockAndReleasedFiringIdentity) {
     using namespace harkentest::musichost;
     const auto path = TempPath("music_clock_and_release.vtrc");

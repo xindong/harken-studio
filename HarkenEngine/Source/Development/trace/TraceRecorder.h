@@ -26,6 +26,7 @@
 #include <deque>
 #include <memory>
 #include <map>
+#include <unordered_set>
 #include <vector>
 
 namespace harken {
@@ -203,6 +204,8 @@ private:
     std::ofstream m_file;
     std::vector<std::uint8_t> m_buffer;
     std::vector<VnEmitterHandle> m_emitterHandles;
+    // Replay retains root and observed child identities even after release.
+    std::unordered_set<VnActionFiringHandle> m_firingOutputs;
     std::vector<std::uint64_t> m_previewHandles;
     std::map<std::pair<std::uint64_t, std::uint64_t>, std::uint64_t> m_packResources;
     std::shared_ptr<ExternalMediaLocator::Observer> m_runtimeMediaObserver;

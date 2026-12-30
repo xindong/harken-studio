@@ -744,7 +744,7 @@ VnResult QueryActionStep(VnActionFiringHandle firing,
             .ObjectId(outResult->ownerActionId)
             .ObjectId(outResult->targetStableId)
             .U64(outResult->logicCommitSequence)
-            .U64(outResult->childFiring)
+            .FiringOutput(outResult->childFiring)
             .U64(outResult->producedPlayableInstance)
             .U32(outResult->authoredEventIndex)
             .U32(outResult->executionOrdinal)

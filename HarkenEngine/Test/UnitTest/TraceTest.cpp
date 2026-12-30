@@ -2461,6 +2461,26 @@ TEST(Trace, EmitterHandleAllocationFailureKeepsBothCreateEntriesRunning) {
     }
 }
 
+TEST(Trace, FiringHandleAllocationFailureDoesNotRejectAnAcceptedPost) {
+    EngineSession session(MakeNullConfig(4, kBlockFrames));
+    ASSERT_EQ(VN_OK, session.InitResult());
+    VnPostActionDesc post{};
+    post.structSize = sizeof(post);
+    post.actionId = harkentest::ObjectId(0xA099u);
+    ASSERT_NO_FATAL_FAILURE(InstallImmediateTraceActionWorld(session.Engine(), post.actionId));
+    ASSERT_EQ(VN_OK, Vn_TraceStart(TracePath("firing_storage_failure.vtrc").c_str()));
+    VnActionFiringHandle firing{};
+    {
+        TraceRecorderFaultGuard fault(harken::TraceRecorderFault::HandleStorage);
+        ASSERT_EQ(VN_OK, Vn_PostAction(&post, &firing));
+    }
+    VnActionFiringInfo info{};
+    info.structSize = sizeof(info);
+    EXPECT_EQ(VN_OK, Vn_QueryActionFiring(firing, &info));
+    EXPECT_EQ(0u, Capture().traceActive);
+    EXPECT_EQ(1u, Capture().traceFailed);
+}
+
 TEST(Trace, PreviewHandleAllocationFailureKeepsEngineRunning) {
     EngineSession session(MakeNullConfig(4, kBlockFrames));
     ASSERT_EQ(VN_OK, session.InitResult());

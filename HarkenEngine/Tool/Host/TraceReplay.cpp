@@ -366,21 +366,24 @@ struct BlobStore {
         // Opens can occur inside Update, whose begin barrier replays the entire call.
         // Check both kinds of Pack images even if the I/O clock prevents playback.
         std::uint64_t nextPack = 1;
-        while (records.Remaining() >= harken::kTraceRecordHeaderBytes) {
+        // Read the flags even if the rest of this header was cut short.
+        while (records.Remaining() >= 8) {
             const auto size = records.U32();
             const auto type = records.U16();
             const auto flags = records.U16();
-            (void)records.Bytes(harken::kTraceRecordHeaderBytes - 8);
-            const auto* payload = records.Bytes(size);
-            if (!payload) break;
             if (flags & harken::kTraceFlagAsyncMedia) {
                 if (type != harken::kTraceRecordApiCall && type != harken::kTraceRecordEnd) return false;
                 asyncMedia = true;
             }
+            (void)records.Bytes(harken::kTraceRecordHeaderBytes - 8);
+            const auto* payload = records.Bytes(size);
+            if (!payload) break;
             if (type == harken::kTraceRecordEnd && (flags & harken::kTraceFlagArgsUnreplayable)) {
                 std::fprintf(stderr, "error: external runtime media changed during a recorded stream read\n");
                 return false;
             }
+            if (type == harken::kTraceRecordEnd)
+                return !asyncMedia || (size == 0 && records.Remaining() == 0);
             if (type == harken::kTraceRecordPackBytes) {
                 ByteReader record{payload, size};
                 const auto token = record.U64();
@@ -407,7 +410,9 @@ struct BlobStore {
                 hash != harken::Fnv1a64(bytes, count)) return false;
             runtimeMediaOpens[token].push_back({result, (flags & harken::kTraceFlagRuntimeMediaObservedReads) != 0, {bytes, count}});
         }
-        return true;
+        // Ordinary replay reports crash prefixes as partial. Async inspection
+        // skips that pass and needs TraceEnd to rule out failed stream reads.
+        return !asyncMedia;
     }
     std::vector<std::pair<std::uint64_t, std::uint64_t>> packGenerations;
 };

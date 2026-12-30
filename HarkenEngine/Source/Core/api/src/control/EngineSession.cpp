@@ -1280,7 +1280,7 @@ VnResult harken::detail::PostActionWithValidation(
             engine->AcceptSourceCommandPublications();
         if (journalCall) {
             trace.U32(static_cast<std::uint32_t>(harken::detail::NormalizeApiResult(result)))
-                .U64(result == VN_OK ? *outFiring : 0);
+                .FiringOutput(result == VN_OK ? *outFiring : 0);
             if (result == VN_OK) {
                 trace.U64(engine->actionCommitBundle.Sequence())
                     .U64(engine->variables.CurrentWorldGeneration());

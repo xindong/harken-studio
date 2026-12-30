@@ -6229,24 +6229,48 @@ TEST(CanonicalPackSetActivate, HostColdStreamStartsOrCancelsWithoutReadingOnCall
                 std::ifstream stream(journal, std::ios::binary);
                 std::vector<std::uint8_t> recorded((std::istreambuf_iterator<char>(stream)), {});
                 ASSERT_GE(recorded.size(), harken::kTraceFixedHeaderBytes);
-                bool found = false;
+                std::size_t mediaSample = 0;
+                std::size_t asyncHeader = 0;
                 for (std::size_t offset = ReadTraceU32(recorded, 8);
                      offset + harken::kTraceRecordHeaderBytes <= recorded.size();) {
                     const auto size = ReadTraceU32(recorded, offset);
                     const auto type = harken::LoadLE16(recorded.data() + offset + 4);
+                    const auto flags = harken::LoadLE16(recorded.data() + offset + 6);
+                    if (!asyncHeader && (flags & harken::kTraceFlagAsyncMedia)) asyncHeader = offset;
                     offset += harken::kTraceRecordHeaderBytes;
                     ASSERT_LE(size, recorded.size() - offset);
                     if (type == harken::kTraceRecordRuntimeMediaOpen) {
                         ASSERT_EQ(size, 20 + media.bytes.size());
-                        const auto sample = offset + 20 + media.payloadStart;
+                        mediaSample = offset + 20 + media.payloadStart;
                         EXPECT_EQ(harken::LoadLE32(media.bytes.data() + media.payloadStart),
-                                  harken::LoadLE32(recorded.data() + sample));
-                        found = true;
-                        recorded[sample] ^= 1;
+                                  harken::LoadLE32(recorded.data() + mediaSample));
                     }
                     offset += size;
                 }
-                ASSERT_TRUE(found);
+                ASSERT_NE(0u, mediaSample);
+                if (!delay) {
+                    const auto end = recorded.size() - harken::kTraceRecordHeaderBytes;
+                    ASSERT_EQ(harken::kTraceRecordEnd, harken::LoadLE16(recorded.data() + end + 4));
+                    ASSERT_GT(asyncHeader, 0u);
+                    ASSERT_LT(asyncHeader, mediaSample);
+                    const auto damaged = set.directory / "incomplete-stream.vtrc";
+                    auto refuse = [&](const std::vector<std::uint8_t>& bytes) {
+                        ASSERT_TRUE(harkentest::WriteBytes(damaged, bytes));
+                        output.clear();
+                        EXPECT_EQ(1, ReplayV2ActivationTrace(damaged, output, capture)) << output;
+                        EXPECT_FALSE(std::filesystem::exists(capture));
+                    };
+                    for (const auto cut : {asyncHeader + 8, mediaSample, end, recorded.size() - 1}) {
+                        SCOPED_TRACE(cut);
+                        refuse({recorded.begin(), recorded.begin() + cut});
+                    }
+                    auto extra = recorded;
+                    extra.push_back(1);
+                    refuse(extra);
+                    extra[end] = 1; // TraceEnd now claims the trailing byte as its payload.
+                    refuse(extra);
+                }
+                recorded[mediaSample] ^= 1;
                 const auto corrupt = set.directory / "changed-stream.vtrc";
                 ASSERT_TRUE(harkentest::WriteBytes(corrupt, recorded));
                 output.clear();

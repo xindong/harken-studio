@@ -581,9 +581,9 @@ VnResult Vn_ControlMusicAction(const VnMusicActionControlV1* desc,
             if (harken::detail::CanonicalSetMutationBlocked()) return VN_IN_USE;
             return harken_api::ControlMusicAction(*engine, *desc, *outStatus, blocks);
         }();
-        // Generation zero is never issued by PostAction. Preserve the failed
-        // call for diagnostics without creating a replay identity for it.
-        if (result == VN_STALE_HANDLE && !(desc->firing >> harken::kActionFiringSlotBits))
+        // A stale handle from another session has no replay identity. Keep
+        // validating stale calls on handles released within this journal.
+        if (result == VN_STALE_HANDLE && !trace.HasFiringOutput(desc->firing))
             trace.MarkUnreplayable();
         trace.U32(static_cast<std::uint32_t>(harken::detail::NormalizeApiResult(result)));
         if (result == VN_OK) {
