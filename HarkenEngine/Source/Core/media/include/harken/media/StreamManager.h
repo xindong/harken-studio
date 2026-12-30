@@ -89,6 +89,7 @@ public:
     StreamManager& operator=(const StreamManager&) = delete;
 
     struct StreamFacts {
+        std::uint32_t dynamicFrameLimit = 0;
         std::uint32_t fileIndex = 0;
         std::uint32_t sampleRate = 0;
         std::uint32_t channelCount = 0;
@@ -140,8 +141,16 @@ public:
     // A resolved external range must remain pinned across retries until
     // a pending start or a stream slot owns this exact source generation.
     bool NeedsPreparationLease(std::uint32_t fileIndex, std::uint64_t sourceGeneration) const noexcept;
+    // A logical timeline keeps the file generation alive without promising a ring.
+    bool PinFile(std::uint32_t fileIndex);
+    void UnpinFile(std::uint32_t fileIndex);
     bool AcquirePendingRef(std::uint32_t fileIndex);
     void ReleasePendingRef(std::uint32_t fileIndex);
+    // A detached elapsed source keeps exactly its own slot and file. Unlike
+    // pending starts this needs no second descriptor, even at capacity one.
+    bool ReserveReturn(std::uint32_t fileIndex, std::uint64_t ringToken);
+    void ReleaseReturn(std::uint64_t reservation);
+    std::uint32_t ReservedReturnCount() const noexcept;
 
     // Side-effect-free capacity peek: the index of a Free slot, or false
     // when every slot is taken. The API is externally synchronized and
@@ -167,6 +176,10 @@ public:
     // The slot's ring, for wiring into the voice render context.
     StreamRing* RingOf(std::uint32_t slot);
 
+    // Usable frames in this installed dynamic window, or zero for a stale
+    // token, a detached source or a ring with the legacy sizing policy.
+    std::uint32_t InstalledWindowFrames(std::uint64_t ringToken) const noexcept;
+
     // Publishes a peeked slot as Active: resets the ring for the file's
     // channel count, binds the file, seeds the read cursor to startFrame (0 =
     // the file start, the original behavior; a nonzero value seeks there via the
@@ -178,7 +191,7 @@ public:
                           std::uint64_t loopStartFrame,
                           std::uint64_t loopEndFrame,
                           std::uint32_t loopCount,
-                          std::uint64_t* outRingToken = nullptr);
+                          std::uint64_t* outRingToken = nullptr, std::uint32_t windowFrames = 0);
 
     // Prepares one replacement ring for an absolute, single-pass seek. The
     // returned token is slot-and-generation exact; the caller owns the Active
@@ -189,7 +202,7 @@ public:
                              std::uint32_t prebufferTargetFrames,
                              std::uint32_t* outSlot,
                              StreamRing** outRing,
-                             std::uint64_t* outRingToken);
+                             std::uint64_t* outRingToken, std::uint32_t windowFrames = 0);
     bool RetirePreparedSlot(StreamRing* ring,
                             std::uint64_t ringToken) noexcept;
 
@@ -203,6 +216,8 @@ public:
         std::uint32_t loopCount = 1;
         std::uint32_t prebufferTargetFrames = 0;
         std::uint32_t pendingSlotReservations = 0;
+        std::uint64_t returnReservation = 0;
+        std::uint32_t dynamicWindowFrames = 0;
     };
 
     // Preparation ownership is independent of the ring generation: taking a
@@ -256,6 +271,9 @@ public:
     void PublishPlaybackObservations();
 #endif
     bool CancelReplacement(PreparedToken token) noexcept;
+    // The caller may inspect the ready ring while the token still owns it.
+    // No consumption or publication is allowed before TakeReplacement.
+    VnResult BorrowReadyReplacement(PreparedToken token, PreparedStream* out) noexcept;
     VnResult TakeReplacement(PreparedToken token, PreparedStream* out) noexcept;
 
     // Transfers preparation ownership without making the stream ready to start.
@@ -430,6 +448,11 @@ private:
     struct StreamSlot {
         std::uint32_t index = 0;
         StreamRing ring;
+        std::unique_ptr<float[]> expandedPlanes;
+        // Publish the generation and the usable size together. The consumer
+        // never reads mutable packet state to preflight a direct pitch change.
+        std::atomic<std::uint64_t> installedWindow{0};
+        std::uint64_t returnReservation = 0; // Logic-owned across IO retirement.
         bool promotionPending = false; // Logic-owned; not ring ownership.
         int ioLane = -1; // -1 idle, kSteadyIoOwner or the actual preparation lane.
         SlotIoJob io;
@@ -482,13 +505,13 @@ private:
     std::chrono::milliseconds ServiceWaitInterval() const noexcept;
     VnResult PostAndWait(Request& request);
     static void SetPcmRefillInterval(StreamSlot& slot, const StreamFile& file) noexcept;
-    // Caller holds m_mutex and has acquired the source's active reference.
-    // The slot is private and its storage is already prepared; cannot fail.
+    std::uint32_t DynamicFrameLimit(const StreamFile& file) const noexcept;
+    // The slot is private. Finish all storage preparation before publication.
     std::uint64_t InitializeSlot(std::uint32_t slot, std::uint32_t fileIndex,
                                 StreamFile& file, std::uint64_t startFrame,
                                 std::uint64_t loopStartFrame,
                                 std::uint64_t loopEndFrame,
-                                std::uint32_t loopCount);
+                                std::uint32_t loopCount, std::uint32_t windowFrames = 0);
     // Source validation and I/O are split into bounded execution steps.
     // Manager methods hold m_mutex; executors touch private job data only.
     void SettleIo();
@@ -595,6 +618,7 @@ private:
     VorbisCodec* const m_codec;
     const std::size_t m_externalDecodeBudget;
     std::uint32_t m_ringFrames = 0; // per-slot capacity, power of two
+    const std::uint64_t m_windowSpareBytes;
     const std::uint32_t m_prebufferMs;
 
     // Registered files. Publication and retirement share m_mutex with logic.

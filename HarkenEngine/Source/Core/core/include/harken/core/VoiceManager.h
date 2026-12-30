@@ -141,6 +141,8 @@ public:
     void ClearCandidates();
     bool AddCandidate(const LiveCandidate& candidate);
     void SortParkCandidates();
+    static std::uint64_t PressureOrder(const LiveCandidate& candidate,
+                                       std::uint32_t stealPolicy) noexcept;
     void ProtectCandidate(VnVoiceHandle source) noexcept;
     std::span<const LiveCandidate> Candidates() const {
         return {m_candidates.data(), m_candidateCount};

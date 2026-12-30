@@ -56,6 +56,7 @@ inline bool AddPartition(packfoundation::ImageBuilder& image, ContainerWorldInst
 
 struct Fixture {
     std::function<void(packfoundation::ImageBuilder&)> configureContent;
+    std::function<void(packfoundation::ImageBuilder&)> configureInit;
     VnObjectId project{0x0102030405060708, 0x090a0b0c0d0e0f10};
     VnObjectId actionId = ObjectId(packfoundation::kActionBase);
     VnObjectId variableId = ObjectId(9900), rootId = ObjectId(9901), soundId = ObjectId(9903);
@@ -260,6 +261,7 @@ struct Fixture {
         }
         builder.AddEntry(HK_PACK_ENTRY_KIND_VARIABLE_POLICY_OVERLAY, 0, std::move(policy));
         builder.AddEntry(HK_PACK_ENTRY_KIND_BUS_DEFINITION_SNAPSHOT, 1, DefaultRuntimeBusFixture().snapshot);
+        if (configureInit) configureInit(builder);
         init = builder.Build();
         return true;
     }

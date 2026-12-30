@@ -2810,6 +2810,16 @@ typedef struct VnPreviewProjectDescV4 {
     uint32_t forceWorldReplacement;
 } VnPreviewProjectDescV4;
 
+/* One combined HkPackVoiceLimitHeader and its packed tables. The bytes
+ * are borrowed for Prepare only. Use the outer size for base.structSize. */
+typedef struct VnPreviewProjectDescV5 {
+    VnPreviewProjectDescV4 base;
+    const uint8_t* voiceLimits;
+    uint64_t voiceLimitBytes;
+    uint32_t voiceLimitVintage;
+    uint32_t reserved0;
+} VnPreviewProjectDescV5;
+
 typedef int32_t VnPreviewPrepareStatus;
 enum {
     VN_PREVIEW_PREPARE_OK = 0,
@@ -2841,6 +2851,8 @@ VnPreviewPrepareStatus VnPreview_PrepareProjectV3(
     const VnPreviewProjectDescV3* desc, VnPreviewProjectHandle* outHandle);
 VnPreviewPrepareStatus VnPreview_PrepareProjectV4(
     const VnPreviewProjectDescV4* desc, VnPreviewProjectHandle* outHandle);
+VnPreviewPrepareStatus VnPreview_PrepareProjectV5(
+    const VnPreviewProjectDescV5* desc, VnPreviewProjectHandle* outHandle);
 VnPreviewCommitStatus VnPreview_CommitProject(
     VnPreviewProjectHandle handle, uint64_t* outGeneration);
 void VnPreview_CancelProject(VnPreviewProjectHandle handle);

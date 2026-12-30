@@ -38,7 +38,8 @@ class DeferredStreamBatch {
         return a.fileIndex == b.fileIndex && a.sourceGeneration == b.sourceGeneration &&
             a.contentRevision == b.contentRevision && a.targetFrame == b.targetFrame &&
             a.loopStartFrame == b.loopStartFrame && a.loopEndFrame == b.loopEndFrame &&
-            a.loopCount == b.loopCount && a.prebufferTargetFrames == b.prebufferTargetFrames;
+            a.loopCount == b.loopCount && a.prebufferTargetFrames == b.prebufferTargetFrames &&
+            a.dynamicWindowFrames == b.dynamicWindowFrames;
     }
 
     void RetireFrom(std::size_t first) noexcept {

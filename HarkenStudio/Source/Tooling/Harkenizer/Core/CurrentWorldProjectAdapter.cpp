@@ -12,6 +12,8 @@
 #include "ProjectLanguageSemantics.h"
 #include "RuntimeCapabilityMatrix.h"
 #include "SoundSourceEditing.h"
+#include "VoiceLimitAuthoring.h"
+#include "VoiceLimitResolution.h"
 #include "Components/VAudio.h"
 #include "Components/VAction.h"
 #include "Components/VMixNode.h"
@@ -1539,6 +1541,9 @@ buildCurrentWorldSyncRequestForContext(ProjectData& project, PlatformScope scope
     request->compileTargetProfile = canonical.compileTargetProfile;
     request->project.compileTargetProfile = request->compileTargetProfile;
     request->busResult = canonical.busResult;
+    request->voiceLimits.platformId = runtimeObjectId(scope.value_or(QUuid(project.projectId)));
+    request->voiceLimits.globalLimit = static_cast<std::uint32_t>(
+        project.globalMaxVoiceInstancesFor(scope.value_or(ProjectPlatformId{})));
     std::optional<FieldGroupEffectiveSnapshot> ownedGroups;
     const auto& groups = options && options->fieldGroups
         ? *options->fieldGroups
@@ -1655,6 +1660,7 @@ buildCurrentWorldSyncRequestForContext(ProjectData& project, PlatformScope scope
                      SoundSourceEditing::activeSourceId(
                          *item, scope.value_or(ProjectPlatformId{}),
                          soundLanguage(*item, project, options, languageFallback))});
+                request->voiceLimits.sounds.emplace(item->runtimeId(), voiceLimitRules(*item, scope));
             }
         }
         const auto lowerPrograms = [&]() {
@@ -1887,6 +1893,19 @@ bool isCurrentWorldPlayableForContext(ProjectData& project, const ProjectItem& i
     return included.find(const_cast<ProjectItem*>(&item)) != included.end();
 }
 
+std::vector<harken::studio::build::VoiceLimitRule> voiceLimitRules(
+    const ProjectItem& sound, PlatformScope platform)
+{
+    std::vector<harken::studio::build::VoiceLimitRule> rules;
+    for (const auto& pool : VoiceLimitResolution::pools(sound, platform))
+        rules.push_back({runtimeObjectId(pool.owner), static_cast<std::uint32_t>(pool.limit.maxInstances),
+            static_cast<std::uint16_t>(pool.limit.scope == VoiceLimitScope::PerEmitter
+                ? HK_PACK_VOICE_LIMIT_PER_EMITTER : HK_PACK_VOICE_LIMIT_GLOBAL),
+            static_cast<std::uint16_t>(pool.limit.behavior == VoiceLimitBehavior::StopOldest
+                ? HK_PACK_VOICE_LIMIT_STOP_OLDEST : HK_PACK_VOICE_LIMIT_REJECT_NEW)});
+    return rules;
+}
+
 bool readCurrentWorldScalarUpdate(
     ProjectItem& item, PlatformScope scope, std::uint8_t propertyId,
     harken::studio::build::CurrentWorldScalarUpdate* output)
@@ -1931,6 +1950,8 @@ bool affectsCurrentWorld(ProjectItemType itemType,
     if (PlayablePropertyAuthoringV1::fieldByName(name) != nullptr
         || name == QStringLiteral("fieldGroups")
         || name == QStringLiteral("bindings")
+        || name == QLatin1String(VoiceLimitAuthoring::kIgnoreParentField)
+        || VoiceLimitAuthoring::isLimitField(name)
         || name.startsWith(QStringLiteral("bindings."))
         || name == QStringLiteral("effects")) {
         return true;

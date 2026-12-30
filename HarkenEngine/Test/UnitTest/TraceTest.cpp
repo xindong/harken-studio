@@ -1851,6 +1851,9 @@ TEST(TraceCodec, ConfigWireImageRoundTripsWithoutNativePointers) {
     config.scheduleLeadBlocks = 12;
     config.scheduleHorizonFrames = 32768;
     config.maxTransactionSpanFrames = 24000;
+    config.elapsedVoiceParkEnabled = 1;
+    config.streamReturnWindowFrames = 8192;
+    config.maxLogicalVoices = 137;
     config.onNotification = reinterpret_cast<VnNotificationCallback>(
         static_cast<std::uintptr_t>(0x1234u));
     config.notificationUserData = reinterpret_cast<void*>(
@@ -1882,10 +1885,37 @@ TEST(TraceCodec, ConfigWireImageRoundTripsWithoutNativePointers) {
     EXPECT_EQ(config.scheduleHorizonFrames, decoded.scheduleHorizonFrames);
     EXPECT_EQ(config.maxTransactionSpanFrames,
               decoded.maxTransactionSpanFrames);
+    EXPECT_EQ(1u, decoded.elapsedVoiceParkEnabled);
+    EXPECT_EQ(8192u, decoded.streamReturnWindowFrames);
+    EXPECT_EQ(137u, decoded.maxLogicalVoices);
     EXPECT_EQ(nullptr, decoded.onNotification);
     EXPECT_EQ(nullptr, decoded.notificationUserData);
     EXPECT_EQ(nullptr, decoded.logCallback);
     EXPECT_EQ(nullptr, decoded.logUserData);
+}
+
+TEST(TraceCodec, VintageSeventeenKeepsSchedulingWithoutEnablingElapsedParking) {
+    auto config = MakeNullConfig(7, kBlockFrames, 48000);
+    config.structSize = offsetof(VnConfig, elapsedVoiceParkEnabled);
+    config.audibilityParkEnabled = 1;
+    config.scheduleLeadBlocks = 7;
+    config.scheduleHorizonFrames = 32768;
+    config.maxTransactionSpanFrames = 24000;
+    config.elapsedVoiceParkEnabled = 1;
+    config.streamReturnWindowFrames = 8192;
+    std::vector<std::uint8_t> wire;
+    ASSERT_TRUE(harken::EncodeTraceConfig(config, wire));
+    EXPECT_EQ(harken::kTraceConfigWireBytesV17, wire.size());
+    VnConfig decoded{};
+    std::uint32_t vintage{};
+    ASSERT_TRUE(harken::DecodeTraceConfig(wire.data(), wire.size(), &decoded, &vintage));
+    EXPECT_EQ(17u, vintage);
+    EXPECT_EQ(1u, decoded.audibilityParkEnabled);
+    EXPECT_EQ(config.scheduleLeadBlocks, decoded.scheduleLeadBlocks);
+    EXPECT_EQ(config.scheduleHorizonFrames, decoded.scheduleHorizonFrames);
+    EXPECT_EQ(config.maxTransactionSpanFrames, decoded.maxTransactionSpanFrames);
+    EXPECT_EQ(0u, decoded.elapsedVoiceParkEnabled);
+    EXPECT_EQ(0u, decoded.streamReturnWindowFrames);
 }
 
 TEST(TraceCodec, VintageFifteenOmitsCooldownCapacity) {
@@ -2430,6 +2460,26 @@ TEST(Trace, EmitterHandleAllocationFailureKeepsBothCreateEntriesRunning) {
         EXPECT_EQ(1u, Capture().traceFailed);
         AssertEngineStillSounds(session.Engine(), harkentest::ObjectId(1));
     }
+}
+
+TEST(Trace, FiringHandleAllocationFailureDoesNotRejectAnAcceptedPost) {
+    EngineSession session(MakeNullConfig(4, kBlockFrames));
+    ASSERT_EQ(VN_OK, session.InitResult());
+    VnPostActionDesc post{};
+    post.structSize = sizeof(post);
+    post.actionId = harkentest::ObjectId(0xA099u);
+    ASSERT_NO_FATAL_FAILURE(InstallImmediateTraceActionWorld(session.Engine(), post.actionId));
+    ASSERT_EQ(VN_OK, Vn_TraceStart(TracePath("firing_storage_failure.vtrc").c_str()));
+    VnActionFiringHandle firing{};
+    {
+        TraceRecorderFaultGuard fault(harken::TraceRecorderFault::HandleStorage);
+        ASSERT_EQ(VN_OK, Vn_PostAction(&post, &firing));
+    }
+    VnActionFiringInfo info{};
+    info.structSize = sizeof(info);
+    EXPECT_EQ(VN_OK, Vn_QueryActionFiring(firing, &info));
+    EXPECT_EQ(0u, Capture().traceActive);
+    EXPECT_EQ(1u, Capture().traceFailed);
 }
 
 TEST(Trace, PreviewHandleAllocationFailureKeepsEngineRunning) {

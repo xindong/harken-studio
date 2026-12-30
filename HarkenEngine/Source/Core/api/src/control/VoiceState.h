@@ -34,6 +34,10 @@
 #include "harken/render/VoicePool.h"
 #include "harken/render/VoiceTimelineSink.h"
 
+#include <algorithm>
+#include <bit>
+#include <cmath>
+
 namespace harken {
 // Logic-side mirror of one voice->bus send slot: whether it is active, the
 // dense target bus index, and the last-set level. It mirrors the audio-thread
@@ -198,6 +202,49 @@ struct VoicePlayFacts {
     bool timelineSource = false;
     bool canVirtualize = false;
     bool canWaitForStream = false;
+    // Keep the reason on the source generation. Authored constraints do
+    // not change while it is alive. Live taps and inserts are checked again
+    // at each audibility decision.
+    enum class ElapsedPolicy : std::uint8_t {
+        Disabled, UnsupportedSource, Music, Synchronized, Insert, NoReturnWindow, ShortStreamBuffer, Eligible
+    };
+    ElapsedPolicy elapsedPolicy = ElapsedPolicy::Disabled;
+    bool AllowsElapsedPark() const noexcept { return elapsedPolicy == ElapsedPolicy::Eligible; }
+    std::uint32_t dynamicFrameLimit = 0;
+    bool CanBufferReturn(const EngineConfig& config, double pitch,
+                         std::uint32_t installedFrames = 0) const noexcept {
+        const auto scale = double(sourceSampleRate) / config.mixRate.SampleRate();
+        // Fixed legacy rings reserve a full extra block before detaching.
+        if (!dynamicFrameLimit)
+            return StreamReadWindow(pitch * scale, config.blockFrames, 2) <= std::bit_ceil(config.streamRingFrames);
+        const auto limit = installedFrames ? std::min(installedFrames, dynamicFrameLimit) : dynamicFrameLimit;
+        return StreamReadWindow(pitch * scale, config.blockFrames) <= limit;
+    }
+    static std::uint32_t PlanStreamWindow(const EngineConfig& config, std::uint32_t rate,
+                                          std::uint32_t limit, double pitch) noexcept {
+        if (!config.dynamicVoiceScheduling || !limit) return 0;
+        const auto scale = double(rate) / config.mixRate.SampleRate();
+        if (StreamReadWindow(pitch * scale, config.blockFrames) > limit) return 0;
+        // Leave headroom for a live change to 4x. A later cold preparation
+        // also accounts for the current resolved rate if it is higher.
+        const auto desired = StreamReadWindow(std::max(4.0, pitch) * scale, config.blockFrames, 2);
+        return static_cast<std::uint32_t>(std::min<double>(limit, desired));
+    }
+    std::uint32_t DynamicWindowFrames(const EngineConfig& config, double pitch) const noexcept {
+        return PlanStreamWindow(config, sourceSampleRate, dynamicFrameLimit, pitch);
+    }
+    void SetElapsedPolicy(const EngineConfig& config, bool streamed, std::uint64_t frames,
+                          bool music, bool synchronized, bool hasInsert) noexcept {
+        if (!config.elapsedVoiceParkEnabled) elapsedPolicy = ElapsedPolicy::Disabled;
+        else if (music) elapsedPolicy = ElapsedPolicy::Music;
+        else if (synchronized) elapsedPolicy = ElapsedPolicy::Synchronized;
+        else if (hasInsert) elapsedPolicy = ElapsedPolicy::Insert;
+        else if (!frames || resampleProfile != ResampleProfile::LegacyCompatibility)
+            elapsedPolicy = ElapsedPolicy::UnsupportedSource;
+        else if (streamed && !config.streamReturnWindowFrames) elapsedPolicy = ElapsedPolicy::NoReturnWindow;
+        else if (streamed && !CanBufferReturn(config, basePitchRatio)) elapsedPolicy = ElapsedPolicy::ShortStreamBuffer;
+        else elapsedPolicy = ElapsedPolicy::Eligible;
+    }
     bool belowThreshold = false;
     bool resourcePressure = false;
     bool virtualReported = false;

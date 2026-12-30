@@ -294,6 +294,7 @@ void RecordPlayFacts(harken::Engine& engine, VnVoiceHandle renderHandle,
     facts.recipeBindingIds = recipeBindingStorage ? std::span<const VnBindingId>(*recipeBindingStorage) : std::span<const VnBindingId>{};
     if (isStream) {
         facts.streamFileIndex = streamFacts.fileIndex;
+        if (engine.config.dynamicVoiceScheduling) facts.dynamicFrameLimit = streamFacts.dynamicFrameLimit;
         facts.canWaitForStream = true;
         engine.voices.SetStreamFile(renderHandle, facts.streamFileIndex);
         facts.sourceSampleRate = streamFacts.sampleRate;
@@ -302,6 +303,15 @@ void RecordPlayFacts(harken::Engine& engine, VnVoiceHandle renderHandle,
         facts.view = view;
         facts.sourceSampleRate = view.sampleRate;
         facts.sourceFrameCount = view.frames;
+    }
+    facts.SetElapsedPolicy(engine.config, isStream, facts.sourceFrameCount, false, false,
+        std::any_of(engine.effectSlotTypes[renderSlot].begin(), engine.effectSlotTypes[renderSlot].end(),
+            [](auto type) { return type != harken::kEffectTypeNone; }));
+    if (facts.AllowsElapsedPark() &&
+        engine.params.ResolvedValue(renderHandle, harken::kTargetVoiceVolume) < engine.config.parkThresholdDb &&
+        engine.HasVirtualCapacity() && engine.voices.ParkElapsed(renderHandle, true)) {
+        facts.belowThreshold = true;
+        engine.voiceManager.ChargeVirtualBudget();
     }
 }
 
@@ -787,7 +797,8 @@ PendingStartOutcome StartDeferredVoice(
         const VnResult activated = engine.streams.ActivateSlot(
             streamSlot, facts.fileIndex, /*startFrame=*/0,
             rec.loopStartFrame, rec.loopEndFrame, rec.loopCount,
-            &streamRingToken);
+            &streamRingToken, harken::VoicePlayFacts::PlanStreamWindow(engine.config, facts.sampleRate,
+                facts.dynamicFrameLimit, rec.hasPitch ? rec.pitchRatio : rec.ratio));
         if (activated != VN_OK ||
             !engine.voices.BindStreamRingToken(
                 render, engine.streams.RingOf(streamSlot),
@@ -1560,7 +1571,7 @@ VnResult PlayImpl(const VnPlayDesc* desc, VnVoiceHandle* outHandle,
     freshRequest.priority = priority;
     freshRequest.audibilityDb = immediateAudibilityDb;
     freshRequest.residency =
-        isStream ? harken::VoiceManager::Residency::RenderRequired
+        (isStream || engine->config.elapsedVoiceParkEnabled) ? harken::VoiceManager::Residency::RenderRequired
                  : harken::VoiceManager::Residency::
                        ApproximateParkingAllowed;
     const bool virtualCapacityAvailable =
@@ -2114,7 +2125,8 @@ VnResult PlayImpl(const VnPlayDesc* desc, VnVoiceHandle* outHandle,
         std::uint64_t streamRingToken = 0;
         const VnResult activated = engine->streams.ActivateSlot(
             streamSlot, streamFacts.fileIndex, /*startFrame=*/0, loopStart,
-            loopEnd, loopCount, &streamRingToken);
+            loopEnd, loopCount, &streamRingToken, harken::VoicePlayFacts::PlanStreamWindow(
+                engine->config, streamFacts.sampleRate, streamFacts.dynamicFrameLimit, ratio));
         if (activated != VN_OK ||
             !engine->voices.BindStreamRingToken(
                 renderHandle, engine->streams.RingOf(streamSlot),

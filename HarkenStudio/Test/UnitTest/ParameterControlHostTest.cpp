@@ -59,6 +59,33 @@ TEST(ParameterControlHost, IndependentValueEditorSurvivesBindingDestruction)
     EXPECT_EQ(commits, before);
 }
 
+TEST(ParameterControlHost, SliderFillReachesTheGrooveEdgeItStartsFrom)
+{
+    ensureApp();
+    using namespace harken::studio;
+    const auto track = ThemeManager::instance().colors().sliderTrack.rgb();
+    for (const auto presenter : {ParameterPresenterId::HorizontalSlider, ParameterPresenterId::VerticalFader}) {
+        const bool horizontal = presenter == ParameterPresenterId::HorizontalSlider;
+        const auto ends = [&](double minimum, double maximum, double value) {
+            ParameterControlHost host(QStringLiteral("Level"), ParameterPresenterContext::InspectorFloat, presenter);
+            host.binding()->setRange(minimum, maximum);
+            host.binding()->setValue(value);
+            auto* slider = host.findChild<QSlider*>();
+            slider->resize(horizontal ? QSize(120, 24) : QSize(24, 120));
+            const auto image = slider->grab().toImage();
+            const auto low = horizontal ? image.pixel(0, image.height() / 2)
+                                        : image.pixel(image.width() / 2, image.height() - 1);
+            const auto high = horizontal ? image.pixel(image.width() - 1, image.height() / 2)
+                                         : image.pixel(image.width() / 2, 0);
+            return std::pair{low != track, high != track};
+        };
+        EXPECT_EQ(ends(0, 100, 50), (std::pair{true, false}));
+        EXPECT_EQ(ends(1, 1000, 500), (std::pair{true, false}));
+        EXPECT_EQ(ends(-100, 0, -50), (std::pair{false, true}));
+        EXPECT_EQ(ends(-1, 1, 0.5), (std::pair{false, false}));
+    }
+}
+
 TEST(ParameterControlHost, ValueEditorsCanConfirmClampedValuesWithoutChangingThem)
 {
     ensureApp();

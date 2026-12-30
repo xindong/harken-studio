@@ -221,6 +221,7 @@ struct PreparedProject {
     std::vector<harken::PackBusDefinitionEffectParameter> effectParameters;
     harken::ProspectiveTopologyView topology;
     harken::PreparedProjectGenerationV1 transaction;
+    std::unique_ptr<harken::VoiceLimitProgram> limits;
 };
 
 std::unordered_map<VnPreviewProjectHandle, std::unique_ptr<PreparedProject>> prepared;
@@ -497,7 +498,8 @@ VnPreviewPrepareStatus PrepareProjectImpl(
     const VnPreviewProjectDescV1* desc, const VnPreviewBusVolumeV2* busVolumes,
     std::uint32_t volumeCount, std::uint32_t expectedSize,
     const float* sendLevelsDb, bool authoredSends,
-    VnPreviewProjectHandle* outHandle, const VnPreviewProjectDescV4* effects = nullptr) {
+    VnPreviewProjectHandle* outHandle, const VnPreviewProjectDescV4* effects = nullptr,
+    const VnPreviewProjectDescV5* limits = nullptr) {
     if (outHandle) *outHandle = 0;
     auto* engine = ActiveEngine();
     if (!engine) return VN_PREVIEW_PREPARE_UNAVAILABLE;
@@ -541,6 +543,35 @@ VnPreviewPrepareStatus PrepareProjectImpl(
         view.ownerBaseRevision = desc->ownerBaseRevision;
         view.ownerRevision = desc->ownerRevision;
         view.compiledWorld = *project->world->ProductionView();
+        if (limits) {
+            harken::detail::PackDecodeCharge charge(
+                harken::detail::MakePackDecodeBudget(engine->config.maxPackDecodeStagingBytes));
+            std::shared_ptr<const harken::VoiceLimitImage> image;
+            const auto parsed = harken::DecodeVoiceLimits(
+                {limits->voiceLimits, static_cast<std::size_t>(limits->voiceLimitBytes)},
+                harken::VoiceLimitSource::Preview, charge, image);
+            if (parsed != VN_OK) return VN_PREVIEW_PREPARE_INVALID;
+            const auto& world = view.compiledWorld;
+            std::size_t matched = 0;
+            for (std::uint32_t i = 0; i < world.playablePropertyCount; ++i) {
+                const auto& row = world.playableProperties[i];
+                if (row.contentPropertyKind != harken::playableproperties::ContentPropertyKindV1::Sound)
+                    continue;
+                const auto it = std::lower_bound(image->sounds.begin(), image->sounds.end(), row.stableId,
+                    [](const auto& entry, VnSoundId id) { return entry.id < id; });
+                if (it == image->sounds.end() || it->id != row.stableId)
+                    return VN_PREVIEW_PREPARE_INVALID_WORLD;
+                ++matched;
+            }
+            if (matched != image->sounds.size()) return VN_PREVIEW_PREPARE_INVALID_WORLD;
+            const harken::VoiceLimitImage* source = image.get();
+            const auto ready = harken::VoiceLimitProgram::Prepare(*image, {&source, 1},
+                engine->voices.AuthoredLimitCapacity(), engine->voices.BackingCapacity(), charge, project->limits,
+                engine->voices.Limits().Bindings());
+            if (ready != VN_OK || (engine->config.maxCompositeIndexBytes &&
+                project->limits->IndexBytes() > engine->config.maxCompositeIndexBytes))
+                return VN_PREVIEW_PREPARE_CAPACITY;
+        }
         const auto status = project->music.Prepare(*engine, music ? project->world : nullptr, desc->ownerId);
         if (status != VN_PREVIEW_PREPARE_OK) return status;
         if (music) view.musicBody = &project->music;
@@ -629,10 +660,12 @@ VnPreviewPrepareStatus VnPreview_PrepareProjectV3(
         desc->busSendLevelsDb, true, outHandle);
 }
 
-VnPreviewPrepareStatus VnPreview_PrepareProjectV4(
-    const VnPreviewProjectDescV4* desc, VnPreviewProjectHandle* outHandle) {
+static VnPreviewPrepareStatus PrepareWithEffects(
+    const VnPreviewProjectDescV4* desc, VnPreviewProjectHandle* outHandle,
+    const VnPreviewProjectDescV5* limits) {
+    const auto size = limits ? sizeof(VnPreviewProjectDescV5) : sizeof(VnPreviewProjectDescV4);
     if (outHandle) *outHandle = 0;
-    if (!desc || desc->base.base.base.structSize != sizeof(VnPreviewProjectDescV4) ||
+    if (!desc || desc->base.base.base.structSize != size ||
         desc->base.base.reserved0 != 0 || desc->base.reserved1 != 0 || desc->forceWorldReplacement > 1 ||
         !desc->base.base.busVolumes || !desc->busFaderAfterSlots ||
         desc->busFaderCount != desc->base.base.base.busCount ||
@@ -651,8 +684,22 @@ VnPreviewPrepareStatus VnPreview_PrepareProjectV4(
         return VN_PREVIEW_PREPARE_INVALID;
     }
     return PrepareProjectImpl(&desc->base.base.base, desc->base.base.busVolumes,
-        desc->base.base.busVolumeCount, sizeof(VnPreviewProjectDescV4),
-        desc->base.busSendLevelsDb, true, outHandle, desc);
+        desc->base.base.busVolumeCount, static_cast<std::uint32_t>(size),
+        desc->base.busSendLevelsDb, true, outHandle, desc, limits);
+}
+
+VnPreviewPrepareStatus VnPreview_PrepareProjectV4(
+    const VnPreviewProjectDescV4* desc, VnPreviewProjectHandle* outHandle) {
+    return PrepareWithEffects(desc, outHandle, nullptr);
+}
+
+VnPreviewPrepareStatus VnPreview_PrepareProjectV5(
+    const VnPreviewProjectDescV5* desc, VnPreviewProjectHandle* outHandle) {
+    if (outHandle) *outHandle = 0;
+    if (!desc || desc->base.base.base.base.structSize != sizeof(VnPreviewProjectDescV5) ||
+        desc->reserved0 || !desc->voiceLimits || desc->voiceLimitBytes > SIZE_MAX ||
+        desc->voiceLimitVintage != HK_PACK_VOICE_LIMITS_VINTAGE) return VN_PREVIEW_PREPARE_INVALID;
+    return PrepareWithEffects(&desc->base, outHandle, desc);
 }
 
 VnPreviewCommitStatus VnPreview_CommitProject(VnPreviewProjectHandle handle,
@@ -669,6 +716,7 @@ VnPreviewCommitStatus VnPreview_CommitProject(VnPreviewProjectHandle handle,
     const auto result = harken::CommitPreparedProjectGenerationV1(*engine, project.transaction);
     project.music.Finish(*engine, media, result.status == harken::ProjectGenerationCommitStatusV1::Ok);
     if (result.status == harken::ProjectGenerationCommitStatusV1::Ok) {
+        engine->voices.Limits().Publish(std::move(project.limits));
         *outGeneration = result.installedWorldGeneration;
         prepared.erase(found);
     }
@@ -709,10 +757,10 @@ uint64_t VnPreview_QueryVoiceWorldGeneration(uint64_t voiceInstance) {
     if (!engine || slot >= engine->playbackPaths.ConstructedCount() || !engine->voices.IsAlive(voiceInstance)) return 0;
     const auto& stored = engine->playbackPaths[slot];
     if (stored.voiceInstance != voiceInstance) return 0;
-    const auto path = stored.Capture();
-    for (std::uint32_t i = path.path.rowCount; i != 0; --i) {
-        const auto& row = path.path.rows[i - 1];
-        if (row.stableId != path.soundId || row.occurrenceOrdinal != UINT32_MAX) continue;
+    const auto rows = stored.Rows();
+    for (std::size_t i = rows.size(); i != 0; --i) {
+        const auto& row = rows[i - 1];
+        if (row.stableId != stored.soundId || row.occurrenceOrdinal != UINT32_MAX) continue;
         if (row.source.ownerStableId == 0 && row.source.leaseIdentity == 0) return row.source.worldGeneration;
         if (harken::PreviewMusicProject::Active(*engine) &&
             row.source.sourceBodyVintage == harken::kCurrentWorldBodyVintageV22)

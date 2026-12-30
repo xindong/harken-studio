@@ -144,6 +144,8 @@ struct CurrentWorldArtifact {
 
     std::vector<std::uint8_t> body;
     std::uint32_t bodyVintage = 0;
+    std::vector<std::uint8_t> voiceLimits;
+    std::uint32_t voiceLimitVintage = 0;
     std::vector<Bus> buses;
     std::vector<Send> sends;
     std::vector<Effect> effects;

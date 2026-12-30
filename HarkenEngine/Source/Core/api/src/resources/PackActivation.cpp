@@ -412,6 +412,7 @@ struct PreparedCanonicalPublication {
     PackComposition::PreparedCommit composition;
     VariableServiceV1::PreparedPackDefinitions variables;
     PreparedSignalPublication signals;
+    std::unique_ptr<VoiceLimitProgram> voiceLimits;
     std::unique_ptr<PrivateSignalTopology> signalTopology;
     bool signalsReady = false;
 };
@@ -514,6 +515,28 @@ VnResult PrepareCanonicalOwners(
             !addIndexRows(next->signalReceivers)) {
             return VN_PACK_RESIDENT_CAPACITY;
         }
+        detail::PackDecodeCharge limitCharge(budget);
+        const auto* platform = next->catalog.voiceLimits.get();
+        std::vector<const VoiceLimitImage*> sources;
+        if (platform) detail::DecodeReserve(sources, next->owners.size(), limitCharge);
+        for (const auto& owner : next->owners) {
+            if (!owner.voiceLimits) {
+                // A limited Init selects the same contract for the entire
+                // canonical set, including owners with no parameter curves.
+                if (platform && owner.handle != next->initHandle) return VN_BAD_PACK;
+                continue;
+            }
+            if (!platform || owner.voiceLimits->platform != platform->platform) return VN_BAD_PACK;
+            if (owner.handle != next->initHandle) sources.push_back(owner.voiceLimits.get());
+        }
+        if (platform) {
+            const auto status = VoiceLimitProgram::Prepare(*platform, sources,
+                engine.voices.AuthoredLimitCapacity(), engine.voices.BackingCapacity(),
+                limitCharge, prepared.voiceLimits, engine.voices.Limits().Bindings());
+            if (status != VN_OK) return status;
+            if (!CheckedAddU64(indexBytes, prepared.voiceLimits->IndexBytes(), &indexBytes))
+                return VN_PACK_RESIDENT_CAPACITY;
+        }
         if (engine.config.maxCompositeIndexBytes != 0 &&
             indexBytes > engine.config.maxCompositeIndexBytes) {
             engine.packComposition.NoteRefusal(
@@ -570,6 +593,7 @@ void CommitCanonicalOwners(Engine& engine,
     assert(prepared->signalsReady && CanCommitSignals(engine, prepared->signals));
     CommitPackVariables(engine, &prepared->variables);
     engine.packComposition.CommitPrepared(&prepared->composition);
+    engine.voices.Limits().Publish(std::move(prepared->voiceLimits));
     CommitSignals(engine, prepared->signals);
     if (prepared->signalTopology) prepared->signalTopology->Commit();
 }

@@ -842,7 +842,7 @@ namespace Harken
     public static class VnConstants
     {
         public const uint VN_ABI_VERSION_MAJOR = 2u;
-        public const uint VN_ABI_VERSION_MINOR = 0u;
+        public const uint VN_ABI_VERSION_MINOR = 3u;
         internal const uint VN_EMITTER_CREATE_STATE_ONLY = 1u;
         public const uint VN_REMOTE_DEFAULT_DISCOVERY_PORT = 37840u;
         public static readonly VnObjectId VN_BUS_MASTER = new VnObjectId(0UL, 1UL);
@@ -879,6 +879,11 @@ namespace Harken
         public const int VN_BYTE_READ_IO_ERROR = 2;
         internal const uint VN_REMOTE_PROTOCOL_MAJOR = 3u;
         internal const uint VN_LOG_RUNTIME_RECREATE_REQUIRED = 34u;
+        public const uint VN_VOICE_LIMIT_REJECT_NEW = 0u;
+        public const uint VN_VOICE_LIMIT_STOP_OLDEST = 1u;
+        public const uint VN_VOICE_LIMIT_SCOPE_GLOBAL = 0u;
+        public const uint VN_VOICE_LIMIT_SCOPE_EMITTER = 1u;
+        public const uint VN_VOICE_LIMIT_SCOPE_PLATFORM = 2u;
     }
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
@@ -1190,6 +1195,10 @@ namespace Harken
     public uint reserved13;
     public ulong scheduleHorizonFrames;
     public ulong maxTransactionSpanFrames;
+    public uint elapsedVoiceParkEnabled;
+    public uint streamReturnWindowFrames;
+    public uint maxLogicalVoices;
+    public uint reserved14;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -2718,6 +2727,21 @@ namespace Harken
     public IntPtr userData;
     public IntPtr resolve;
     public IntPtr release;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct VnVoiceLimitEventV1
+    {
+    public VnObjectId soundId;
+    public VnObjectId limitId;
+    public ulong emitter;
+    public ulong instance;
+    public ulong order;
+    public ulong blockIndex;
+    public uint offsetFrames;
+    public uint behavior;
+    public uint scope;
+    public uint maxInstances;
     }
 
 }

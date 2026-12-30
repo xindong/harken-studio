@@ -28,6 +28,8 @@ struct RuntimeMediaReferenceFixture {
     bool separateStop = false;
     VnObjectId stopParent{};
     std::uint64_t postDelayNs = 0;
+    float volumeDb = 0.f;
+    std::uint32_t loopCount = 1;
 };
 
 // Content pack whose action plays one Sound backed by its own stereo media.
@@ -39,7 +41,8 @@ inline std::vector<std::uint8_t> BuildSoundContent(VnObjectId project, VnObjectI
                                             const std::vector<std::uint8_t>* encoded = nullptr,
                                             std::size_t leadingFrames = 4096, float leadingSample = 0.125f,
                                             const RuntimeMediaReferenceFixture* runtimeMedia = nullptr,
-                                            std::uint32_t authoredStableOrder = 0) {
+                                            std::uint32_t authoredStableOrder = 0,
+                                            std::span<const std::uint8_t> limits = {}) {
     using namespace harken;
     using namespace harkentest::packfoundation;
     const auto bus = DefaultRuntimeBusFixture();
@@ -56,7 +59,10 @@ inline std::vector<std::uint8_t> BuildSoundContent(VnObjectId project, VnObjectI
     property.routeStableId = VN_BUS_MASTER;
     property.compatibilityFingerprint = 1;
     property.payload.presentMask = kResolvedSectionGroupPropertyMaskV1 | 1u;
-    property.payload.values[3].bits = 1;
+    property.payload.values[0].bits = std::bit_cast<std::uint32_t>(runtimeMedia ? runtimeMedia->volumeDb : 0.f);
+    if (runtimeMedia && runtimeMedia->loopCount != 1)
+        property.payload.presentMask |= HK_PACK_PROPERTY_BIT(HK_PACK_PROPERTY_LOOP_COUNT);
+    property.payload.values[3].bits = runtimeMedia ? runtimeMedia->loopCount : 1;
     property.payload.values[6].objectId = VN_BUS_MASTER;
     property.payload.values[HK_PACK_PROPERTY_SPATIAL_IS3D_ENABLED - 1].bits = runtimeMedia && runtimeMedia->spatialized;
     property.payload.values[11].bits = std::bit_cast<std::uint32_t>(1.0f);
@@ -187,6 +193,8 @@ inline std::vector<std::uint8_t> BuildSoundContent(VnObjectId project, VnObjectI
     SerializePackRow<HkPackCanonicalPartitionHeader>(header, partition.data());
     std::memcpy(partition.data() + header.headerBytes, body.data(), body.size());
     ImageBuilder image(HK_PACK_KIND_CANONICAL_CONTENT);
+    if (!limits.empty()) image.AddEntry(HK_PACK_ENTRY_KIND_VOICE_LIMITS, VnObjectId{},
+        {limits.begin(), limits.end()}, HK_PACK_VOICE_LIMITS_VINTAGE);
     image.AddEntry(HK_PACK_ENTRY_KIND_PACK_REQUIREMENT_BLOCK, id,
         RequirementPayload(id, revision, revision, header.ownedDefinitionCount, body.size(), bus.triple));
     image.AddEntry(HK_PACK_ENTRY_KIND_CANONICAL_DEFINITION_PARTITION, id, std::move(partition));

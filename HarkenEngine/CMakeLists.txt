@@ -253,6 +253,7 @@ set(HARKEN_CORE_SOURCES
     ${HARKEN_CORE_DIR}/media/src/ResolvedSlotTicket.cpp
     ${HARKEN_CORE_DIR}/media/src/ResourceFacts.cpp
     ${HARKEN_CORE_DIR}/media/src/PackLogicImage.cpp
+    ${HARKEN_CORE_DIR}/media/src/VoiceLimitImage.cpp
     ${HARKEN_CORE_DIR}/media/src/PackTable.cpp
     ${HARKEN_CORE_DIR}/media/src/StreamManager.cpp
     ${HARKEN_CORE_DIR}/media/src/MusicMedia.cpp
@@ -284,6 +285,8 @@ set(HARKEN_CORE_SOURCES
     ${HARKEN_CORE_DIR}/render/src/VoiceEffectChain.cpp
     ${HARKEN_CORE_DIR}/render/src/BusEffectChain.cpp
     ${HARKEN_CORE_DIR}/render/src/VoicePool.cpp
+    ${HARKEN_CORE_DIR}/render/src/VoiceLimits.cpp
+    ${HARKEN_CORE_DIR}/render/src/VoiceLimitAdmission.cpp
     ${HARKEN_CORE_DIR}/render/src/SignalRouting.cpp
     ${HARKEN_CORE_DIR}/render/src/BusWorkRows.cpp
     ${HARKEN_CORE_DIR}/render/src/BusWorkObservation.cpp

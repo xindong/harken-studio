@@ -224,7 +224,7 @@ bool PrepareContainerQueueRoot(
             scratch->voiceStarts[0].renderHandle,
             originalProgress,
             scratch->queueCurrentOccurrence,
-            completion.playbackFactsRevision)) {
+            completion.playbackFactsRevision, completion.totalLogicalOutputFrames)) {
         context.result = VN_NO_VOICE;
         (void)release(scratch);
         return false;

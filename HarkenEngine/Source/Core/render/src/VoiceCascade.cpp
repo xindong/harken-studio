@@ -856,14 +856,17 @@ void ApplyPendingTailRearm(VoiceRenderContext& ctx,
 // Advance the same unfolded, fractional interpolation centre used by Produce.
 // FIFO look-ahead is not elapsed time. Discard it on a virtual interval and
 // repopulate it from the mapped media position on the first real block.
-std::uint32_t AdvanceVirtualPcm(VoiceRenderContext& ctx, std::uint32_t frames) noexcept {
+std::uint32_t AdvanceVirtualSource(VoiceRenderContext& ctx, std::uint32_t frames) noexcept {
     auto& rs = ctx.resampler;
     ExactSourcePhase phase{rs.phaseHigh, rs.phaseLow};
+    const bool streamed = ctx.streamPressureWait || ctx.streamRing;
+    const auto total = streamed ? ctx.streamFrameCount : ctx.pcm.frames;
+    const auto passes = streamed ? ctx.streamActivationLoopsRemaining : ctx.sourceActivationLoopsRemaining;
     const auto map = [&](std::uint64_t distance) {
-        MapLoopedSourceFrame(ctx.sourceActivationStartFrame, ctx.sourceActivationLoopsRemaining,
-            distance, ctx.pcm.frames, ctx.loopStartFrame, ctx.loopEndFrame,
-            &ctx.srcCursor, &ctx.loopPassesRemaining);
-        return ctx.srcCursor >= ctx.pcm.frames;
+        MapLoopedSourceFrame(streamed ? ctx.streamActivationStartFrame : ctx.sourceActivationStartFrame,
+            passes, distance, total, streamed ? ctx.streamLoopStartFrame : ctx.loopStartFrame,
+            streamed ? ctx.streamLoopEndFrame : ctx.loopEndFrame, &ctx.srcCursor, &ctx.loopPassesRemaining);
+        return ctx.srcCursor >= total;
     };
     auto distance = rs.readIndex >= kResampleHistoryPad ? rs.readIndex - kResampleHistoryPad : 0;
     std::uint32_t consumed = 0;
@@ -895,7 +898,7 @@ std::uint32_t AdvanceVirtualPcm(VoiceRenderContext& ctx, std::uint32_t frames) n
         ended = map(distance);
     }
     if (!ctx.loopInfinite)
-        ctx.completedLoopPasses = ctx.sourceActivationLoopsRemaining - ctx.loopPassesRemaining;
+        ctx.completedLoopPasses = passes - ctx.loopPassesRemaining;
     rs.phaseHigh = phase.high;
     rs.phaseLow = phase.low;
     rs.readIndex = distance + kResampleHistoryPad;
@@ -944,9 +947,23 @@ void RunVirtualSource(VoiceRenderContext& ctx, std::uint32_t offset,
         terminal = SourceTerminalKind::Stop;
         ctx.authoredRootStopApplied |= ctx.authoredRootStopFrame <= end;
     }
+    if (ctx.detachedFailure != SourceTerminalKind::None && terminal == SourceTerminalKind::None) {
+        end = start;
+        terminal = ctx.detachedFailure;
+    }
+    const bool deadline = ctx.returnFramesLeft != UINT64_MAX && !ctx.fading && !ctx.timelineStopPending;
+    if (deadline && end > start && ctx.returnFramesLeft < end - start) {
+        end = start + ctx.returnFramesLeft;
+        terminal = SourceTerminalKind::None;
+    }
     const auto target = static_cast<std::uint32_t>(end > start ? end - start : 0);
-    const bool waitingStream = ctx.streamPressureWait || ctx.streamRing;
-    const auto advanced = waitingStream ? target : AdvanceVirtualPcm(ctx, target);
+    // A detached absolute seek can land exactly at EOF. There is no
+    // remaining audio to wait for, even when another voice owns the seat.
+    const bool atStreamEnd = ctx.streamPressureWait && ctx.streamActivationLoopsRemaining == 1 &&
+        ctx.streamActivationStartFrame == ctx.streamFrameCount;
+    const bool waitingStream = !atStreamEnd && !ctx.elapsedVirtual &&
+        !ctx.authoredVoice.limited && (ctx.streamPressureWait || ctx.streamRing);
+    const auto advanced = waitingStream ? target : AdvanceVirtualSource(ctx, target);
     if (ctx.fading) {
         if (start + advanced > fadeBegin)
             ctx.fadeDoneFrames += std::min(ctx.fadeTotalFrames - ctx.fadeDoneFrames, start + advanced - fadeBegin);
@@ -956,6 +973,13 @@ void RunVirtualSource(VoiceRenderContext& ctx, std::uint32_t offset,
         terminal = SourceTerminalKind::Natural;
     ctx.firstBlock = false;
     ctx.starvedThisBlock = false;
+    if (deadline) {
+        ctx.returnFramesLeft -= advanced;
+        if (ctx.returnFramesLeft == 0 && terminal == SourceTerminalKind::None) {
+            terminal = SourceTerminalKind::StreamReturnTimeout;
+            ctx.returnTimedOut = true;
+        }
+    }
     ctx.logicalSourceOutputFramesThisBlock = waitingStream ? 0 : advanced;
     ctx.gain.Advance(ctx.logicalSourceOutputFramesThisBlock);
     ctx.outputGain.Advance(ctx.logicalSourceOutputFramesThisBlock);
@@ -981,6 +1005,15 @@ void RunVirtualSource(VoiceRenderContext& ctx, std::uint32_t offset,
 }
 
 } // namespace
+
+bool CanEndWithoutTail(const VoiceRenderContext& ctx) noexcept {
+    // Avoid probing insert state before the cascade owns it. A source
+    // with inserts conservatively retains its full render budget.
+    if (ctx.tailStarted) return false;
+    for (std::uint32_t slot = 0; slot < ctx.fxSlotCount; ++slot)
+        if (ctx.fxSlots[slot].process) return false;
+    return AggregateTailFrames(ctx).total == 0;
+}
 
 // Only an eligible start with an audible window can take an incumbent's
 // budget. Inspect the same stream, music and ordered stop gates as preparation.
@@ -2011,6 +2044,8 @@ void RunVoiceCascade(VoiceRenderContext& ctx, std::uint32_t blockFrames) {
             std::min(elapsed, ctx.fadeTotalFrames));
     }
     const std::uint32_t fadeStartOffset = ctx.fadeStartOffsetInBlock;
+    const bool keepClock = ctx.authoredVoice.limited && ctx.authoredVoice.keepClock &&
+        !ctx.timelineStopPending && !ctx.authoredRootStopApplied;
     if (ctx.fading && produced > 0) {
         const std::uint32_t fadeBegin =
             std::min(ctx.fadeStartOffsetInBlock, produced);
@@ -2032,8 +2067,10 @@ void RunVoiceCascade(VoiceRenderContext& ctx, std::uint32_t blockFrames) {
         ctx.fadeDoneFrames += n;
         if (ctx.fadeDoneFrames >= ctx.fadeTotalFrames) {
             produced = fadeBegin + n;
-            phase = SourcePhase::Done;
-            stopCutoff = offset + produced;
+            if (!keepClock) {
+                phase = SourcePhase::Done;
+                stopCutoff = offset + produced;
+            }
         }
     }
 
@@ -2055,7 +2092,7 @@ void RunVoiceCascade(VoiceRenderContext& ctx, std::uint32_t blockFrames) {
         const std::uint32_t advanced = static_cast<std::uint32_t>(
             std::min<std::uint64_t>(target - silentFadeBegin, left));
         ctx.fadeDoneFrames += advanced;
-        if (ctx.fadeDoneFrames >= ctx.fadeTotalFrames) {
+        if (ctx.fadeDoneFrames >= ctx.fadeTotalFrames && !keepClock) {
             phase = SourcePhase::Done;
             stopCutoff = offset + silentFadeBegin + advanced;
         }

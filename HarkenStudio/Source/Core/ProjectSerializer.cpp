@@ -852,6 +852,17 @@ QJsonObject ProjectSerializer::projectDocument(const QString& filePath,
     }
     auto audio = root["audio"].toObject();
     audio["defaultConversions"] = defaultConversions;
+    QJsonObject globalMaxVoiceInstances;
+    for (auto it = project.globalMaxVoiceInstances.cbegin(); it != project.globalMaxVoiceInstances.cend(); ++it) {
+        if (!ProjectPlatformSemantics::find(project.platforms, it.key())) {
+            lastError_ = QStringLiteral("Global Max Voice Instances references an unknown platform");
+            return {};
+        }
+        if (it.value() != VoiceLimitSemantics::kDefaultGlobalInstances)
+            globalMaxVoiceInstances[ProjectPlatformSemantics::idString(it.key())] = it.value();
+    }
+    if (!globalMaxVoiceInstances.isEmpty())
+        audio["globalMaxVoiceInstances"] = globalMaxVoiceInstances;
     root["audio"] = audio;
     root["deployPlatforms"] = ProjectPlatformSemantics::platformsToJson(project.platforms);
 
@@ -1206,6 +1217,21 @@ bool ProjectSerializer::loadProject(const QString& filePath, ProjectData& destin
         if (!transientGuidReference(it.value(), ProjectItem::Type::Conversion, &conversionGuid))
             return false;
         project.defaultConversionRefs.insert(*platform, conversionGuid);
+    }
+    project.globalMaxVoiceInstances.clear();
+    const auto globalMaxVoiceInstances = audio.value(QStringLiteral("globalMaxVoiceInstances")).toObject();
+    for (auto it = globalMaxVoiceInstances.begin(); it != globalMaxVoiceInstances.end(); ++it) {
+        const auto platform = ProjectPlatformSemantics::parseId(it.key());
+        if (!platform || !ProjectPlatformSemantics::find(project.platforms, *platform)) {
+            lastError_ = QStringLiteral("Global Max Voice Instances references an unknown platform");
+            return false;
+        }
+        const auto instances = VoiceLimitSemantics::globalInstancesFromJson(it.value());
+        if (!instances) {
+            lastError_ = QStringLiteral("Global Max Voice Instances is out of range");
+            return false;
+        }
+        project.globalMaxVoiceInstances.insert(*platform, *instances);
     }
     if (audio.contains("renderSampleRate")) {
         project.sampleRate = audio["renderSampleRate"].toInt(project.sampleRate);

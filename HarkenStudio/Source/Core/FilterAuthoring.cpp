@@ -96,10 +96,5 @@ bool setOverride(ProjectItem& item, const QString& field,
     return restoreProperty(item, field, {true, value}, scope);
 }
 
-bool clearOverride(ProjectItem& item, const QString& field, PlatformScope scope)
-{
-    return restoreProperty(item, field, {false, {}}, scope);
-}
-
 }
 }

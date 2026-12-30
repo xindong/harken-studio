@@ -43,6 +43,7 @@ void runtimePublishMeterPeaks();
 int runtimeActiveVoiceCount();
 void runtimeDrainEndedPlaybacks(std::vector<uint64_t>& out);
 void runtimeDrainStudioNotifications(std::vector<EngineNotification>& out);
+uint64_t runtimeDrainVoiceLimitEvents(std::vector<VoiceLimitEvent>& out);
 void runtimeMasterMeterPeak(float& l, float& r);
 bool runtimeBusMeterPeak(harken::studio::types::ObjectId busId, float& l, float& r);
 float runtimeAudioCpuPercent();

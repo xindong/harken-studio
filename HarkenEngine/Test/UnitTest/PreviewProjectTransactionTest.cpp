@@ -1,5 +1,6 @@
 #include "Common/ObjectIdTestSupport.h"
 #include "Common/MusicScore.h"
+#include "Common/VoiceLimitFixture.h"
 #include "Engine.h"
 
 #include "harken/core/CurrentWorld.h"
@@ -74,7 +75,8 @@ TEST_F(PreviewProjectTransaction, MusicUsesRegisteredMediaAndRespondsToLiveVaria
     ASSERT_EQ(VN_OK, Vn_Init(&config));
     Host host;
     auto& f = host.pack;
-    f.MakeMatch(Fixture::Stereo(rate, .25f, 0));
+    // Each container adds a definition and an occurrence before the leaf.
+    f.MakeMatch(Fixture::Stereo(rate, .25f, 0), false, kPlaybackPathRowCapacity / 2);
     f.music.containers.front().rules = {0, 1};
     f.music.rules.push_back({.stableRuleOrdinal = 1, .exitAt = m::ExitAt::Immediate});
     ASSERT_TRUE(f.Build());
@@ -127,9 +129,21 @@ TEST_F(PreviewProjectTransaction, MusicUsesRegisteredMediaAndRespondsToLiveVaria
     ASSERT_EQ(VN_OK, Vn_PostAction(&post, &host.firing));
     host.Render(24);
     ASSERT_GT(host.pcm.back(), .1f);
+    auto* engine = harken::detail::ActiveEngine();
+    ASSERT_NE(nullptr, engine);
+    VnVoiceHandle voice = 0;
+    for (const auto& path : engine->playbackPaths) {
+        if (path.soundId != f.soundId || !engine->voices.IsAlive(path.voiceInstance)) continue;
+        ASSERT_GT(path.Rows().size(), kPlaybackPathRowCapacity);
+        voice = path.voiceInstance;
+        break;
+    }
+    ASSERT_NE(0u, voice);
+    EXPECT_EQ(generation, VnPreview_QueryVoiceWorldGeneration(voice));
     ASSERT_EQ(VN_OK, Vn_SetValue(f.variableId, 1));
     host.Render(24);
     EXPECT_FLOAT_EQ(0, host.pcm.back());
+    EXPECT_EQ(0u, VnPreview_QueryVoiceWorldGeneration(voice));
     ASSERT_EQ(VN_OK, Vn_SetValue(f.variableId, 0));
     host.Render(24);
     EXPECT_GT(host.pcm.back(), .1f);
@@ -137,8 +151,6 @@ TEST_F(PreviewProjectTransaction, MusicUsesRegisteredMediaAndRespondsToLiveVaria
     VnPreviewPlayPlayableDescV2 play{sizeof(play), VN_PREVIEW_PLAYABLE_KIND_CONTAINER, f.rootId};
     VnPreviewResetPlayableDescV2 reset{sizeof(reset), VN_PREVIEW_PLAYABLE_KIND_CONTAINER, f.rootId};
     VnPreviewPlayableHandle instance = 0;
-    auto* engine = harken::detail::ActiveEngine();
-    ASSERT_NE(nullptr, engine);
     engine->actionFirings.SetResultAllocationFailureForTests(true);
     EXPECT_EQ(VN_PREVIEW_NO_VOICE, VnPreview_PlayPlayable(&play, &instance));
     EXPECT_EQ(0u, instance);
@@ -179,6 +191,152 @@ TEST_F(PreviewProjectTransaction, MusicUsesRegisteredMediaAndRespondsToLiveVaria
     host.Render(24);
     EXPECT_FLOAT_EQ(0, host.pcm.back());
     EXPECT_EQ(VN_PREVIEW_OK, VnPreview_ResetPlayable(&reset));
+}
+
+TEST_F(PreviewProjectTransaction, VoiceLimitsArePrivateUntilCommitAndKeepLiveSoundAge) {
+    using namespace harkentest::musichost;
+    using harkentest::limits::Image;
+    using harkentest::limits::Node;
+    ASSERT_EQ(VN_OK, Vn_Term());
+    config = HostConfig();
+    config.maxVoices = 8;
+    ASSERT_EQ(VN_OK, Vn_Init(&config));
+    Host host;
+    auto& pack = host.pack;
+    pack.MakeMatch(Fixture::Stereo(2 * rate, .125f, 0));
+    ASSERT_TRUE(pack.Build());
+    PackCanonicalImage content;
+    ASSERT_EQ(VN_OK, ParsePackCanonicalImage(pack.content.data(), pack.content.size(), &content));
+    CurrentWorldBodyImage decoded;
+    ASSERT_TRUE(decoded.Decode(content.partitionBody.data(), content.partitionBody.size(), 22,
+                               CurrentWorldDecodeMode::StrictPackPartition));
+    auto world = *decoded.ProductionView();
+    world.variables = &pack.variable;
+    world.variableCount = 1;
+    world.identity.capabilityMask |= kWorldCapabilityVariableDefinitions;
+    world.identity.runtimeSemanticFingerprint = ComputeCurrentWorldFingerprintV8(world);
+    ASSERT_TRUE(EncodeCurrentWorldBodyV22(world, body));
+    auto bus = NeutralMasterSnapshotImage();
+    auto& profile = bus.busDefinitionSnapshotHeader;
+    profile.publicationCapabilityVintage = 5;
+    master.parent = {};
+    desc.compileTargetProfileFingerprint = profile.compileTargetProfileFingerprint;
+    desc.publishedBusFingerprint = CanonicalVolumeBusFingerprint(bus);
+    desc.bodyVintage = kCurrentWorldBodyVintageV22;
+    desc.body = body.data();
+    desc.bodyBytes = body.size();
+    VnPreviewBusVolumeV2 volume{VN_BUS_MASTER, 0, 0};
+    VnPreviewProjectDescV5 project{};
+    desc.structSize = sizeof(project);
+    project.base.base.base = {desc, &volume, 1, 0, profile.profileVintage, rate, profile.mixLayout,
+                              profile.deviceLayout, profile.runtimeCapabilityMask};
+    project.base.busFaderAfterSlots = &bus.busDefinitionBusesV2.front().faderAfterSlot;
+    project.base.busFaderCount = 1;
+    project.voiceLimitVintage = HK_PACK_VOICE_LIMITS_VINTAGE;
+    auto prepare = [&](const std::vector<std::uint8_t>& bytes) {
+        project.voiceLimits = bytes.data();
+        project.voiceLimitBytes = bytes.size();
+        return VnPreview_PrepareProjectV5(&project, &handle);
+    };
+    const float* planes[] = {pack.samples.data(), pack.samples.data() + 2 * rate};
+    VnPCMDesc pcm{sizeof(pcm), rate, 2, VN_PCM_LAYOUT_PLANAR, VN_PCM_POLICY_COPY, 0, 2 * rate, nullptr, planes};
+    std::uint64_t revision{}, generation{};
+    ASSERT_EQ(VN_OK, VnPreview_RegisterPcm(pack.soundId, &pcm, 0, 0, &revision));
+    ASSERT_EQ(VN_PREVIEW_PREPARE_CAPACITY, prepare(Image(9, {{pack.soundId, {}}})));
+    EXPECT_EQ(0u, handle);
+    ASSERT_EQ(VN_PREVIEW_PREPARE_INVALID_WORLD, prepare(Image(1, {{pack.rootId, {}}})));
+    EXPECT_EQ(0u, handle);
+    ASSERT_EQ(VN_PREVIEW_PREPARE_OK, prepare(Image(0, {{pack.soundId, {}}})));
+    ASSERT_EQ(VN_PREVIEW_COMMIT_OK, VnPreview_CommitProject(handle, &generation));
+    host.Render(8);
+    VnPreview_DrainProjectAcks();
+    ASSERT_TRUE(VnPreview_ProjectIsOpen(generation));
+    const VnPostActionDesc post{sizeof(post), 0, pack.actionId};
+    const auto start = [&]() {
+        VnActionFiringHandle h{};
+        EXPECT_EQ(VN_OK, Vn_PostAction(&post, &h));
+        return h;
+    };
+    auto& state = project.base.base.base.base;
+    state.ownerBaseRevision = 1;
+    state.ownerRevision = state.authoringRevision = state.submissionSerial = 2;
+    const auto first = start();
+    host.Render(16);
+    ASSERT_FLOAT_EQ(.125f, host.pcm.back());
+    ASSERT_EQ(VN_PREVIEW_PREPARE_OK, prepare(Image(1, {{pack.soundId, {}}})));
+    VnPreview_CancelProject(handle);
+    std::uint64_t same{};
+    EXPECT_EQ(VN_PREVIEW_COMMIT_INVALID, VnPreview_CommitProject(handle, &same));
+    const auto second = start();
+    host.Render(16);
+    ASSERT_FLOAT_EQ(.25f, host.pcm.back());
+    auto bytes = Image(1, {{pack.soundId, {Node{pack.rootId, 1, 0, 1}}}});
+    ASSERT_EQ(VN_PREVIEW_PREPARE_OK, prepare(bytes));
+    std::fill(bytes.begin(), bytes.end(), 0);
+    ASSERT_EQ(VN_PREVIEW_COMMIT_OK, VnPreview_CommitProject(handle, &same));
+    EXPECT_EQ(generation, same);
+    host.Render(8);
+    VnPreview_DrainProjectAcks();
+    EXPECT_FLOAT_EQ(.25f, host.pcm.back());
+    host.firing = start();
+    host.Render(16);
+    EXPECT_FLOAT_EQ(.125f, host.pcm.back());
+    VnVoiceLimitEventV1 rows[3]{};
+    std::uint32_t count{};
+    std::uint64_t lost{};
+    ASSERT_EQ(VN_OK, Vn_DrainVoiceLimitEvents(rows, 3, &count, &lost));
+    ASSERT_EQ(2u, count);
+    EXPECT_EQ(0u, lost);
+    for (unsigned i = 0; i < 2; ++i) {
+        EXPECT_EQ(pack.rootId, rows[i].limitId);
+        EXPECT_EQ(i + 1, rows[i].order);
+        EXPECT_EQ(0u, rows[i].emitter);
+    }
+    // A live Match keeps listening after its selected Sound retires.
+    // It must not replay either replaced source or hold a physical voice.
+    host.RenderTo(frame(2.5));
+    EXPECT_EQ(0u, harken::detail::ActiveEngine()->voices.ActiveCount());
+    EXPECT_FLOAT_EQ(0, host.pcm.back());
+    for (auto firing : {first, second, host.firing})
+        EXPECT_EQ(VN_OK, Vn_StopActionFiring(firing, 0));
+    host.Render(32);
+    for (auto firing : {first, second, host.firing})
+        EXPECT_EQ(VN_OK, Vn_ReleaseActionFiring(firing));
+
+    state.ownerBaseRevision = 2;
+    state.ownerRevision = state.authoringRevision = state.submissionSerial = 3;
+    ASSERT_EQ(VN_PREVIEW_PREPARE_OK, prepare(Image(1, {{pack.soundId, {}}})));
+    ASSERT_EQ(VN_PREVIEW_COMMIT_OK, VnPreview_CommitProject(handle, &same));
+    host.Render(8);
+    VnPreview_DrainProjectAcks();
+    VnPreviewPlayPlayableDescV2 play{sizeof(play), VN_PREVIEW_PLAYABLE_KIND_SOUND, pack.soundId};
+    VnPreviewPlayableHandle preview{};
+    ASSERT_EQ(VN_PREVIEW_OK, VnPreview_PlayPlayable(&play, &preview));
+    host.Render(16);
+    ASSERT_FLOAT_EQ(.125f, host.pcm.back());
+    host.firing = start();
+    host.Render(16);
+    EXPECT_FLOAT_EQ(.125f, host.pcm.back());
+    ASSERT_EQ(VN_OK, Vn_DrainVoiceLimitEvents(rows, 3, &count, &lost));
+    ASSERT_EQ(1u, count);
+    EXPECT_EQ(VN_VOICE_LIMIT_SCOPE_PLATFORM, rows[0].scope);
+    EXPECT_EQ(pack.soundId, rows[0].soundId);
+    EXPECT_EQ(0u, lost);
+    // Raw media audition bypasses authored admission, even when the same
+    // registered Sound is already consuming the only platform seat.
+    const auto raw = harkentest::MakePlayDesc(pack.soundId);
+    VnVoiceHandle rawVoice{};
+    ASSERT_EQ(VN_OK, VnPreview_PlayVoiceRaw(&raw, &rawVoice));
+    host.Render(12);
+    EXPECT_FLOAT_EQ(.25f, host.pcm.back());
+    ASSERT_EQ(VN_OK, Vn_DrainVoiceLimitEvents(rows, 3, &count, &lost));
+    EXPECT_EQ(0u, count);
+    EXPECT_EQ(0u, lost);
+    ASSERT_EQ(VN_OK, Vn_Stop(rawVoice, 0));
+    host.Render(8);
+    EXPECT_FLOAT_EQ(.125f, host.pcm.back());
+    ASSERT_EQ(VN_PREVIEW_OK, VnPreview_StopPlayable(preview, 0));
+    host.Stop();
 }
 
 void PreviewProjectTransaction::OpenMusic(harkentest::musichost::Host& host, VnPreviewProjectDescV1& music,

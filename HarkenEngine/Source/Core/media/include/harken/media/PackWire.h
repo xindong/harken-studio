@@ -2084,6 +2084,7 @@ template <class Wire, class Row>
     case HK_PACK_ENTRY_KIND_EFFECT_PRESET:
     case HK_PACK_ENTRY_KIND_SOUND_MEDIA_REFERENCE:
     case HK_PACK_ENTRY_KIND_EMBEDDED_MEDIA:
+    case HK_PACK_ENTRY_KIND_VOICE_LIMITS:
         return true;
     default:
         return false;
@@ -2111,6 +2112,7 @@ template <class Wire, class Row>
     case HK_PACK_ENTRY_KIND_EFFECT_PRESET: return HK_PACK_EFFECT_PRESET_VINTAGE;
     case HK_PACK_ENTRY_KIND_SOUND_MEDIA_REFERENCE: return HK_PACK_SOUND_MEDIA_REFERENCE_VINTAGE;
     case HK_PACK_ENTRY_KIND_EMBEDDED_MEDIA: return HK_PACK_EMBEDDED_MEDIA_VINTAGE;
+    case HK_PACK_ENTRY_KIND_VOICE_LIMITS: return HK_PACK_VOICE_LIMITS_VINTAGE;
     default: return 0;
     }
 }

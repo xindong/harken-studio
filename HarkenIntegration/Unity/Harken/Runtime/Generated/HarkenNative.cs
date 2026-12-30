@@ -1383,6 +1383,15 @@ namespace Harken
             return result;
         }
 
+        [DllImport(LibraryName, EntryPoint = "Vn_DrainVoiceLimitEvents", CallingConvention = CallingConvention.Cdecl)]
+        private static extern VnResult Vn_DrainVoiceLimitEventsNative(VnVoiceLimitEventV1* events, uint capacity, out uint outCount, out ulong outDropped);
+        public static VnResult Vn_DrainVoiceLimitEvents(VnVoiceLimitEventV1* events, uint capacity, out uint outCount, out ulong outDropped)
+        {
+            VnResult result = Vn_DrainVoiceLimitEventsNative(events, capacity, out outCount, out outDropped);
+            RuntimeFaultDiagnostics.ObserveResult(result);
+            return result;
+        }
+
         [DllImport(LibraryName, EntryPoint = "Vn_PostActionAtPosition", CallingConvention = CallingConvention.Cdecl)]
         private static extern VnResult Vn_PostActionAtPositionNative(in VnPostActionDesc desc, long positionFrame, out ulong outFiring);
         public static VnResult Vn_PostActionAtPosition(in VnPostActionDesc desc, long positionFrame, out ulong outFiring)

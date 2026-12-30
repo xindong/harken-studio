@@ -4,6 +4,7 @@
 #include "MusicJournal.h"
 #include "QueueContinuation.h"
 #include "PreparationContext.h"
+#include "../control/Audibility.h"
 #include "../control/VoiceControl.h"
 #include "../TimelineControl.h"
 #include "../schedule/TimelineWorker.h"
@@ -623,13 +624,13 @@ U64 RetryMusicInstallFrame(const harken::Engine& engine,
 
 bool MusicHoldsAllVoicesThrough(const harken::Engine& engine, U64 frame) noexcept {
     if (!engine.musicSession || engine.config.automaticRenderVoices) return false;
-    const auto capacity = engine.voices.Capacity();
+    const auto capacity = engine.voices.RenderCapacity();
     std::uint32_t held = 0;
     for (const auto& tree : engine.musicSession->trees) {
         if (!tree->activated || tree->cancelled || tree->failed) continue;
         for (const auto& leaf : tree->leaves) {
             if (!leaf->installed || leaf->withdrawn || leaf->receipt.followPitch ||
-                !engine.voices.IsAlive(leaf->binding.render)) continue;
+                !engine.voices.HasRender(leaf->binding.render)) continue;
             const auto end = std::min(leaf->planned.originalLast, leaf->planned.hardEnd);
             if (tree->transport.ToMixFrame(end) > frame && ++held == capacity) return true;
         }
@@ -663,50 +664,81 @@ U64 StreamReadyAfter(const harken::Engine& engine, U64 end) noexcept {
 
 // A Queue already knows its next handoff before the read window opens.
 // Use the accepted plan, never a speculative draw or a second reservation.
-struct StreamClaim {
+struct UpcomingClaim {
     U64 frame = mu::forever;
-    U32 slots = 0;
+    U32 count = 0;
+
+    void Add(U64 at) noexcept {
+        if (at < frame) *this = {at, 0};
+        if (at == frame && at != mu::forever) ++count;
+    }
 };
 
-StreamClaim NextStreamClaim(const MusicTree& tree) noexcept {
-    StreamClaim next;
-    if (tree.plan.paused || !tree.root.demand.hasStreams) return next;
+struct HandoffClaims {
+    UpcomingClaim voices, streams;
+};
+
+HandoffClaims NextHandoffClaims(const MusicTree& tree, bool holdSeats) noexcept {
+    HandoffClaims next;
+    if (tree.plan.paused || (!holdSeats && !tree.root.demand.hasStreams)) return next;
     for (const auto& leaf : tree.plan.leaves) {
         const auto& need = leaf.need;
-        if (need.source.residentExactMedia || need.required.first >= need.required.last ||
+        if (need.required.first >= need.required.last ||
             MusicLeafIncluded(tree.plan, leaf, tree.through)) continue;
         const auto frame = tree.transport.ToMixFrame(need.required.first);
-        if (frame == mu::forever || frame > next.frame) continue;
+        if (need.source.residentExactMedia) {
+            if (holdSeats) next.voices.Add(frame);
+            continue;
+        }
+        if (frame > next.streams.frame && (!holdSeats || frame > next.voices.frame)) continue;
         const auto reserved = [&](const auto& items, bool buffered) {
             return std::any_of(items.begin(), items.end(), [&](const auto& item) {
                 return item.reservation && SameLeaf(item.need, need) &&
                     (item.proof.ringToken || (buffered && item.reservation->HasSavedPrefix()));
             });
         };
-        if (reserved(tree.buffered, true) || (tree.proposal && reserved(tree.proposal->media, false)) ||
+        if (reserved(tree.buffered, true)) continue;
+        // A read owns its ring before the voice is installed. The next
+        // unclaimed ring and the next render seat can be due on different cuts.
+        if (holdSeats) next.voices.Add(frame);
+        if ((tree.proposal && reserved(tree.proposal->media, false)) ||
             (tree.sourceWork && reserved(tree.sourceWork->media, false))) continue;
-        if (frame < next.frame) next = {frame, 0};
-        ++next.slots;
+        next.streams.Add(frame);
     }
     return next;
 }
 
+struct TimedMusicClaims {
+    U32 voices, streams;
+    U64 first;
+};
+
+bool InClaimScope(const MusicTree& tree, std::span<MusicTree* const> staged) noexcept {
+    return !tree.cancelled && !tree.failed &&
+        (tree.activated || std::find(staged.begin(), staged.end(), &tree) != staged.end());
+}
+
 template<class EndFrame>
-VnResult CheckPostponedCapacity(const harken::Engine& engine, const MusicTree* caller,
-    U64 voices, StreamSlotUse stream, EndFrame endFrame, const mu::MusicInstallScope* installing = nullptr) noexcept {
+TimedMusicClaims CollectPostponedClaims(const harken::Engine& engine, const MusicTree* caller,
+    U64 voices, StreamSlotUse stream, EndFrame endFrame, const mu::MusicInstallScope* installing,
+    bool holdSeats = false, std::span<MusicTree* const> staged = {}) noexcept {
     std::optional<U64> release, streamReady;
     U32 voiceClaims = 0, streamClaims = 0;
     U64 firstClaim = mu::forever;
     for (const auto& owner : engine.musicSession->trees) {
-        if (owner.get() == caller || !owner->activated || owner->cancelled || owner->failed) continue;
+        if (owner.get() == caller || !InClaimScope(*owner, staged)) continue;
         if (stream != StreamSlotUse::None && engine.config.maxStreams &&
             (!caller || owner->plan.origin.identity.root < caller->plan.origin.identity.root)) {
-            const auto next = NextStreamClaim(*owner);
-            if (next.slots) {
+            const auto next = NextHandoffClaims(*owner, holdSeats);
+            if (next.voices.count) {
+                firstClaim = std::min(firstClaim, next.voices.frame);
+                voiceClaims += next.voices.count;
+            }
+            if (next.streams.count) {
                 if (!streamReady) streamReady = StreamReadyAfter(engine, endFrame());
-                if (*streamReady > next.frame) {
-                    firstClaim = std::min(firstClaim, next.frame);
-                    streamClaims += next.slots;
+                if (*streamReady > next.streams.frame) {
+                    firstClaim = std::min(firstClaim, next.streams.frame);
+                    streamClaims += next.streams.count;
                 }
             }
         }
@@ -735,32 +767,61 @@ VnResult CheckPostponedCapacity(const harken::Engine& engine, const MusicTree* c
             if (saved.reservation->HasSavedPrefix()) ++streamClaims;
         }
     }
+    return {voiceClaims, streamClaims, firstClaim};
+}
+
+MusicCapacityClaims KnownMusicExits(const harken::Engine& engine, U64 firstClaim,
+    std::span<MusicTree* const> staged = {}) noexcept {
+    MusicCapacityClaims exits;
+    // A serial predecessor may still be sounding during preparation.
+    // Only credit real voices with a fixed, uncut end before the claim.
+    for (const auto& active : engine.musicSession->trees) {
+        if (!InClaimScope(*active, staged)) continue;
+        for (const auto& leaf : active->leaves) {
+            // Staged leaves already have their exact render binding. The
+            // installed bit is published only when the batch commits.
+            if ((active->activated && !leaf->installed) || leaf->withdrawn || leaf->receipt.followPitch ||
+                !engine.voices.HasRender(leaf->binding.render)) continue;
+            const auto end = active->transport.ToMixFrame(leaf->planned.originalLast);
+            if (PreparationThrough(engine, end) >= firstClaim) continue;
+            ++exits.voices;
+            if (!leaf->planned.need.source.residentExactMedia) ++exits.streams;
+        }
+    }
+    return exits;
+}
+
+template<class EndFrame>
+VnResult CheckPostponedCapacity(const harken::Engine& engine, const MusicTree* caller,
+    U64 voices, StreamSlotUse stream, EndFrame endFrame, const mu::MusicInstallScope* installing = nullptr) noexcept {
+    const auto [voiceClaims, streamClaims, firstClaim] =
+        CollectPostponedClaims(engine, caller, voices, stream, endFrame, installing);
     if (!voiceClaims && !streamClaims) return VN_OK;
     const U64 neededVoices = voices && voiceClaims && !engine.config.automaticRenderVoices ? voices + voiceClaims : 0;
     const U64 neededStreams = stream != StreamSlotUse::None && streamClaims && engine.config.maxStreams ?
         U64{streamClaims} + engine.pendingStreamReservations + (stream == StreamSlotUse::Acquire) : 0;
-    U64 availableVoices = neededVoices ? engine.voices.AvailableSlotCount() : 0;
+    U64 availableVoices = neededVoices ? AvailableUnclaimedRenders(engine) : 0;
     U64 availableStreams = neededStreams ? engine.streams.FreeSlotCount() : 0;
-    // A serial predecessor may still be sounding during preparation.
-    // Only credit real voices with a fixed, uncut end before the claim.
     if (availableVoices < neededVoices || availableStreams < neededStreams) {
-        for (const auto& active : engine.musicSession->trees) {
-            if (!active->activated || active->cancelled || active->failed) continue;
-            for (const auto& leaf : active->leaves) {
-                if (!leaf->installed || leaf->withdrawn || leaf->receipt.followPitch ||
-                    !engine.voices.IsAlive(leaf->binding.render)) continue;
-                const auto end = active->transport.ToMixFrame(leaf->planned.originalLast);
-                if (PreparationThrough(engine, end) >= firstClaim) continue;
-                ++availableVoices;
-                if (!leaf->planned.need.source.residentExactMedia) ++availableStreams;
-            }
-        }
+        const auto exits = KnownMusicExits(engine, firstClaim);
+        availableVoices += exits.voices;
+        availableStreams += exits.streams;
         if (availableVoices < neededVoices) return VN_NO_VOICE;
         if (availableStreams < neededStreams) return VN_NO_STREAM;
     }
     return VN_OK;
 }
 } // namespace
+
+MusicCapacityClaims OutstandingMusicClaims(const harken::Engine& engine,
+    std::span<harken::EngineMusicTree* const> staged) noexcept {
+    if (!engine.musicSession || engine.musicSession->trees.empty()) return {};
+    const auto [voices, streams, first] = CollectPostponedClaims(
+        engine, nullptr, 1, StreamSlotUse::Acquire, [] { return mu::forever; }, nullptr, true, staged);
+    if (!voices && !streams) return {};
+    const auto exits = KnownMusicExits(engine, first, staged);
+    return {voices - std::min(voices, exits.voices), streams - std::min(streams, exits.streams)};
+}
 
 VnResult CheckPostponedMusicCapacity(const harken::Engine& engine,
     const harken::KnownCompletionFactsV1& incoming, U64 start, StreamSlotUse stream,
@@ -1397,7 +1458,7 @@ VnResult ProveWindow(harken::Engine& engine, Tree& tree, Proposal& proposed, U64
         // A source remains live until its target has actually started.
         // Reject this listener before adopting a cut without the necessary voice slots.
         if (opening && tree.activated && need.required.last > now) {
-            if (!available) available = engine.voices.AvailableSlotCount();
+            if (!available) available = AvailableUnclaimedRenders(engine);
             if (++newVoices > *available) {
                 mu::MediaDeadline scope;
                 const bool known = mu::CheckMediaDeadline(proposed.plan, need.attempt, scope, need.leaf.id) == VN_OK;
@@ -3490,7 +3551,7 @@ static std::optional<U64> NextMusicDecision(const harken::Engine& engine) noexce
 bool EarlierMusicNeedsCapacity(const harken::Engine& engine, U64 frame, U32 voices, bool needsStream) noexcept {
     if (!engine.musicSession) return false;
     const bool lastVoices = voices && !engine.config.automaticRenderVoices &&
-        engine.voices.AvailableSlotCount() <= voices;
+        AvailableUnclaimedRenders(engine) <= voices;
     const bool lastStream = needsStream && engine.config.maxStreams &&
         engine.streams.FreeSlotCount() <= U64{engine.pendingStreamReservations} + 1;
     if (!lastVoices && !lastStream) return false;
@@ -3536,10 +3597,11 @@ bool MusicTreeFinished(harken::EnginePlayableServiceRow& row, std::uint64_t fram
     if (tree.plan.instances.empty()) return true;
     const auto& root = tree.plan.instances.front();
     const auto now = tree.transport.ToLogicalFrame(frame);
-    // A rolling queue also has an unknown end. A gap between clips cannot
-    // finish the tree while the planner still has a boundary to service.
-    if (root.end == mu::EndKind::Unknown && tree.plan.nextBoundary == mu::forever &&
-        row.childLiveCount == 0 && !tree.leaves.empty()) return true;
+    // A rolling queue has an unknown end, and a denied or replaced leaf can retire
+    // before the next item enters the publication window. Such a gap cannot finish
+    // the tree while the planner still has a boundary to service.
+    if (root.end == mu::EndKind::Unknown && row.childLiveCount == 0 && !tree.leaves.empty())
+        return tree.plan.nextBoundary == mu::forever;
     return now >= root.window.last;
 }
 

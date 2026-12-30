@@ -77,6 +77,7 @@ struct PackCanonicalImage {
     PackRequirementBlock requirement{};
     bool hasRequirement = false;
     bool hasPartition = false;
+    bool hasVoiceLimits = false;
     PackCanonicalPartitionHeader partitionHeader{};
     std::vector<std::uint8_t> partitionBody;
     std::vector<PackDependencyEdge> dependencyEdges;

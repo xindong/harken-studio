@@ -69,6 +69,8 @@ public:
 
     TraceCallScribe& U32(std::uint32_t value) noexcept;
     TraceCallScribe& U64(std::uint64_t value) noexcept;
+    TraceCallScribe& FiringOutput(VnActionFiringHandle firing) noexcept;
+    bool HasFiringOutput(VnActionFiringHandle firing) const noexcept;
     TraceCallScribe& ObjectId(VnObjectId value) noexcept;
     TraceCallScribe& F32(float value) noexcept;
     TraceCallScribe& F64(double value) noexcept;
@@ -194,6 +196,8 @@ public:
 
     TraceCallScribe& U32(std::uint32_t) noexcept { return *this; }
     TraceCallScribe& U64(std::uint64_t) noexcept { return *this; }
+    TraceCallScribe& FiringOutput(VnActionFiringHandle) noexcept { return *this; }
+    bool HasFiringOutput(VnActionFiringHandle) const noexcept { return false; }
     TraceCallScribe& ObjectId(VnObjectId) noexcept { return *this; }
     TraceCallScribe& F32(float) noexcept { return *this; }
     TraceCallScribe& F64(double) noexcept { return *this; }

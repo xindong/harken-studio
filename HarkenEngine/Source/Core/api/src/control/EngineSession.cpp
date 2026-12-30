@@ -539,7 +539,10 @@ bool CanonicalSetMutationBlocked() noexcept {
 namespace {
 #if defined(_WIN32)
 bool HasFixedOutputFormat(const VnConfig& config) noexcept {
-    return config.structSize == sizeof(VnConfig) && config.sampleRate != 0 &&
+    // The pre-open contract shipped with the scheduling fields. Appending
+    // voice options must not demote an existing fixed-format 2.0 caller.
+    return config.structSize >= offsetof(VnConfig, maxTransactionSpanFrames) +
+               sizeof(VnConfig::maxTransactionSpanFrames) && config.sampleRate != 0 &&
            config.mixChannelLayout != VN_CHANNEL_LAYOUT_DEFAULT &&
            config.deviceChannelLayout != VN_CHANNEL_LAYOUT_DEFAULT;
 }
@@ -1278,7 +1281,7 @@ VnResult harken::detail::PostActionWithValidation(
             engine->AcceptSourceCommandPublications();
         if (journalCall) {
             trace.U32(static_cast<std::uint32_t>(harken::detail::NormalizeApiResult(result)))
-                .U64(result == VN_OK ? *outFiring : 0);
+                .FiringOutput(result == VN_OK ? *outFiring : 0);
             if (result == VN_OK) {
                 trace.U64(engine->actionCommitBundle.Sequence())
                     .U64(engine->variables.CurrentWorldGeneration());
@@ -2342,8 +2345,8 @@ VnResult Update(void) {
     (void)publisher.Publish(&CommandQueueFreeSlots, nullptr, engine, &PublishPropertyCommits);
     /* Audibility parking runs after the combine flush so each voice's metric
      * (the resolved per-voice volume) is current: eligible inaudible voices
-     * park (freeing their render slot), parked voices advance virtual time and
-     * end or return. Off unless enabled. */
+     * can skip rendering while the original source clock continues. Elapsed
+     * parking retains capacity for return. Off unless enabled. */
     engine->voiceStolenCount += engine->voices.TakeTerminalDisplacements();
     engine->voices.CollectResidentTransitions(engine->voiceParkedCount, engine->voiceReturnedCount);
     RunAudibilityPass(*engine);

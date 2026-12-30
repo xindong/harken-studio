@@ -26,6 +26,7 @@ struct RootState
     std::vector<ActionPackTargeting> targeting;
     PlatformContext context;
     QMap<ProjectPlatformId, QUuid> defaultConversions;
+    QMap<ProjectPlatformId, int> globalMaxVoiceInstances;
 };
 
 struct BusRows
@@ -61,7 +62,8 @@ RootState captureRoot(const ProjectData& project)
     const auto selection = ProjectManager::instance().packExportSelection();
     return {project.platforms, selection.currentPlatformId,
             selection.selectedPlatformIds, selection.actionTargeting,
-            PlatformContextService::instance().context(), project.defaultConversionRefs};
+            PlatformContextService::instance().context(), project.defaultConversionRefs,
+            project.globalMaxVoiceInstances};
 }
 
 OwnerState captureOwner(const ProjectItem& item)
@@ -139,6 +141,8 @@ void apply(ProjectManager& manager, const EditState& state, const QStringList& p
     project.platforms = state.root.platforms;
     const auto previousDefaults = project.defaultConversionRefs;
     project.defaultConversionRefs = state.root.defaultConversions;
+    const auto previousMaxVoices = project.globalMaxVoiceInstances;
+    project.globalMaxVoiceInstances = state.root.globalMaxVoiceInstances;
     if (membershipChanged) {
         auto selection = manager.packExportSelection();
         const auto nextPlatformIds = project.platformIds();
@@ -220,6 +224,12 @@ void apply(ProjectManager& manager, const EditState& state, const QStringList& p
     for (const auto& platform : defaultPlatforms)
         if (previousDefaults.value(platform) != project.defaultConversionRefs.value(platform))
             emit manager.defaultConversionChanged(platform, project.defaultConversionRefs.value(platform));
+    for (const auto& platform : QSet<ProjectPlatformId>(previousMaxVoices.keyBegin(), previousMaxVoices.keyEnd())
+            + QSet<ProjectPlatformId>(project.globalMaxVoiceInstances.keyBegin(), project.globalMaxVoiceInstances.keyEnd())) {
+        const int instances = project.globalMaxVoiceInstancesFor(platform);
+        if (previousMaxVoices.value(platform, VoiceLimitSemantics::kDefaultGlobalInstances) != instances)
+            emit manager.globalMaxVoiceInstancesChanged(platform, instances);
+    }
 }
 
 ActionResult commitEdit(ProjectManager* manager, EditState before, EditState after,
@@ -235,7 +245,11 @@ ActionResult commitEdit(ProjectManager* manager, EditState before, EditState aft
         if (!Platforms::ids(after.root.platforms).contains(id)) removedIds.append(id);
     const bool membershipChanged = Platforms::ids(before.root.platforms) != Platforms::ids(after.root.platforms);
     after.root.defaultConversions = before.root.defaultConversions;
-    for (const auto& id : removedIds) after.root.defaultConversions.remove(QUuid(id));
+    after.root.globalMaxVoiceInstances = before.root.globalMaxVoiceInstances;
+    for (const auto& id : removedIds) {
+        after.root.defaultConversions.remove(QUuid(id));
+        after.root.globalMaxVoiceInstances.remove(QUuid(id));
+    }
     for (const auto& platform : after.root.platforms) {
         if (Platforms::find(before.root.platforms, platform.id)) continue;
         for (const auto& existing : before.root.platforms) {
@@ -445,6 +459,42 @@ void registerProjectPlatformActions(ActionManager& manager, ProjectManager* proj
     add(QStringLiteral("rename_project_platform"), QStringLiteral("Rename Project Platform"), Operation::Rename);
     add(QStringLiteral("delete_project_platform"), QStringLiteral("Delete Project Platform"), Operation::Delete);
     add(QStringLiteral("set_project_platform_base"), QStringLiteral("Change Base Platform"), Operation::Base);
+    ActionDef voices;
+    voices.id = QStringLiteral("set_global_max_voice_instances");
+    voices.displayName = QStringLiteral("Set Global Max Voice Instances");
+    voices.category = QStringLiteral("project");
+    voices.paramSchema = projectPlatformCommandSchema(voices.id);
+    voices.handler = [projectManager](const QJsonObject& args) -> ActionResult {
+        if (!projectManager || !projectManager->isProjectOpen())
+            return {false, {}, CommandError::kNoProjectOpen, "No project is currently open"};
+        const auto lease = projectManager->currentProjectLease();
+        const auto platform = Platforms::parseId(args.value("platform_id").toString());
+        if (!platform || !Platforms::find(lease->platforms, *platform))
+            return {false, {}, CommandError::kPlatformNotFound, "Platform ID is not defined in this project"};
+        const auto instances = VoiceLimitSemantics::globalInstancesFromJson(args.value("max_voice_instances"));
+        if (!instances)
+            return {false, {}, CommandError::kInvalidArguments, "max_voice_instances is out of range"};
+        ActionResult result;
+        result.success = true;
+        result.data = {{"platform_id", Platforms::idString(*platform)}, {"max_voice_instances", *instances}};
+        const int before = lease->globalMaxVoiceInstancesFor(*platform);
+        if (before == *instances) return result;
+        const std::weak_ptr<ProjectData> project = lease;
+        const auto isCurrent = [projectManager, project] {
+            const auto current = project.lock();
+            return current && projectManager->currentProject() == current.get();
+        };
+        const auto apply = [projectManager, isCurrent, id = *platform](int value) {
+            if (isCurrent()) projectManager->setGlobalMaxVoiceInstancesInternal(id, value);
+        };
+        apply(*instances);
+        result.undoFn = [apply, before] { apply(before); };
+        result.redoFn = [apply, value = *instances] { apply(value); };
+        result.canReplay = isCurrent;
+        result.projectMetadataWrite = true;
+        return result;
+    };
+    manager.registerAction(voices);
 }
 
 }

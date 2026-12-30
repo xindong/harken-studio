@@ -258,9 +258,14 @@ RowStep ServicePlaybackPhase(PlaybackVisit& visit) noexcept {
             }
             if (directQueue && !arm.parentGroup.Valid() && !arm.startedBlockSequence)
                 PrepareDirectQueueAtPublication(visit);
-            // A future arm cannot publish until the source is installed. Do not
-            // seal the pages needed by earlier relative starts while waiting.
-            if (!arm.armedCompletionSequence && row.InvocationValid() && row.Invocation().actionFiring != 0)
+            const std::uint64_t startQuantum = row.startFrame / blockFrames;
+            const bool action = row.InvocationValid() && row.Invocation().actionFiring != 0;
+            // An installed ordinary arm can still be far in the future. Keep
+            // intervening pages writable for independent Actions. The planner
+            // adds one block to the request, so ask for the containing page.
+            if (action && IsOrdinaryContainerStart(row))
+                visit.requireRollingPublication(startQuantum * blockFrames);
+            else if (action && !arm.armedCompletionSequence)
                 visit.requireRollingPublication(row.startFrame);
             else
                 visit.requirePublication(row.startFrame);
@@ -273,7 +278,6 @@ RowStep ServicePlaybackPhase(PlaybackVisit& visit) noexcept {
             const auto* directChild = (ordinaryParent || DefersOrdinarySelection(sourceParent))
                 ? FindDirectScheduleAggregateChild(*sourceParent, row.ownerInstance, row.ownerEpoch) : nullptr;
             const bool ordinaryHandoff = directChild && (ordinaryParent || directChild->loopIteration != 0);
-            const std::uint64_t startQuantum = row.startFrame / blockFrames;
             // A nested Source may acknowledge through another service row.
             // Its original arm still proves publication before the cutoff.
             const bool publishedOnTime = arm.finalSourcePublished && arm.armedCompletionSequence != 0 &&

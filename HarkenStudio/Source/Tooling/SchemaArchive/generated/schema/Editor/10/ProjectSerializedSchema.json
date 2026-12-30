@@ -597,8 +597,14 @@
         "filter": {
           "$ref": "#/$defs/filter"
         },
+        "ignoreParentVoiceLimit": {
+          "type": "boolean"
+        },
         "pitch": {
           "type": "number"
+        },
+        "voiceLimit": {
+          "$ref": "#/$defs/voiceLimit"
         },
         "volume": {
           "type": "number"
@@ -1882,6 +1888,9 @@
           "minimum": 0,
           "type": "integer"
         },
+        "voiceLimit": {
+          "$ref": "#/$defs/voiceLimit"
+        },
         "volume": {
           "type": "number"
         }
@@ -1957,6 +1966,17 @@
         "defaultConversions": {
           "additionalProperties": {
             "$ref": "#/$defs/objectReference"
+          },
+          "type": "object"
+        },
+        "globalMaxVoiceInstances": {
+          "additionalProperties": {
+            "maximum": 1000,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "propertyNames": {
+            "$ref": "#/$defs/projectPlatformId"
           },
           "type": "object"
         },
@@ -3076,6 +3096,38 @@
           "type": "integer"
         }
       },
+      "type": "object"
+    },
+    "voiceLimit": {
+      "additionalProperties": false,
+      "properties": {
+        "behavior": {
+          "enum": [
+            "rejectNew",
+            "stopOldest"
+          ]
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "maxInstances": {
+          "maximum": 1000,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "scope": {
+          "enum": [
+            "global",
+            "perEmitter"
+          ]
+        }
+      },
+      "required": [
+        "enabled",
+        "maxInstances",
+        "scope",
+        "behavior"
+      ],
       "type": "object"
     }
   },

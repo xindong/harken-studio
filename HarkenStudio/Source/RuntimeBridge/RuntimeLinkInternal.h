@@ -60,7 +60,7 @@ RuntimeProjectGenerationPrepareStatus runtimePrepareProjectGeneration(
     const VnPreviewProjectDescV1& view,
     RuntimePreparedProject& out);
 RuntimeProjectGenerationPrepareStatus runtimePrepareProjectGeneration(
-    const VnPreviewProjectDescV4& view,
+    const VnPreviewProjectDescV5& view,
     RuntimePreparedProject& out);
 RuntimeProjectGenerationCommitStatus runtimeCommitPreparedProjectGeneration(
     RuntimePreparedProject& prepared,

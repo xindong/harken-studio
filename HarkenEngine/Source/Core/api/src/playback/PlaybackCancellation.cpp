@@ -143,7 +143,8 @@ bool CaptureRecordedMemberTombstone(harken::Engine& engine, harken::DecisionToke
 
 bool DropTimelineArm(
     harken::Engine& engine, harken::TimelineArmToken token,
-    std::uint64_t observedAudioSequence) noexcept {
+    std::uint64_t observedAudioSequence,
+    const harken::EnginePlayableServiceRow* owner) noexcept {
     if (!token.Valid()) {
         return true;
     }
@@ -165,7 +166,11 @@ bool DropTimelineArm(
     }
     if (!engine.ReturnOriginalSingleSourcePreparationAfterPhysicalRelease(token)) return false;
     if (!engine.ReturnPendingVariableLeafSourceAfterPhysicalRelease(token)) return false;
-    if (!engine.ReturnScheduleCohortSourceAfterPhysicalRelease(token)) return false;
+    // A schedule cohort is installed on a child service. Only the exact
+    // standalone arm can rule out a cohort loan without a global lookup.
+    const bool standalone = owner && owner->IsStandaloneSound() && !owner->scheduleCohortSource &&
+        harken::OriginalSourceSubmissionRegistry::SameToken(owner->arm, token);
+    if (!standalone && !engine.ReturnScheduleCohortSourceAfterPhysicalRelease(token)) return false;
     harken::ArmState state = harken::ArmState::Free;
     if (!engine.timelineArms.State(token, &state)) {
         return true;

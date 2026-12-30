@@ -228,6 +228,14 @@ bridge::CurrentWorldArtifactResult makeCurrentWorldArtifact(
     const auto& projection = compiled.projection;
     artifact.body = std::move(compiled.body);
     artifact.bodyVintage = compiled.world->View().sourceBodyVintage;
+    VoiceLimitTable voiceLimits{request.voiceLimits.platformId, request.voiceLimits.globalLimit, {}};
+    const auto& world = compiled.world->View();
+    for (std::uint32_t i = 0; i < world.playablePropertyCount; ++i) {
+        const auto rules = request.voiceLimits.sounds.find(world.playableProperties[i].stableId);
+        if (rules != request.voiceLimits.sounds.end()) voiceLimits.sounds.insert(*rules);
+    }
+    artifact.voiceLimits = EncodeVoiceLimits(voiceLimits);
+    artifact.voiceLimitVintage = HK_PACK_VOICE_LIMITS_VINTAGE;
     for (const auto& bus : projection.buses)
         artifact.buses.push_back({bus.busId, bus.parentId, bus.faderDb, bus.outputBusVolumeDb,
             bus.faderAfterSlot});

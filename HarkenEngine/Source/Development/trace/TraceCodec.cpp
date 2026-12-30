@@ -48,6 +48,11 @@ NativeConfigVintages() noexcept {
         static_cast<std::uint32_t>(
             offsetof(VnConfig, maxTransactionSpanFrames) +
             sizeof(VnConfig::maxTransactionSpanFrames)),
+        static_cast<std::uint32_t>(
+            offsetof(VnConfig, streamReturnWindowFrames) +
+            sizeof(VnConfig::streamReturnWindowFrames)),
+        static_cast<std::uint32_t>(
+            offsetof(VnConfig, reserved14) + sizeof(VnConfig::reserved14)),
     };
 }
 
@@ -250,7 +255,8 @@ bool EncodeTraceConfig(const TraceSessionOrigin& origin,
          (config.pendingActionCapacity != 0 || config.reserved10 != 0)) ||
         (vintage >= 15 && config.reserved11 != 0) ||
         (vintage >= 16 && config.reserved12 != 0) ||
-        (vintage == 17 && config.reserved13 != 0)) {
+        (vintage >= 17 && config.reserved13 != 0) ||
+        (vintage >= 19 && config.reserved14 != 0)) {
         return false;
     }
     try {
@@ -298,13 +304,20 @@ bool EncodeTraceConfig(const TraceSessionOrigin& origin,
         if (vintage >= 16) {
             AppendU32(out, config.maxActionCooldownRows);
         }
-        if (vintage == 17) {
+        if (vintage >= 17) {
             AppendU32(out, config.scheduleLeadBlocks);
             AppendU64(out, config.scheduleHorizonFrames);
             AppendU64(out, config.maxTransactionSpanFrames);
         }
+        if (vintage >= 18) {
+            AppendU32(out, config.elapsedVoiceParkEnabled);
+            AppendU32(out, config.streamReturnWindowFrames);
+        }
+        if (vintage >= 19) AppendU32(out, config.maxLogicalVoices);
         const std::size_t expectedBytes =
-            vintage == 17   ? kTraceConfigWireBytes
+            vintage == 19   ? kTraceConfigWireBytes
+            : vintage == 18 ? kTraceConfigWireBytesV18
+            : vintage == 17 ? kTraceConfigWireBytesV17
             : vintage == 16 ? kTraceConfigWireBytesV16
             : vintage == 15 ? kTraceConfigWireBytesV15
             : vintage == 14 ? kTraceConfigWireBytesV14
@@ -326,6 +339,8 @@ bool DecodeTraceConfig(const std::uint8_t* bytes, std::size_t byteCount,
          byteCount != kTraceConfigWireBytesV14 &&
          byteCount != kTraceConfigWireBytesV15 &&
          byteCount != kTraceConfigWireBytesV16 &&
+         byteCount != kTraceConfigWireBytesV17 &&
+         byteCount != kTraceConfigWireBytesV18 &&
          byteCount != kTraceConfigWireBytes)) {
         return false;
     }
@@ -337,7 +352,9 @@ bool DecodeTraceConfig(const std::uint8_t* bytes, std::size_t byteCount,
     if (schema != kTraceConfigSchemaVersion || vintage == 0 ||
         vintage > kTraceConfigVintageCount || resolvedRate == 0 ||
         resolvedLayout == VN_CHANNEL_LAYOUT_DEFAULT ||
-        byteCount != (vintage == 17   ? kTraceConfigWireBytes
+        byteCount != (vintage == 19   ? kTraceConfigWireBytes
+                      : vintage == 18 ? kTraceConfigWireBytesV18
+                      : vintage == 17 ? kTraceConfigWireBytesV17
                       : vintage == 16 ? kTraceConfigWireBytesV16
                       : vintage == 15 ? kTraceConfigWireBytesV15
                       : vintage == 14 ? kTraceConfigWireBytesV14
@@ -367,11 +384,16 @@ bool DecodeTraceConfig(const std::uint8_t* bytes, std::size_t byteCount,
     if (vintage >= 16) {
         decoded.maxActionCooldownRows = reader.U32();
     }
-    if (vintage == 17) {
+    if (vintage >= 17) {
         decoded.scheduleLeadBlocks = reader.U32();
         decoded.scheduleHorizonFrames = reader.U64();
         decoded.maxTransactionSpanFrames = reader.U64();
     }
+    if (vintage >= 18) {
+        decoded.elapsedVoiceParkEnabled = reader.U32();
+        decoded.streamReturnWindowFrames = reader.U32();
+    }
+    if (vintage >= 19) decoded.maxLogicalVoices = reader.U32();
     const std::uint32_t historicalPendingCapacity =
         decoded.pendingActionCapacity;
     decoded.pendingActionCapacity = 0;

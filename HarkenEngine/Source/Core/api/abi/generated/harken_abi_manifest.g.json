@@ -349,7 +349,12 @@
           "VN_PREVIEW_PATH_ROW_CAPACITY",
           "VN_PREVIEW_PATH_SEND_CAPACITY",
           "VN_PREVIEW_EFFECT_CHAIN_CAPACITY",
-          "VN_LOG_RUNTIME_RECREATE_REQUIRED"
+          "VN_LOG_RUNTIME_RECREATE_REQUIRED",
+          "VN_VOICE_LIMIT_REJECT_NEW",
+          "VN_VOICE_LIMIT_STOP_OLDEST",
+          "VN_VOICE_LIMIT_SCOPE_GLOBAL",
+          "VN_VOICE_LIMIT_SCOPE_EMITTER",
+          "VN_VOICE_LIMIT_SCOPE_PLATFORM"
         ],
         "enumValues": {
           "VnActionFiringOutcome": [
@@ -1566,7 +1571,9 @@
           "VnPackExternalMediaRowV1",
           "VnPackExternalMediaInspectDescV1",
           "VnPackExternalMediaInspectReportV1",
-          "VnMediaSourceResolverV1"
+          "VnMediaSourceResolverV1",
+          "VnVoiceLimitEventV1",
+          "VnPreviewProjectDescV5"
         ]
       },
       "defines": {
@@ -1578,7 +1585,7 @@
         "VN_ABI_VERSION_MINOR": {
           "edition": "core",
           "type": "u32",
-          "value": 0
+          "value": 3
         },
         "VN_ATTENUATION_MAX_CURVE_POINTS": {
           "edition": "core",
@@ -2177,6 +2184,31 @@
           "edition": "core",
           "type": "u32",
           "value": 8
+        },
+        "VN_VOICE_LIMIT_REJECT_NEW": {
+          "edition": "core",
+          "type": "u32",
+          "value": 0
+        },
+        "VN_VOICE_LIMIT_SCOPE_EMITTER": {
+          "edition": "core",
+          "type": "u32",
+          "value": 1
+        },
+        "VN_VOICE_LIMIT_SCOPE_GLOBAL": {
+          "edition": "core",
+          "type": "u32",
+          "value": 0
+        },
+        "VN_VOICE_LIMIT_SCOPE_PLATFORM": {
+          "edition": "core",
+          "type": "u32",
+          "value": 2
+        },
+        "VN_VOICE_LIMIT_STOP_OLDEST": {
+          "edition": "core",
+          "type": "u32",
+          "value": 1
         }
       },
       "enums": {
@@ -6776,6 +6808,46 @@
         {
           "callingConvention": "cdecl",
           "edition": "core",
+          "name": "Vn_DrainVoiceLimitEvents",
+          "parameters": [
+            {
+              "ctype": "VnVoiceLimitEventV1*",
+              "name": "events"
+            },
+            {
+              "ctype": "uint32_t",
+              "name": "capacity"
+            },
+            {
+              "ctype": "uint32_t*",
+              "name": "outCount"
+            },
+            {
+              "ctype": "uint64_t*",
+              "name": "outDropped"
+            }
+          ],
+          "returnType": "VnResult"
+        },
+        {
+          "callingConvention": "cdecl",
+          "edition": "development",
+          "name": "VnPreview_PrepareProjectV5",
+          "parameters": [
+            {
+              "ctype": "const VnPreviewProjectDescV5*",
+              "name": "desc"
+            },
+            {
+              "ctype": "VnPreviewProjectHandle*",
+              "name": "outHandle"
+            }
+          ],
+          "returnType": "VnPreviewPrepareStatus"
+        },
+        {
+          "callingConvention": "cdecl",
+          "edition": "core",
           "name": "Vn_PostActionAtPosition",
           "parameters": [
             {
@@ -7015,6 +7087,7 @@
         "VnPreview_PrepareProjectV2",
         "VnPreview_PrepareProjectV3",
         "VnPreview_PrepareProjectV4",
+        "VnPreview_PrepareProjectV5",
         "VnPreview_ProjectIsOpen",
         "VnPreview_PumpNullMixer",
         "VnPreview_QueryOwnerRevision",
@@ -7067,6 +7140,7 @@
         "Vn_DestroyEmitter",
         "Vn_DetachBinding",
         "Vn_DisconnectBusSend",
+        "Vn_DrainVoiceLimitEvents",
         "Vn_GetRuntimeFaultInfo",
         "Vn_Init",
         "Vn_InitWithOutputPreparation",
@@ -10604,9 +10678,49 @@
                 "type": "u64"
               },
               "size": 8
+            },
+            {
+              "alignment": 4,
+              "name": "elapsedVoiceParkEnabled",
+              "offset": 376,
+              "shape": {
+                "kind": "scalar",
+                "type": "u32"
+              },
+              "size": 4
+            },
+            {
+              "alignment": 4,
+              "name": "streamReturnWindowFrames",
+              "offset": 380,
+              "shape": {
+                "kind": "scalar",
+                "type": "u32"
+              },
+              "size": 4
+            },
+            {
+              "alignment": 4,
+              "name": "maxLogicalVoices",
+              "offset": 384,
+              "shape": {
+                "kind": "scalar",
+                "type": "u32"
+              },
+              "size": 4
+            },
+            {
+              "alignment": 4,
+              "name": "reserved14",
+              "offset": 388,
+              "shape": {
+                "kind": "scalar",
+                "type": "u32"
+              },
+              "size": 4
             }
           ],
-          "size": 376
+          "size": 392
         },
         "VnCurrentWorldLoadDesc": {
           "alignment": 8,
@@ -22936,6 +23050,64 @@
           ],
           "size": 216
         },
+        "VnPreviewProjectDescV5": {
+          "alignment": 8,
+          "edition": "development",
+          "fields": [
+            {
+              "alignment": 8,
+              "name": "base",
+              "offset": 0,
+              "shape": {
+                "kind": "struct",
+                "type": "VnPreviewProjectDescV4"
+              },
+              "size": 216
+            },
+            {
+              "alignment": 8,
+              "name": "voiceLimits",
+              "offset": 216,
+              "shape": {
+                "ctype": "const uint8_t*",
+                "kind": "pointer",
+                "storage": "opaque"
+              },
+              "size": 8
+            },
+            {
+              "alignment": 8,
+              "name": "voiceLimitBytes",
+              "offset": 224,
+              "shape": {
+                "kind": "scalar",
+                "type": "u64"
+              },
+              "size": 8
+            },
+            {
+              "alignment": 4,
+              "name": "voiceLimitVintage",
+              "offset": 232,
+              "shape": {
+                "kind": "scalar",
+                "type": "u32"
+              },
+              "size": 4
+            },
+            {
+              "alignment": 4,
+              "name": "reserved0",
+              "offset": 236,
+              "shape": {
+                "kind": "scalar",
+                "type": "u32"
+              },
+              "size": 4
+            }
+          ],
+          "size": 240
+        },
         "VnPreviewResetPlayableDescV2": {
           "alignment": 8,
           "edition": "development",
@@ -27340,6 +27512,113 @@
           ],
           "size": 12
         },
+        "VnVoiceLimitEventV1": {
+          "alignment": 8,
+          "edition": "core",
+          "fields": [
+            {
+              "alignment": 8,
+              "name": "soundId",
+              "offset": 0,
+              "shape": {
+                "kind": "struct",
+                "type": "VnObjectId"
+              },
+              "size": 16
+            },
+            {
+              "alignment": 8,
+              "name": "limitId",
+              "offset": 16,
+              "shape": {
+                "kind": "struct",
+                "type": "VnObjectId"
+              },
+              "size": 16
+            },
+            {
+              "alignment": 8,
+              "name": "emitter",
+              "offset": 32,
+              "shape": {
+                "kind": "scalar",
+                "type": "u64"
+              },
+              "size": 8
+            },
+            {
+              "alignment": 8,
+              "name": "instance",
+              "offset": 40,
+              "shape": {
+                "kind": "scalar",
+                "type": "u64"
+              },
+              "size": 8
+            },
+            {
+              "alignment": 8,
+              "name": "order",
+              "offset": 48,
+              "shape": {
+                "kind": "scalar",
+                "type": "u64"
+              },
+              "size": 8
+            },
+            {
+              "alignment": 8,
+              "name": "blockIndex",
+              "offset": 56,
+              "shape": {
+                "kind": "scalar",
+                "type": "u64"
+              },
+              "size": 8
+            },
+            {
+              "alignment": 4,
+              "name": "offsetFrames",
+              "offset": 64,
+              "shape": {
+                "kind": "scalar",
+                "type": "u32"
+              },
+              "size": 4
+            },
+            {
+              "alignment": 4,
+              "name": "behavior",
+              "offset": 68,
+              "shape": {
+                "kind": "scalar",
+                "type": "u32"
+              },
+              "size": 4
+            },
+            {
+              "alignment": 4,
+              "name": "scope",
+              "offset": 72,
+              "shape": {
+                "kind": "scalar",
+                "type": "u32"
+              },
+              "size": 4
+            },
+            {
+              "alignment": 4,
+              "name": "maxInstances",
+              "offset": 76,
+              "shape": {
+                "kind": "scalar",
+                "type": "u32"
+              },
+              "size": 4
+            }
+          ],
+          "size": 80
+        },
         "VnVoiceSnapshot": {
           "alignment": 4,
           "edition": "development",
@@ -27656,7 +27935,9 @@
               288,
               344,
               352,
-              376
+              376,
+              384,
+              392
             ],
             "boundaries": [
               {
@@ -27722,6 +28003,14 @@
               {
                 "field": "scheduleLeadBlocks",
                 "size": 352
+              },
+              {
+                "field": "elapsedVoiceParkEnabled",
+                "size": 376
+              },
+              {
+                "field": "maxLogicalVoices",
+                "size": 384
               }
             ],
             "boundaryFields": [
@@ -27740,9 +28029,11 @@
               "maxActionFirings",
               "maxCatalogEntries",
               "maxActionCooldownRows",
-              "scheduleLeadBlocks"
+              "scheduleLeadBlocks",
+              "elapsedVoiceParkEnabled",
+              "maxLogicalVoices"
             ],
-            "currentSize": 376,
+            "currentSize": 392,
             "missingFields": "engine-defaults",
             "mode": "exact-discrete-prefix",
             "source": "explicit",
@@ -28862,7 +29153,7 @@
       }
     }
   },
-  "contractSha256": "e915e9b28aa5b3eee0b4574e22692283eeed3aada31501eb8d2336db616bc6e7",
+  "contractSha256": "02f94824577a6db2a877e1ef96f1aae0ca2c1a24cfa136c8c256640d98c513a5",
   "kind": "harken-contract-suite-manifest",
   "schemaVersion": 1
 }

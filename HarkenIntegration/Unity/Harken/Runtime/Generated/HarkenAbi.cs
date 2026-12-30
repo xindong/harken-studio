@@ -173,7 +173,7 @@ namespace Harken
             Off(f, "VnRemoteClientBus", "id", Marshal.OffsetOf<VnRemoteClientBus>("id"), 0);
             Off(f, "VnRemoteClientBus", "generation", Marshal.OffsetOf<VnRemoteClientBus>("generation"), 16);
             Off(f, "VnRemoteClientBus", "peak", Marshal.OffsetOf<VnRemoteClientBus>("peak"), 20);
-            Size(f, "VnConfig", Marshal.SizeOf<VnConfig>(), 376);
+            Size(f, "VnConfig", Marshal.SizeOf<VnConfig>(), 392);
             Off(f, "VnConfig", "structSize", Marshal.OffsetOf<VnConfig>("structSize"), 0);
             Off(f, "VnConfig", "sampleRate", Marshal.OffsetOf<VnConfig>("sampleRate"), 4);
             Off(f, "VnConfig", "blockFrames", Marshal.OffsetOf<VnConfig>("blockFrames"), 8);
@@ -255,6 +255,10 @@ namespace Harken
             Off(f, "VnConfig", "reserved13", Marshal.OffsetOf<VnConfig>("reserved13"), 356);
             Off(f, "VnConfig", "scheduleHorizonFrames", Marshal.OffsetOf<VnConfig>("scheduleHorizonFrames"), 360);
             Off(f, "VnConfig", "maxTransactionSpanFrames", Marshal.OffsetOf<VnConfig>("maxTransactionSpanFrames"), 368);
+            Off(f, "VnConfig", "elapsedVoiceParkEnabled", Marshal.OffsetOf<VnConfig>("elapsedVoiceParkEnabled"), 376);
+            Off(f, "VnConfig", "streamReturnWindowFrames", Marshal.OffsetOf<VnConfig>("streamReturnWindowFrames"), 380);
+            Off(f, "VnConfig", "maxLogicalVoices", Marshal.OffsetOf<VnConfig>("maxLogicalVoices"), 384);
+            Off(f, "VnConfig", "reserved14", Marshal.OffsetOf<VnConfig>("reserved14"), 388);
             Size(f, "VnPCMDesc", Marshal.SizeOf<VnPCMDesc>(), 48);
             Off(f, "VnPCMDesc", "structSize", Marshal.OffsetOf<VnPCMDesc>("structSize"), 0);
             Off(f, "VnPCMDesc", "sampleRate", Marshal.OffsetOf<VnPCMDesc>("sampleRate"), 4);
@@ -1369,6 +1373,17 @@ namespace Harken
             Off(f, "VnMediaSourceResolverV1", "userData", Marshal.OffsetOf<VnMediaSourceResolverV1>("userData"), 8);
             Off(f, "VnMediaSourceResolverV1", "resolve", Marshal.OffsetOf<VnMediaSourceResolverV1>("resolve"), 16);
             Off(f, "VnMediaSourceResolverV1", "release", Marshal.OffsetOf<VnMediaSourceResolverV1>("release"), 24);
+            Size(f, "VnVoiceLimitEventV1", Marshal.SizeOf<VnVoiceLimitEventV1>(), 80);
+            Off(f, "VnVoiceLimitEventV1", "soundId", Marshal.OffsetOf<VnVoiceLimitEventV1>("soundId"), 0);
+            Off(f, "VnVoiceLimitEventV1", "limitId", Marshal.OffsetOf<VnVoiceLimitEventV1>("limitId"), 16);
+            Off(f, "VnVoiceLimitEventV1", "emitter", Marshal.OffsetOf<VnVoiceLimitEventV1>("emitter"), 32);
+            Off(f, "VnVoiceLimitEventV1", "instance", Marshal.OffsetOf<VnVoiceLimitEventV1>("instance"), 40);
+            Off(f, "VnVoiceLimitEventV1", "order", Marshal.OffsetOf<VnVoiceLimitEventV1>("order"), 48);
+            Off(f, "VnVoiceLimitEventV1", "blockIndex", Marshal.OffsetOf<VnVoiceLimitEventV1>("blockIndex"), 56);
+            Off(f, "VnVoiceLimitEventV1", "offsetFrames", Marshal.OffsetOf<VnVoiceLimitEventV1>("offsetFrames"), 64);
+            Off(f, "VnVoiceLimitEventV1", "behavior", Marshal.OffsetOf<VnVoiceLimitEventV1>("behavior"), 68);
+            Off(f, "VnVoiceLimitEventV1", "scope", Marshal.OffsetOf<VnVoiceLimitEventV1>("scope"), 72);
+            Off(f, "VnVoiceLimitEventV1", "maxInstances", Marshal.OffsetOf<VnVoiceLimitEventV1>("maxInstances"), 76);
             return f;
         }
 

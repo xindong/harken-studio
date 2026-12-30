@@ -15,6 +15,7 @@
 #include "../action/EntryOwnership.h"
 #include "../action/PendingActions.h"
 #include "../container/RandomSequencePlayback.h"
+#include "../control/Audibility.h"
 #include "../playback/ChildHandoff.h"
 #include "../playback/CompletionRecords.h"
 #include "../playback/FrontierOwnership.h"
@@ -925,7 +926,7 @@ QueueContinuationPrepareStatus PrepareCompositeQueueContinuation(
     const std::uint32_t combinedCommandCount =
         targetCommandCount + sourceControlCount;
     if (row.queueDeferredNeedsFullPreparation && firstRequiredFrame > QueueEarliestContinuationFrame(engine) &&
-        (materialized.leafCount > engine.voices.AvailableSlotCount() ||
+        (materialized.leafCount > AvailableUnclaimedRenders(engine) ||
          materialized.leafCount > engine.ledger.AvailableEntryCount())) return QueueContinuationPrepareStatus::Deferred;
     const harken::PlayableStartStatus schedulePreflight =
         materialized.leafCount == 0
@@ -2523,7 +2524,7 @@ QueueContinuationPrepareStatus PrepareQueueContinuationReady(
     const auto firstRequired = std::min(successorAnchorFrame, sourceControlRequired ? sourcePhaseFrame : successorStartFrame);
     if (row.queueDeferredNeedsFullPreparation &&
         firstRequired > QueueEarliestContinuationFrame(engine) &&
-        (!engine.voices.HasFreeSlot() || !engine.ledger.HasFreeEntry()))
+        (!HasUnclaimedRender(engine) || !engine.ledger.HasFreeEntry()))
         return QueueContinuationPrepareStatus::Deferred;
     if (!std::isfinite(voice.outputBusVolumeDb) ||
         !std::isfinite(voice.volumeDb) ||
@@ -3114,10 +3115,10 @@ void PrepareQueueLookahead(harken::Engine& engine, harken::EnginePlayableService
         (row.Invocation().packLease.leaseToken != 0 ||
          (key.world == engine.variables.CurrentWorldGeneration() && engine.variables.ActionProgramCount() != 0));
     while (tail->chain.following != nullptr) tail = tail->chain.following;
-    const auto limit = engine.voices.AvailableSlotCount();
+    const auto limit = AvailableUnclaimedRenders(engine);
     for (std::uint32_t count = 0; count < limit; ++count) {
         const auto& source = tail->chain;
-        const auto available = engine.voices.AvailableSlotCount();
+        const auto available = AvailableUnclaimedRenders(engine);
         if (available == 0) break;
         if (!source.recorded || !source.original.Valid() || !source.successorDecision.Valid() ||
             !harken::IsBoundKnownCompletionPredicate(source.completion) ||

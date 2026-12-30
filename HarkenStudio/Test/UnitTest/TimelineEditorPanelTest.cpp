@@ -415,7 +415,9 @@ TEST_P(TimelineClockTest, FollowingExitTracksContentUntilItIsMovedByHand)
     EXPECT_EQ(panel.markerPosition(exit), unit * 4);
     sendMouse(canvas, QEvent::MouseButtonRelease, wider, Qt::LeftButton, Qt::NoButton, Qt::AltModifier);
     EXPECT_EQ(panel.clipDuration(0, 0), previewed);
-    EXPECT_EQ(panel.markerPosition(exit), previewed);
+    // A musical Exit sits on the tick grid, so it can be up to one tick from a free drag.
+    const double tick = GetParam() == Clock::Musical ? seconds(0.5) / 960.0 : 0.0;
+    EXPECT_NEAR(static_cast<double>(panel.markerPosition(exit)), static_cast<double>(previewed), tick);
     EXPECT_EQ(undo.undoStack()->count(), 1);
 
     const auto toggle = [&] {

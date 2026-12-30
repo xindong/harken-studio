@@ -14,6 +14,7 @@
 #include "../action/ActionStop.h"
 #include "../action/DeferredExecution.h"
 #include "../container/RandomSequencePlayback.h"
+#include "../control/Audibility.h"
 #include "../playback/ChildHandoff.h"
 #include "../playback/CompletionRecords.h"
 #include "../playback/FrontierOwnership.h"
@@ -790,8 +791,8 @@ bool ServiceScheduleAggregate(
                 aggregate.failureReason = harken::PlayableControlReason::StartRefused;
             else if (known && natural && (!predicted || endOffset < repeat.inheritedEndOffsetFrames) &&
                 row.startFrame + endOffset < std::max(TrackRepeatPreparationLimit(engine), HandoffPreparationLimit(engine, row.startFrame)) &&
-                (!predicted || (members->size() == 1 ? engine.voices.HasFreeSlot() :
-                    engine.voices.AvailableSlotCount() >= members->size()))) {
+                (!predicted || (members->size() == 1 ? HasUnclaimedRender(engine) :
+                    AvailableUnclaimedRenders(engine) >= members->size()))) {
                 const auto next = std::max(row.startFrame + endOffset, QueueEarliestContinuationFrame(engine));
                 if (next < row.startFrame) aggregate.failureReason = harken::PlayableControlReason::StartRefused;
                 else {

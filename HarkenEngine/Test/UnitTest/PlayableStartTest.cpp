@@ -23444,9 +23444,19 @@ TEST(PlayableStart,
     EXPECT_EQ(480u, audibleRuns[1]);
 }
 
+VnConfig LandingVoiceConfig(unsigned blockFrames, bool managed) {
+    auto config = harkentest::MakeNullConfig(4, blockFrames, 48000);
+    if (managed) {
+        config.maxParkedVoices = 16;
+        config.audibilityParkEnabled = 1;
+        config.elapsedVoiceParkEnabled = 1;
+    }
+    return config;
+}
+
 template <class Verify>
-void WithQueuedLandingSound(unsigned blockFrames, unsigned delayBlocks, Verify&& verify) {
-    VnConfig config = harkentest::MakeNullConfig(4, blockFrames, 48000);
+void WithQueuedLandingSound(unsigned blockFrames, unsigned delayBlocks, Verify&& verify, bool managed = false) {
+    const auto config = LandingVoiceConfig(blockFrames, managed);
     harkentest::EngineSession session(config);
     ASSERT_EQ(VN_OK, session.InitResult());
     harken::Engine* engine = session.Engine();
@@ -23661,7 +23671,7 @@ TEST(PlayableStart, ActionQueueMixedTrackOutsideHorizonWaitsForLogicalBoundary) 
     });
 }
 
-TEST(PlayableStart, StaggeredSkillsKeepEachLandingSoundAndCancelIndependently) {
+void CheckStaggeredLandings(bool managed) {
     constexpr unsigned count = 257, spacing = 12, tail = count * spacing + 128;
     WithQueuedLandingSound(256, tail, [&](auto* engine, auto config, auto desc, auto futureOffsetFrames) {
         std::array<VnActionFiringHandle, count> firings{};
@@ -23712,7 +23722,16 @@ TEST(PlayableStart, StaggeredSkillsKeepEachLandingSoundAndCancelIndependently) {
         EXPECT_EQ(expected, landingOnsets);
         EXPECT_EQ(0u, engine->playableInstances.LiveCount());
         EXPECT_EQ(0u, engine->actionFirings.LiveCount());
-    });
+        EXPECT_EQ(0u, engine->voices.OccupiedRenderCount());
+    }, managed);
+}
+
+TEST(PlayableStart, StaggeredSkillsKeepEachLandingSoundAndCancelIndependently) {
+    CheckStaggeredLandings(false);
+}
+
+TEST(PlayableStart, VirtualCapacityCannotOverbookStaggeredLandings) {
+    CheckStaggeredLandings(true);
 }
 
 TEST(PlayableStart,
@@ -25126,8 +25145,8 @@ TEST(PlayableStart, QueueCompositeTrackSuccessorStartsEveryLeafAtomically) {
     EXPECT_TRUE(leafStarted[1]);
 }
 
-TEST(PlayableStart, QueueStaggeredCompositeSuccessorWaitsUntilAllStartsEnterWindow) {
-    VnConfig config = harkentest::MakeNullConfig(4, 64, 48000);
+void CheckStaggeredCompositeSuccessor(bool managed) {
+    const auto config = LandingVoiceConfig(64, managed);
     harkentest::EngineSession session(config);
     ASSERT_EQ(VN_OK, session.InitResult());
     harken::Engine* engine = session.Engine();
@@ -25174,7 +25193,10 @@ TEST(PlayableStart, QueueStaggeredCompositeSuccessorWaitsUntilAllStartsEnterWind
 
     // Leave only one free voice when both successor leaves first enter the window.
     std::vector<VnVoiceHandle> held;
-    while (engine->voices.AvailableSlotCount() > 1) {
+    const auto freeRenders = [&] {
+        return engine->voices.RenderCapacity() - engine->voices.OccupiedRenderCount();
+    };
+    while (freeRenders() > 1) {
         VnVoiceHandle voice = 0;
         ASSERT_EQ(VN_OK, engine->voices.Play(engine->registry.Lookup(kSound), 0.0f, 1.0, 0,
             false, 0.0f, 0.0f, 0.0f, harken::ResolvePanGains(engine->config.mixChannelLayout, 0.0f),
@@ -25194,7 +25216,8 @@ TEST(PlayableStart, QueueStaggeredCompositeSuccessorWaitsUntilAllStartsEnterWind
         if (!held.empty() && firstPositiveFrame != UINT64_MAX &&
             firstPositiveFrame + first.size() + secondOffsetFrames + 2u * config.blockFrames <
                 engine->timelinePool.WindowEndFrame()) {
-            ASSERT_EQ(1u, engine->voices.AvailableSlotCount());
+            ASSERT_EQ(1u, freeRenders());
+            if (managed) ASSERT_GT(engine->voices.AvailableSlotCount(), 1u);
             for (const auto voice : held) ASSERT_TRUE(engine->voices.CancelPreparedVoice(voice));
             held.clear();
             retriedBeforeDeadline = true;
@@ -25233,6 +25256,14 @@ TEST(PlayableStart, QueueStaggeredCompositeSuccessorWaitsUntilAllStartsEnterWind
     EXPECT_EQ(decisionBaseline, engine->decisions.LiveCount());
     EXPECT_EQ(groupBaseline, engine->armGroups.LiveCount());
     EXPECT_EQ(occurrenceBaseline, engine->timelineOccurrences.OccupiedCount());
+}
+
+TEST(PlayableStart, QueueStaggeredCompositeSuccessorWaitsUntilAllStartsEnterWindow) {
+    CheckStaggeredCompositeSuccessor(false);
+}
+
+TEST(PlayableStart, VirtualSlotsDoNotAdmitHalfACompositeSuccessor) {
+    CheckStaggeredCompositeSuccessor(true);
 }
 
 TEST(PlayableStart, QueueCompositeSegmentSuccessorStartsEveryLeafAtomically) {

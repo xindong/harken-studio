@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cassert>
 #include <chrono>
 #include <cstring>
@@ -76,6 +77,7 @@ StreamManager::StreamManager(const EngineConfig& config, VorbisCodec* codec)
           std::min<std::uint64_t>(config.maxPackDecodeStagingBytes, SIZE_MAX))),
       m_ringFrames(static_cast<std::uint32_t>(
           RoundUpPow2(config.streamRingFrames))),
+      m_windowSpareBytes(config.streamWindowSpareBytes),
       m_prebufferMs(config.prebufferMs),
       m_slotLimit(config.maxStreams == 0 ? UINT32_MAX / m_ringFrames : config.maxStreams),
       // A source callback can block until cancellation. Split one hardware concurrency
@@ -341,6 +343,7 @@ VnResult StreamManager::ResolveOpenedPackSource(
     if (m_shutdown || WorkerState() != StreamWorkerState::Ready) return VN_DEVICE_ERROR;
     const auto fill = [&](std::size_t index, const StreamFile& file) {
         out->fileIndex = static_cast<std::uint32_t>(index);
+        out->dynamicFrameLimit = DynamicFrameLimit(file);
         out->sampleRate = file.packRange->sampleRate;
         out->channelCount = file.packRange->channelCount;
         out->frameCount = file.packRange->frameCount;
@@ -411,6 +414,7 @@ bool StreamManager::FactsForFileIndex(std::uint32_t fileIndex,
     }
     const StreamFile* file = m_files[fileIndex].get();
     out->fileIndex = fileIndex;
+    out->dynamicFrameLimit = DynamicFrameLimit(*file);
     out->sampleRate = file->packRange->sampleRate;
     out->channelCount = file->packRange->channelCount;
     out->frameCount = file->packRange->frameCount;
@@ -429,6 +433,20 @@ bool StreamManager::NeedsPreparationLease(std::uint32_t fileIndex, std::uint64_t
     return file.sourceGeneration == sourceGeneration &&
         file.activeStreams.load(std::memory_order_relaxed) == 0 &&
         file.pendingRefs.load(std::memory_order_relaxed) == 0;
+}
+
+bool StreamManager::PinFile(std::uint32_t fileIndex) {
+    std::lock_guard lock(m_mutex);
+    if (fileIndex >= m_files.size() || !m_files[fileIndex]) return false;
+    m_files[fileIndex]->pendingRefs.fetch_add(1, std::memory_order_relaxed);
+    return true;
+}
+
+void StreamManager::UnpinFile(std::uint32_t fileIndex) {
+    std::lock_guard lock(m_mutex);
+    assert(fileIndex < m_files.size() && m_files[fileIndex] &&
+           m_files[fileIndex]->pendingRefs.load(std::memory_order_relaxed));
+    m_files[fileIndex]->pendingRefs.fetch_sub(1, std::memory_order_relaxed);
 }
 
 bool StreamManager::AcquirePendingRef(std::uint32_t fileIndex) {
@@ -459,10 +477,39 @@ void StreamManager::ReleasePendingRef(std::uint32_t fileIndex) {
     m_files[fileIndex]->pendingRefs.fetch_sub(1, std::memory_order_relaxed);
 }
 
+bool StreamManager::ReserveReturn(std::uint32_t fileIndex, std::uint64_t ringToken) {
+    std::lock_guard lock(m_mutex);
+    const auto index = static_cast<std::uint32_t>(ringToken);
+    if (!ringToken || index >= m_slots.size()) return false;
+    auto& slot = m_slots[index];
+    if (slot.returnReservation || slot.fileIndex != fileIndex ||
+        slot.ring.state.load(std::memory_order_acquire) != StreamSlotState::Active ||
+        RingToken(index, slot.ring.generation.load(std::memory_order_relaxed)) != ringToken) return false;
+    m_files[fileIndex]->pendingRefs.fetch_add(1, std::memory_order_relaxed);
+    slot.returnReservation = ringToken;
+    return true;
+}
+
+void StreamManager::ReleaseReturn(std::uint64_t reservation) {
+    std::lock_guard lock(m_mutex);
+    const auto index = static_cast<std::uint32_t>(reservation);
+    if (!reservation || index >= m_slots.size()) return;
+    auto& slot = m_slots[index];
+    if (slot.returnReservation != reservation) return;
+    m_files[slot.fileIndex]->pendingRefs.fetch_sub(1, std::memory_order_relaxed);
+    slot.returnReservation = 0;
+}
+
+std::uint32_t StreamManager::ReservedReturnCount() const noexcept {
+    std::uint32_t count = 0;
+    for (const auto& slot : m_slots) count += slot.returnReservation != 0;
+    return count;
+}
+
 bool StreamManager::PeekFreeSlot(std::uint32_t* outSlot) const {
     for (std::uint32_t s = 0; s < m_slots.size(); ++s) {
-        if (m_slots[s].ring.state.load(std::memory_order_acquire) ==
-            StreamSlotState::Free) {
+        if (!m_slots[s].returnReservation &&
+            m_slots[s].ring.state.load(std::memory_order_acquire) == StreamSlotState::Free) {
             *outSlot = s;
             return true;
         }
@@ -475,8 +522,8 @@ bool StreamManager::PeekFreeSlot(std::uint32_t* outSlot) const {
 std::uint32_t StreamManager::FreeSlotCount() const {
     std::uint32_t count = m_slotLimit - m_slots.size();
     for (const StreamSlot& slot : m_slots) {
-        if (slot.ring.state.load(std::memory_order_acquire) ==
-            StreamSlotState::Free) {
+        if (!slot.returnReservation &&
+            slot.ring.state.load(std::memory_order_acquire) == StreamSlotState::Free) {
             ++count;
         }
     }
@@ -486,7 +533,8 @@ std::uint32_t StreamManager::FreeSlotCount() const {
 std::uint32_t StreamManager::FreeOrRetiringSlotCount() const noexcept {
     std::uint32_t count = m_slotLimit - m_slots.size();
     for (const auto& slot : m_slots) {
-        if (slot.ring.state.load(std::memory_order_acquire) != StreamSlotState::Active) ++count;
+        if (!slot.returnReservation &&
+            slot.ring.state.load(std::memory_order_acquire) != StreamSlotState::Active) ++count;
     }
     return count;
 }
@@ -522,7 +570,7 @@ VnResult StreamManager::ActivateSlot(std::uint32_t slot,
                                      std::uint64_t loopStartFrame,
                                      std::uint64_t loopEndFrame,
                                      std::uint32_t loopCount,
-                                     std::uint64_t* outRingToken) {
+                                     std::uint64_t* outRingToken, std::uint32_t windowFrames) {
     if (outRingToken != nullptr) *outRingToken = 0;
     Request request;
     request.kind = Request::Kind::Serve;
@@ -531,6 +579,7 @@ VnResult StreamManager::ActivateSlot(std::uint32_t slot,
         std::lock_guard<std::mutex> lock(m_mutex);
         if (slot >= m_slots.size() || fileIndex >= m_files.size() ||
             m_files[fileIndex] == nullptr ||
+            m_slots[slot].returnReservation ||
             !RingStorageReady(slot, m_files[fileIndex]->PcmPlaneCount()) ||
             ((loopCount != 1u) && loopStartFrame >= loopEndFrame) ||
             m_slots[slot].ring.state.load(std::memory_order_acquire) !=
@@ -540,7 +589,7 @@ VnResult StreamManager::ActivateSlot(std::uint32_t slot,
         StreamFile& file = *m_files[fileIndex];
         file.activeStreams.fetch_add(1, std::memory_order_relaxed);
         const auto token = InitializeSlot(slot, fileIndex, file, startFrame,
-                                         loopStartFrame, loopEndFrame, loopCount);
+                                         loopStartFrame, loopEndFrame, loopCount, windowFrames);
         if (!token) {
             file.activeStreams.fetch_sub(1, std::memory_order_relaxed);
             return VN_BACKPRESSURE;
@@ -575,27 +624,82 @@ void StreamManager::SetPcmRefillInterval(StreamSlot& slot, const StreamFile& fil
     ring.pcmHalfRefillUntil.store(until, std::memory_order_relaxed);
 }
 
+static std::size_t PacketWindowBytes(const VorbisStreamMedia& source, std::uint32_t frames,
+                                     bool oneShot) noexcept {
+    const auto& media = source.Media();
+    // Include both straddling seek segments and a preroll packet.
+    const auto segments = std::uint64_t(frames) / media.seekGranularity + 3;
+    const auto headers = (std::uint64_t(frames) / (media.blockShort / 2) + 5) * sizeof(StreamPacketHeader);
+    if (source.maxSegmentBytes > (SIZE_MAX - headers) / segments) return 0;
+    const auto bytes = static_cast<std::size_t>(segments * source.maxSegmentBytes + headers);
+    // A loop can repeat preroll before draining the window.
+    return oneShot && segments <= VorbisStreamMedia::kMeasuredSegments
+        ? std::min(bytes, source.MaxWindowRecordBytes()) : bytes;
+}
+
+static std::uint32_t PacketSlackFrames(const VorbisStreamMedia& source) noexcept {
+    // Two adjacent long blocks emit at most blockLong / 2 frames. A whole
+    // packet can leave up to one less than that unused at the window tail.
+    return source.Media().blockLong / 2u - 1u;
+}
+
+std::uint32_t StreamManager::InstalledWindowFrames(std::uint64_t ringToken) const noexcept {
+    const auto index = static_cast<std::uint32_t>(ringToken);
+    if (!ringToken || index >= m_slots.size()) return 0;
+    const auto& slot = m_slots[index];
+    if (slot.ring.state.load(std::memory_order_acquire) != StreamSlotState::Active) return 0;
+    const auto window = slot.installedWindow.load(std::memory_order_acquire);
+    return (window >> 32) == (ringToken >> 32) ? static_cast<std::uint32_t>(window) : 0;
+}
+
+std::uint32_t StreamManager::DynamicFrameLimit(const StreamFile& file) const noexcept {
+    // Charge the entire extra allocation. A nominal plane may already exist
+    // from an earlier generation and remains reusable by a different source.
+    constexpr std::uint32_t ceiling = 1u << 22;
+    if (!file.vorbis) {
+        const auto bytesPerFrame = file.PcmPlaneCount() * sizeof(float);
+        const auto frames = std::min<std::uint64_t>(ceiling, m_windowSpareBytes / bytesPerFrame);
+        return std::max(m_ringFrames, static_cast<std::uint32_t>(std::bit_floor(frames)));
+    }
+    auto capacity = std::max<std::uint32_t>(m_ringFrames, file.vorbis->Media().blockLong);
+    while (capacity < ceiling) {
+        const auto bytes = PacketWindowBytes(*file.vorbis, capacity * 2, false);
+        if (!bytes || bytes > m_windowSpareBytes) break;
+        capacity *= 2;
+    }
+    // A final packet may not fit. Return a usable frame count to admission.
+    return capacity - PacketSlackFrames(*file.vorbis);
+}
+
 std::uint64_t StreamManager::InitializeSlot(
     std::uint32_t slot, std::uint32_t fileIndex, StreamFile& file,
     std::uint64_t startFrame, std::uint64_t loopStartFrame,
-    std::uint64_t loopEndFrame, std::uint32_t loopCount) {
+    std::uint64_t loopEndFrame, std::uint32_t loopCount, std::uint32_t windowFrames) {
     StreamSlot& s = m_slots[slot];
+    auto capacity = m_ringFrames;
+    if (windowFrames) {
+        if (windowFrames > DynamicFrameLimit(file)) return 0;
+        const auto slack = file.vorbis ? PacketSlackFrames(*file.vorbis) : 0u;
+        const auto requested = std::bit_ceil(windowFrames + slack);
+        if (requested > capacity && (!file.vorbis ||
+            PacketWindowBytes(*file.vorbis, requested, false) <= m_windowSpareBytes))
+            capacity = requested;
+    }
+    // One contiguous window for cursor validation, commit and subsequent
+    // refills. This generation is still private and never resizes in flight.
     float* planes[kMaxChannels]{};
+    if (!file.vorbis && capacity > m_ringFrames) {
+        s.expandedPlanes.reset(new (std::nothrow) float[std::size_t{capacity} * file.PcmPlaneCount()]);
+        if (!s.expandedPlanes) return 0;
+    }
     for (std::uint32_t ch = 0; ch < file.PcmPlaneCount(); ++ch)
-        planes[ch] = m_ringStorage[ch].TryAt(slot * m_ringFrames);
-    s.ring.Wire(planes, m_ringFrames);
+        planes[ch] = s.expandedPlanes ? s.expandedPlanes.get() + ch * capacity
+                                      : m_ringStorage[ch].TryAt(slot * m_ringFrames);
+    s.ring.Wire(planes, capacity);
     if (file.vorbis) {
-        const auto& media = file.vorbis->Media();
-        const auto frameLimit = std::max<std::uint32_t>(m_ringFrames, media.blockLong);
-        // Include the two seek segments straddling the window and a preroll packet.
-        const auto segments = std::uint64_t(frameLimit) / media.seekGranularity + 3;
-        const auto headers = (std::uint64_t(frameLimit) / (media.blockShort / 2) + 5) * sizeof(StreamPacketHeader);
-        if (file.vorbis->maxSegmentBytes > (SIZE_MAX - headers) / segments) return 0;
-        auto recordCapacity = static_cast<std::size_t>(segments * file.vorbis->maxSegmentBytes + headers);
-        // A one-shot consumes consecutive segments even after an arbitrary initial seek.
-        // A loop can repeat its preroll before draining the window.
-        if (loopCount == 1 && segments <= VorbisStreamMedia::kMeasuredSegments)
-            recordCapacity = std::min(recordCapacity, file.vorbis->MaxWindowRecordBytes());
+        const auto frameLimit = std::max<std::uint32_t>(capacity, file.vorbis->Media().blockLong);
+        const auto recordCapacity = PacketWindowBytes(*file.vorbis, frameLimit, loopCount == 1);
+        if (!recordCapacity) return 0;
         try {
             std::vector<std::uint8_t> storage(recordCapacity);
             std::vector<std::uint8_t> scratch(file.vorbis->maxPacketBytes);
@@ -670,6 +774,9 @@ std::uint64_t StreamManager::InitializeSlot(
 #endif
     const std::uint32_t ringGeneration =
         s.ring.generation.load(std::memory_order_relaxed);
+    const auto usable = s.ring.capacity - (file.vorbis ? PacketSlackFrames(*file.vorbis) : 0u);
+    s.installedWindow.store(windowFrames ? (std::uint64_t{ringGeneration} << 32) | usable : 0,
+                            std::memory_order_release);
     const std::uint32_t nowActive =
         m_activeSlots.fetch_add(1, std::memory_order_relaxed) + 1;
     if (nowActive > m_streamHighWater) {
@@ -744,9 +851,15 @@ VnResult StreamManager::BeginReplacement(
              (request.loopStartFrame == request.loopEndFrame ||
               request.targetFrame >= request.loopEndFrame))) return VN_INVALID_ARG;
         std::uint32_t slot = 0;
-        if (m_lastPreparationGeneration == UINT64_MAX ||
-            FreeSlotCount() <= request.pendingSlotReservations ||
-            !PeekFreeSlot(&slot)) return VN_BACKPRESSURE;
+        if (m_lastPreparationGeneration == UINT64_MAX) return VN_BACKPRESSURE;
+        if (request.returnReservation) {
+            slot = static_cast<std::uint32_t>(request.returnReservation);
+            if (slot >= m_slots.size() || m_slots[slot].returnReservation != request.returnReservation ||
+                m_slots[slot].fileIndex != request.fileIndex) return VN_STALE_HANDLE;
+            if (m_slots[slot].ring.state.load(std::memory_order_acquire) != StreamSlotState::Free)
+                return VN_BACKPRESSURE;
+        } else if (FreeSlotCount() <= request.pendingSlotReservations ||
+                   !PeekFreeSlot(&slot)) return VN_BACKPRESSURE;
 
         // Pin before private storage preparation. Both failure and publication
         // happen under the same lock that protects retiring file destruction.
@@ -760,7 +873,7 @@ VnResult StreamManager::BeginReplacement(
         }
         const auto ringToken = InitializeSlot(
             slot, request.fileIndex, file, request.targetFrame,
-            request.loopStartFrame, request.loopEndFrame, request.loopCount);
+            request.loopStartFrame, request.loopEndFrame, request.loopCount, request.dynamicWindowFrames);
         if (!ringToken) {
             file.activeStreams.fetch_sub(1, std::memory_order_relaxed);
             return VN_BACKPRESSURE;
@@ -882,7 +995,7 @@ bool StreamManager::CapturePlayback(std::uint64_t token, PlaybackObservation* ou
     return true;
 }
 
-VnResult StreamManager::TakeReplacement(
+VnResult StreamManager::BorrowReadyReplacement(
     PreparedToken token, PreparedStream* out) noexcept {
     if (out == nullptr) return VN_INVALID_ARG;
     *out = {};
@@ -892,6 +1005,14 @@ VnResult StreamManager::TakeReplacement(
     if (state != PreparationState::Ready) return VN_STALE_HANDLE;
     auto& slot = m_slots[token.slot];
     *out = {token.slot, &slot.ring, slot.preparedRingToken};
+    return VN_OK;
+}
+
+VnResult StreamManager::TakeReplacement(
+    PreparedToken token, PreparedStream* out) noexcept {
+    const auto status = BorrowReadyReplacement(token, out);
+    if (status != VN_OK) return status;
+    auto& slot = m_slots[token.slot];
     slot.preparationOwner = StreamSlot::PreparationOwner::None;
     slot.ring.startPromoted.store(true, std::memory_order_release);
     return VN_OK;
@@ -959,7 +1080,7 @@ VnResult StreamManager::PrepareSeekSlot(
     std::uint32_t fileIndex, std::uint64_t contentRevision,
     std::uint64_t targetFrame, std::uint32_t prebufferTargetFrames,
     std::uint32_t* outSlot, StreamRing** outRing,
-    std::uint64_t* outRingToken) {
+    std::uint64_t* outRingToken, std::uint32_t windowFrames) {
     if (outSlot == nullptr || outRing == nullptr || outRingToken == nullptr) {
         return VN_INVALID_ARG;
     }
@@ -980,7 +1101,7 @@ VnResult StreamManager::PrepareSeekSlot(
     }
     std::uint64_t token = 0;
     const VnResult activated = ActivateSlot(
-        slot, fileIndex, targetFrame, 0, frameCount, 1, &token);
+        slot, fileIndex, targetFrame, 0, frameCount, 1, &token, windowFrames);
     if (activated != VN_OK) {
         StreamRing* ring = RingOf(slot);
         (void)RetirePreparedSlot(ring, token);
@@ -1147,9 +1268,10 @@ std::chrono::milliseconds StreamManager::ServiceWaitInterval() const noexcept {
         if (slot.ring.state.load(std::memory_order_acquire) != StreamSlotState::Active)
             continue;
         buffered = buffered || !slot.feedStopped;
+        // The consumer signals a crossing, not every read below the watermark.
+        // A late refill may finish below it without another crossing to wake us.
         if (!slot.feedStopped && (!slot.ring.startPromoted.load(std::memory_order_acquire) ||
-            slot.ioLane >= 0 ||
-            slot.ring.ReadAvailable() <= slot.ring.capacity / 2u))
+            slot.ioLane >= 0 || slot.ring.ReadAvailable() <= slot.ring.RefillWatermark()))
             return kServiceInterval;
     }
     // Buffered consumption, retirement, submissions and I/O completion signal
@@ -1214,7 +1336,7 @@ void StreamManager::ThreadMain() {
 
 std::uint32_t StreamManager::OccupiedSlotPrefix() const noexcept {
     auto count = static_cast<std::uint32_t>(m_slots.size());
-    while (count != 0 && m_slots[count - 1u].ring.state.load(
+    while (count != 0 && !m_slots[count - 1u].returnReservation && m_slots[count - 1u].ring.state.load(
                std::memory_order_acquire) == StreamSlotState::Free) --count;
     return count;
 }
@@ -1277,6 +1399,7 @@ void StreamManager::DetachRetiredSlots() {
             else slot.io.cancelled.store(true, std::memory_order_release);
             continue;
         }
+        slot.expandedPlanes.reset();
         if (slot.ring.packetDecoder) {
             slot.ring.packetDecoder->Retire();
             slot.ring.packetDecoder = nullptr;

@@ -37,6 +37,7 @@
 #include "harken/core/TimelineArmTable.h"
 #include "harken/core/VariableReadCut.h"
 #include "harken/core/StreamParkMailbox.h"
+#include "harken/core/PreparedStreamCursor.h"
 #include "harken/core/StreamSeekHandoffTable.h"
 #include "harken/dsp/Resampler.h"
 #include "harken/render/EffectPool.h"
@@ -44,20 +45,30 @@
 #include "harken/render/RenderWorkerPool.h"
 #include "harken/render/StreamParkToken.h"
 #include "harken/render/Voice.h"
+#include "harken/render/VoiceLimits.h"
 #include "harken/render/VoiceSendSet.h"
 #include "harken/render/OriginalSourceInstallationLoan.h"
 #include "harken/render/OriginalSourceMutationActor.h"
 
 #include <array>
 #include <atomic>
+#include <cmath>
 #include <cstdint>
 #include <vector>
 
 namespace harken {
 
+// A detached source rebuilds both wings of the interpolation history.
+// The second block is planning headroom for asynchronous preparation.
+inline double StreamReadWindow(double effectiveRatio, std::uint32_t blockFrames,
+                               std::uint32_t blocks = 1) noexcept {
+    return blocks * std::ceil(effectiveRatio * blockFrames) + 2 * kResampleHistoryPad;
+}
+
 class SignalRenderPlan;
 class BusTree;
 class StreamManager;
+class LogRing;
 struct SignalMemberImage;
 class DecisionTable;
 class OccurrenceStatePool;
@@ -130,6 +141,9 @@ struct VoiceRenderGrant {
     VnVoiceHandle incumbent = 0;
     bool startVirtual = false;
     bool terminal = false;
+    bool provisional = false;
+    bool mayUseYield = false;
+    bool dynamicVoice = false;
 };
 
 class VoicePool {
@@ -290,20 +304,43 @@ public:
     bool HasFreeRender() const noexcept;
     std::uint32_t ReservedVirtualCount(VnVoiceHandle exclude = 0) const noexcept;
     void SetStreamFile(VnVoiceHandle source, std::uint32_t fileIndex) noexcept;
-    void ServiceStreamWaits(StreamManager& streams, bool teardown = false);
+    void ServiceStreamWaits(StreamManager& streams, bool teardown = false, LogRing* log = nullptr);
+    // Logic owns selection and preparation. Only audio commits a handoff.
+    enum class DynamicState : std::uint8_t { Off, Virtual, Queued, Live, Tail };
+    DynamicState DynamicStatus(VnVoiceHandle source) const noexcept;
+    bool InitializeDynamicStream(VnVoiceHandle source, StreamManager& streams, std::uint32_t fileIndex);
+    bool NeedsDynamicFeed(VnVoiceHandle source) const noexcept;
+    void SetDynamicWanted(VnVoiceHandle source, bool wanted) noexcept;
+    bool QueueDynamic(VnVoiceHandle source, VnVoiceHandle incumbent, const PCMView& view,
+                      StreamManager& streams, std::uint32_t pendingStreams, std::uint32_t windowFrames);
     bool PrepareStreamReturn(VnVoiceHandle source, StreamManager& streams,
-                             std::uint32_t pendingStreams);
+                             std::uint32_t pendingStreams, std::uint32_t windowFrames = 0);
     std::uint32_t StreamWaitCount() const noexcept {
         return m_streamWaitCount.load(std::memory_order_acquire);
     }
 
     bool GrantPreparedRender(VnVoiceHandle source, VoiceRenderGrant grant) noexcept;
+    void PublishPressureChoice(VnVoiceHandle source, bool eligible, std::uint64_t order) noexcept;
+    void RefreshHeldPressureOrder(VnVoiceHandle source, std::uint64_t order) noexcept;
     bool HasRender(VnVoiceHandle source) const noexcept;
     bool CanYieldRender(VnVoiceHandle source) const noexcept;
+    bool HasPendingPressureHold() const noexcept;
+    // Quiet sources keep their own seat reserved while no DSP job runs.
+    bool ParkElapsed(VnVoiceHandle source, bool atStart = false) noexcept;
+    bool HoldsElapsedSeat(VnVoiceHandle source) const noexcept;
+    void RequestElapsedReturn(VnVoiceHandle source, bool audible) noexcept;
+    bool HasDetachedStream(VnVoiceHandle source, std::uint32_t fileIndex) const noexcept;
+    // Logic observation only. A pending replacement is never an installed Seek target.
+    std::uint64_t PendingReturnRingToken(VnVoiceHandle source) const noexcept;
+    std::uint64_t ReturnTimeouts() const noexcept { return m_returnTimeouts.load(std::memory_order_relaxed); }
+    std::uint32_t OccupiedRenderCount() const noexcept;
     bool IsVirtual(VnVoiceHandle source) const noexcept;
     bool YieldRender(VnVoiceHandle source) noexcept;
     bool RestoreRender(VnVoiceHandle source, VnVoiceHandle incumbent) noexcept;
     std::uint32_t RenderCapacity() const noexcept { return m_renderCapacity; }
+    std::uint32_t AuthoredLimitCapacity() const noexcept {
+        return m_dynamicScheduling ? BackingCapacity() : RenderCapacity();
+    }
     bool HasFreeSlot() const;
     std::uint32_t AvailableSlotCount() const;
 
@@ -323,9 +360,14 @@ public:
     bool BindMonitorControl(VnVoiceHandle handle, const MonitorVoiceControlBinding& binding) noexcept;
     bool BindSourceTerminal(VnVoiceHandle handle, SourceTerminalRecord* record,
                             SourceTerminalToken token) noexcept;
-    std::uint32_t Capacity() const {
-        return m_slots.Capacity();
+    // The extra demand-backed rows carry prepared attempts, never DSP seats.
+    std::uint32_t BackingCapacity() const noexcept { return m_slots.Capacity(); }
+    bool Managed() const noexcept { return m_renderSeats.Capacity() != 0; }
+    std::uint32_t Capacity() const noexcept {
+        return Managed() || m_limits.Enabled() ? BackingCapacity() : m_renderCapacity;
     }
+    VoiceLimits& Limits() noexcept { return m_limits; }
+    const VoiceLimits& Limits() const noexcept { return m_limits; }
     std::uint32_t ConstructedSlotCount() const noexcept { return m_slots.ConstructedCount(); }
     // Control-side bound for source plus max(blend, send) planes in every row.
     std::uint64_t PreparedCascadeChannelRows(
@@ -554,7 +596,8 @@ public:
     bool BindCompletionProgress(VnVoiceHandle handle,
                                 CompletionProgressRow* row,
                                 OccurrenceToken occurrence,
-                                std::uint64_t playbackFactsRevision) noexcept;
+                                std::uint64_t playbackFactsRevision,
+                                std::uint64_t totalLogicalOutputFrames = 0) noexcept;
     // fadeFrames takes precedence over fadeMs when nonzero (a steal declick
     // bounds its fade to one block in frames, immune to block-size rounding);
     // both zero is an immediate cut.
@@ -1028,7 +1071,10 @@ public:
     std::uint64_t CompletedCount() const {
         return m_completed.load(std::memory_order_relaxed);
     }
-    std::uint32_t HighWaterVoices() const { return m_highWater; }
+    std::uint32_t HighWaterVoices() const {
+        const auto live = m_dynamicHighWater.load(std::memory_order_relaxed);
+        return live > m_highWater ? live : m_highWater;
+    }
     // STARVED notifications emitted (cooldown-aligned, not per starved block).
     // Audio-thread-owned; published to the logic side via the snapshot.
     std::uint64_t VoiceStarvedCount() const { return m_voiceStarved; }
@@ -1144,7 +1190,10 @@ private:
     };
     // A retained stream keeps its resampler and completion producer. The
     // audio owner hands off only the ring, with an exact consumed feed cursor.
-    enum class WaitState : std::uint8_t { Idle, Captured, Parked, Ready };
+    enum class Elapsed : std::uint8_t { Live, Quiet, Returning };
+    // Audio publishes Captured / Retry / Attached, logic publishes Parked /
+    // Ready / Failed. Only the current owner can retire or transfer a ring.
+    enum class WaitState : std::uint8_t { Idle, Captured, Parked, Ready, Retry, Attached, Failed };
     struct StreamWait {
         std::atomic<WaitState> state{WaitState::Idle};
         std::uint32_t fileIndex = UINT32_MAX;
@@ -1154,14 +1203,51 @@ private:
         std::uint64_t loopStart = 0;
         std::uint64_t loopEnd = 0;
         StreamParkOutcome outcome{};
+        bool elapsed = false;
+        SourceTerminalKind failure = SourceTerminalKind::None;
+        std::uint32_t prebuffer = 0;
+        std::uint32_t activationPasses = 1;
+        std::uint64_t activation = 0;
+        std::uint64_t frameCount = 0;
+        std::uint64_t reservation = 0;
+        StreamManager* filePin = nullptr;
+        std::uint64_t preparedPosition = 0;
+        std::uint64_t preparedRevision = 0;
+        // Unwrapped media position. A seek invalidates both buffered data
+        // and the frozen pressure cursor, including a same-block completion.
+        std::atomic<std::uint64_t> position{0};
+        std::atomic<std::uint64_t> revision{0};
     };
+    std::atomic<std::uint64_t> m_returnTimeouts{0};
+    void PrepareDetachedReturn(StreamWait& wait, StreamManager& streams,
+                               std::uint32_t pendingStreams = 0, std::uint32_t windowFrames = 0);
+    void SetWaitMetadata(std::uint32_t index, Slot& slot) noexcept;
+    void CancelDynamicPreparation(Slot& slot) noexcept;
+    void RetireDynamic(Slot& slot) noexcept;
     std::atomic<std::uint32_t> m_streamWaitCount{0};
     void CaptureStreamWait(std::uint32_t index, Slot& slot) noexcept;
-    bool ResumeStreamWait(VnVoiceHandle source, Slot& slot) noexcept;
+    bool PlanStreamResume(VnVoiceHandle source, Slot& slot, PreparedStreamCursor& cursor) noexcept;
+    void CommitStreamResume(VnVoiceHandle source, Slot& slot, const PreparedStreamCursor& cursor,
+                            std::uint64_t blockIndex) noexcept;
 
     struct alignas(64) Slot {
-        // Written and inspected only by the logic owner.
-        std::uint32_t renderSeat = UINT32_MAX;
+        // Logic publishes the requested seat. A committed dynamic start
+        // may inherit an earlier veto's seat on the audio coordinator.
+        std::atomic<std::uint32_t> renderSeat{UINT32_MAX};
+        std::atomic<Elapsed> elapsed{Elapsed::Live};
+        // Virtual -> Queued publishes the prepared decoder. The audio owner
+        // consumes it or retires it before publishing Live, Virtual or Off.
+        std::atomic<DynamicState> dynamic{DynamicState::Off};
+        std::atomic<bool> wanted{false};
+        MediaDecoder* preparedDecoder = nullptr;
+        // Audio-only. A simultaneous limit decision may still need the
+        // outgoing source for an overlapping fade before the batch commits.
+        std::uint32_t dynamicExitSeat = UINT32_MAX;
+        std::atomic<bool> clockOnly{};
+        // Logic publishes an exact generation and the manager's sort key.
+        // UINT64_MAX excludes competing transfers during audio preflight.
+        std::atomic<VnVoiceHandle> pressurePermit{0};
+        std::atomic<std::uint64_t> pressureOrder{0};
         StreamWait streamWait;
         // Audio-owned scratch accounting. A split seat is charged once.
         mutable std::uint64_t renderBytes = 0;
@@ -1318,6 +1404,7 @@ private:
     static void CompleteOriginalSourceBodyDisposition(Slot& slot) noexcept;
     static void ResetOriginalSourceBodyForReuse(Slot& slot) noexcept;
     static bool CanClaimSlot(const Slot& slot) noexcept;
+    std::uint32_t SlotAllowance() const noexcept;
     static void PublishRelease(Slot& slot) noexcept;
 
     enum class StreamParkTokenState : std::uint8_t {
@@ -1397,6 +1484,7 @@ private:
     static void CascadeThunk(void* userData, std::uint32_t jobIndex);
 
     std::uint32_t m_sampleRate;
+    std::uint32_t m_streamReturnWindowFrames;
     std::uint32_t m_pitchRampFrames;
     std::uint32_t m_blockFrames;
     std::uint32_t m_monitorStride;
@@ -1419,6 +1507,8 @@ private:
 #if defined(HARKEN_TEST_VOICE_RELEASE_HOOK)
     std::atomic<void (*)(void*)> m_releaseHeldHookForTest{nullptr};
     std::atomic<void*> m_releaseHeldContextForTest{nullptr};
+    void (*m_pressureReadHookForTest)(void*, bool) = nullptr;
+    void* m_pressureReadContextForTest = nullptr;
 #endif
     TimelineArmTable* m_timelineArms = nullptr;
     StreamSeekHandoffTable* m_streamSeekHandoffs = nullptr;
@@ -1434,6 +1524,13 @@ private:
     struct RenderSeat {
         std::atomic<VnVoiceHandle> requested{0};
         std::atomic<VnVoiceHandle> current{0};
+        // A tentative pressure transfer protects this generation without
+        // replacing its request before the authored start wins admission.
+        // The virtual place stays charged until the coordinator settles it.
+        std::atomic<VnVoiceHandle> heldFor{0};
+        // Published before heldFor and preserved across owner transfers.
+        // A cancelled claimant can retire before audio observes the hold.
+        std::atomic<std::uint64_t> heldOrder{0};
         // Audio-owned until routing and scratch preparation both succeed.
         struct Plan {
             VnVoiceHandle request = 0;
@@ -1441,16 +1538,63 @@ private:
             VoiceRenderContext* next = nullptr;
             std::uint32_t offset = UINT32_MAX;
             bool terminal = false;
+            PreparedStreamCursor cursor{};
+            // A live deferred owner backs a virtual place but adds no
+            // spendable credit until its own start becomes due.
+            VnVoiceHandle claimant = 0;
+            VnVoiceHandle yielding = 0;
+            std::uint64_t pressureOrder = 0;
+            VoiceLimits::RenderReturn renderReturn{};
+            VnVoiceHandle vacated = 0;
+            bool startGranted = false;
         } plan;
+
+        VnVoiceHandle PressureSource() const noexcept {
+            return plan.vacated ? plan.vacated : current.load(std::memory_order_relaxed);
+        }
     };
+    VoiceLimits m_limits;
     std::uint32_t m_renderCapacity = 0;
+    bool m_dynamicScheduling = false;
+    std::uint32_t m_plannedOccupied = 0;
+    struct {
+        std::uint32_t nextRow = 0;
+        std::uint32_t nextDynamicOffer = 0;
+        std::uint32_t available = 0;
+        std::uint32_t due = 0;
+        std::uint32_t waiting = 0;
+        bool hasExits = false;
+    } m_yieldBudget;
+    std::uint32_t m_pressureCount = UINT32_MAX;
+    std::uint32_t m_nextPressureChoice = 0;
+    void KeepNominalClock(Slot& slot) noexcept;
+    void CancelDynamicRequest(RenderSeat& seat, VnVoiceHandle request, VnVoiceHandle current) noexcept;
+    std::uint32_t FindReleasedDynamicSeat(const VoiceLimits::Row& row) noexcept;
+    // The rule book can be removed while a provisional claim is still
+    // waiting for its start frame. Extra rows never increase DSP capacity.
+    bool NeedsRenderPreflight() const noexcept {
+        return m_limits.Configured() ||
+            (Managed() ? m_renderSeats.size() : m_slots.size()) > m_renderCapacity;
+    }
+    void PlanVoiceLimits(std::uint32_t blockFrames, std::uint64_t blockIndex) noexcept;
+    bool CheckVoiceResources(const VoiceLimits::Row& row, std::uint32_t pendingRender) noexcept;
+    std::uint32_t ReserveEarlierStarts(const VoiceLimits::Row& row, std::uint32_t spare) noexcept;
+    void ReleaseSurplusExits(const VoiceLimits::Row& row) noexcept;
+    bool PlanPressureYield(const VoiceLimits::Row& row) noexcept;
+    void CommitVoiceLimits(NotificationQueue& notifications, std::uint64_t blockIndex) noexcept;
     StableRowStorage<RenderSeat> m_renderSeats;
     VnVoiceHandle SeatOwner(const RenderSeat& seat) const noexcept;
-    std::uint32_t FindRenderSeat(VnVoiceHandle incumbent) const noexcept;
+    std::uint32_t FindVacantSeat(bool provisional = false) const noexcept;
+    std::uint32_t ClaimIncumbent(VnVoiceHandle source) noexcept;
+    void PreparePressureChoices() noexcept;
+    void SortPressureOrigins(std::span<std::uint32_t> choices, bool preserveGrants) noexcept;
+    std::span<std::uint32_t> RankLiveAlternatives(std::uint32_t first) noexcept;
+    void FinishPressureYields(bool commit) noexcept;
+    void SettlePressureClaims(std::uint32_t unused) noexcept;
     void ReserveRender(std::uint32_t index, VnVoiceHandle source) noexcept;
     void WithdrawRender(Slot& slot, VnVoiceHandle source) noexcept;
     void PlanRenderGrants(std::uint32_t blockFrames, bool collective) noexcept;
-    bool CommitRenderGrants(BlockArena& arena, std::uint32_t blockFrames) noexcept;
+    bool CommitRenderGrants(BlockArena& arena, std::uint32_t blockFrames, std::uint64_t blockIndex) noexcept;
     void BudgetRenderSeats(std::uint32_t blockFrames) const noexcept;
     std::uint64_t RenderBytes(const Slot& slot, std::uint32_t blockFrames) const noexcept;
 
@@ -1492,6 +1636,8 @@ private:
     std::atomic<std::uint64_t> m_completed{0};
     std::uint64_t m_voiceStarved = 0; // audio-thread-owned notification count
     std::uint32_t m_highWater = 0;
+    // Single audio writer. Initial control-side claims do not include queued returns.
+    std::atomic<std::uint32_t> m_dynamicHighWater{0};
     static constexpr std::uint32_t kStreamParkCaptureBudgetBytes =
         2u * 1024u * 1024u;
     std::uint32_t m_streamParkCaptureBytesThisBlock = 0;

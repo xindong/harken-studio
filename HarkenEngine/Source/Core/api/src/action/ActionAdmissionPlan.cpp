@@ -3865,14 +3865,15 @@ VnResult SubmitImmediateAction(harken::Engine* engine, const VnPostActionDesc* d
                             !attempt.storage.ownerLedger.Empty() || attempt.row != nullptr ||
                             attempt.queueTransactions.Valid()) released = false;
                     }
+                    const auto packs = engine->OriginalPacksForRelease(plan.rootHandle);
                     if (released &&
                         engine->actionFirings.MarkTreeStopping(
                             plan.rootHandle,
                             harken::ActionTerminalReason::GenerationExhausted) &&
                         harken::CancelActionDeferredTree(*engine, plan.rootHandle) &&
-                        engine->ReleaseOriginalActionFiringTree(plan.rootHandle) == VN_OK &&
+                        engine->ReleaseOriginalActionFiringTree(packs) == VN_OK &&
                         engine->actionFirings.ReleaseRoot(plan.rootHandle)) {
-                        engine->ForgetReleasedOriginalActionFiringTree(plan.rootHandle);
+                        engine->ForgetReleasedOriginalActionFiringTree(packs);
                         return VN_RUNTIME_RECREATE_REQUIRED;
                     }
                     // Retained rollback owners keep their real firing leases.

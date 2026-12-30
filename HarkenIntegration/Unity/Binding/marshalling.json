@@ -1429,6 +1429,22 @@
         "wire": "u32"
       }
     ],
+    "Vn_DrainVoiceLimitEvents": [
+      {
+        "wire": "outrows",
+        "type": "VnVoiceLimitEventV1",
+        "capacityParam": "capacity"
+      },
+      {
+        "wire": "u32"
+      },
+      {
+        "wire": "outu32"
+      },
+      {
+        "wire": "out"
+      }
+    ],
     "VnPreview_PlayPlayable": [
       {
         "wire": "desc",
@@ -1514,6 +1530,15 @@
       {
         "wire": "desc",
         "type": "VnPreviewProjectDescV4"
+      },
+      {
+        "wire": "out"
+      }
+    ],
+    "VnPreview_PrepareProjectV5": [
+      {
+        "wire": "desc",
+        "type": "VnPreviewProjectDescV5"
       },
       {
         "wire": "out"

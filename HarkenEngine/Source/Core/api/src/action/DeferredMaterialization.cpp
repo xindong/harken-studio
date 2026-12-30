@@ -658,6 +658,8 @@ engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
         if (prerequisiteHeld) return retry(true);
         // Leave the last slot for an earlier music decision while another
         // host interval still leaves this entry its full installation lead.
+        // A retired slot has no playback owner. Let the stream batch watch
+        // for detachment instead of deferring past the last viable host pull.
         if (record.pendingMediaEntry && target > rendered && engine.musicSession) {
             const auto interval = std::max<std::uint64_t>(1, engine.controlUpdateQuanta);
             const auto lead = std::max<std::uint64_t>(engine.timelinePool.PublishLeadQuanta(), interval + 1);
@@ -665,7 +667,7 @@ engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
             if (target - rendered >= lead + interval &&
                 (EarlierMusicNeedsCapacity(engine, record.intendedBoundaryFrame, plan.playCount, needsStream) ||
                  (needsStream && engine.config.maxStreams &&
-                  engine.streams.FreeSlotCount() <= engine.pendingStreamReservations))) return retry(true);
+                  engine.streams.FreeOrRetiringSlotCount() <= engine.pendingStreamReservations))) return retry(true);
         }
         const std::uint64_t targetFrame =
             record.intendedBoundaryFrame != 0
@@ -780,6 +782,7 @@ engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
             BlockNewPageStart(attempt->row, newPageStartBlocker);
             auto result = DeferredActionResult(member, ActionStepState::Active, VN_OK, ActionTerminalReason::None);
             result.producedPlayableInstance = PublicPlayableInstance(*attempt->row);
+            result.producedServiceSlot = attempt->row->identity.slot;
             if (!TransitionActionDeferredStep(engine, member, result) || !TransferFrontierAttempt(engine, *attempt))
                 engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
         });
@@ -860,6 +863,7 @@ engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
                 record, ActionStepState::Active, VN_OK,
                 ActionTerminalReason::None);
             result.producedPlayableInstance = PublicPlayableInstance(*scratch.row);
+            result.producedServiceSlot = scratch.row->identity.slot;
             (void)TransitionActionDeferredStep(engine, record, result);
             if (!TransferFrontierAttempt(engine, scratch))
 engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
@@ -930,6 +934,7 @@ engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
     ActionFiringStepResult result = DeferredActionResult(
         record, ActionStepState::Active, VN_OK, ActionTerminalReason::None);
     result.producedPlayableInstance = PublicPlayableInstance(*scratch.row);
+    result.producedServiceSlot = scratch.row->identity.slot;
     (void)TransitionActionDeferredStep(engine, record, result);
     if (!TransferFrontierAttempt(engine, scratch)) {
         if (scratch.storage.deferredContainerOwner.active) {
@@ -1301,13 +1306,14 @@ static bool PreserveRenderedStop(Engine& engine, const ActionDeferredRecord& sto
     return true;
 }
 
-bool CancelActionDeferred(Engine& engine, ActionDeferredCancelMatch match,
-                          std::uint64_t value,
-                          ActionTerminalReason reason) noexcept {
+static bool CancelDeferredRange(Engine& engine, ActionDeferredCancelMatch match,
+    std::uint64_t value, ActionTerminalReason reason, std::uint32_t first,
+    std::uint32_t end, bool indexed) noexcept {
     bool ok = true;
     const auto rendered = engine.mixer.BlocksRendered();
-    for (std::uint32_t slot = 0;
-         slot < engine.actionDeferredRecords.Capacity(); ++slot) {
+    for (std::uint32_t i = first; i < end; ++i) {
+        const auto* target = indexed ? &engine.deferredStopScratch[i] : nullptr;
+        const auto slot = target ? target->token.slot : i;
         ActionDeferredRecordToken recordToken{};
         ActionDeferredRecord record{};
         ActionDeferredRecordState state = ActionDeferredRecordState::Free;
@@ -1315,6 +1321,7 @@ bool CancelActionDeferred(Engine& engine, ActionDeferredCancelMatch match,
                 slot, &recordToken, &record, &state)) {
             continue;
         }
+        if (target && target->token.generation != recordToken.generation) continue;
         const bool matches =
             match == ActionDeferredCancelMatch::All ||
             (match == ActionDeferredCancelMatch::Tree &&
@@ -1373,6 +1380,53 @@ bool CancelActionDeferred(Engine& engine, ActionDeferredCancelMatch match,
         }
         engine.ForgetFinalizedOriginalDeferredPack(recordToken);
         if (!engine.actionFirings.ReleaseDeferred(record.firing)) ok = false;
+    }
+    return ok;
+}
+
+bool CancelActionDeferred(Engine& engine, ActionDeferredCancelMatch match,
+                          std::uint64_t value, ActionTerminalReason reason) noexcept {
+    if (!engine.actionDeferredRecords.LiveCount()) return true;
+    return CancelDeferredRange(engine, match, value, reason, 0,
+        engine.actionDeferredRecords.Capacity(), false);
+}
+
+bool StopAllActionTrees(Engine& engine, const MonitorControlCause& cause) noexcept {
+    // Snapshot only identities, not leases or media. Preserve the original
+    // root and slot order for rendered Stops that refer to a different tree.
+    auto& targets = engine.deferredStopScratch;
+    std::uint32_t count = 0;
+    if (engine.actionDeferredRecords.LiveCount()) {
+        for (std::uint32_t slot = 0; slot < engine.actionDeferredRecords.Capacity(); ++slot) {
+            ActionDeferredRecordToken token{};
+            ActionDeferredRecord record{};
+            ActionDeferredRecordState state{};
+            if (!engine.actionDeferredRecords.CaptureAt(slot, &token, &record, &state)) continue;
+            ActionFiringSnapshot member{};
+            if (!engine.actionFirings.Capture(record.firing, &member)) continue;
+            if (count >= targets.size()) return false;
+            targets[count++] = {member.root, token};
+        }
+        std::sort(targets.begin(), targets.begin() + count, [](const auto& a, const auto& b) {
+            return a.root != b.root ? a.root < b.root : a.token.slot < b.token.slot;
+        });
+    }
+    bool ok = true;
+    for (std::uint32_t slot = 0; slot < engine.actionFirings.Capacity(); ++slot) {
+        const auto firing = engine.actionFirings.ActiveRootAt(slot);
+        if (!firing) continue;
+        if (!engine.actionFirings.MarkTreeStopping(firing, ActionTerminalReason::StopRequested, cause)) {
+            ok = false;
+            continue;
+        }
+        if (!count) continue;
+        const auto first = std::lower_bound(targets.begin(), targets.begin() + count, firing,
+            [](const auto& target, ActionFiringHandle root) { return target.root < root; });
+        auto end = first;
+        while (end != targets.begin() + count && end->root == firing) ++end;
+        if (first != end && !CancelDeferredRange(engine, ActionDeferredCancelMatch::Tree, firing,
+                ActionTerminalReason::None, static_cast<std::uint32_t>(first - targets.begin()),
+                static_cast<std::uint32_t>(end - targets.begin()), true)) ok = false;
     }
     return ok;
 }

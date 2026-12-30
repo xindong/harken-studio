@@ -92,6 +92,7 @@ ProjectData::ProjectData(ProjectData&& other) noexcept
     , sampleRate(other.sampleRate)
     , channelConfig(other.channelConfig)
     , defaultConversionRefs(std::move(other.defaultConversionRefs))
+    , globalMaxVoiceInstances(std::move(other.globalMaxVoiceInstances))
     , packBuildOutputDir(std::move(other.packBuildOutputDir))
     , buildAutoCleanRedundantExports(other.buildAutoCleanRedundantExports)
     , buildExportProjectData(other.buildExportProjectData)
@@ -133,6 +134,7 @@ ProjectData& ProjectData::operator=(ProjectData&& other) noexcept
     sampleRate = other.sampleRate;
     channelConfig = other.channelConfig;
     defaultConversionRefs = std::move(other.defaultConversionRefs);
+    globalMaxVoiceInstances = std::move(other.globalMaxVoiceInstances);
     packBuildOutputDir = std::move(other.packBuildOutputDir);
     buildAutoCleanRedundantExports = other.buildAutoCleanRedundantExports;
     buildExportProjectData = other.buildExportProjectData;

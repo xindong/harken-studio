@@ -69,8 +69,12 @@ void DirectJumpSlider::paintEvent(QPaintEvent*)
         const bool horizontal = orientation() == Qt::Horizontal;
         const int handleLength = horizontal ? handle.width() : handle.height();
         const int span = (horizontal ? groove.width() : groove.height()) - handleLength;
-        const int from = (horizontal ? groove.left() : groove.top()) + handleLength / 2
-            + QStyle::sliderPositionFromValue(minimum(), maximum(), origin, span, option.upsideDown);
+        const int start = horizontal ? groove.left() : groove.top();
+        const int offset = QStyle::sliderPositionFromValue(minimum(), maximum(), origin, span, option.upsideDown);
+        // The handle center stops short of the groove ends; a fill from an end still covers the edge.
+        const int from = offset <= 0 ? start
+            : offset >= span ? (horizontal ? groove.right() : groove.bottom())
+            : start + handleLength / 2 + offset;
         const int to = horizontal ? handle.center().x() : handle.center().y();
         const QRect fill = horizontal
             ? QRect(QPoint(std::min(from, to), groove.top()), QPoint(std::max(from, to), groove.bottom()))

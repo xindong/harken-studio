@@ -350,6 +350,13 @@ public:
             invocation->serviceCount != 0 &&
             invocation->generation == invocationGeneration;
     }
+    // This invocation has exactly one service and cannot own descendants.
+    bool IsStandaloneSound() const noexcept {
+        return root.kind == PlayableKindV1::Sound && !parentService.Valid() &&
+            rootInstance != 0 && ownerInstance == rootInstance && InvocationValid() &&
+            invocation->serviceCount == 1 && invocation->rootService == identity &&
+            !invocation->variableControlOuterRootInstance && !invocation->schedulePublicRoot;
+    }
     EnginePlayableStartRow& Invocation() noexcept {
         assert(InvocationValid());
         return *invocation;

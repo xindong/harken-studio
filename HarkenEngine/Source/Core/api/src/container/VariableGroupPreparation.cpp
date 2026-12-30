@@ -1106,9 +1106,7 @@ bool Engine::MatchesPendingVariableGroupRetiredMemberStorage(const OriginalPendi
         schedule.events == record->events.data() && schedule.eventCount == 1 &&
         SameOriginalSingleArm(schedule.armToken, original.arm) &&
         !member.source.Valid() && member.resourcesRetired && member.completedSource.kind != SourceTerminalKind::None &&
-        member.completedSource.kind != SourceTerminalKind::Capacity &&
-        member.completedSource.kind != SourceTerminalKind::ProducerFailure &&
-        member.completedSource.kind != SourceTerminalKind::IntegrityAbort &&
+        SourceFailureResult(member.completedSource.kind) == VN_OK &&
         member.sourceRender == original.render && SameOriginalSingleArm(member.sourceStartArm, original.arm) &&
         member.sourceStartedBlockSequence == 0 && member.sourceReleaseSequence != 0 &&
         mixer.BlocksRendered() > member.sourceReleaseSequence && sourceTerminals.Resolve(original.source) == nullptr &&

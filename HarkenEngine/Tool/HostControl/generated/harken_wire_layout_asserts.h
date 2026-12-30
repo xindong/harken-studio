@@ -327,7 +327,7 @@ static_assert(offsetof(VnRemoteClientBus, generation) == 16,
 static_assert(offsetof(VnRemoteClientBus, peak) == 20,
               "wire table offset drift: VnRemoteClientBus.peak");
 
-static_assert(sizeof(VnConfig) == 376,
+static_assert(sizeof(VnConfig) == 392,
               "wire table size drift: VnConfig");
 static_assert(offsetof(VnConfig, structSize) == 0,
               "wire table offset drift: VnConfig.structSize");
@@ -491,6 +491,14 @@ static_assert(offsetof(VnConfig, scheduleHorizonFrames) == 360,
               "wire table offset drift: VnConfig.scheduleHorizonFrames");
 static_assert(offsetof(VnConfig, maxTransactionSpanFrames) == 368,
               "wire table offset drift: VnConfig.maxTransactionSpanFrames");
+static_assert(offsetof(VnConfig, elapsedVoiceParkEnabled) == 376,
+              "wire table offset drift: VnConfig.elapsedVoiceParkEnabled");
+static_assert(offsetof(VnConfig, streamReturnWindowFrames) == 380,
+              "wire table offset drift: VnConfig.streamReturnWindowFrames");
+static_assert(offsetof(VnConfig, maxLogicalVoices) == 384,
+              "wire table offset drift: VnConfig.maxLogicalVoices");
+static_assert(offsetof(VnConfig, reserved14) == 388,
+              "wire table offset drift: VnConfig.reserved14");
 
 static_assert(sizeof(VnPCMDesc) == 48,
               "wire table size drift: VnPCMDesc");
@@ -4268,6 +4276,42 @@ static_assert(offsetof(VnMediaSourceResolverV1, resolve) == 16,
               "wire table offset drift: VnMediaSourceResolverV1.resolve");
 static_assert(offsetof(VnMediaSourceResolverV1, release) == 24,
               "wire table offset drift: VnMediaSourceResolverV1.release");
+
+static_assert(sizeof(VnVoiceLimitEventV1) == 80,
+              "wire table size drift: VnVoiceLimitEventV1");
+static_assert(offsetof(VnVoiceLimitEventV1, soundId) == 0,
+              "wire table offset drift: VnVoiceLimitEventV1.soundId");
+static_assert(offsetof(VnVoiceLimitEventV1, limitId) == 16,
+              "wire table offset drift: VnVoiceLimitEventV1.limitId");
+static_assert(offsetof(VnVoiceLimitEventV1, emitter) == 32,
+              "wire table offset drift: VnVoiceLimitEventV1.emitter");
+static_assert(offsetof(VnVoiceLimitEventV1, instance) == 40,
+              "wire table offset drift: VnVoiceLimitEventV1.instance");
+static_assert(offsetof(VnVoiceLimitEventV1, order) == 48,
+              "wire table offset drift: VnVoiceLimitEventV1.order");
+static_assert(offsetof(VnVoiceLimitEventV1, blockIndex) == 56,
+              "wire table offset drift: VnVoiceLimitEventV1.blockIndex");
+static_assert(offsetof(VnVoiceLimitEventV1, offsetFrames) == 64,
+              "wire table offset drift: VnVoiceLimitEventV1.offsetFrames");
+static_assert(offsetof(VnVoiceLimitEventV1, behavior) == 68,
+              "wire table offset drift: VnVoiceLimitEventV1.behavior");
+static_assert(offsetof(VnVoiceLimitEventV1, scope) == 72,
+              "wire table offset drift: VnVoiceLimitEventV1.scope");
+static_assert(offsetof(VnVoiceLimitEventV1, maxInstances) == 76,
+              "wire table offset drift: VnVoiceLimitEventV1.maxInstances");
+
+static_assert(sizeof(VnPreviewProjectDescV5) == 240,
+              "wire table size drift: VnPreviewProjectDescV5");
+static_assert(offsetof(VnPreviewProjectDescV5, base) == 0,
+              "wire table offset drift: VnPreviewProjectDescV5.base");
+static_assert(offsetof(VnPreviewProjectDescV5, voiceLimits) == 216,
+              "wire table offset drift: VnPreviewProjectDescV5.voiceLimits");
+static_assert(offsetof(VnPreviewProjectDescV5, voiceLimitBytes) == 224,
+              "wire table offset drift: VnPreviewProjectDescV5.voiceLimitBytes");
+static_assert(offsetof(VnPreviewProjectDescV5, voiceLimitVintage) == 232,
+              "wire table offset drift: VnPreviewProjectDescV5.voiceLimitVintage");
+static_assert(offsetof(VnPreviewProjectDescV5, reserved0) == 236,
+              "wire table offset drift: VnPreviewProjectDescV5.reserved0");
 
 } // namespace harkenremote
 

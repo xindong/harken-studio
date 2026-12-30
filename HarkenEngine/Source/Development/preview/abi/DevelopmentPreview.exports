@@ -38,6 +38,7 @@ EXPORTS
     VnPreview_PrepareProjectV2
     VnPreview_PrepareProjectV3
     VnPreview_PrepareProjectV4
+    VnPreview_PrepareProjectV5
     VnPreview_ProjectIsOpen
     VnPreview_PumpNullMixer
     VnPreview_QueryOwnerRevision

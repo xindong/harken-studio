@@ -1108,7 +1108,7 @@ public:
            actionQueueCheckpointResetScratch(1),
           // A bounded diagnostic budget, independent of playback admission.
           ledger(resolved.voiceCapacity.Logical(),
-                 resolved.VoiceSourceCapacity(),
+                 resolved.voiceCapacity.Logical(),
                  2 * (static_cast<std::size_t>(TimelineArmCapacity(resolved)) +
                       resolved.voiceCapacity.Logical()),
                  [](void* context, std::uint32_t slot) noexcept {
@@ -1160,7 +1160,7 @@ public:
           voiceManager(resolved.voiceCapacity.Render(), resolved.voiceCapacity.Logical(),
                        resolved.InitialRenderVoices()),
           logicNotifications(resolved.InitialRenderVoices() + resolved.voiceCapacity.Virtual()),
-          sourceCursors(resolved.VoiceSourceCapacity()),
+          sourceCursors(resolved.voiceCapacity.Logical()),
           timelinePrograms(2),
            timelineSink(voices, timelineArms),
            mixer(resolved, vorbis, voices, buses, dynamicRoutes, commands, actionSeeks,
@@ -1293,7 +1293,9 @@ public:
                 engine.originalOccurrencePreparations.ConstructThrough(required);
         });
         actionDeferredRecords.SetRowPreparation(this, [](void* context, std::uint32_t required) noexcept {
-            return static_cast<Engine*>(context)->originalDeferredPackHolders.ConstructThrough(required);
+            auto& engine = *static_cast<Engine*>(context);
+            return engine.originalDeferredPackHolders.ConstructThrough(required) &&
+                engine.deferredStopScratch.ConstructThrough(required);
         });
         const bool originalOccurrenceResolvers = timelineOccurrences.RegisterOriginalSingleOwnerResolvers(
             this, &ResolveOriginalSingleOccurrenceBaseline, &ResolveOriginalSingleOccurrenceCommit);
@@ -1487,7 +1489,9 @@ public:
             boundedFrontierCount(2u * frontierNodes + 1u, UINT32_MAX),
             boundedFrontierCount(2u * frontierNodes, UINT32_MAX),
             boundedFrontierCount(frontierNodes, UINT32_MAX),
-            boundedFrontierCount(frontierNodes, resolved.VoiceSourceCapacity()),
+            // Frontier owners identify private source attempts. Even with
+            // one physical seat, a Queue may already own its successor.
+            boundedFrontierCount(frontierNodes, resolved.voiceCapacity.Logical()),
             resolved.maxPlayableInstances, resolved.maxPlayableInstances,
             resolved.maxScheduledTransactions,
             EngineActionPlayScratch::kFrontierExposureOwnerCapacity,
@@ -1576,7 +1580,7 @@ public:
         bindings.AttachVoiceCatalogStorage(this, [](void* context) noexcept {
             return static_cast<Engine*>(context)->PrepareVoiceBindingCatalogStorage();
         });
-        const auto renderCapacity = resolved.VoiceSourceCapacity();
+        const auto renderCapacity = resolved.voiceCapacity.Logical();
         if (resolved.audibilityParkEnabled != 0 &&
             !audibilityCursorRows.Reserve(renderCapacity)) throw harken::detail::LogicPreparationFailure{};
         if (!streamResyncs.Reserve(renderCapacity) || !toneSectionCommandsPublished.Reserve(renderCapacity) ||
@@ -1593,6 +1597,11 @@ public:
         // One park record per Logical Voice entry, indexed by ledger slot; only
         // Virtual Voices are active.
         if (!parkRecords.Reserve(resolved.voiceCapacity.Logical())) throw harken::detail::LogicPreparationFailure{};
+        if (resolved.dynamicVoiceScheduling) {
+            detail::CheckedGrow(dynamicCandidates, resolved.voiceCapacity.Logical(),
+                                detail::LogicAllocSite::AudibilityParked);
+            dynamicCandidates.reserve(resolved.voiceCapacity.Logical());
+        }
         if (resolved.audibilityParkEnabled != 0) {
             detail::CheckedGrow(audibilityParkedSlots, resolved.voiceCapacity.Virtual(),
                                 detail::LogicAllocSite::AudibilityParked);
@@ -1711,16 +1720,38 @@ public:
     }
 
     const OriginalPackIdentityLease* OriginalActionFiringPackLease(ActionFiringHandle firing) const noexcept {
-        for (const auto& holder : originalActionFiringPackHolders)
-            if (holder.firing_ == firing) return &holder.original_;
-        return nullptr;
+        ActionFiringSnapshot actual{};
+        if (!actionFirings.Capture(firing, &actual)) return nullptr;
+        const auto* holder = originalActionFiringPackHolders.TryAt(actual.originalPackSlot);
+        return holder && holder->firing_ == firing ? &holder->original_ : nullptr;
     }
 
-    bool OriginalActionFiringOwnsLease(ActionFiringHandle root,
+    struct OriginalActionPackRange {
+        ActionFiringHandle root;
+        std::uint32_t first;
+        std::uint32_t end;
+    };
+
+    // Capture before releasing the firing. Its pack holder stays bound until
+    // the original lease is returned and the terminal tree has been released.
+    OriginalActionPackRange OriginalPacksForRelease(ActionFiringHandle root) const noexcept {
+        ActionFiringSnapshot actual{};
+        if (actionFirings.Capture(root, &actual) && !actual.parent && !actual.childFiringCount) {
+            const auto slot = actual.originalPackSlot;
+            const auto* holder = originalActionFiringPackHolders.TryAt(slot);
+            if (holder && holder->firing_ == root && holder->root_ == root)
+                return {root, slot, slot + 1u};
+        }
+        return {root, 0, originalActionFiringPackHolders.ConstructedCount()};
+    }
+
+    bool OriginalActionFiringOwnsLease(OriginalActionPackRange packs,
         const PackPartitionLease& lease) const noexcept {
-        for (const auto& holder : originalActionFiringPackHolders)
-            if (holder.firing_ != 0 && holder.root_ == root &&
+        for (auto slot = packs.first; slot < packs.end; ++slot) {
+            const auto& holder = originalActionFiringPackHolders[slot];
+            if (holder.firing_ != 0 && holder.root_ == packs.root &&
                 packComposition.SameFullOriginalLease(holder.owner_.pack, lease)) return true;
+        }
         return false;
     }
 
@@ -1735,11 +1766,12 @@ public:
     bool OriginalDeferredPostActionTransferred(ActionDeferredRecordToken token,
         ActionFiringHandle firing) const noexcept;
 
-    VnResult ReleaseOriginalActionFiringTree(ActionFiringHandle root) noexcept;
+    VnResult ReleaseOriginalActionFiringTree(OriginalActionPackRange packs) noexcept;
 
-    void ForgetReleasedOriginalActionFiringTree(ActionFiringHandle root) noexcept {
-        for (auto& holder : originalActionFiringPackHolders) {
-            if (holder.firing_ == 0 || holder.root_ != root) continue;
+    void ForgetReleasedOriginalActionFiringTree(OriginalActionPackRange packs) noexcept {
+        for (auto slot = packs.first; slot < packs.end; ++slot) {
+            auto& holder = originalActionFiringPackHolders[slot];
+            if (holder.firing_ == 0 || holder.root_ != packs.root) continue;
             if (!holder.returned_ || holder.original_.Valid()) {
                 RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE); continue;
             }
@@ -1912,7 +1944,7 @@ public:
     bool FitsDeferredTree(const EngineActionPlayStorage& storage, std::uint32_t width) const noexcept {
         return storage.containerStoragePrepared && storage.frontierPolicies.size() >= width &&
             storage.queueRoleCapacity >= width && storage.FitsControlTree(width) &&
-            storage.ownerLedger.DomainCapacity(FrontierOwnerKind::Voice) >= std::min(width, config.VoiceSourceCapacity());
+            storage.ownerLedger.DomainCapacity(FrontierOwnerKind::Voice) >= std::min(width, voices.Capacity());
     }
     bool CanPrepareIdleTree(const EngineActionPlayScratch& scratch, std::uint32_t width) const noexcept {
         return ActionPlaySlotReusable(scratch) && (width == 0 || FitsDeferredTree(scratch.storage, width) ||
@@ -3048,10 +3080,12 @@ public:
         auto* engine = static_cast<Engine*>(opaque);
         if (engine == nullptr || &engine->playableInstances != &table ||
             ResolveOriginalPlayableBaseline(opaque, table, handle) == nullptr) return;
-        for (auto& current : engine->originalSingleCurrentHolders)
-            if ((current.state == OriginalSingleCurrentHolder::State::Prepared ||
-                 current.state == OriginalSingleCurrentHolder::State::Closing) &&
-                current.bundle.MatchesOriginalPlayable(table, handle)) current.Dispose();
+        if (engine->originalSingleCurrentCount != 0) {
+            for (auto& current : engine->originalSingleCurrentHolders)
+                if ((current.state == OriginalSingleCurrentHolder::State::Prepared ||
+                     current.state == OriginalSingleCurrentHolder::State::Closing) &&
+                    current.bundle.MatchesOriginalPlayable(table, handle)) current.Dispose();
+        }
         for (auto& ordinary : engine->pendingOrdinarySelections)
             if (ordinary.engine == engine && ordinary.root.OriginalHandle() == handle)
                 (void)engine->ClosePendingOrdinarySelection(ordinary);
@@ -4380,6 +4414,11 @@ public:
     StableRowStorage<StreamResyncRow> streamResyncs;
     std::uint32_t streamResyncScanEnd = 0;
     std::uint64_t streamResyncTickets = 0;
+    struct DeferredStopTarget {
+        ActionFiringHandle root = 0;
+        ActionDeferredRecordToken token{};
+    };
+    GrowingRowStorage<DeferredStopTarget> deferredStopScratch;
     ActionDeferredRecordTable actionDeferredRecords;
     ActionDeferredPairState lastDeferredPairFault{};
     VnResult lastDeferredPairFaultLeaseResult = VN_OK;
@@ -4680,6 +4719,21 @@ public:
     // Bounded scratch for one logic-side audibility pass; cursors are captured
     // anew and parked identities are rebuilt on every pass.
     StableRowStorage<SourceCursorMirror::ParkingRow> audibilityCursorRows;
+    struct DynamicCandidate {
+        VnVoiceHandle source;
+        std::uint64_t order;
+        double score;
+        VoicePool::DynamicState state;
+        bool eligible;
+        bool reserved;
+        bool preparing;
+        std::uint32_t windowFrames = 0;
+        bool selected = false;
+    };
+    std::vector<DynamicCandidate> dynamicCandidates;
+    std::uint64_t dynamicPreparationBlock = UINT64_MAX;
+    std::uint32_t dynamicPreparations = 0;
+    std::uint32_t initialResidentPreparations = 0;
     std::vector<std::uint32_t> audibilityParkedSlots;
     std::vector<VnVoiceHandle> audibilityParkedHandles;
     // Include staged handoffs before the next update observes them. A

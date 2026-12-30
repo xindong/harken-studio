@@ -521,6 +521,13 @@ VnResult Vn_SetEmitterOrientation(VnEmitterHandle handle, VnVec3 forward) {
     });
 }
 
+VnResult Vn_DrainVoiceLimitEvents(VnVoiceLimitEventV1* events, uint32_t capacity,
+                                  uint32_t* outCount, uint64_t* outDropped) {
+    return harken::detail::InvokeApi([&]() -> VnResult {
+        return harken_api::ActionControl::DrainVoiceLimitEvents(events, capacity, outCount, outDropped);
+    });
+}
+
 VnResult Vn_QueryActionFiring(VnActionFiringHandle firing,
                               VnActionFiringInfo* outInfo) {
     return harken::detail::InvokeApi([&]() -> VnResult {
@@ -574,9 +581,9 @@ VnResult Vn_ControlMusicAction(const VnMusicActionControlV1* desc,
             if (harken::detail::CanonicalSetMutationBlocked()) return VN_IN_USE;
             return harken_api::ControlMusicAction(*engine, *desc, *outStatus, blocks);
         }();
-        // Generation zero is never issued by PostAction. Preserve the failed
-        // call for diagnostics without creating a replay identity for it.
-        if (result == VN_STALE_HANDLE && !(desc->firing >> harken::kActionFiringSlotBits))
+        // A stale handle from another session has no replay identity. Keep
+        // validating stale calls on handles released within this journal.
+        if (result == VN_STALE_HANDLE && !trace.HasFiringOutput(desc->firing))
             trace.MarkUnreplayable();
         trace.U32(static_cast<std::uint32_t>(harken::detail::NormalizeApiResult(result)));
         if (result == VN_OK) {

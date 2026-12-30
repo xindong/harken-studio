@@ -235,6 +235,8 @@ void ObserveVariableControlMemberCompletion(
         auto& row = *resourceOwner;
         if (row.rootInstance != source.controller || row.phase == harken::EnginePlayableStartPhase::Free)
             continue;
+        // A standalone root has no variable group or queued descendant receipt.
+        const bool standalone = source.leaf == source.controller && !leaf.parent && row.IsStandaloneSound();
         // Terminal receipts remain authoritative until release. Pending fences
         // and retries stay in the service set after this first wake-up.
         engine.SetPlayableServiceNeedsWork(row, true);
@@ -256,7 +258,7 @@ void ObserveVariableControlMemberCompletion(
             if (!engine.playableInstances.ReleaseSourceRetirementHold(source.leaf) ||
                 !engine.sourceTerminals.Release(token))
                 engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
-            else engine.ObservePendingVariableSourceTerminalReturn(token, source);
+            else if (!standalone) engine.ObservePendingVariableSourceTerminalReturn(token, source);
             continue;
         }
         auto result = receipt;
@@ -270,9 +272,7 @@ void ObserveVariableControlMemberCompletion(
             ? harken::PlayableTerminalKind::NaturalCompletion
             : result == harken::SourceTerminalKind::Stop
                 ? harken::PlayableTerminalKind::RequestedStop
-                : result == harken::SourceTerminalKind::ProducerFailure ||
-                    result == harken::SourceTerminalKind::Capacity ||
-                    result == harken::SourceTerminalKind::IntegrityAbort
+                : harken::SourceFailureResult(result) != VN_OK
                     ? harken::PlayableTerminalKind::Failure
                     : harken::PlayableTerminalKind::ParentCancellation;
         if (leaf.scheduleEpoch != source.acceptedEpoch &&
@@ -287,19 +287,18 @@ void ObserveVariableControlMemberCompletion(
             member.sourceStartArm = record->arm;
             ObservePlayableMemberArm(engine, *record);
         }
-        const VnResult terminalResult = terminal != harken::PlayableTerminalKind::Failure
-            ? VN_OK : result == harken::SourceTerminalKind::Capacity ? VN_NO_VOICE
-            : result == harken::SourceTerminalKind::IntegrityAbort
-                ? VN_BAD_STREAM_FILE : VN_RUNTIME_RECREATE_REQUIRED;
+        const auto terminalResult = harken::SourceFailureResult(result);
         if (terminal == harken::PlayableTerminalKind::Failure) {
             row.controlLifecycle = harken::PlayableControlLifecycle::FailingSourceActive;
             row.controlReason = harken::PlayableControlReason::StartRefused;
             row.phase = harken::EnginePlayableStartPhase::Cancelling;
             if (row.Invocation().actionTerminalReason == harken::ActionTerminalReason::None) {
                 row.Invocation().actionTerminalResult = terminalResult;
-                row.Invocation().actionTerminalReason = result == harken::SourceTerminalKind::Capacity
-                    ? harken::ActionTerminalReason::Capacity : result == harken::SourceTerminalKind::IntegrityAbort
-                    ? harken::ActionTerminalReason::MediaNotReady : harken::ActionTerminalReason::RuntimeError;
+                using Failure = harken::SourceTerminalKind;
+                using Reason = harken::ActionTerminalReason;
+                row.Invocation().actionTerminalReason = result == Failure::Capacity ? Reason::Capacity
+                    : result == Failure::StreamReturnTimeout ? Reason::Deadline
+                    : result == Failure::IntegrityAbort ? Reason::MediaNotReady : Reason::RuntimeError;
             }
         }
         if (leaf.terminalOutcome.kind == harken::PlayableTerminalKind::None) {
@@ -388,9 +387,12 @@ engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
             engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
             continue;
         }
-        engine.ObservePendingVariableSourceTerminalReturn(token, source);
+        if (!standalone) engine.ObservePendingVariableSourceTerminalReturn(token, source);
         // Ordinary retirement transfers the original subtree and member resources together.
         if (IsOrdinaryContainerStart(row)) continue;
+        // A public Sound may carry an authored Stop observer. Its service must
+        // capture that observer before retiring the root and completing the Stop.
+        if (originalLeaf == controller && !row.parentService.Valid() && !leaf.parent) continue;
         (void)RetirePlayableInstanceTree(engine, originalLeaf, terminal);
         // A native Sound owns its own Source; its parent belongs to another service.
         if (originalLeaf == controller) continue;

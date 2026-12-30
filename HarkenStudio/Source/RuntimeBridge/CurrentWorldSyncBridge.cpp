@@ -20,8 +20,9 @@ struct PreparedProjectGenerationHold {
     Detail::RuntimePreparedProject prepared;
     CurrentWorldSyncToken token;
     VnPreviewProjectDescV1 view{};
-    VnPreviewProjectDescV4 effectView{};
+    VnPreviewProjectDescV5 projectView{};
     std::vector<std::uint8_t> body;
+    std::vector<std::uint8_t> voiceLimits;
     std::vector<VnPreviewBusV1> buses;
     std::vector<VnPreviewBusVolumeV2> volumes;
     std::vector<VnPreviewBusSendV1> sends;
@@ -241,7 +242,7 @@ CurrentWorldSyncResult prepareAndCommitHold(PreparedProjectGenerationHold& hold)
         ? Detail::RuntimeProjectGenerationPrepareStatus::Ok
         : hold.emptyWorldClose
             ? Detail::runtimePrepareProjectGeneration(hold.view, hold.prepared)
-            : Detail::runtimePrepareProjectGeneration(hold.effectView, hold.prepared);
+            : Detail::runtimePrepareProjectGeneration(hold.projectView, hold.prepared);
     if (prepareStatus == Detail::RuntimeProjectGenerationPrepareStatus::Capacity) {
         const auto live = Detail::runtimeLiveOwnerRevision(hold.view.ownerId);
         if (live.found && hold.view.ownerBaseRevision != live.currentRevision) {
@@ -343,6 +344,7 @@ CurrentWorldSyncResult installCompiledWorld(
     hold.emptyWorldClose = emptyWorldClose;
     hold.soundPreparation = std::move(artifact.soundPreparation);
     hold.body = std::move(artifact.body);
+    hold.voiceLimits = std::move(artifact.voiceLimits);
     hold.artifactBuses = std::move(artifact.buses);
     hold.artifactSends = std::move(artifact.sends);
     hold.artifactEffects = std::move(artifact.effects);
@@ -399,25 +401,28 @@ CurrentWorldSyncResult installCompiledWorld(
     hold.view.ownerId = ownerId;
     hold.view.ownerBaseRevision = ownerBaseRevision;
     hold.view.ownerRevision = token.authoringRevision;
-    hold.effectView.base.base.base = hold.view;
-    hold.effectView.base.base.busVolumes = hold.volumes.data();
-    hold.effectView.base.base.busVolumeCount = static_cast<std::uint32_t>(hold.volumes.size());
+    hold.projectView.base.base.base.base = hold.view;
+    hold.projectView.base.base.base.busVolumes = hold.volumes.data();
+    hold.projectView.base.base.base.busVolumeCount = static_cast<std::uint32_t>(hold.volumes.size());
     if (artifact.profile) {
-        hold.effectView.base.base.profileVintage = artifact.profile->vintage;
-        hold.effectView.base.base.renderSampleRateHz = artifact.profile->sampleRate;
-        hold.effectView.base.base.mixLayout = artifact.profile->mixLayout;
-        hold.effectView.base.base.deviceLayout = artifact.profile->deviceLayout;
-        hold.effectView.base.base.runtimeCapabilityMask = artifact.profile->capabilityMask;
+        hold.projectView.base.base.base.profileVintage = artifact.profile->vintage;
+        hold.projectView.base.base.base.renderSampleRateHz = artifact.profile->sampleRate;
+        hold.projectView.base.base.base.mixLayout = artifact.profile->mixLayout;
+        hold.projectView.base.base.base.deviceLayout = artifact.profile->deviceLayout;
+        hold.projectView.base.base.base.runtimeCapabilityMask = artifact.profile->capabilityMask;
     }
-    hold.effectView.base.busSendLevelsDb = hold.sendLevelsDb.data();
-    hold.effectView.base.busSendLevelCount = static_cast<std::uint32_t>(hold.sendLevelsDb.size());
-    hold.effectView.base.base.base.structSize = sizeof(hold.effectView);
-    hold.effectView.busEffects = hold.effects.data();
-    hold.effectView.busEffectCount = static_cast<std::uint32_t>(hold.effects.size());
-    hold.effectView.busEffectParameters = hold.effectParameters.data();
-    hold.effectView.busEffectParameterCount = static_cast<std::uint32_t>(hold.effectParameters.size());
-    hold.effectView.busFaderAfterSlots = hold.faderAfterSlots.data();
-    hold.effectView.busFaderCount = static_cast<std::uint32_t>(hold.faderAfterSlots.size());
+    hold.projectView.base.base.busSendLevelsDb = hold.sendLevelsDb.data();
+    hold.projectView.base.base.busSendLevelCount = static_cast<std::uint32_t>(hold.sendLevelsDb.size());
+    hold.projectView.base.base.base.base.structSize = sizeof(hold.projectView);
+    hold.projectView.base.busEffects = hold.effects.data();
+    hold.projectView.base.busEffectCount = static_cast<std::uint32_t>(hold.effects.size());
+    hold.projectView.base.busEffectParameters = hold.effectParameters.data();
+    hold.projectView.base.busEffectParameterCount = static_cast<std::uint32_t>(hold.effectParameters.size());
+    hold.projectView.base.busFaderAfterSlots = hold.faderAfterSlots.data();
+    hold.projectView.base.busFaderCount = static_cast<std::uint32_t>(hold.faderAfterSlots.size());
+    hold.projectView.voiceLimits = hold.voiceLimits.data();
+    hold.projectView.voiceLimitBytes = hold.voiceLimits.size();
+    hold.projectView.voiceLimitVintage = artifact.voiceLimitVintage;
     const auto previousEffects = publishedVoiceEffects.find(publishedVoiceEffectGeneration);
     if (publishedVoiceEffectEpoch == token.runtimeEpoch && previousEffects != publishedVoiceEffects.end()) {
         for (const auto& [soundId, effects] : hold.voiceEffects) {
@@ -427,7 +432,7 @@ CurrentWorldSyncResult installCompiledWorld(
                 const auto old = std::find_if(sound->second.begin(), sound->second.end(),
                     [&](const auto& candidate) { return candidate.id == effect.id; });
                 if (old != sound->second.end() && old->sharedEffectId != effect.sharedEffectId)
-                    hold.effectView.forceWorldReplacement = 1;
+                    hold.projectView.base.forceWorldReplacement = 1;
             }
         }
     }

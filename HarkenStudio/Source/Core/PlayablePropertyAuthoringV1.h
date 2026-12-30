@@ -4,6 +4,7 @@
 #include "harken_playable_properties/PlayablePropertyStudio.h"
 #include "PlatformContext.h"
 #include "SelectionData.h"
+#include "VoiceLimit.h"
 
 #include <QJsonArray>
 #include <QJsonObject>
@@ -61,8 +62,14 @@ struct PlatformOverrideRowV1
     ProjectPlatformId platformId;
     PlayablePropertyOccurrenceV1 properties;
     QJsonObject filter;
+    std::optional<VoiceLimit> voiceLimit;
 
     bool operator==(const PlatformOverrideRowV1&) const = default;
+
+    bool isEmpty() const
+    {
+        return properties.presence.bits == 0 && filter.isEmpty() && !voiceLimit;
+    }
 };
 
 struct PlatformOverrideLedgerV1
@@ -99,7 +106,7 @@ struct PlatformOverrideLedgerV1
             [](const PlatformOverrideRowV1& row, ProjectPlatformId key) {
                 return row.platformId < key;
             });
-        return &*rows.insert(it, PlatformOverrideRowV1{platform, {}, {}});
+        return &*rows.insert(it, PlatformOverrideRowV1{platform, {}, {}, {}});
     }
 
     bool erase(ProjectPlatformId platform)
@@ -119,7 +126,7 @@ struct PlatformOverrideLedgerV1
         const auto before = rows.size();
         rows.erase(std::remove_if(rows.begin(), rows.end(),
                                   [](const PlatformOverrideRowV1& row) {
-                                      return row.properties.presence.bits == 0 && row.filter.isEmpty();
+                                      return row.isEmpty();
                                   }),
                    rows.end());
         return rows.size() != before;
@@ -128,7 +135,7 @@ struct PlatformOverrideLedgerV1
     bool eraseEmpty(ProjectPlatformId platform)
     {
         auto* row = find(platform);
-        if (!row || row->properties.presence.bits != 0 || !row->filter.isEmpty())
+        if (!row || !row->isEmpty())
             return false;
         return erase(platform);
     }
@@ -289,7 +296,8 @@ public:
                                           PlatformOverrideLedgerV1* ledger,
                                           QString* error = nullptr,
                                           bool allowFieldGroupFields = false,
-                                          bool allowFilter = false);
+                                          bool allowFilter = false,
+                                          bool allowVoiceLimit = false);
 
     static constexpr char kPlatformOverridesJsonKey[] = "platformOverrides";
 

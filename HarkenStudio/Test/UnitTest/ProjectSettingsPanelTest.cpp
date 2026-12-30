@@ -4,6 +4,9 @@
 #include "ProjectPlatformActivity.h"
 #include "ProjectTypes.h"
 #include "UndoCommands.h"
+#include "Widgets/Common/ParameterBinding.h"
+#include "Widgets/Common/ParameterPresenter.h"
+#include "Widgets/Common/ParameterSlider.h"
 #include "Widgets/Selector/ObjectRefWidget.h"
 
 #include "Support/AITestSupport.h"
@@ -16,6 +19,7 @@
 #include <QJsonDocument>
 #include <QLineEdit>
 #include <QListWidget>
+#include <QDoubleSpinBox>
 #include <QTemporaryDir>
 #include <QToolButton>
 
@@ -119,6 +123,55 @@ TEST_F(ProjectSettingsPanelTest, CompletedEditsUseProjectHistoryAndExternalChang
     UndoRedoManager::instance().undo();
     EXPECT_EQ(conversion->currentGuid(), conversionItem->guid());
     EXPECT_EQ(UndoRedoManager::instance().undoStack()->count(), 4);
+}
+
+TEST_F(ProjectSettingsPanelTest, GlobalMaxVoiceInstancesFollowTheSelectedPlatformAndHistory)
+{
+    auto& manager = ProjectManager::instance();
+    auto& history = UndoRedoManager::instance();
+    auto* project = manager.currentProject();
+    const auto first = project->platforms.first().id;
+    const auto second = project->platforms.last().id;
+    ProjectSettingsPanel panel;
+    auto* platforms = panel.findChild<QListWidget*>("projectPlatformList");
+    auto* voices = panel.findChild<ParameterSlider*>("projectGlobalMaxVoiceInstances");
+    ASSERT_NE(platforms, nullptr);
+    ASSERT_NE(voices, nullptr);
+    auto* text = voices->presenter()->valueEditor()->findChild<QLineEdit*>();
+    ASSERT_NE(text, nullptr);
+    EXPECT_EQ(text->text(), QStringLiteral("256"));
+
+    text->setText(QStringLiteral("32"));
+    EXPECT_EQ(history.undoStack()->count(), 0);
+    platforms->setCurrentRow(1);
+    EXPECT_EQ(project->globalMaxVoiceInstancesFor(first), 32);
+    EXPECT_EQ(project->globalMaxVoiceInstancesFor(second), 256);
+    EXPECT_EQ(voices->value(), 256);
+    voices->binding()->beginEdit();
+    voices->binding()->previewEdit(64);
+    voices->binding()->previewEdit(1000);
+    EXPECT_EQ(project->globalMaxVoiceInstancesFor(second), 256);
+    voices->binding()->commitEdit();
+    EXPECT_EQ(text->text(), QStringLiteral("1000"));
+    EXPECT_EQ(project->globalMaxVoiceInstancesFor(second), 1000);
+    EXPECT_EQ(history.undoStack()->count(), 2);
+
+    text->clear();
+    panel.finishEditing();
+    EXPECT_EQ(project->globalMaxVoiceInstancesFor(second), 1000);
+    EXPECT_EQ(history.undoStack()->count(), 2);
+
+    history.undo();
+    EXPECT_EQ(voices->value(), 256);
+    platforms->setCurrentRow(0);
+    EXPECT_EQ(voices->value(), 32);
+    manager.setGlobalMaxVoiceInstancesInternal(first, 64);
+    EXPECT_EQ(voices->value(), 64);
+
+    ProjectPlatformActivity::instance().begin();
+    EXPECT_FALSE(voices->isEnabled());
+    ProjectPlatformActivity::instance().end();
+    EXPECT_TRUE(voices->isEnabled());
 }
 
 TEST_F(ProjectSettingsPanelTest, ConcurrentChangesCannotBeOverwrittenByUnfinishedFields)
@@ -231,6 +284,21 @@ TEST_F(ProjectSettingsPanelTest, ProjectChangesDiscardUnfinishedInputAndRebindCo
     ProjectSettingsPanel panel;
     auto* name = panel.findChild<QLineEdit*>("projectPlatformName");
     auto* output = panel.findChild<QLineEdit*>("packBuildOutputDirEdit");
+    auto* voices = panel.findChild<ParameterSlider*>("projectGlobalMaxVoiceInstances");
+    ASSERT_NE(voices, nullptr);
+    auto* voicesText = voices->presenter()->valueEditor()->findChild<QLineEdit*>();
+    ASSERT_NE(voicesText, nullptr);
+    voicesText->setText(QStringLiteral("99"));
+    ASSERT_TRUE(ActionManager::instance().execute("rename_project_platform",
+        {{"platform_id", ProjectPlatformSemantics::idString(ProjectManager::instance().currentProject()->platforms.first().id)},
+         {"name", "External"}}, ActionSource::IPC).success);
+    EXPECT_EQ(voicesText->text(), QStringLiteral("256"));
+    EXPECT_EQ(UndoRedoManager::instance().undoStack()->count(), 1);
+    voicesText->setText(QStringLiteral("99"));
+    UndoRedoManager::instance().undo();
+    EXPECT_EQ(voicesText->text(), QStringLiteral("256"));
+    EXPECT_TRUE(UndoRedoManager::instance().canRedo());
+    voicesText->setText(QStringLiteral("99"));
     editText(name, QStringLiteral("OldProjectDraft"));
     editText(output, QStringLiteral("OldOutput"));
     ASSERT_TRUE(ProjectManager::instance().closeProject());
@@ -238,6 +306,8 @@ TEST_F(ProjectSettingsPanelTest, ProjectChangesDiscardUnfinishedInputAndRebindCo
     panel.finishEditing();
     EXPECT_NE(name->text(), QStringLiteral("OldProjectDraft"));
     EXPECT_TRUE(output->text().isEmpty());
+    EXPECT_EQ(voicesText->text(), QStringLiteral("256"));
+    EXPECT_TRUE(ProjectManager::instance().currentProject()->globalMaxVoiceInstances.isEmpty());
     EXPECT_TRUE(ProjectManager::instance().packBuildOutputDir().isEmpty());
     EXPECT_EQ(UndoRedoManager::instance().undoStack()->count(), 0);
 }

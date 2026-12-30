@@ -19,7 +19,8 @@ bool CaptureRecordedMemberTombstone(harken::Engine& engine, harken::DecisionToke
 
 bool DropTimelineArm(
     harken::Engine& engine, harken::TimelineArmToken token,
-    std::uint64_t observedAudioSequence) noexcept;
+    std::uint64_t observedAudioSequence,
+    const harken::EnginePlayableServiceRow* owner = nullptr) noexcept;
 
 bool IsPlayableServiceDescendant(
     harken::Engine& engine, const harken::EnginePlayableServiceRow& candidate,

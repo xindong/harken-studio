@@ -1089,6 +1089,7 @@ TEST(MusicTransitionHost, UnselectedWideBranchDoesNotBlockANarrowChoice) {
 }
 
 TEST(MusicTransitionHost, AVoiceLimitRejectsOnlyTheLiveTargetAndPreservesThePlayingSource) {
+    for (const bool elapsed : {false, true})
     for (const bool beat : {false, true}) for (const bool pair : {false, true}) for (unsigned limit : {1u, 2u, 3u}) {
         SCOPED_TRACE(beat);
         SCOPED_TRACE(pair);
@@ -1115,6 +1116,12 @@ TEST(MusicTransitionHost, AVoiceLimitRejectsOnlyTheLiveTargetAndPreservesThePlay
         f.rootId = score.Group({a, b}, f.variableId, {{.exitAt = cut}}).stableId;
         auto config = HostConfig();
         config.maxVoices = limit;
+        SCOPED_TRACE(elapsed);
+        if (elapsed) {
+            config.maxParkedVoices = 2;
+            config.audibilityParkEnabled = config.elapsedVoiceParkEnabled = 1;
+            config.streamReturnWindowFrames = 8192;
+        }
         harkentest::EngineSession session(config);
         ASSERT_EQ(VN_OK, session.InitResult());
         ASSERT_NO_FATAL_FAILURE(host.ActivateAndPlay());

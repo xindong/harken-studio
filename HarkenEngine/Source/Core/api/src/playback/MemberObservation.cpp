@@ -1126,7 +1126,10 @@ RowStep ObservePlaybackMembers(PlaybackVisit& visit) noexcept {
                 !discreteCleanup || !continuousCleanup) {
                 engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
             }
-            if (allTombstoned &&
+            // A nested controller needs its instance for the next lifecycle pass
+            // if an ordinary child is still retiring. ReleaseVariableControlStart
+            // returns it once the subtree has drained.
+            if (allTombstoned && !row.parentService.Valid() &&
                 !row.variableControlDiscreteDecision.Valid() &&
                 !row.variableControlContinuousDecision.Valid() &&
                 !row.VariablePayload().variableControlDiscreteRetargetDecision.Valid() &&

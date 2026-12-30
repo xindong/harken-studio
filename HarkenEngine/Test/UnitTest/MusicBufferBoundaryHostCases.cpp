@@ -273,8 +273,16 @@ void ExpectFailedPrefix(Host& host, unsigned length, VnResult failure, VnActionT
 }
 
 TEST(MusicBufferBoundaryHost, QueueSuccessorReportsTheExhaustedResourceWithoutFaultingTheEngine) {
-    for (const auto [streamA, streamB] : {std::pair{false, false}, {false, true}, {true, false}, {true, true}}) {
-        SCOPED_TRACE(::testing::Message() << "stream A " << streamA << ", B " << streamB);
+    struct Case { bool streamA, streamB; unsigned voices, streams, steal; };
+    constexpr Case cases[]{
+        {false, false, 1, 1, 0}, {false, true, 1, 1, 0}, {true, false, 1, 1, 0}, {true, true, 2, 1, 0},
+        // Both streams fit but the first music voice cannot yield its seat.
+        {true, true, 1, 2, 0}, {true, true, 1, 2, 1}, {true, true, 1, 2, 2},
+    };
+    for (bool elapsed : {false, true})
+    for (const auto [streamA, streamB, voices, streams, steal] : cases) {
+        SCOPED_TRACE(::testing::Message() << "elapsed " << elapsed << ", stream A " << streamA
+            << ", B " << streamB << ", seats " << voices << ", streams " << streams << ", steal " << steal);
         Host host;
         ScoreBuilder score(host.pack);
         const auto a = score.Sound(.25, source, 0);
@@ -285,18 +293,72 @@ TEST(MusicBufferBoundaryHost, QueueSuccessorReportsTheExhaustedResourceWithoutFa
         ASSERT_TRUE(host.pack.Build());
         PackBytes init{host.pack.init}, content{host.pack.content};
         auto config = HostConfig();
-        config.maxVoices = streamA && streamB ? 2 : 1;
-        config.maxStreams = 1;
+        config.maxVoices = voices;
+        config.maxStreams = streams;
+        config.voiceStealPolicy = steal;
+        if (elapsed) {
+            config.maxParkedVoices = 2;
+            config.audibilityParkEnabled = config.elapsedVoiceParkEnabled = 1;
+            config.streamReturnWindowFrames = 8192;
+        }
         harkentest::EngineSession session(config);
         ASSERT_EQ(VN_OK, session.InitResult());
         ASSERT_NO_FATAL_FAILURE(ActivateFromBytes(host, init, content));
         ASSERT_NO_FATAL_FAILURE(host.Render(90, streamA || streamB));
         // A failed reservation for B must not truncate A to its install
         // boundary. Its last 224 frames lie in the block containing the seam.
-        ExpectFailedPrefix(host, rate / 4, streamA && streamB ? VN_NO_STREAM : VN_NO_VOICE,
+        ExpectFailedPrefix(host, rate / 4, voices == 2 ? VN_NO_STREAM : VN_NO_VOICE,
                            VN_ACTION_TERMINAL_CAPACITY);
-        EXPECT_EQ(config.maxVoices, session.Engine()->voices.AvailableSlotCount());
+        // Extra logical rows cannot replace a render seat or consume B's
+        // one-shot stream proof when retrying a capacity miss.
+        EXPECT_EQ(config.maxVoices, session.Engine()->voices.RenderCapacity());
+        EXPECT_EQ(0u, session.Engine()->voices.OccupiedRenderCount());
+        EXPECT_EQ(session.Engine()->voices.Capacity(), session.Engine()->voices.AvailableSlotCount());
         EXPECT_EQ(config.maxStreams, session.Engine()->streams.FreeSlotCount());
+    }
+}
+
+TEST(MusicBufferBoundaryHost, QueueRetriesAPreparedStreamAtItsOriginalSeam) {
+    for (bool streamA : {false, true}) {
+        SCOPED_TRACE(streamA);
+        Host host;
+        ScoreBuilder score(host.pack);
+        const auto a = score.Sound(.25, source, 0);
+        auto samples = Fixture::Stereo(rate / 4, 0, body);
+        samples[rate / 4] = head;
+        const auto b = host.pack.AddSound(host.pack.secondSoundId, std::move(samples), true);
+        host.pack.streamed = streamA;
+        host.pack.rootId = score.Group({a, b}, {}, {}).stableId;
+        ASSERT_TRUE(host.pack.Build());
+        PackBytes init{host.pack.init}, content{host.pack.content};
+        auto config = HostConfig();
+        config.maxVoices = 2;
+        config.maxStreams = streamA ? 2 : 1;
+        config.maxParkedVoices = 2;
+        config.audibilityParkEnabled = config.elapsedVoiceParkEnabled = 1;
+        config.streamReturnWindowFrames = 8192;
+        config.voiceStealPolicy = 1;
+        harkentest::EngineSession session(config);
+        ASSERT_EQ(VN_OK, session.InitResult());
+        ASSERT_NO_FATAL_FAILURE(ActivateFromBytes(host, init, content));
+        ASSERT_NO_FATAL_FAILURE(host.Render(8, true));
+        const auto start = host.Onset();
+        ASSERT_LT(start, host.pcm.size());
+        auto* engine = session.Engine();
+        // Refuse the first private install after reserving its seat, before publication.
+        engine->forceTimelineInheritedStopPreparationRefusalForTest = true;
+        ASSERT_NO_FATAL_FAILURE(host.Render(120, true));
+        ASSERT_FALSE(engine->forceTimelineInheritedStopPreparationRefusalForTest);
+        ASSERT_LE(start + rate / 2, host.pcm.size());
+        for (auto frame = start; frame < start + rate / 2; ++frame) {
+            const bool first = frame < start + rate / 4;
+            ASSERT_NEAR(first ? source : 0.f, host.pcm[frame], .00001f) << frame;
+            const auto expected = first ? 0.f : frame == start + rate / 4 ? head : body;
+            ASSERT_NEAR(expected, host.right[frame], .00001f) << frame;
+        }
+        host.CheckEnd(VN_ACTION_OUTCOME_SUCCEEDED);
+        EXPECT_EQ(config.maxStreams, engine->streams.FreeSlotCount());
+        EXPECT_EQ(0u, engine->voices.OccupiedRenderCount());
     }
 }
 

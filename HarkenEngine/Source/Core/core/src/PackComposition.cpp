@@ -3204,6 +3204,7 @@ PackComposition::CandidateOwner PackComposition::Keep(const PublishedOwner& exis
         keep.body = existing.body;
         keep.view = existing.view;
         keep.partitionBodyVintage = existing.view.sourceBodyVintage;
+        keep.voiceLimits = existing.voiceLimits;
         keep.voiceBindings = existing.voiceBindings;
         keep.definitionBytes = existing.definitionBytes;
         keep.staging.AddRows<VnObjectId>(existing.residentSounds.size());
@@ -3341,6 +3342,7 @@ VnResult PackComposition::PrepareCandidate(const PackCanonicalImage& image,
             return VN_BAD_PACK;
         }
     }
+    candidate.voiceLimits = image.voiceLimits;
     candidate.voiceBindings = std::move(bindings);
     candidate.bindingManifest.definitionIds.clear();
     candidate.bindingManifest.attachments.clear();
@@ -3371,7 +3373,9 @@ VnResult PackComposition::PrepareCandidate(const PackCanonicalImage& image,
     }
     std::uint64_t bindingBytes = 0;
     if (!CheckedMulU64(candidate.voiceBindings->size(), sizeof(PackVoiceBinding), &bindingBytes) ||
-        !CheckedAddU64(image.partitionBody.size(), bindingBytes, &candidate.definitionBytes)) {
+        !CheckedAddU64(image.partitionBody.size(), bindingBytes, &candidate.definitionBytes) ||
+        (image.voiceLimits && !CheckedAddU64(candidate.definitionBytes,
+            image.voiceLimits->Bytes(), &candidate.definitionBytes))) {
         return VN_PACK_RESIDENT_CAPACITY;
     }
     candidate.variablePolicyOverlays = image.variablePolicyOverlays;
@@ -3611,6 +3615,7 @@ VnResult PackComposition::PrepareCommit(
         owner.readiness = candidate.readiness;
         owner.dependencyEdges = std::move(candidate.dependencyEdges);
         owner.providerClosureFingerprint = ProviderClosureFingerprint(owner, budget);
+        owner.voiceLimits = std::move(candidate.voiceLimits);
         owner.voiceBindings = std::move(candidate.voiceBindings);
         owner.definitionBytes = candidate.definitionBytes;
         owner.residentSounds = std::move(candidate.residentSounds);

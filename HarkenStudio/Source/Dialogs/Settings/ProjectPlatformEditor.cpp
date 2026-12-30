@@ -5,6 +5,7 @@
 #include "Widgets/Common/DialogFormLayout.h"
 
 #include <QComboBox>
+#include <QLabel>
 #include <QLineEdit>
 #include <QSignalBlocker>
 #include <QVBoxLayout>
@@ -45,10 +46,12 @@ ProjectPlatformEditor::ProjectPlatformEditor(QWidget* parent)
     setPlatform(platform_);
 }
 
-void ProjectPlatformEditor::addField(const QString& label, QWidget* field)
+QLabel* ProjectPlatformEditor::addField(const QString& label, QWidget* field)
 {
     field->setParent(this);
-    form_->addRow(label, field);
+    auto* caption = new QLabel(label, this);
+    form_->addRow(caption, field);
+    return caption;
 }
 
 void ProjectPlatformEditor::setPlatform(const ProjectPlatform& platform, const QStringList& otherNames)

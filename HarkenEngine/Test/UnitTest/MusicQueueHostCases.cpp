@@ -189,7 +189,8 @@ TEST(MusicQueueHost, CallerOwnedTimelineRetriesOnlyTheSpeculativeInstall) {
 
 TEST(MusicQueueHost, VirtualFirstItemKeepsTheOriginalMusicSeamWithOrWithoutRecovery) {
     std::size_t reference = 0;
-    for (unsigned scenario : {0u, 1u, 2u}) {
+    for (bool elapsed : {false, true}) for (unsigned scenario : {0u, 1u, 2u}) {
+        SCOPED_TRACE(elapsed);
         SCOPED_TRACE(scenario);
         Host host;
         QueueScore score{host.pack};
@@ -200,6 +201,8 @@ TEST(MusicQueueHost, VirtualFirstItemKeepsTheOriginalMusicSeamWithOrWithoutRecov
         config.maxVoices = 2;
         config.maxParkedVoices = 2;
         config.audibilityParkEnabled = 1;
+        config.elapsedVoiceParkEnabled = elapsed;
+        config.streamReturnWindowFrames = 8192;
         harkentest::EngineSession session(config);
         ASSERT_EQ(VN_OK, session.InitResult());
         auto* engine = session.Engine();
@@ -443,11 +446,11 @@ TEST(MusicQueueHost, PendingFixedChoiceKeepsItsVoiceUntilInstallation) {
     }
 }
 
-enum class StreamTiming { BeforePull, AfterUpdate, FailedRead, RepeatedCheck, EarlierDecision, EarlierStream, NoVoice };
+enum class StreamTiming { BeforePull, AfterUpdate, FailedRead, RepeatedCheck, EarlierDecision, EarlierStream, RetiringStream, NoVoice };
 
 void CheckDelayedStreamPreparation(StreamTiming timing, unsigned streamPostBlock = 28) {
     const bool tight = timing == StreamTiming::EarlierDecision || timing == StreamTiming::NoVoice;
-    const bool singleStream = timing == StreamTiming::EarlierStream;
+    const bool singleStream = timing == StreamTiming::EarlierStream || timing == StreamTiming::RetiringStream;
     const bool failed = timing == StreamTiming::FailedRead;
     const unsigned postBlock = singleStream ? streamPostBlock : tight ? 34 : 36;
     Host host;
@@ -498,7 +501,13 @@ void CheckDelayedStreamPreparation(StreamTiming timing, unsigned streamPostBlock
                 while (before == harken::StreamWorkerStallEntriesForTests() && std::chrono::steady_clock::now() < limit)
                     std::this_thread::sleep_for(std::chrono::milliseconds(1));
                 const bool stalled = before != harken::StreamWorkerStallEntriesForTests();
-                PullAndUpdate(host, 4 * block);
+                // A short observed cadence must not defer the slot watch.
+                // The next host pull after the release spans four blocks.
+                if (timing == StreamTiming::RetiringStream) {
+                    for (unsigned j = 0; j < 4; ++j) PullAndUpdate(host, block);
+                } else {
+                    PullAndUpdate(host, 4 * block);
+                }
                 harken::SetStreamRequestFaultForTests(harken::StreamRequestFault::None);
                 harken::SetStreamWorkerStallReleaseForTests(true);
                 ASSERT_TRUE(stalled);
@@ -601,6 +610,10 @@ TEST(MusicQueueHost, LaterStreamLeavesTheLastVoiceForAnEarlierDecision) {
     CheckDelayedStreamPreparation(StreamTiming::EarlierDecision);
 }
 
+TEST(MusicQueueHost, RetiredStreamSlotWakesTheLastInstallationBeforeALongerHostPull) {
+    CheckDelayedStreamPreparation(StreamTiming::RetiringStream);
+}
+
 TEST(MusicQueueHost, LaterStreamYieldsTheOnlyStreamSlotToEarlierMusic) {
     for (unsigned at : {28u, 30u, 31u}) {
         SCOPED_TRACE(at);
@@ -675,6 +688,228 @@ TEST(MusicQueueHost, AStreamLoanMustLeaveTimeToPrepareTheAcceptedQueueSeam) {
         ASSERT_EQ(VN_OK, Vn_QueryActionStep(firing, 0, &result));
         EXPECT_EQ(fits ? VN_OK : VN_NO_STREAM, result.result);
         ASSERT_NO_FATAL_FAILURE(host.CheckEnd(VN_ACTION_OUTCOME_SUCCEEDED));
+    }
+}
+
+TEST(MusicQueueHost, DynamicStreamReturnsRespectAnAcceptedQueueSeam) {
+    enum class Arrival { VirtualFirst, MusicFirst, AudibleFirst, Seeking, Full };
+    for (const bool streamed : {true, false})
+    for (const auto arrival : {Arrival::VirtualFirst, Arrival::MusicFirst, Arrival::AudibleFirst,
+                               Arrival::Seeking, Arrival::Full})
+    for (auto renders : {2u, 3u}) for (auto slots : {1u, 2u}) {
+        SCOPED_TRACE(::testing::Message() << streamed << "/" << static_cast<unsigned>(arrival) << "/" << renders << "/" << slots);
+        const bool seeking = arrival == Arrival::Seeking;
+        const bool full = arrival == Arrival::Full;
+        if (seeking && (!streamed || renders != 3 || slots != 1)) continue;
+        if (full && (renders != 2 || slots != 1)) continue;
+        const bool musicFirst = arrival == Arrival::MusicFirst || full;
+        const bool audible = arrival == Arrival::AudibleFirst;
+        Host host;
+        QueueScore score{host.pack};
+        const auto intro = score.Tone(.2, .125f, 0);
+        const auto next = score.Tone(.1, .25f, 0);
+        host.pack.additionalMedia.back().stream = streamed;
+        score.Queue({intro, next});
+        const auto ordinary = score.Tone(1., 0, -.0625f);
+        host.pack.additionalMedia.back().stream = true;
+        ASSERT_TRUE(host.pack.RefreshReferences());
+        const auto music = FindNode(host.pack.music.View(), host.pack.rootId)->self;
+        host.pack.steps.push_back(Fixture::Play(musicFirst ? music : ordinary));
+        const auto step = Fixture::Play(musicFirst ? ordinary : music);
+        ActionProgramViewV1 action{};
+        action.actionStableId = ObjectId(harkentest::packfoundation::kActionBase + 1);
+        action.steps = &step;
+        action.stepCount = action.expandedStepOccurrenceCount = action.expandedFiringCount = 1;
+        action.programSemanticFingerprint = ComputeActionProgramFingerprintV1(action);
+        PackBytes init{host.pack.init}, content{host.pack.content};
+        auto config = HostConfig();
+        config.maxVoices = renders;
+        config.maxLogicalVoices = full ? 3 : 8;
+        config.maxStreams = slots;
+        config.audibilityParkEnabled = config.elapsedVoiceParkEnabled = 1;
+        config.streamReturnWindowFrames = 8192;
+        config.prebufferMs = 1;
+        harkentest::EngineSession session(config);
+        ASSERT_EQ(VN_OK, session.InitResult());
+        auto& engine = *session.Engine();
+        ASSERT_TRUE(host.pack.Build(true, &action));
+        ASSERT_NO_FATAL_FAILURE(ActivateFromBytes(host, init, content));
+        VnVoiceHandle source{};
+        const auto quiet = [&] {
+            ASSERT_EQ(VN_OK, Vn_Update());
+            engine.ledger.ForEachResource([&](auto id, auto...) {
+                if (engine.voices.DynamicStatus(id) != harken::VoicePool::DynamicState::Off) source = id;
+            });
+            ASSERT_NE(0u, source);
+            engine.params.SetAttenuationSlot(source, harken::kTargetVoiceVolume, -80.f);
+            ASSERT_EQ(VN_OK, Vn_Update());
+        };
+        if (!musicFirst && !audible) ASSERT_NO_FATAL_FAILURE(quiet());
+        ASSERT_NO_FATAL_FAILURE(host.Render(10, true));
+        if (audible) {
+            engine.ledger.ForEachResource([&](auto id, auto...) { source = id; });
+            ASSERT_NE(0u, source);
+            ASSERT_EQ(-.0625f, host.right.back());
+        }
+        const auto seekAt = host.pcm.size();
+        VnActionSeekTicket seek{};
+        if (seeking) {
+            engine.params.ClearAttenuationSlot(source, harken::kTargetVoiceVolume);
+            ASSERT_EQ(VN_OK, Vn_Update());
+            ASSERT_EQ(harken::VoicePool::DynamicState::Queued, engine.voices.DynamicStatus(source));
+            ASSERT_EQ(0u, engine.streams.FreeSlotCount());
+            VnActionSeekDescV1 desc{sizeof(desc), 0, host.firing, 100., VN_ACTION_SEEK_ABSOLUTE};
+            ASSERT_EQ(VN_OK, Vn_SeekActionFiring(&desc, &seek));
+            // Publish a music claim between an invalidated ready ring and its retry.
+            ASSERT_EQ(VN_OK, Vn_RenderHostOutput(host.output.data(), block, 2));
+            for (unsigned i = 0; i < block; ++i) {
+                host.pcm.push_back(host.output[i * 2]);
+                host.right.push_back(host.output[i * 2 + 1]);
+            }
+        }
+        VnPostActionDesc post{sizeof(post)};
+        post.actionId = action.actionStableId;
+        VnActionFiringHandle firing{};
+        ASSERT_EQ(VN_OK, Vn_PostAction(&post, &firing));
+        if (musicFirst) ASSERT_NO_FATAL_FAILURE(quiet());
+        else std::swap(host.firing, firing);
+        ASSERT_NO_FATAL_FAILURE(host.Render(10, true));
+        if (seeking) {
+            VnActionSeekInfoV1 info{sizeof(info)};
+            ASSERT_EQ(VN_OK, Vn_QueryActionSeek(seek, &info));
+            EXPECT_EQ(VN_ACTION_SEEK_APPLIED, info.state);
+            EXPECT_EQ(4800u, info.minimumAppliedSourceFrame);
+            ASSERT_EQ(VN_OK, Vn_ReleaseActionSeek(seek));
+        }
+        if (full) {
+            VnActionFiringHandle extra{};
+            const auto result = Vn_PostAction(&post, &extra);
+            if (result == VN_OK) {
+                ASSERT_NO_FATAL_FAILURE(host.Render(4, true));
+                VnActionFiringInfo info{sizeof(info)};
+                ASSERT_EQ(VN_OK, Vn_QueryActionFiring(extra, &info));
+                EXPECT_EQ(VN_ACTION_FIRING_TERMINAL_RETAINED, info.state);
+                EXPECT_NE(VN_ACTION_OUTCOME_SUCCEEDED, info.outcome);
+                EXPECT_EQ(VN_OK, Vn_ReleaseActionFiring(extra));
+            } else EXPECT_EQ(VN_NO_VOICE, result);
+        }
+        if (!audible) {
+            ASSERT_TRUE(engine.voices.IsVirtual(source));
+            ASSERT_EQ(slots, engine.streams.FreeSlotCount());
+            engine.params.ClearAttenuationSlot(source, harken::kTargetVoiceVolume);
+        }
+        ASSERT_EQ(VN_OK, Vn_Update());
+        ASSERT_NO_FATAL_FAILURE(host.Render(6, true));
+        const bool waiting = (streamed && slots == 1) || renders == 2;
+        EXPECT_EQ(waiting, engine.voices.IsVirtual(source));
+        EXPECT_EQ(waiting ? slots : slots - 1, engine.streams.FreeSlotCount());
+        ASSERT_NO_FATAL_FAILURE(host.Render(72, true));
+        const auto seam = host.Onset() + Frames(.2);
+        EXPECT_EQ(Frames(.2), std::count(host.pcm.begin(), host.pcm.end(), .125f));
+        EXPECT_EQ(seam, std::find(host.pcm.begin(), host.pcm.end(), .25f) - host.pcm.begin());
+        EXPECT_EQ(Frames(.1), std::count(host.pcm.begin(), host.pcm.end(), .25f));
+        EXPECT_EQ(0u, engine.voices.ReturnTimeouts());
+        if (seeking) {
+            auto* voice = engine.voices.Resolve(source);
+            ASSERT_NE(nullptr, voice);
+            EXPECT_EQ(4800u, voice->streamActivationStartFrame);
+            EXPECT_EQ(host.pcm.size() - seekAt + harken::kResampleHistoryPad, voice->resampler.SourceFrame());
+        }
+        if (!audible && waiting) EXPECT_GE(FirstRight(host), streamed && slots == 1 ? seam + Frames(.1) : seam);
+        if (!waiting) EXPECT_LT(FirstRight(host), seam);
+        EXPECT_EQ(-.0625f, host.right.back());
+        ASSERT_NO_FATAL_FAILURE(host.CheckEnd(VN_ACTION_OUTCOME_SUCCEEDED));
+        host.firing = firing;
+        ASSERT_NO_FATAL_FAILURE(host.Stop());
+        // The reader returns a stopped stream's slot once its last read ends.
+        harkentest::ElapseHostFrames(block);
+        EXPECT_EQ(slots, engine.streams.FreeSlotCount());
+    }
+}
+
+TEST(MusicQueueHost, DynamicBatchCannotSpendItsOwnQueueSuccessor) {
+    for (const bool prefix : {true, false})
+    for (const bool streamed : {false, true}) for (const bool musicFirst : {false, true})
+    for (auto logical : {3u, 4u}) {
+        SCOPED_TRACE(::testing::Message() << prefix << "/" << streamed << "/" << musicFirst << "/" << logical);
+        Host host;
+        QueueScore score{host.pack};
+        const auto intro = score.Tone(.2, .125f, 0);
+        const auto next = score.Tone(.1, .25f, 0);
+        host.pack.additionalMedia.back().stream = streamed;
+        if (prefix) {
+            const auto pickup = score.Tone(.01, .375f, 0);
+            score.Queue({pickup, intro, next});
+        } else score.Queue({intro, next});
+        const auto ordinary = score.Tone(1., 0, -.0625f);
+        host.pack.steps.push_back(Fixture::Play(ordinary));
+        ASSERT_TRUE(host.pack.RefreshReferences());
+        const auto music = FindNode(host.pack.music.View(), host.pack.rootId)->self;
+        ActionStepProgramViewV1 steps[] = {Fixture::Play(music), Fixture::Play(ordinary)};
+        if (!musicFirst) std::swap(steps[0], steps[1]);
+        steps[1].authoredEventIndex = 1;
+        ActionProgramViewV1 action{};
+        action.actionStableId = ObjectId(harkentest::packfoundation::kActionBase + 1);
+        action.steps = steps;
+        action.stepCount = action.expandedStepOccurrenceCount = 2;
+        action.expandedFiringCount = 1;
+        action.programSemanticFingerprint = ComputeActionProgramFingerprintV1(action);
+        PackBytes init{host.pack.init}, content{host.pack.content};
+        auto config = HostConfig();
+        config.maxVoices = 2;
+        config.maxLogicalVoices = logical;
+        config.maxStreams = 1;
+        config.audibilityParkEnabled = config.elapsedVoiceParkEnabled = 1;
+        config.streamReturnWindowFrames = 8192;
+        config.prebufferMs = 1;
+        harkentest::EngineSession session(config);
+        ASSERT_EQ(VN_OK, session.InitResult());
+        auto& engine = *session.Engine();
+        ASSERT_TRUE(host.pack.Build(true, &action));
+        ASSERT_NO_FATAL_FAILURE(ActivateFromBytes(host, init, content));
+        ASSERT_EQ(VN_OK, Vn_Update());
+        VnVoiceHandle first{};
+        engine.ledger.ForEachResource([&](auto id, auto...) { first = id; });
+        ASSERT_NE(0u, first);
+        engine.params.SetAttenuationSlot(first, harken::kTargetVoiceVolume, -80.f);
+        ASSERT_EQ(VN_OK, Vn_Update());
+        ASSERT_NO_FATAL_FAILURE(host.Render(10, true));
+        ASSERT_TRUE(engine.voices.IsVirtual(first));
+        VnPostActionDesc post{sizeof(post)};
+        post.actionId = action.actionStableId;
+        VnActionFiringHandle mixed{};
+        const auto result = Vn_PostAction(&post, &mixed);
+        ASSERT_NO_FATAL_FAILURE(host.Render(80, true));
+        if (logical == 3) {
+            EXPECT_EQ(0u, host.Audible());
+            if (result == VN_OK) {
+                VnActionFiringInfo info{sizeof(info)};
+                ASSERT_EQ(VN_OK, Vn_QueryActionFiring(mixed, &info));
+                EXPECT_EQ(VN_ACTION_FIRING_TERMINAL_RETAINED, info.state);
+                EXPECT_NE(VN_ACTION_OUTCOME_SUCCEEDED, info.outcome);
+                EXPECT_EQ(VN_OK, Vn_ReleaseActionFiring(mixed));
+            } else EXPECT_EQ(VN_NO_VOICE, result);
+        } else {
+            EXPECT_EQ(VN_OK, result);
+            const auto pickup = prefix ? Frames(.01) : 0u;
+            EXPECT_EQ(pickup, std::count(host.pcm.begin(), host.pcm.end(), .375f));
+            EXPECT_EQ(host.Onset() + pickup, std::find(host.pcm.begin(), host.pcm.end(), .125f) - host.pcm.begin());
+            EXPECT_EQ(Frames(.2), std::count(host.pcm.begin(), host.pcm.end(), .125f));
+            EXPECT_EQ(host.Onset() + pickup + Frames(.2), std::find(host.pcm.begin(), host.pcm.end(), .25f) - host.pcm.begin());
+            EXPECT_EQ(Frames(.1), std::count(host.pcm.begin(), host.pcm.end(), .25f));
+            EXPECT_EQ(-.0625f, host.right.back());
+            EXPECT_EQ(VN_OK, Vn_StopActionFiring(mixed, 0));
+            ASSERT_NO_FATAL_FAILURE(host.Render(12, true));
+            EXPECT_EQ(VN_OK, Vn_ReleaseActionFiring(mixed));
+        }
+        ASSERT_TRUE(engine.voices.IsVirtual(first));
+        engine.params.ClearAttenuationSlot(first, harken::kTargetVoiceVolume);
+        ASSERT_NO_FATAL_FAILURE(host.Render(10, true));
+        EXPECT_EQ(-.0625f, host.right.back());
+        ASSERT_NO_FATAL_FAILURE(host.Stop());
+        harkentest::ElapseHostFrames(block);
+        EXPECT_EQ(logical, engine.voices.AvailableSlotCount());
+        EXPECT_EQ(1u, engine.streams.FreeSlotCount());
     }
 }
 

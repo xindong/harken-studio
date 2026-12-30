@@ -481,26 +481,41 @@ VnResult MusicInstallScope::InitialBuffer(StreamManager::ReplacementRequest& req
     return VN_OK;
 }
 
-VnResult MusicInstallScope::Take(StreamManager& streams, const StreamManager::ReplacementRequest& request,
-                                  ExactSourcePhase phase, StreamManager::PreparedStream& out) noexcept {
-    if (!reservation_ || !proof_ || taken_ || bound_ || reservation_->streams_ != &streams)
-        return VN_STALE_HANDLE;
+VnResult MusicInstallScope::Borrow(StreamManager& streams, const StreamManager::ReplacementRequest& request,
+                                    ExactSourcePhase phase, StreamManager::PreparedStream& out) noexcept {
+    out = {};
+    if (currentScope != this || !reservation_ || !proof_ || borrowed_.ring || bound_ ||
+        reservation_->streams_ != &streams || reservation_->proof_.state != MusicMediaState::Covered ||
+        !Same(reservation_->proof_, *proof_)) return VN_STALE_HANDLE;
     const auto& r = reservation_->Request();
     if (request.fileIndex != reservation_->Facts().fileIndex || request.sourceGeneration != r.sourceGeneration ||
         request.contentRevision != r.contentRevision || request.targetFrame != r.sourceStartFrame ||
         request.loopCount != r.loopCount || request.loopStartFrame != r.loopStartFrame ||
         request.loopEndFrame != r.loopEndFrame ||
         phase.low != r.sourcePhase.low || phase.high != r.sourcePhase.high) return VN_STALE_HANDLE;
-    const auto status = reservation_->Take(*proof_, out);
-    taken_ = status == VN_OK;
+    const auto status = streams.BorrowReadyReplacement(reservation_->token_, &borrowed_);
+    if (status == VN_OK) out = borrowed_;
     return status;
 }
 
-void MusicInstallScope::Bound(VnVoiceHandle render) noexcept {
-    if (!bound_ && render && (!reservation_ || taken_)) {
-        if (binding_) binding_->render = render;
-        bound_ = true;
+bool MusicInstallScope::Borrowed(const StreamRing* ring) noexcept {
+    return currentScope && ring && currentScope->borrowed_.ring == ring &&
+        ring->generation.load(std::memory_order_acquire) == (currentScope->borrowed_.ringToken >> 32);
+}
+
+VnResult MusicInstallScope::Commit(VnVoiceHandle render) noexcept {
+    if (currentScope != this || !render || bound_) return VN_STALE_HANDLE;
+    if (reservation_) {
+        if (!borrowed_.ring || borrowed_.ringToken != proof_->ringToken ||
+            reservation_->token_.generation != proof_->preparationGeneration) return VN_STALE_HANDLE;
+        StreamManager::PreparedStream owned;
+        const auto status = reservation_->Take(*proof_, owned);
+        if (status != VN_OK) return status;
+        borrowed_ = {};
     }
+    if (binding_) binding_->render = render;
+    bound_ = true;
+    return VN_OK;
 }
 
 } // namespace harken::music

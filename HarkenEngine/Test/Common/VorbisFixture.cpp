@@ -185,7 +185,7 @@ VorbisFixture BuildFixture(const std::vector<std::uint8_t>& ogg, bool streaming,
 }
 
 std::vector<std::uint8_t> EncodeSyntheticOgg(unsigned channels, unsigned rate, float quality,
-    unsigned frames, bool withTransients) {
+    unsigned frames, bool withTransients, bool indexed = false) {
     Headers headers;
     Require(vorbis_encode_init_vbr(&headers.info, static_cast<long>(channels), static_cast<long>(rate), quality) == 0);
     vorbis_dsp_state dsp{};
@@ -232,6 +232,14 @@ std::vector<std::uint8_t> EncodeSyntheticOgg(unsigned channels, unsigned rate, f
             for (unsigned i = 0; i < count; ++i) {
                 const unsigned frame = offset + i;
                 double value = 0.12 * std::sin(kTwoPi * freq * frame / rate);
+                if (indexed) {
+                    // A deterministic, non-periodic marker distinguishes a
+                    // genuine seek from a phase match on the carrier.
+                    const auto point = frame + ch * 31337u;
+                    auto mix = point * 2654435761u;
+                    mix = (mix ^ (mix >> 16u)) * 2246822519u;
+                    value += 0.07 * (static_cast<double>(mix >> 16u) / 32768.0 - 1.0);
+                }
                 if (withTransients && transientPeriod != 0 && (frame % transientPeriod) < 40)
                     value += 0.16 * (static_cast<double>((frame * 73 + ch * 19) % 101) / 50.0 - 1.0);
                 pcm[ch][i] = static_cast<float>(value);
@@ -267,6 +275,12 @@ const std::vector<std::uint8_t>& CachedSyntheticOgg(unsigned channels, unsigned 
 }
 
 } // namespace
+
+VorbisFixture MakeIndexedStereoFixture(unsigned rate, unsigned frames, unsigned loopStart, unsigned loopEnd) {
+    constexpr auto trim = 173u;
+    return BuildFixture(EncodeSyntheticOgg(2, rate, 0.30f, frames + trim, true, true),
+        false, loopStart, loopEnd, 4096, true, trim);
+}
 
 VorbisFixture MakeVorbisFixture(unsigned channels, bool streaming,
     std::uint64_t loopStart, std::uint64_t loopEnd, std::uint32_t granularity, bool packFormat, std::uint32_t leadingTrim) {

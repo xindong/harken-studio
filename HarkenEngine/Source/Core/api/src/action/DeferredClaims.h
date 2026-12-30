@@ -23,6 +23,8 @@ bool TransitionActionDeferredStep(
     Engine& engine, const ActionDeferredRecord& record,
     const ActionFiringStepResult& result) noexcept;
 
+bool StopAllActionTrees(Engine& engine, const MonitorControlCause& cause) noexcept;
+
 bool CancelActionDeferredTree(Engine& engine,
                               ActionFiringHandle root) noexcept;
 

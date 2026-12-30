@@ -669,7 +669,7 @@ bool ReleaseQueueStopPhysicalArms(
                 dropArm(engine.ReadLogicalPlayableMember(base + index).arm);
             }
         };
-    dropArm(row.arm);
+    (void)DropTimelineArm(engine, row.arm, observedAudioSequence, &row);
     dropStoredArms(row.scheduleStorageBase,
                    row.scheduleLeafCount);
     if (row.HasFeatureArrays()) {

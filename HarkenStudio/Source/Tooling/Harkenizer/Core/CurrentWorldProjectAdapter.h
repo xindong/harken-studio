@@ -110,6 +110,8 @@ bool isCurrentWorldPlayable(ProjectData& project, const ProjectItem& item);
 bool affectsCurrentWorld(ProjectItemType itemType,
                          CurrentWorldMutationKind mutationKind,
                          QStringView propertyName = {});
+std::vector<harken::studio::build::VoiceLimitRule> voiceLimitRules(
+    const ProjectItem& sound, PlatformScope platform);
 bool readCurrentWorldScalarUpdate(
     ProjectItem& item, PlatformScope scope, std::uint8_t propertyId,
     harken::studio::build::CurrentWorldScalarUpdate* output);

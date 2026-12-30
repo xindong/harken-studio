@@ -1,6 +1,7 @@
 #include "Core/ActionManager.h"
 #include "Core/AssetPipeline/PathUtils.h"
 #include "Core/Components/VConversion.h"
+#include "Core/Components/VMixNode.h"
 #include "Core/ConversionEditing.h"
 #include "Core/FieldGroupProjectAdapter.h"
 #include "Core/IPC/IPCServer.h"
@@ -14,6 +15,7 @@
 #include "Core/ProjectSerializer.h"
 #include "Core/ProjectUserData.h"
 #include "Core/UndoCommands.h"
+#include "Core/VoiceLimitResolution.h"
 
 #include <gtest/gtest.h>
 #include <QApplication>
@@ -75,8 +77,12 @@ protected:
         QJsonObject defaults;
         for (auto it = project().defaultConversionRefs.cbegin(); it != project().defaultConversionRefs.cend(); ++it)
             defaults.insert(Platforms::idString(it.key()), it.value().toString(QUuid::WithoutBraces));
+        QJsonObject globalMaxVoiceInstances;
+        for (auto it = project().globalMaxVoiceInstances.cbegin(); it != project().globalMaxVoiceInstances.cend(); ++it)
+            globalMaxVoiceInstances.insert(Platforms::idString(it.key()), it.value());
         return {{"platforms", Platforms::platformsToJson(project().platforms)}, {"items", items},
             {"defaultConversions", defaults},
+            {"globalMaxVoiceInstances", globalMaxVoiceInstances},
             {"targeting", targeting},
             {"current", manager().getPackExportCurrentPlatform()},
             {"selected", QJsonArray::fromStringList(manager().getPackExportSelectedPlatforms())}};
@@ -155,6 +161,230 @@ TEST_F(ProjectPlatformCommand, ConversionCommandsValidateAtomicallyAndReplayWith
     reopen();
     ASSERT_NE(manager().findItemByGuid(guid), nullptr);
     EXPECT_EQ(manager().findItemByGuid(guid)->comp<VConversion>()->config, updated);
+}
+
+TEST_F(ProjectPlatformCommand, VoiceLimitCommandsEditWholeOverridesAndReplay)
+{
+    auto& actions = ActionManager::instance();
+    auto* layer = manager().createItem(nullptr, "SFX", ProjectItem::Type::Layer);
+    auto* sound = manager().createItem(layer, "Gunshot", ProjectItem::Type::Sound);
+    ASSERT_TRUE(layer && sound);
+    const auto platform = project().platforms.front().id;
+    const auto platformIds = QJsonArray{Platforms::idString(platform)};
+    const auto edit = [&](const ProjectItem& item, const char* property, const QJsonValue& value,
+                          const QJsonObject& extra = {}) {
+        QJsonObject args{{"id", item.guid().toString(QUuid::WithoutBraces)}, {"property", property}};
+        if (!value.isUndefined()) args.insert("value", value);
+        for (auto it = extra.begin(); it != extra.end(); ++it) args.insert(it.key(), it.value());
+        return actions.execute("set_item_property", args, ActionSource::IPC);
+    };
+    const QJsonObject onPlatform{{"platform_ids", platformIds}};
+    const auto& limit = sound->comp<VMixNode>()->voiceLimit;
+    undo().clear();
+    const auto initial = authoredState();
+
+    for (const auto& [property, value] : {
+             std::pair{"voiceLimitEnabled", QJsonValue(true)},
+             std::pair{"voiceLimitMaxInstances", QJsonValue(3)},
+             std::pair{"voiceLimitScope", QJsonValue("perEmitter")},
+             std::pair{"voiceLimitBehavior", QJsonValue("stopOldest")},
+             std::pair{"ignoreParentVoiceLimit", QJsonValue(true)}}) {
+        const auto result = edit(*sound, property, value);
+        ASSERT_TRUE(result.success) << property << ": " << result.errorMessage.toStdString();
+    }
+    const VoiceLimit shared{true, 3, VoiceLimitScope::PerEmitter, VoiceLimitBehavior::StopOldest};
+    EXPECT_EQ(limit, shared);
+    EXPECT_TRUE(sound->comp<VMixNode>()->ignoreParentVoiceLimit);
+    ASSERT_TRUE(edit(*sound, "voiceLimitMaxInstances", 2, onPlatform).success);
+    auto local = shared;
+    local.maxInstances = 2;
+    ASSERT_NE(sound->platformOverrides.find(platform), nullptr);
+    EXPECT_EQ(sound->platformOverrides.find(platform)->voiceLimit, local);
+    EXPECT_EQ(limit, shared);
+    EXPECT_EQ(undo().undoStack()->count(), 6);
+    const auto edited = authoredState();
+
+    const auto rejected = [&](const ProjectItem& item, const char* property, const QJsonValue& value,
+                              const QJsonObject& extra = {}) {
+        EXPECT_FALSE(edit(item, property, value, extra).success) << property;
+        EXPECT_EQ(authoredState(), edited) << property;
+    };
+    rejected(*sound, "voiceLimitMaxInstances", 0);
+    rejected(*sound, "voiceLimitMaxInstances", 1001);
+    rejected(*sound, "voiceLimitMaxInstances", 1.5);
+    rejected(*sound, "voiceLimitScope", "bus");
+    rejected(*sound, "voiceLimit", QJsonObject{{"enabled", true}});
+    rejected(*sound, "ignoreParentVoiceLimit", false, onPlatform);
+    rejected(*layer, "ignoreParentVoiceLimit", true);
+    rejected(*manager().getMasterBusItem(), "voiceLimitEnabled", true);
+    auto clearMember = onPlatform;
+    clearMember.insert("override_operation", "clear_platform_override");
+    rejected(*sound, "voiceLimitMaxInstances", QJsonValue::Undefined, clearMember);
+    EXPECT_EQ(undo().undoStack()->count(), 6);
+
+    const auto copies = manager().duplicateItems({sound});
+    ASSERT_EQ(copies.size(), 1u);
+    EXPECT_EQ(copies.front()->comp<VMixNode>()->voiceLimit, shared);
+    EXPECT_TRUE(copies.front()->comp<VMixNode>()->ignoreParentVoiceLimit);
+    ASSERT_NE(copies.front()->platformOverrides.find(platform), nullptr);
+    EXPECT_EQ(copies.front()->platformOverrides.find(platform)->voiceLimit, local);
+    ASSERT_TRUE(undo().undo());
+
+    ASSERT_TRUE(edit(*sound, "voiceLimit", QJsonValue::Undefined, clearMember).success);
+    EXPECT_EQ(sound->platformOverrides.find(platform), nullptr);
+    ASSERT_TRUE(undo().undo());
+    EXPECT_EQ(authoredState(), edited);
+    const QJsonObject reset{{"override_operation", "clear_override"}};
+    ASSERT_TRUE(edit(*sound, "voiceLimitMaxInstances", QJsonValue::Undefined, reset).success);
+    EXPECT_EQ(limit.maxInstances, VoiceLimit{}.maxInstances);
+    EXPECT_EQ(limit.behavior, shared.behavior);
+    ASSERT_TRUE(edit(*sound, "voiceLimit", QJsonValue::Undefined, reset).success);
+    EXPECT_EQ(limit, VoiceLimit{});
+    ASSERT_TRUE(edit(*sound, "ignoreParentVoiceLimit", QJsonValue::Undefined, reset).success);
+    EXPECT_FALSE(sound->comp<VMixNode>()->ignoreParentVoiceLimit);
+    for (int step = 0; step < 3; ++step) ASSERT_TRUE(undo().undo());
+    EXPECT_EQ(authoredState(), edited);
+    while (undo().undoStack()->canUndo()) ASSERT_TRUE(undo().undo());
+    EXPECT_EQ(authoredState(), initial);
+    for (int step = 0; step < 6; ++step) ASSERT_TRUE(undo().redo());
+    EXPECT_EQ(authoredState(), edited);
+    reopen();
+    EXPECT_EQ(authoredState(), edited);
+}
+
+TEST_F(ProjectPlatformCommand, VoiceLimitPoolsFollowTheHierarchySwitchesAndPlatform)
+{
+    auto& actions = ActionManager::instance();
+    ASSERT_TRUE(actions.execute("create_project_platform",
+        {{"name", "Mobile"}, {"base_platform", "Android"}}, ActionSource::IPC).success);
+    const PlatformScope pc = project().platforms.front().id;
+    const PlatformScope mobile = project().platforms.back().id;
+    auto* sfx = manager().createItem(nullptr, "SFX", ProjectItem::Type::Layer);
+    auto* footsteps = manager().createItem(sfx, "Footsteps", ProjectItem::Type::Container);
+    auto* step = manager().createItem(footsteps, "FS_1", ProjectItem::Type::Sound);
+    auto* gunshot = manager().createItem(sfx, "Gunshot", ProjectItem::Type::Sound);
+    auto* explosion = manager().createItem(sfx, "Explosion", ProjectItem::Type::Container);
+    auto* boom = manager().createItem(explosion, "Boom_Low", ProjectItem::Type::Sound);
+    auto* music = manager().createItem(nullptr, "Music", ProjectItem::Type::Layer);
+    ASSERT_TRUE(sfx && footsteps && step && gunshot && explosion && boom && music);
+    const auto edit = [&](const ProjectItem* item, const char* property, const QJsonValue& value,
+                          PlatformScope platform = {}) {
+        QJsonObject args{{"id", item->guid().toString(QUuid::WithoutBraces)}, {"property", property}, {"value", value}};
+        if (platform) args.insert("platform_ids", QJsonArray{Platforms::idString(*platform)});
+        const auto result = actions.execute("set_item_property", args, ActionSource::IPC);
+        EXPECT_TRUE(result.success) << result.errorMessage.toStdString();
+    };
+    const auto limit = [&](const ProjectItem* item, int instances, PlatformScope platform = {}) {
+        edit(item, "voiceLimit", QJsonObject{{"enabled", true}, {"maxInstances", instances},
+            {"scope", "global"}, {"behavior", "rejectNew"}}, platform);
+    };
+    using Chain = std::vector<std::pair<QUuid, int>>;
+    const auto chain = [](const std::vector<VoiceLimitPool>& pools) {
+        Chain result;
+        for (const auto& pool : pools) result.emplace_back(pool.owner, pool.limit.maxInstances);
+        return result;
+    };
+    const auto pools = [&](const ProjectItem* item, PlatformScope platform) {
+        return chain(VoiceLimitResolution::pools(*item, platform));
+    };
+    EXPECT_TRUE(pools(step, pc).empty());
+
+    limit(sfx, 8);
+    limit(gunshot, 3);
+    EXPECT_EQ(pools(step, pc), (Chain{{sfx->guid(), 8}}));
+    EXPECT_EQ(pools(gunshot, pc), (Chain{{gunshot->guid(), 3}, {sfx->guid(), 8}}));
+    edit(gunshot, "ignoreParentVoiceLimit", true);
+    EXPECT_EQ(pools(gunshot, pc), (Chain{{gunshot->guid(), 3}}));
+    edit(gunshot, "voiceLimitEnabled", false);
+    EXPECT_TRUE(pools(gunshot, pc).empty());
+
+    limit(explosion, 4);
+    edit(explosion, "ignoreParentVoiceLimit", true);
+    limit(boom, 1);
+    EXPECT_EQ(pools(boom, pc), (Chain{{boom->guid(), 1}, {explosion->guid(), 4}}));
+
+    limit(footsteps, 4);
+    limit(footsteps, 2, mobile);
+    EXPECT_EQ(pools(step, pc), (Chain{{footsteps->guid(), 4}, {sfx->guid(), 8}}));
+    EXPECT_EQ(pools(step, mobile), (Chain{{footsteps->guid(), 2}, {sfx->guid(), 8}}));
+
+    ASSERT_TRUE(manager().moveItem(footsteps, music));
+    EXPECT_EQ(pools(step, pc), (Chain{{footsteps->guid(), 4}}));
+}
+
+TEST_F(ProjectPlatformCommand, GlobalMaxVoiceInstancesArePerPlatformAndFollowUndoSaveAndDiscard)
+{
+    IPCServer server(nullptr, nullptr, CommandHost::Cli);
+    server.setProjectManager(&manager());
+    server.setAppState(IPCServer::AppState::Ready);
+    ASSERT_TRUE(ActionManager::instance().execute("create_project_platform",
+        {{"name", "Handheld"}, {"base_platform", "Windows"}}, ActionSource::IPC).success);
+    const auto desktop = Platforms::idString(project().platforms.front().id);
+    const auto handheld = Platforms::idString(project().platforms.back().id);
+    ASSERT_TRUE(manager().saveProject());
+    undo().clear();
+
+    const auto values = [&] {
+        return server.dispatchCommand("get_project_info", {}).value("result").toObject()
+            .value("global_max_voice_instances").toObject();
+    };
+    const auto edit = [&](const QString& platform, const QJsonValue& instances) {
+        return server.dispatchCommand("set_global_max_voice_instances",
+            {{"platform_id", platform}, {"max_voice_instances", instances}}).value("status") == "ok";
+    };
+    const QJsonObject initial{{desktop, 256}, {handheld, 256}};
+    EXPECT_EQ(values(), initial);
+    EXPECT_TRUE(edit(desktop, 256));
+    EXPECT_EQ(undo().undoStack()->count(), 0);
+    EXPECT_FALSE(manager().hasUnsavedChanges());
+
+    const auto untouched = authoredState();
+    ASSERT_TRUE(edit(desktop, 1000));
+    ASSERT_TRUE(edit(handheld, 24));
+    const QJsonObject changed{{desktop, 1000}, {handheld, 24}};
+    EXPECT_EQ(values(), changed);
+    EXPECT_TRUE(manager().hasUnsavedChanges());
+    for (const auto& invalid : {QJsonValue(0), QJsonValue(1001), QJsonValue(1.5), QJsonValue("24"), QJsonValue()})
+        EXPECT_FALSE(edit(desktop, invalid));
+    EXPECT_FALSE(edit(Platforms::idString(QUuid::createUuid()), 24));
+    EXPECT_FALSE(ActionManager::instance().findAction("set_global_max_voice_instances")
+        ->handler({{"platform_id", desktop}}).success);
+    EXPECT_EQ(values(), changed);
+    EXPECT_EQ(undo().undoStack()->count(), 2);
+
+    ASSERT_TRUE(undo().undo());
+    ASSERT_TRUE(undo().undo());
+    EXPECT_EQ(authoredState(), untouched);
+    EXPECT_FALSE(manager().hasUnsavedChanges());
+    ASSERT_TRUE(undo().redo());
+    ASSERT_TRUE(undo().redo());
+    EXPECT_EQ(values(), changed);
+    {
+        UndoCommand batch("Batch");
+        ASSERT_TRUE(ActionManager::instance().execute("set_global_max_voice_instances",
+            {{"platform_id", desktop}, {"max_voice_instances", 7}}, ActionSource::GUI, nullptr, &batch).success);
+        EXPECT_EQ(undo().undoStack()->count(), 2);
+        batch.undo();
+        EXPECT_EQ(values(), changed);
+    }
+    reopen();
+    EXPECT_EQ(values(), changed);
+
+    ASSERT_TRUE(edit(desktop, 32));
+    const auto path = project().projectPath;
+    ASSERT_TRUE(manager().closeProject());
+    auto discarded = ProjectManager::prepareProject(path);
+    ASSERT_NE(discarded.project, nullptr) << discarded.error.toStdString();
+    ASSERT_TRUE(manager().commitPreparedProject(std::move(discarded)));
+    EXPECT_EQ(values(), changed);
+
+    ASSERT_TRUE(edit(desktop, 32));
+    QString error;
+    ASSERT_TRUE(QDir(directory.path()).mkpath("Copy"));
+    ASSERT_TRUE(manager().saveProjectAs(directory.filePath("Copy/Copy.hsp"), &error)) << error.toStdString();
+    EXPECT_NE(project().projectPath, path);
+    reopen();
+    EXPECT_EQ(values(), (QJsonObject{{desktop, 32}, {handheld, 24}}));
 }
 
 TEST_F(ProjectPlatformCommand, ConversionBatchEditsRejectStaleMembersWithoutPartialWrites)
@@ -279,7 +509,7 @@ TEST_F(ProjectPlatformCommand, PlatformMembershipEditsRoundTripAllAuthoredOwners
     ASSERT_TRUE(create.success) << create.errorMessage.toStdString();
     QString error;
     ASSERT_TRUE(Platforms::validateProject(project(), &error)) << error.toStdString();
-    const auto created = authoredState();
+    auto created = authoredState();
     EXPECT_NE(created, initial);
     ASSERT_TRUE(undo().undo());
     EXPECT_EQ(authoredState(), initial);
@@ -287,6 +517,13 @@ TEST_F(ProjectPlatformCommand, PlatformMembershipEditsRoundTripAllAuthoredOwners
     EXPECT_EQ(authoredState(), created);
 
     const auto platform = create.data.value("platform_id");
+    ASSERT_TRUE(ActionManager::instance().execute("set_item_property",
+        {{"id", layer->guid().toString(QUuid::WithoutBraces)}, {"property", "voiceLimitEnabled"}, {"value", true},
+         {"platform_ids", QJsonArray{platform}}}, ActionSource::IPC).success);
+    EXPECT_EQ(project().globalMaxVoiceInstancesFor(QUuid(platform.toString())), 256);
+    ASSERT_TRUE(ActionManager::instance().execute("set_global_max_voice_instances",
+        {{"platform_id", platform}, {"max_voice_instances", 24}}, ActionSource::IPC).success);
+    created = authoredState();
     const auto changeBase = ActionManager::instance().execute("set_project_platform_base",
         {{"platform_id", platform}, {"base_platform", "Linux"}}, ActionSource::IPC);
     ASSERT_TRUE(changeBase.success) << changeBase.errorMessage.toStdString();
@@ -299,16 +536,24 @@ TEST_F(ProjectPlatformCommand, PlatformMembershipEditsRoundTripAllAuthoredOwners
     ASSERT_TRUE(undo().redo());
     EXPECT_EQ(authoredState(), changed);
 
+    QVector<int> announced;
+    const auto listener = QObject::connect(&manager(), &ProjectManager::globalMaxVoiceInstancesChanged,
+        [&](const QUuid& id, int instances) {
+            if (id == QUuid(platform.toString())) announced.append(instances);
+        });
     const auto remove = ActionManager::instance().execute("delete_project_platform",
         {{"platform_id", platform}}, ActionSource::IPC);
     ASSERT_TRUE(remove.success) << remove.errorMessage.toStdString();
     ASSERT_TRUE(Platforms::validateProject(project(), &error)) << error.toStdString();
     const auto removed = authoredState();
+    EXPECT_EQ(layer->platformOverrides.find(QUuid(platform.toString())), nullptr);
     ASSERT_TRUE(undo().undo());
     EXPECT_EQ(authoredState(), changed);
     ASSERT_TRUE(undo().redo());
     EXPECT_EQ(authoredState(), removed);
     ASSERT_TRUE(undo().undo());
+    QObject::disconnect(listener);
+    EXPECT_EQ(announced, (QVector<int>{256, 24, 256, 24}));
     reopen();
     EXPECT_EQ(authoredState(), changed);
 }

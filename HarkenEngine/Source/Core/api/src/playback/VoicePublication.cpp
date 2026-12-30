@@ -351,7 +351,8 @@ VnResult PreflightTimelineVoiceStart(
         return VN_NO_VOICE;
     }
     auto* musicInstall = harken::music::MusicInstallScope::Current();
-    if (install.streamed && !(musicInstall && musicInstall->Reservation()) &&
+    if (install.streamed && !engine.config.dynamicVoiceScheduling &&
+        !(musicInstall && musicInstall->Reservation()) &&
         !harken::DeferredStreamBatch::Current(engine.streams) &&
         engine.streams.FreeSlotCount() <= engine.pendingStreamReservations) {
         return VN_NO_STREAM;
@@ -648,9 +649,19 @@ TimelineVoiceInstallResult InstallTimelineVoiceStart(
         return result;
     }
     VnEmitterHandle emitter = 0;
+    std::uint64_t trigger = 0;
+    std::uint32_t step = UINT32_MAX;
+    bool inQueue = retainOriginalQueueSource || progressOccurrence != nullptr;
     for (const auto& start : engine.playableServices) {
-        if (parentInstance != 0 && start.ownerInstance == parentInstance && start.InvocationValid()) {
-            emitter = start.Invocation().invocationEmitter;
+        if (parentInstance != 0 && start.ownerInstance == parentInstance) {
+            inQueue |= start.queueMode;
+            if (!start.InvocationValid()) break;
+            const auto& invocation = start.Invocation();
+            emitter = invocation.invocationEmitter;
+            step = invocation.actionExecutionOrdinal;
+            harken::ActionFiringSnapshot firing{};
+            if (invocation.actionFiring && engine.actionFirings.Capture(invocation.actionFiring, &firing))
+                trigger = firing.acceptedLogicSequence;
             break;
         }
     }
@@ -713,6 +724,34 @@ TimelineVoiceInstallResult InstallTimelineVoiceStart(
     const auto* reservedMusic = musicInstall ? musicInstall->Reservation() : nullptr;
     auto* batch = install.streamed && prepareOnly && !reservedMusic
         ? harken::DeferredStreamBatch::Current(engine.streams) : nullptr;
+    const bool managed = engine.voices.Managed();
+    harken::VoiceRenderGrant provisional{0, managed};
+    harken::VoicePlayFacts policy{};
+    const bool ordinaryCandidate = engine.config.dynamicVoiceScheduling && !inQueue && !variableWeight &&
+        !variableWeightService && install.authoredDurationFrames == UINT64_MAX;
+    const bool canSchedule = ordinaryCandidate && !capturedVariables;
+    if (managed && install.streamed) {
+        // A captured variable read keeps its original start and seat proof.
+        // Its pitch may still change while the elapsed stream is detached.
+        if (canSchedule || (ordinaryCandidate && std::any_of(input.bindings.begin(), input.bindings.end(),
+                [](const auto& binding) { return binding.targetId == harken::kTargetVoicePitch; })))
+            policy.dynamicFrameLimit = streamFacts.dynamicFrameLimit;
+        policy.streamFileIndex = install.streamFileIndex;
+        policy.sourceSampleRate = streamFacts.sampleRate;
+        policy.basePitchRatio = install.pitchRatio;
+        policy.resampleProfile = harken::SelectResampleProfile(streamFacts.sampleRate, engine.config.mixRate.SampleRate());
+        policy.canWaitForStream = !install.timelineResync && !parentGroup.Valid() &&
+            !musicInstall && install.authoredDurationFrames == UINT64_MAX && input.effects.empty();
+    }
+    if (managed) {
+        policy.SetElapsedPolicy(engine.config, install.streamed,
+            install.streamed ? streamFacts.frameCount : view.frames, musicInstall != nullptr,
+            parentGroup.Valid() || install.timelineResync ||
+                (install.streamed && install.authoredDurationFrames != UINT64_MAX),
+            !input.effects.empty());
+    }
+    provisional.dynamicVoice = canSchedule && policy.AllowsElapsedPark();
+    if (provisional.dynamicVoice) policy.view = view;
     const auto admit = [&](bool needsStream) noexcept -> VnResult {
         if (!engine.musicSession || engine.musicSession->trees.empty() ||
             (engine.config.automaticRenderVoices && !(install.streamed && engine.config.maxStreams))) return VN_OK;
@@ -721,7 +760,15 @@ TimelineVoiceInstallResult InstallTimelineVoiceStart(
         return CheckPostponedMusicCapacity(engine, CompletionFactsForVoice(engine, resolvedInput, view),
             startFrame, slot, musicInstall);
     };
-    if (!batch && !reservedMusic) {
+    if (provisional.dynamicVoice) {
+        // This publication takes one logical slot only. Physical admission
+        // uses the music commitments in force when a return is proposed.
+        const auto reserved = OutstandingMusicClaims(engine).voices;
+        if (reserved && engine.voices.AvailableSlotCount() <= reserved) {
+            result.status = VN_NO_VOICE;
+            return result;
+        }
+    } else if (!batch && !reservedMusic) {
         const auto admission = admit(install.streamed);
         if (admission != VN_OK) {
             result.status = admission;
@@ -793,8 +840,6 @@ TimelineVoiceInstallResult InstallTimelineVoiceStart(
     }
     // The initial effective volume is only known after staging the bindings
     // and spatial contribution. Keep this source private until that point.
-    const bool managed = engine.voices.Capacity() > engine.voices.RenderCapacity();
-    const harken::VoiceRenderGrant provisional{0, managed};
     VnVoiceHandle render = 0;
     std::uint32_t streamSlot = UINT32_MAX;
     std::uint64_t streamRingToken = 0;
@@ -828,6 +873,8 @@ TimelineVoiceInstallResult InstallTimelineVoiceStart(
         request.loopCount = install.loopCount;
         request.prebufferTargetFrames = prebufferFrames;
         request.pendingSlotReservations = engine.pendingStreamReservations;
+        if (!provisional.dynamicVoice && policy.dynamicFrameLimit && policy.AllowsElapsedPark())
+            request.dynamicWindowFrames = policy.DynamicWindowFrames(engine.config, install.pitchRatio);
         std::uint32_t musicFirstBlockFrames{};
         if (musicInstall && !reservedMusic) {
             const auto status = musicInstall->InitialBuffer(request, install.sourcePhase,
@@ -846,12 +893,15 @@ TimelineVoiceInstallResult InstallTimelineVoiceStart(
             }
         }
         harken::StreamManager::PreparedToken token;
-        harken::StreamManager::PreparedStream owned;
-        if (reservedMusic) {
-            // Take is one-shot. Keep the decoder private across voice-capacity
-            // retries so the next attempt can still consume the same proof.
-            play = engine.voices.HasFreeSlot()
-                ? musicInstall->Take(engine.streams, request, install.sourcePhase, owned) : VN_NO_VOICE;
+        harken::StreamManager::PreparedStream owned{};
+        if (provisional.dynamicVoice) {
+            // The logical start is independent of FIFO capacity. Only the
+            // selected generation will open a feed at its current cursor.
+            prebufferFrames = std::min(prebufferFrames, std::bit_ceil(engine.config.streamRingFrames));
+        } else if (reservedMusic) {
+            // A free source row or an enabled steal policy need not yield a seat.
+            // Keep the loan private until the actual voice preparation succeeds.
+            play = musicInstall->Borrow(engine.streams, request, install.sourcePhase, owned);
             // A private music loan already proved its exact source window.
             // A longer default startup buffer must not hold this gate again.
             if (play == VN_OK) prebufferFrames = std::min(prebufferFrames, owned.ring->ReadAvailable());
@@ -879,9 +929,13 @@ TimelineVoiceInstallResult InstallTimelineVoiceStart(
                 sourceSlot.slot, sourceSlot.generation, nullptr, install.outputBusVolumeDb, true,
                 install.spatializationMix, install.sourcePhase, prepareOwnedWeights, prepareTimelineCurves, provisional);
             if (play != VN_OK) {
-                if (!batch) (void)engine.streams.RetirePreparedSlot(owned.ring, owned.ringToken);
+                if (owned.ring && !batch && !reservedMusic)
+                    (void)engine.streams.RetirePreparedSlot(owned.ring, owned.ringToken);
+            } else if (provisional.dynamicVoice) {
+                if (!engine.voices.InitializeDynamicStream(render, engine.streams, install.streamFileIndex))
+                    play = VN_UNKNOWN_ID;
             } else if (!engine.voices.BindStreamRingToken(render, owned.ring, owned.ringToken)) {
-                // PlayStream transferred retirement responsibility to the voice.
+                // Cancelling this private voice preserves any borrowed ring.
                 play = VN_DEVICE_ERROR;
             } else if (install.timelineResync && engine.voices.EnableStreamResync(render)) {
                 TrackStreamResync(engine, render, install, streamFacts.sampleRate, prebufferFrames);
@@ -919,7 +973,7 @@ TimelineVoiceInstallResult InstallTimelineVoiceStart(
     (void)engine.voices.BindMonitorControl(render, engine.ledger.ArmMonitorControl(ledgerSlot, render));
     voicePreparation.routing.busIndex = bus.index;
     voicePreparation.routing.busGeneration = bus.generation;
-    if (install.streamed) {
+    if (streamRingToken) {
         voicePreparation.streamRing = engine.streams.RingOf(streamSlot);
         voicePreparation.streamRingToken = streamRingToken;
         voicePreparation.streamGeneration = static_cast<std::uint32_t>(streamRingToken >> 32);
@@ -927,6 +981,14 @@ TimelineVoiceInstallResult InstallTimelineVoiceStart(
     std::uint64_t installedExitMarkerSourceFrame = 0;
     if (harken::VoiceRenderContext* renderContext =
             engine.voices.Resolve(render)) {
+        auto& identity = renderContext->authoredVoice;
+        identity.sound = install.soundId;
+        identity.emitter = emitter == engine.emitters.DefaultState() ? 0 : emitter;
+        identity.trigger = trigger;
+        identity.step = step;
+        identity.keepClock = inQueue && !musicInstall &&
+            (install.loopCount != 0 || install.authoredDurationFrames != UINT64_MAX);
+        identity.expansion = engine.voices.Limits().Bind(render, identity.sound);
         renderContext->authoredSourceDeadlineFrame =
             pendingImmediateStart || install.authoredDurationFrames == UINT64_MAX
                 ? UINT64_MAX
@@ -1045,7 +1107,7 @@ TimelineVoiceInstallResult InstallTimelineVoiceStart(
         !engine.playbackPaths[renderSlot].PreparePath(input.pathRows.size(), input.sends.size()))
         return rollback(VN_BACKPRESSURE);
     engine.params.OnVoiceStarted(render, install.volumeDb, install.pitchRatio, emitter);
-    engine.voicePlayFacts[renderSlot] = {};
+    engine.voicePlayFacts[renderSlot] = policy;
     engine.voicePlayFacts[renderSlot].outputBusVolumeDb = install.outputBusVolumeDb;
     engine.params.SetApiDirect(render, harken::kTargetVoicePan, install.pan);
     engine.params.SetApiDirect(render, harken::kTargetVoiceWidth, install.spread);
@@ -1083,19 +1145,13 @@ TimelineVoiceInstallResult InstallTimelineVoiceStart(
                                  install.outputBusVolumeDb)) {
         return rollback(VN_INVALID_ARG);
     }
-    if (managed && install.streamed) {
-        auto& facts = engine.voicePlayFacts[renderSlot];
-        facts.streamFileIndex = install.streamFileIndex;
-        facts.canWaitForStream = !install.timelineResync && !parentGroup.Valid() &&
-            !musicInstall && install.authoredDurationFrames == UINT64_MAX &&
-            input.effects.empty();
-        engine.voices.SetStreamFile(render, install.streamFileIndex);
-    }
+    if (managed && install.streamed) engine.voices.SetStreamFile(render, install.streamFileIndex);
     if (managed && !ReserveTimelineRender(engine, render, ledgerSlot, resolvedVolumeDb,
             install.streamed, !install.streamed && !view.encoded && input.effects.empty(),
             (ordinarySound && !parentGroup.Valid() && !musicInstall &&
              install.authoredDurationFrames == UINT64_MAX) ||
-            (!pendingImmediateStart && startFrame % engine.config.blockFrames != 0))) {
+            (!pendingImmediateStart && startFrame % engine.config.blockFrames != 0),
+            inQueue && !pendingImmediateStart)) {
         engine.voices.NoteNoVoiceRefusal();
         return rollback(VN_NO_VOICE);
     }
@@ -1340,7 +1396,8 @@ TimelineVoiceInstallResult InstallTimelineVoiceStart(
         if (!engine.voices.BindCompletionProgress(
                 render, originalProgress,
                 *progressOccurrence,
-                completionPredicate.playbackFactsRevision)) {
+                completionPredicate.playbackFactsRevision,
+                completionPredicate.totalLogicalOutputFrames)) {
             return rollback(VN_NO_VOICE);
         }
         voicePreparation.completionProgress = originalProgress;
@@ -1356,11 +1413,14 @@ TimelineVoiceInstallResult InstallTimelineVoiceStart(
         return rollback(VN_NO_VOICE);
     }
     voicePreparation.originalRelease = releaseObserver;
-    // A direct Sound can otherwise finish solely through its lifetime
-    // observer. A possible terminal steal also needs the immutable source
-    // outcome, independent of notifications and development monitoring.
-    if (managed && engine.config.voiceStealPolicy && resourceService == nullptr && ordinarySound &&
-        (!engine.config.audibilityParkEnabled || !engine.voicePlayFacts[renderSlot].canVirtualize)) {
+    // Lifetime alone cannot distinguish natural completion from a terminal
+    // steal, a failed stream read, or a missed return deadline. Retain the
+    // original source outcome independently of notifications and monitoring.
+    const bool mayFailGrant = engine.voices.Limits().Enabled() ||
+        (managed && ((install.streamed && engine.voicePlayFacts[renderSlot].AllowsElapsedPark()) ||
+            (engine.config.voiceStealPolicy && (!engine.config.audibilityParkEnabled ||
+                                                !engine.voicePlayFacts[renderSlot].canVirtualize))));
+    if (resourceService == nullptr && ordinarySound && mayFailGrant) {
         resourceService = engine.ResolvePlayableService(directSoundPreparationOwner->identity,
             directSoundPreparationOwner->ownerInstance, directSoundPreparationOwner->ownerEpoch);
         if (!resourceService) return rollback(VN_NO_VOICE);
@@ -1576,17 +1636,18 @@ TimelineVoiceInstallResult InstallTimelineVoiceStart(
              ++effect) {
             preparedOut->effectOwnershipHeld[effect] = true;
         }
-        if (!deferInheritedStop &&
+        const bool stopRefused = !deferInheritedStop &&
             (std::exchange(engine.forceTimelineInheritedStopPreparationRefusalForTest, false) ||
              !PrepareInheritedAuthoredStop(engine, playableRoot, startFrame,
-                 parentGroup.decision, *preparedOut))) {
-            if (!CancelPreparedTimelineVoiceStart(engine, preparedOut)) {
-engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
-            }
-            result.status = VN_BACKPRESSURE;
+                 parentGroup.decision, *preparedOut));
+        const auto admission = stopRefused ? VN_BACKPRESSURE :
+            musicInstall ? musicInstall->Commit(render) : VN_OK;
+        if (admission != VN_OK) {
+            if (!CancelPreparedTimelineVoiceStart(engine, preparedOut))
+                engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
+            result.status = admission;
             return result;
         }
-        if (musicInstall) musicInstall->Bound(render);
         if (engine.timelineVoicePreparedHookForTest != nullptr)
             engine.timelineVoicePreparedHookForTest(engine, *preparedOut, engine.timelineVoicePreparedContextForTest);
     } else {

@@ -36,6 +36,7 @@ public:
     QString resourceFingerprint(const QString& relativePackPath) const;
     std::optional<QJsonArray> mediaResults(const QString& relativePackPath) const;
     void setResourceFingerprint(const QString& relativePackPath, const QString& fingerprint);
+    void discardInputs(const QString& relativePackPath);
     void prune() const;
 
 private:
@@ -62,6 +63,7 @@ private:
     QMap<QString, QJsonObject> externalByPack_;
     QMap<QString, PackResidentMedia> residentByPack_;
     QMap<QString, QString> resources_;
+    QSet<QString> discardedInputs_;
     mutable QHash<QString, bool> packMatches_;
     mutable QHash<QString, bool> packMetadataMatches_;
     mutable QHash<QString, bool> current_;

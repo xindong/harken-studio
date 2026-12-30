@@ -1,3 +1,4 @@
+#if HARKEN_NATIVE_DEVELOPMENT || (!HARKEN_NATIVE_RELEASE && (UNITY_EDITOR || DEVELOPMENT_BUILD))
 using System;
 using System.Collections;
 using System.IO;
@@ -10,7 +11,11 @@ using UnityEngine.TestTools;
 
 public sealed class ManagedActionCompletionTests
 {
+#if (UNITY_IOS || UNITY_VISIONOS || UNITY_TVOS) && !UNITY_EDITOR
+    [DllImport("__Internal", CallingConvention = CallingConvention.Cdecl)]
+#else
     [DllImport("HarkenEngineDev", CallingConvention = CallingConvention.Cdecl)]
+#endif
     private static extern void VnPreview_PumpNullMixer(uint blocks);
 
     private string PackRoot => Path.Combine(Application.streamingAssetsPath, "D1");
@@ -22,6 +27,8 @@ public sealed class ManagedActionCompletionTests
     [UnitySetUp]
     public IEnumerator SetUp()
     {
+        Assert.IsTrue(File.Exists(Path.Combine(PackRoot, "Init.bytes")),
+            "Run HarkenIntegration/Test/UnityPlayMode/prepare_fixture.py for this project before testing.");
         var host = new GameObject("ManagedActionCompletionTests");
         host.SetActive(false);
         runtime = host.AddComponent<HarkenAudioSystem>();
@@ -47,6 +54,7 @@ public sealed class ManagedActionCompletionTests
     [UnityTearDown]
     public IEnumerator TearDown()
     {
+        if (!runtime) yield break;
         runtime.ShutdownRuntime();
         UnityEngine.Object.Destroy(runtime.gameObject);
         yield return null;
@@ -58,7 +66,7 @@ public sealed class ManagedActionCompletionTests
         return firing;
     }
 
-    // Withhold Update long enough to miss the 1200 ms deadlines. Never poll the firing before collection.
+    // Withhold Update long enough to miss the fixture's 500 ms deadlines. Never poll the firing before collection.
     private static void DriveToCompletion()
     {
         VnPreview_PumpNullMixer(460);
@@ -206,3 +214,4 @@ public sealed class ManagedActionCompletionTests
         Assert.AreEqual(0L, allocated);
     }
 }
+#endif

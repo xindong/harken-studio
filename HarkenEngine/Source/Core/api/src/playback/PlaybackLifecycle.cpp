@@ -350,11 +350,15 @@ RowStep ReconcilePlaybackLifecycle(PlaybackVisit& visit) noexcept {
         const bool filedAction = row.phase == harken::EnginePlayableStartPhase::Filed &&
             row.controlReason == harken::PlayableControlReason::None &&
             row.InvocationValid() && row.Invocation().actionFiring != 0;
-        // A prior pass can acknowledge the arm but stop publication at an
-        // earlier source. Keep the request with the live transaction.
+        // Reissue the same request after an earlier source blocked publication.
+        // A standalone Sound still needs its full request when that blocker clears.
         if (filedAction && observedAudioSequence <= row.startFrame / blockFrames &&
-            row.startFrame >= engine.timelinePool.PublishCutoffFrame())
-            visit.requirePublication(row.startFrame);
+            row.startFrame >= engine.timelinePool.PublishCutoffFrame()) {
+            if (IsOrdinaryContainerStart(row))
+                visit.requireRollingPublication(row.startFrame - row.startFrame % blockFrames);
+            else
+                visit.requirePublication(row.startFrame);
+        }
         const bool expiredUnstartedAction = filedAction &&
             observedAudioSequence > row.startFrame / blockFrames &&
             CaptureOrdinaryUnpublishedStartProof(engine, row);

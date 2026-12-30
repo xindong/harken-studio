@@ -936,6 +936,7 @@ ProjectManager::ProjectManager(QObject* parent)
     connect(this, &ProjectManager::packBuildOutputDirChanged, this, notifySaveState);
     connect(this, &ProjectManager::projectPublishSettingsChanged, this, notifySaveState);
     connect(this, &ProjectManager::defaultConversionChanged, this, notifySaveState);
+    connect(this, &ProjectManager::globalMaxVoiceInstancesChanged, this, notifySaveState);
     connect(this, &ProjectManager::targetPlatformsChanged, this, notifySaveState);
     connect(this, &ProjectManager::projectLanguagesChanged, this, notifySaveState);
     connect(this, &ProjectManager::projectOpened, this, notifySaveState);
@@ -1385,6 +1386,16 @@ bool ProjectManager::setDefaultConversion(const ProjectPlatformId& platform, con
         [apply, guid] { apply(guid); }, 0, nullptr,
         [this, lease] { return lease.lock() == m_currentProject; }, {}, true));
     return true;
+}
+
+void ProjectManager::setGlobalMaxVoiceInstancesInternal(const ProjectPlatformId& platform, int instances)
+{
+    if (!m_currentProject || m_currentProject->globalMaxVoiceInstancesFor(platform) == instances) return;
+    if (instances == VoiceLimitSemantics::kDefaultGlobalInstances)
+        m_currentProject->globalMaxVoiceInstances.remove(platform);
+    else
+        m_currentProject->globalMaxVoiceInstances.insert(platform, instances);
+    emit globalMaxVoiceInstancesChanged(platform, instances);
 }
 
 void ProjectManager::setProjectPlatformsInternal(const QVector<ProjectPlatform>& value)

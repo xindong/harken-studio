@@ -79,7 +79,6 @@ namespace Harken.Unity
         private bool initPackConfigured;
         [SerializeField, HideInInspector] private bool nullDevice;
         [SerializeField] private bool persistAcrossScenes = true;
-        [SerializeField, HideInInspector] private uint maxVoices = 32;
         [SerializeField, HideInInspector] private bool suppressUnityAudio;
         [SerializeField] private bool shutdownWhenDisabled;
         [SerializeField, HideInInspector] private bool unityAudioCaptured;
@@ -696,7 +695,7 @@ namespace Harken.Unity
                     return CompleteSessionStartup(VnResult.VN_INVALID_ARG, string.Empty);
                 }
 #endif
-                return StartPackDirectory(platformRoot, settings, outputTicket);
+                return StartPackDirectory(platformRoot, outputTicket);
             }
             finally { starting = false; }
         }
@@ -709,8 +708,7 @@ namespace Harken.Unity
             return StartPackDirectory(platformRoot);
         }
 
-        private VnResult StartPackDirectory(string platformRoot, HarkenProjectSettings settings = null,
-            ulong outputTicket = 0)
+        private VnResult StartPackDirectory(string platformRoot, ulong outputTicket = 0)
         {
             if (!MatchesConfiguredInit("Init.bytes"))
             {
@@ -722,7 +720,7 @@ namespace Harken.Unity
                 LastStartupError = "A Pack directory starts with Init only. Preload Actions by name with Session.PrepareActions.";
                 return CompleteSessionStartup(VnResult.VN_INVALID_ARG, string.Empty);
             }
-            VnResult result = CreateStartupConfig(out VnConfig config, settings);
+            VnResult result = CreateStartupConfig(out VnConfig config);
             if (result != VnResult.VN_OK) return CompleteSessionStartup(result, platformRoot);
             result = PackBootstrap.StartDirectory(platformRoot, language, ref config, out session, outputTicket);
             if (result == VnResult.VN_CONTENT_NOT_LOADED && session == null)
@@ -744,10 +742,9 @@ namespace Harken.Unity
             return config;
         }
 
-        private VnResult CreateStartupConfig(out VnConfig config, HarkenProjectSettings settings = null)
+        private VnResult CreateStartupConfig(out VnConfig config)
         {
             config = CreateOutputConfig();
-            HarkenProjectSettings.ApplyStartupCapacity(ref config, settings);
             try
             {
                 managedFirings = new ManagedFiringTable();

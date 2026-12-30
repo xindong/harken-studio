@@ -3132,7 +3132,8 @@ bool BindPreparedQueueLeafCompletionProgress(harken::Engine& engine,
     voice.completionProgressBound = true;
     auto* originalProgress = engine.timelineOccurrences.CompletionProgressOf(occurrence);
     if (!engine.voices.BindCompletionProgress(voice.renderHandle,
-            originalProgress, occurrence, facts.playbackFactsRevision)) return false;
+            originalProgress, occurrence, facts.playbackFactsRevision,
+            predicate.totalLogicalOutputFrames)) return false;
     voice.voicePreparation.completionProgress = originalProgress;
     voice.voicePreparation.completionOccurrence = occurrence;
     voice.voicePreparation.completionRenderGeneration = facts.renderGeneration;

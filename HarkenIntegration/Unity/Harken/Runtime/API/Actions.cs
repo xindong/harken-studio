@@ -69,6 +69,7 @@ namespace Harken
         /// Controls all music roots of a live firing. Positions are mix frames relative
         /// to Entry, negative in the pickup. A seek before the content goes to its start.
         /// Query again to observe completion or an asynchronous error.
+        /// Returns VN_CAPABILITY_UNAVAILABLE if the native library lacks music control.
         /// </summary>
         public VnResult ControlMusic(VnMusicActionCommand command,
             out VnMusicActionStatusV1 status, long positionFrame = 0)
@@ -80,7 +81,8 @@ namespace Harken
             desc.positionFrame = positionFrame;
             status = default;
             status.structSize = MusicStatusSize;
-            return HarkenNative.Vn_ControlMusicAction(in desc, ref status);
+            try { return HarkenNative.Vn_ControlMusicAction(in desc, ref status); }
+            catch (EntryPointNotFoundException) { return VnResult.VN_CAPABILITY_UNAVAILABLE; }
         }
 
         public VnResult Query(out VnActionFiringInfo info)

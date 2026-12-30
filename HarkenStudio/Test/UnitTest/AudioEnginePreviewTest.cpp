@@ -123,6 +123,7 @@ makeValidCurrentWorldRequest()
     request->compileTargetProfile =
         harken::studio::CompileTargetProfileCatalog::resolve(targetProject);
     request->project.identityIndex = request->identityIndex;
+    request->voiceLimits.platformId = harken::studio::createObjectId();
     request->project.compileTargetProfile = request->compileTargetProfile;
     harken::studio::bus_compiler::BusCompilerInputV1 busInput;
     busInput.identityIndex = request->identityIndex;
@@ -524,7 +525,6 @@ protected:
         harken::studio::bridge::EngineSessionConfig config;
         config.sampleRate = 48000;
         config.bufferSize = 64;
-        config.maxVoices = 16;
         config.deviceMode = harken::studio::bridge::EngineDeviceMode::Null;
         ASSERT_TRUE(engine.initialize(config));
         ASSERT_TRUE(engine.startOutput());
@@ -1081,6 +1081,100 @@ TEST_F(AuditionLifecycleTest, SilentScheduledTreesRemainControllableUntilTheyRea
     EXPECT_FLOAT_EQ(pump(2000), 0.0f);
 }
 
+namespace {
+
+harken::studio::VoiceLimit& ownLimit(harken::studio::ProjectItem& item)
+{
+    return item.comp<harken::studio::VMixNode>()->voiceLimit;
+}
+
+}
+
+TEST_F(AuditionLifecycleTest, VoiceLimitsFollowAuthoringAndReportEachLimitedVoice)
+{
+    using harken::studio::VoiceLimit;
+    using harken::studio::VoiceLimitBehavior;
+    using harken::studio::VoiceLimitScope;
+    makeLooping();
+    auto* project = projects.currentProject();
+    const auto platform = harken::studio::PlatformContextService::instance().context().primary;
+    QStringList limited;
+    int errors = 0;
+    QObject::connect(&engine, &harken::studio::AudioEngine::voiceLimited, &audition,
+                     [&](const QString& message) { limited.append(message); });
+    QObject::connect(&engine, &harken::studio::AudioEngine::execErrorOccurred, &audition,
+                     [&] { ++errors; });
+    const auto edit = [&](harken::studio::ProjectItem* item, const VoiceLimit& limit) {
+        ownLimit(*item) = limit;
+        projects.itemPropertyChanged(item, QStringLiteral("voiceLimit"), nullptr);
+        ASSERT_TRUE(serviceUntilCurrentWorldReady(engine));
+    };
+    const auto play = [&] {
+        const auto result = engine.playByNameDetailed(QStringLiteral("Play_Good"));
+        EXPECT_EQ(result.engineResult, harken::studio::bridge::kEngineOk);
+        pump(16);
+        ASSERT_TRUE(QMetaObject::invokeMethod(&engine, "onMonitorTimer", Qt::DirectConnection));
+    };
+    const auto stop = [&] {
+        engine.stopAll(0.0f);
+        pump(32);
+        ASSERT_TRUE(QMetaObject::invokeMethod(&engine, "onMonitorTimer", Qt::DirectConnection));
+        ASSERT_EQ(engine.activeVoiceCount(), 0);
+        limited.clear();
+    };
+
+    edit(layer, {true, 2});
+    for (int i = 0; i < 3; ++i) play();
+    EXPECT_EQ(engine.activeVoiceCount(), 2);
+    ASSERT_EQ(limited.size(), 1);
+    EXPECT_TRUE(limited.front().contains(project->itemPath(sounds[0])));
+    EXPECT_TRUE(limited.front().contains(QStringLiteral("'%1'").arg(project->itemPath(layer))));
+
+    edit(layer, {true, 3});
+    play();
+    EXPECT_EQ(engine.activeVoiceCount(), 3);
+    EXPECT_EQ(limited.size(), 1);
+
+    stop();
+    edit(sounds[0], {true, 1, VoiceLimitScope::PerEmitter, VoiceLimitBehavior::StopOldest});
+    play();
+    play();
+    EXPECT_EQ(engine.activeVoiceCount(), 1);
+    ASSERT_EQ(limited.size(), 1);
+    EXPECT_TRUE(limited.front().contains(QStringLiteral("was stopped")));
+
+    stop();
+    edit(sounds[0], {});
+    edit(layer, {});
+    projects.setGlobalMaxVoiceInstancesInternal(platform, 1);
+    ASSERT_TRUE(serviceUntilCurrentWorldReady(engine));
+    play();
+    play();
+    EXPECT_EQ(engine.activeVoiceCount(), 1);
+    ASSERT_EQ(limited.size(), 1);
+    EXPECT_TRUE(limited.front().contains(
+        harken::studio::ProjectPlatformSemantics::find(project->platforms, platform)->name));
+    EXPECT_EQ(errors, 0);
+}
+
+TEST_F(AuditionLifecycleTest, RawSourcePlaybackIsNeitherLimitedNorCounted)
+{
+    const auto platform = harken::studio::PlatformContextService::instance().context().primary;
+    projects.setGlobalMaxVoiceInstancesInternal(platform, 1);
+    ASSERT_TRUE(serviceUntilCurrentWorldReady(engine));
+    for (int i = 0; i < 2; ++i) {
+        const auto rawSound = engine.mintRawPcmSoundId();
+        ASSERT_EQ(engine.registerRawPcmSlice(rawSound, std::vector<float>(48000, 0.25f), 1, 48000, 0, 48000, true).result,
+            harken::studio::bridge::kEngineOk);
+        ASSERT_NE(engine.playRawPcm(rawSound, true), 0u);
+    }
+    ASSERT_EQ(engine.playByNameDetailed(QStringLiteral("Play_Good")).engineResult,
+        harken::studio::bridge::kEngineOk);
+    pump(16);
+    ASSERT_TRUE(QMetaObject::invokeMethod(&engine, "onMonitorTimer", Qt::DirectConnection));
+    EXPECT_EQ(engine.activeVoiceCount(), 3);
+}
+
 TEST_F(AuditionLifecycleTest, PartsAreRefusedInFavorOfTheirSegment)
 {
     using Type = harken::studio::ProjectItem::Type;
@@ -1428,7 +1522,6 @@ TEST_F(AuditionLifecycleTest, PendingStartsCannotCrossRuntimeOrProjectSessions)
         harken::studio::bridge::EngineSessionConfig config;
         config.sampleRate = 48000;
         config.bufferSize = 64;
-        config.maxVoices = 16;
         config.deviceMode = harken::studio::bridge::EngineDeviceMode::Null;
         ASSERT_TRUE(engine.initialize(config));
         ASSERT_TRUE(engine.startOutput());
@@ -1850,7 +1943,6 @@ protected:
         harken::studio::bridge::EngineSessionConfig config;
         config.sampleRate = 48000;
         config.bufferSize = 64;
-        config.maxVoices = 16;
         config.deviceMode = harken::studio::bridge::EngineDeviceMode::Null;
         ASSERT_TRUE(engine.initialize(config));
         ASSERT_TRUE(engine.startOutput());

@@ -119,6 +119,7 @@ public:
         std::shared_ptr<CurrentWorldBodyImage> body;
         ContainerWorldInstallViewV1 view{};
         std::vector<VnObjectId> residentSounds;
+        std::shared_ptr<const VoiceLimitImage> voiceLimits;
         std::shared_ptr<const std::vector<PackVoiceBinding>> voiceBindings;
         std::uint64_t definitionBytes = 0;
         std::vector<PackDependencyEdge> dependencyEdges;
@@ -202,6 +203,7 @@ public:
         std::shared_ptr<CurrentWorldBodyImage> body;
         ContainerWorldInstallViewV1 view{};
         std::vector<VnObjectId> residentSounds;
+        std::shared_ptr<const VoiceLimitImage> voiceLimits;
         std::shared_ptr<const std::vector<PackVoiceBinding>> voiceBindings;
         std::uint64_t definitionBytes = 0;
         std::vector<PackDependencyEdge> dependencyEdges;

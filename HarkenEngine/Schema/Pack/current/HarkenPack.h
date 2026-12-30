@@ -7,6 +7,7 @@
 #include "PackBus.h"
 #include "PackBinding.h"
 #include "PackVoiceRecipe.h"
+#include "PackVoiceLimits.h"
 #include "PackContainer.h"
 #include "PackVariable.h"
 #include "PackWorldBody.h"

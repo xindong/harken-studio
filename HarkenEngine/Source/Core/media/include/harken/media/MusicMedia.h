@@ -114,9 +114,11 @@ public:
     VnResult InitialBuffer(StreamManager::ReplacementRequest& request, ExactSourcePhase phase,
                            std::uint64_t sourceFrames, const EngineConfig& config,
                            const StreamManager& streams, std::uint32_t& firstBlockFrames) const noexcept;
-    VnResult Take(StreamManager& streams, const StreamManager::ReplacementRequest& request,
-                  ExactSourcePhase phase, StreamManager::PreparedStream& out) noexcept;
-    void Bound(VnVoiceHandle render) noexcept;
+    // A refused private voice leaves the exact decoded prefix with the leaf.
+    VnResult Borrow(StreamManager& streams, const StreamManager::ReplacementRequest& request,
+                    ExactSourcePhase phase, StreamManager::PreparedStream& out) noexcept;
+    static bool Borrowed(const StreamRing* ring) noexcept;
+    VnResult Commit(VnVoiceHandle render) noexcept;
 private:
     MusicInstallScope* previous_{};
     MusicMediaReservation* reservation_{};
@@ -124,7 +126,8 @@ private:
     MusicAudioBinding* binding_{};
     double sourcePerOutput_{};
     std::uint64_t mixEnd_{};
-    bool taken_{}, bound_{};
+    StreamManager::PreparedStream borrowed_{};
+    bool bound_{};
 };
 
 } // namespace harken::music

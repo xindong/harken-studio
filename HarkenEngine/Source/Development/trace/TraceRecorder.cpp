@@ -1303,6 +1303,24 @@ TraceCallScribe& TraceCallScribe::U64(std::uint64_t value) noexcept {
     return *this;
 }
 
+TraceCallScribe& TraceCallScribe::FiringOutput(VnActionFiringHandle firing) noexcept {
+    U64(firing);
+    if (!m_recorder || !m_recorder->Active() || !firing) return *this;
+    detail::LogicAllocCallScope recordingAllocation;
+    try {
+        if (TraceRecorderFaultForTests() == TraceRecorderFault::HandleStorage)
+            throw std::bad_alloc{};
+        m_recorder->m_firingOutputs.insert(firing);
+    } catch (...) {
+        m_recorder->FailTrace();
+    }
+    return *this;
+}
+
+bool TraceCallScribe::HasFiringOutput(VnActionFiringHandle firing) const noexcept {
+    return m_recorder && m_recorder->m_firingOutputs.contains(firing);
+}
+
 TraceCallScribe& TraceCallScribe::F32(float value) noexcept {
     std::uint32_t bits = 0;
     static_assert(sizeof bits == sizeof value);

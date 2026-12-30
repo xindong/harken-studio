@@ -173,6 +173,11 @@ void ProjectManager::initializeRuntimeSync()
             }
         }
     });
+    connect(this, &ProjectManager::globalMaxVoiceInstancesChanged, this,
+            [](const ProjectPlatformId& platform) {
+        if (platform == PlatformContextService::instance().context().primary)
+            AudioEngine::instance().runtimeSyncCoordinator().markCurrentWorldMutation();
+    });
     connect(&audioEngine.runtimeSyncCoordinator(),
             &RuntimeSyncCoordinator::barrierChanged,
             this, &ProjectManager::finishRuntimeCloseIfReady,

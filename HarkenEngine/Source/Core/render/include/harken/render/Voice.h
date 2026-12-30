@@ -240,6 +240,27 @@ struct VoiceEventSpan {
     VoiceTimelineEvent events[kTimelineMaxCombinedEventsPerVoiceQuantum]{};
 };
 
+// Stays with one physical source generation. Only the coordinator writes
+// order and retired, including during quiet parking or a pressure handoff.
+struct AuthoredVoice {
+    VnSoundId sound{};
+    VnEmitterHandle emitter{};
+    std::uint64_t trigger{};
+    std::uint64_t expansion{};
+    std::uint64_t predictedFrames{};
+    std::uint64_t order{};
+    std::uint32_t step{};
+    bool retired{};
+    bool limited{};
+    bool keepClock{};
+    bool selected{};
+};
+
+// A provisional timeline start can inherit a real vacancy. Only the
+// audio coordinator stages that exchange, and only a committed block
+// changes the backing of a published start.
+enum class VoiceStartSeat : std::uint8_t { None, Provisional, Granted, InheritOnCommit };
+
 struct VoiceRenderContext {
     // Keep authoritative block eligibility state together; all owners and checks remain unchanged.
     StreamRing* streamRing = nullptr;
@@ -559,14 +580,30 @@ struct VoiceRenderContext {
     // rendered block. Rendering begins directly at this write position.
     std::uint32_t startOffsetFrames = 0;
     bool virtualized = false;
+    bool elapsedVirtual = false;
+    bool dynamicVoice = false;
+    std::uint64_t returnFramesLeft = UINT64_MAX;
+    bool returnTimedOut = false;
+    SourceTerminalKind detachedFailure = SourceTerminalKind::None;
+    AuthoredVoice authoredVoice{};
     bool playableOwned = false;
     bool reportedVirtual = false;
     bool plannedRender = false;
+    VoiceStartSeat startSeat = VoiceStartSeat::None;
+    std::uint32_t plannedSeat = UINT32_MAX;
     VnVoiceHandle terminalVictim = 0;
+    // After publication only the audio coordinator can pass an unused
+    // reservation to a waiting start. Eligibility itself never changes.
+    VnVoiceHandle yieldSource = 0;
+    // The incumbent can retire and its slot can be reused before our cut.
+    std::uint64_t yieldOrder = 0;
+    std::uint32_t yieldSeat = UINT32_MAX;
+    bool mayUseYield = false;
     bool displaced = false;
     bool waitingForRender = false;
     bool streamPressureWait = false;
     std::uint32_t renderUntil = UINT32_MAX;
+    std::uint32_t pendingStartOffset = UINT32_MAX;
     float* sharedPlaneBase = nullptr;
     bool firstBlock = true;
     bool timelineGated = false;
@@ -770,6 +807,7 @@ StageResult RenderVoiceBlock(VoiceRenderContext& ctx, BlockArena& arena,
 // drops this block's sends (ctx.cascade.tapReady stays false), matching the
 // pre-split fold. Records its verdict and buffers in ctx.cascade for the phases
 // below. `mixChannels` sizes the send tap.
+bool CanEndWithoutTail(const VoiceRenderContext& ctx) noexcept;
 std::uint32_t FirstRenderableOffset(const VoiceRenderContext& ctx,
                                     std::uint32_t blockFrames) noexcept;
 void FinishRenderHandoff(VoiceRenderContext& ctx, std::uint32_t blockFrames) noexcept;

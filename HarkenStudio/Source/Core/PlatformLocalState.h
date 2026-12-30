@@ -16,7 +16,7 @@ struct ProjectItem;
 
 struct PlatformLocalAddress
 {
-    enum class Kind { Property, Filter, GroupField, SourceActive, RowCell, EffectChain, Selections };
+    enum class Kind { Property, Filter, VoiceLimit, GroupField, SourceActive, RowCell, EffectChain, Selections };
 
     Kind kind = Kind::Property;
     QString field;

@@ -14,11 +14,13 @@ StreamVictimWaitResult TryWaitStreamVictim(
     harken::Engine& engine, VnVoiceHandle victim,
     VnVoiceHandle claimant);
 
+std::uint32_t AvailableUnclaimedRenders(const harken::Engine& engine) noexcept;
+bool HasUnclaimedRender(const harken::Engine& engine) noexcept;
 bool FindUnclaimedSource(harken::Engine& engine, harken::VoiceManager::FreeRender* out);
 
 bool ReserveTimelineRender(harken::Engine& engine, VnVoiceHandle source,
                            std::uint32_t ledgerSlot, float volumeDb, bool streamed,
-                           bool canVirtualize, bool canWaitForFade);
+                           bool canVirtualize, bool canWaitForFade, bool scheduledQueueItem);
 
 bool DecideRenderAdmission(
     harken::Engine& engine,

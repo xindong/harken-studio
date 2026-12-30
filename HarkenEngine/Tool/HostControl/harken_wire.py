@@ -124,7 +124,9 @@ TABLE_JSON = r'''
           "maxActionFirings",
           "maxCatalogEntries",
           "maxActionCooldownRows",
-          "scheduleLeadBlocks"
+          "scheduleLeadBlocks",
+          "elapsedVoiceParkEnabled",
+          "maxLogicalVoices"
         ],
         "missingFields": "engine-defaults",
         "unknownSize": "reject"
@@ -1238,6 +1240,22 @@ TABLE_JSON = r'''
         [
           "maxTransactionSpanFrames",
           "u64"
+        ],
+        [
+          "elapsedVoiceParkEnabled",
+          "u32"
+        ],
+        [
+          "streamReturnWindowFrames",
+          "u32"
+        ],
+        [
+          "maxLogicalVoices",
+          "u32"
+        ],
+        [
+          "reserved14",
+          "u32"
         ]
       ]
     },
@@ -9110,6 +9128,83 @@ TABLE_JSON = r'''
           }
         ]
       ]
+    },
+    "VnVoiceLimitEventV1": {
+      "fields": [
+        [
+          "soundId",
+          {
+            "struct": "VnObjectId"
+          }
+        ],
+        [
+          "limitId",
+          {
+            "struct": "VnObjectId"
+          }
+        ],
+        [
+          "emitter",
+          "u64"
+        ],
+        [
+          "instance",
+          "u64"
+        ],
+        [
+          "order",
+          "u64"
+        ],
+        [
+          "blockIndex",
+          "u64"
+        ],
+        [
+          "offsetFrames",
+          "u32"
+        ],
+        [
+          "behavior",
+          "u32"
+        ],
+        [
+          "scope",
+          "u32"
+        ],
+        [
+          "maxInstances",
+          "u32"
+        ]
+      ]
+    },
+    "VnPreviewProjectDescV5": {
+      "fields": [
+        [
+          "base",
+          {
+            "struct": "VnPreviewProjectDescV4"
+          }
+        ],
+        [
+          "voiceLimits",
+          {
+            "ptr": "opaque",
+            "ctype": "const uint8_t*"
+          }
+        ],
+        [
+          "voiceLimitBytes",
+          "u64"
+        ],
+        [
+          "voiceLimitVintage",
+          "u32"
+        ],
+        [
+          "reserved0",
+          "u32"
+        ]
+      ]
     }
   },
   "functions": [
@@ -12924,6 +13019,52 @@ TABLE_JSON = r'''
       ]
     },
     {
+      "name": "Vn_DrainVoiceLimitEvents",
+      "params": [
+        {
+          "name": "events",
+          "ctype": "VnVoiceLimitEventV1*",
+          "wire": "outrows",
+          "type": "VnVoiceLimitEventV1",
+          "capacityParam": "capacity"
+        },
+        {
+          "name": "capacity",
+          "ctype": "uint32_t",
+          "wire": "u32"
+        },
+        {
+          "name": "outCount",
+          "ctype": "uint32_t*",
+          "wire": "outu32"
+        },
+        {
+          "name": "outDropped",
+          "ctype": "uint64_t*",
+          "wire": "out"
+        }
+      ],
+      "note": "Logic-thread single-consumer diagnostics. No remote opcode."
+    },
+    {
+      "name": "VnPreview_PrepareProjectV5",
+      "note": "Development preview; process-local, no remote opcode.",
+      "returnType": "VnPreviewPrepareStatus",
+      "params": [
+        {
+          "name": "desc",
+          "ctype": "const VnPreviewProjectDescV5*",
+          "wire": "desc",
+          "type": "VnPreviewProjectDescV5"
+        },
+        {
+          "name": "outHandle",
+          "ctype": "VnPreviewProjectHandle*",
+          "wire": "out"
+        }
+      ]
+    },
+    {
       "opcode": 200,
       "name": "Vn_PostActionAtPosition",
       "policy": "mirror",
@@ -14396,7 +14537,7 @@ TABLE_JSON = r'''
       },
       "VN_ABI_VERSION_MINOR": {
         "type": "u32",
-        "value": 0
+        "value": 3
       },
       "VN_EMITTER_CREATE_STATE_ONLY": {
         "type": "u32",
@@ -14876,6 +15017,26 @@ TABLE_JSON = r'''
       "VN_LOG_RUNTIME_RECREATE_REQUIRED": {
         "type": "u32",
         "value": 34
+      },
+      "VN_VOICE_LIMIT_REJECT_NEW": {
+        "type": "u32",
+        "value": 0
+      },
+      "VN_VOICE_LIMIT_STOP_OLDEST": {
+        "type": "u32",
+        "value": 1
+      },
+      "VN_VOICE_LIMIT_SCOPE_GLOBAL": {
+        "type": "u32",
+        "value": 0
+      },
+      "VN_VOICE_LIMIT_SCOPE_EMITTER": {
+        "type": "u32",
+        "value": 1
+      },
+      "VN_VOICE_LIMIT_SCOPE_PLATFORM": {
+        "type": "u32",
+        "value": 2
       }
     },
     "callbacks": {

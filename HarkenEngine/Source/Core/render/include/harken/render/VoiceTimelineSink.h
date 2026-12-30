@@ -30,8 +30,8 @@ public:
     VoiceTimelineSink(VoicePool& voices, TimelineArmTable& arms)
         : voices_(voices), arms_(arms), frontier_(voices, arms),
           laneFrontier_(voices, arms), immediate_(voices, arms) {
-        if (!plainResults_.Reserve(voices.Capacity() * 2u * kTimelineMaxEventsPerVoiceQuantum) ||
-            !pendingVariableStarts_.Reserve(voices.Capacity()) ||
+        if (!plainResults_.Reserve(voices.BackingCapacity() * 2u * kTimelineMaxEventsPerVoiceQuantum) ||
+            !pendingVariableStarts_.Reserve(voices.BackingCapacity()) ||
             !voices.AttachSlotStoragePreparation(slotStorageRegistration_, this,
                 [](void* context, std::uint32_t count) noexcept {
                     auto& sink = *static_cast<VoiceTimelineSink*>(context);

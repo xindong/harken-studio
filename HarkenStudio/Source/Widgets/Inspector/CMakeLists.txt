@@ -33,6 +33,7 @@ add_library(harken_editor_inspector STATIC
     PropertyEditorEngine.cpp
     PropertyEditorEngine.h
     PropertyEditorEngine_FieldGroups.cpp
+    PropertyEditorEngine_VoiceLimit.cpp
     FieldGroupInspectorView.h
     # Inspector unification S6: descriptor -> JSON schema dumper. Surviving
     # producer for the get_inspector_schema IPC (legacy schemaToJson() shape).
@@ -42,6 +43,7 @@ add_library(harken_editor_inspector STATIC
     SoundInspectorSchema.h
     ContentObjectSchemaRows.h
     EffectsFieldSchema.h
+    VoiceLimitFieldSchema.h
     EffectInspectorSchema.h
     # Action inspector S2: empty scalar schema (Action page = single
     # "steps" section provider on the Basic tab, no scalar fields).

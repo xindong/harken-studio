@@ -1066,6 +1066,10 @@ void MainWindow::setupAudioEngine()
     connect(&engine, &AudioEngine::logMessage, this, [this](int level, const QString& msg) {
         LogPanel::logEngineMessage(level, msg);
     }, Qt::QueuedConnection);
+    connect(&engine, &AudioEngine::voiceLimited, this, [this](const QString& message) {
+        setStatusMessage(message);
+        LogPanel::logInfo(LogCategory::Audio, message);
+    });
     
     startupTrace(QStringLiteral("MainWindow: before AudioEngine::initialize"));
     const bool engineInitialized = engine.initialize();

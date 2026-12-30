@@ -215,7 +215,7 @@ bool MixerLoop::PrepareBusBacking(std::uint32_t count) noexcept {
 }
 
 bool MixerLoop::PrepareVoiceBacking(std::uint32_t count) noexcept {
-    if (count > m_voices.Capacity()) return false;
+    if (count > m_voices.BackingCapacity()) return false;
     if (!m_buses.HasAcceptedActivity() && !PrepareBusBacking(m_buses.BusCount())) return false;
     // A timed-out worker batch keeps its span; subsequent blocks use the second allowance.
     const auto highBytes = count == 0 ? 0u : m_arenaBytesPerSlot * count + alignof(float) - 1u;
@@ -261,7 +261,7 @@ std::uint64_t MixerLoop::RetainedSignalScratchBytes(std::uint32_t slots) const n
 }
 
 bool MixerLoop::PreparePreparedChannelBacking(std::uint32_t count) noexcept {
-    if (count > m_voices.Capacity()) return false;
+    if (count > m_voices.BackingCapacity()) return false;
     if (!m_buses.HasAcceptedActivity() && !PrepareBusBacking(m_buses.BusCount())) return false;
     // Source columns precede this callback and never shrink. Include high slots
     // when a low slot widens, with the complete future blend/send allowance.

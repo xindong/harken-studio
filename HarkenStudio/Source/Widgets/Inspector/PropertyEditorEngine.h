@@ -180,6 +180,13 @@ private:
     void executeGroupAction(FieldGroupId group, const QString& action, QJsonObject args);
     void showGroupMenu(FieldGroupId group, QWidget* parent, const QPoint& globalPosition);
 
+    static bool voiceLimitField(const QString& field);
+    QVector<ProjectItem*> voiceLimitTargets() const;
+    bool voiceLimitEditable(const QString& field) const;
+    QVariant voiceLimitValue(const QString& field) const;
+    void refreshVoiceLimit(const QString& error = {});
+    void commitVoiceLimit(const QString& field, const QVariant& value);
+
     static bool evalCondition(const QString& expr, const std::function<QVariant(const QString&)>& get);
 
     void tagFieldTopic(const FieldBinding& binding, ProjectItem* owner);

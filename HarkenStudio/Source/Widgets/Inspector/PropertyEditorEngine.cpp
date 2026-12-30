@@ -214,7 +214,7 @@ PropertyEditorEngine::PropertyEditorEngine(QObject* parent)
         }
         QList<QPointer<ParameterBinding>> pending;
         for (const auto& binding : bindings_) {
-            if (!fieldGroup(binding.field) || !binding.widget) continue;
+            if ((!fieldGroup(binding.field) && !voiceLimitField(binding.field)) || !binding.widget) continue;
             if (binding.parameterBinding) pending.append(binding.parameterBinding);
             else
                 for (auto* parameter : binding.widget->findChildren<ParameterBinding*>())
@@ -245,6 +245,7 @@ PropertyEditorEngine::PropertyEditorEngine(QObject* parent)
             refreshField(binding.field);
         }
         refreshFieldGroups();
+        refreshVoiceLimit();
         for (const auto& section : sectionBindings_) {
             if (section.provider && section.widget)
                 section.provider->bindGroups(section.widget, currentItem_, groupLookup());
@@ -451,6 +452,7 @@ QWidget* PropertyEditorEngine::buildField(const PropertyDescriptor& d, QWidget* 
     {
         slider->binding()->setDefaultValue(d.def.isValid() ? d.def.toDouble() : 0.0);
         slider->binding()->setName(d.label.isEmpty() ? d.field : d.label);
+        if (voiceLimitField(field)) slider->binding()->setQuantum(1.0);
     }
     if (d.flags.readOnly && d.type != PropType::List && d.type != PropType::ObjectRef)
         control->setEnabled(false);
@@ -529,6 +531,8 @@ QWidget* PropertyEditorEngine::buildField(const PropertyDescriptor& d, QWidget* 
         marker = new PlatformLocalMarker(row);
         marker->setValueFormatter(PlatformLocalMarker::formatterFor(d));
         if (qobject_cast<FilterPreviewField*>(control)) marker->setValuesView(showFilterDifferences);
+        if (voiceLimitField(field))
+            connect(marker, &PlatformLocalMarker::localChanged, this, [this] { refreshVoiceLimit(); });
     }
     auto fillValueColumn = [&](QWidget* w, Qt::Alignment align = {}) {
         auto* cell = new QWidget(row);
@@ -862,6 +866,7 @@ void PropertyEditorEngine::connectWidgetSignal(QWidget* widget, const QString& w
                     entry.groupEditRevision = groupEditRevision_;
                     return;
                 }
+                if (voiceLimitField(field)) return;
                 ProjectItem* owner = nullptr;
                 const auto locator = editablePlayableLocator(field, &owner);
                 const auto* property = PlayablePropertyAuthoringV1::fieldByName(field);
@@ -891,7 +896,11 @@ void PropertyEditorEngine::connectWidgetSignal(QWidget* widget, const QString& w
             }
         });
         connect(binding, &ParameterBinding::editEnded, this,
-                [this, binding, field](double, double value, bool committed) {
+                [this, binding, field](double start, double value, bool committed) {
+            if (voiceLimitField(field)) {
+                if (committed && start != value) commitFieldChange(field, QVariant(value));
+                return;
+            }
             for (auto& entry : bindings_)
             {
                 if (entry.parameterBinding == binding && fieldGroup(field)) {
@@ -1202,6 +1211,7 @@ QVariant PropertyEditorEngine::readField(const QString& field) const
         return state ? state->value.toVariant() : QVariant{};
     }
     if (fieldGroup(field)) return groupFieldValue(field);
+    if (currentItem_ && voiceLimitField(field)) return voiceLimitValue(field);
     if (currentItem_ && currentItem_->type == ProjectItem::Type::Bus
         && (field == QLatin1String("sends") || field == QLatin1String("sidechains"))) {
         const auto* mix = currentItem_->comp<VMixNode>();
@@ -1283,7 +1293,7 @@ void PropertyEditorEngine::bindItem(ProjectItem* item)
         if (item && b.bindingAddress)
             b.bindingAddress->hostClass = BindingContractSemantics::hostClassOf(item->type);
         if (!b.widget) continue;
-        if (fieldGroup(b.field)) continue;
+        if (fieldGroup(b.field) || voiceLimitField(b.field)) continue;
         if (b.drawer) {
             b.drawer->bind(b.widget, readField(b.field), item);
         }
@@ -1310,6 +1320,7 @@ void PropertyEditorEngine::bindItem(ProjectItem* item)
     }
     updating_ = false;
     refreshPlatformMarkers();
+    refreshVoiceLimit();
 
     for (const auto& s : sectionBindings_)
         if (s.provider && s.widget)
@@ -1353,6 +1364,10 @@ bool PropertyEditorEngine::refreshField(const QString& field)
     if (field == QLatin1String("fieldGroups") || field == QLatin1String("mediaLoading") || fieldGroup(field)) {
         refreshFieldGroups();
         return !groupBindings_.empty();
+    }
+    if (voiceLimitField(field)) {
+        refreshVoiceLimit();
+        return true;
     }
 
     for (const auto& binding : bindings_)
@@ -1419,7 +1434,8 @@ bool PropertyEditorEngine::playablePropertyEventRelated(
     ProjectItem* owner, const QString& field) const
 {
     if (owner && currentItem_
-        && (field == QLatin1String("fieldGroups") || field == QLatin1String("mediaLoading") || fieldGroup(field))) {
+        && (field == QLatin1String("fieldGroups") || field == QLatin1String("mediaLoading") || fieldGroup(field)
+            || voiceLimitField(field))) {
         for (const auto& guid : fieldGroupSelection_)
             for (auto* ancestor = ProjectManager::instance().findItemByGuid(guid);
                  ancestor; ancestor = ancestor->parent())

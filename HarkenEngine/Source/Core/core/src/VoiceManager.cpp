@@ -1,6 +1,7 @@
 #include "harken/core/VoiceManager.h"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <limits>
 
@@ -15,6 +16,18 @@ double OrderedAudibility(double value) {
 }
 
 } // namespace
+
+// A stable key remains comparable when a later collection omits candidates
+// held by other claims. Fold the sign of a finite IEEE-754 value to sort
+// negative and positive dB together, with the two zeroes tied as in Decide.
+std::uint64_t VoiceManager::PressureOrder(const LiveCandidate& candidate,
+                                          std::uint32_t policy) noexcept {
+    if (policy != 1) return candidate.startOrder;
+    const double db = candidate.audibilityDb;
+    const auto bits = std::bit_cast<std::uint64_t>(db == 0.0 ? 0.0 : db);
+    constexpr auto sign = std::uint64_t{1} << 63;
+    return bits & sign ? ~bits : bits ^ sign;
+}
 
 VoiceManager::VoiceManager(std::uint32_t renderCapacity, std::uint32_t logicalCapacity,
                            std::uint32_t initialRender)
@@ -90,21 +103,10 @@ VoiceManager::Decision VoiceManager::Decide(
             if (candidate.priority < victim->priority) victim = &candidate;
             continue;
         }
-        const std::uint32_t candidateSlot =
-            static_cast<std::uint32_t>(candidate.renderHandle);
-        const std::uint32_t victimSlot =
-            static_cast<std::uint32_t>(victim->renderHandle);
-        const bool better =
-            stealPolicy == 1
-                ? (candidate.audibilityDb < victim->audibilityDb ||
-                   (candidate.audibilityDb == victim->audibilityDb &&
-                    candidateSlot < victimSlot))
-                : (candidate.startOrder < victim->startOrder ||
-                   (candidate.startOrder == victim->startOrder &&
-                    candidateSlot < victimSlot));
-        if (better) {
-            victim = &candidate;
-        }
+        const auto a = PressureOrder(candidate, stealPolicy);
+        const auto b = PressureOrder(*victim, stealPolicy);
+        if (a < b || (a == b && static_cast<std::uint32_t>(candidate.renderHandle) <
+                               static_cast<std::uint32_t>(victim->renderHandle))) victim = &candidate;
     }
     if (victim != nullptr) {
         decision.kind = mayYield(*victim) && parkingEnabled && virtualCapacityAvailable

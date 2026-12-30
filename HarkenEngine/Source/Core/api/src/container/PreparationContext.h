@@ -242,6 +242,7 @@ struct ActionContainerPreparationOperations {
         if (!firing.prepared.Valid()) return true;
         auto result = MakeImmediateActionStepResult(plan, planned, harken::ActionStepState::Active);
         result.producedPlayableInstance = PublicPlayableInstance(row);
+        result.producedServiceSlot = row.identity.slot;
         return plan.engine->actionFirings.SetPreparedStep(
             firing.prepared, planned.step->authoredEventIndex, result);
     }

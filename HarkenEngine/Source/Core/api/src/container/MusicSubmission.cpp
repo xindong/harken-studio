@@ -359,7 +359,14 @@ VnResult ReserveInitialMusicAudio(ImmediateActionPlan& plan) noexcept try {
         const auto result = StageMusicOperations(tree, tree.base, batch.pending);
         if (result != VN_OK) return result;
     }
-    if (!plan.initialMusic || plan.initialMusic->pending.empty()) return VN_OK;
+    if (!plan.initialMusic) return VN_OK;
+    // All sibling plays are now prepared. A virtual voice can yield its seat
+    // later but never its logical slot. Refuse the batch before any prefix plays.
+    if (plan.engine->config.dynamicVoiceScheduling) {
+        const auto held = OutstandingMusicClaims(*plan.engine, plan.initialMusic->trees);
+        if (held.voices && plan.engine->voices.AvailableSlotCount() < held.voices) return VN_NO_VOICE;
+    }
+    if (plan.initialMusic->pending.empty()) return VN_OK;
     return plan.engine->voices.MusicAudio().PreparePublish(plan.initialMusic->pending, plan.initialMusic->publication);
 } catch (...) {
     harken::detail::RecordCurrentLogicAllocFailure(harken::detail::LogicAllocSite::EngineStorage);

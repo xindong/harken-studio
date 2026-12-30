@@ -336,8 +336,8 @@ void StreamManager::ServeSlots() {
         const auto written = slot.ring.writeIndex.load(std::memory_order_relaxed);
         // Complete an outstanding pass first. A packet-limited pass already
         // filled the physical byte ring and can await consumption.
-        if (m_batch.empty() && slot.ring.startPromoted.load(std::memory_order_acquire) &&
-            (slot.passGoal <= written || slot.packetCapacityLimited)) {
+        const bool passComplete = slot.passGoal <= written || slot.packetCapacityLimited;
+        if (passComplete && m_batch.empty() && slot.ring.startPromoted.load(std::memory_order_acquire)) {
             // A wake for one packet stream can also refill its neighbours before
             // they reach their individual wake thresholds. Keep the safety
             // watermark itself unchanged so an isolated reader wakes on time.
@@ -348,7 +348,10 @@ void StreamManager::ServeSlots() {
             }
             if (slot.ring.ReadAvailable() > threshold) continue;
         }
-        if (slot.passGoal <= written) {
+        // A full packet ring can end a pass just short of its frame goal.
+        // After consumption, size the next pass from the space available now.
+        // Finishing only the old tail can leave the consumer below its wake threshold.
+        if (passComplete) {
             std::uint64_t target = written;
             if (!m_throttled.load(std::memory_order_relaxed)) {
                 auto frames = cursor.maxServeFrames;

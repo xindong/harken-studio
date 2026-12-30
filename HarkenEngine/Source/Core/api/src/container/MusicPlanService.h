@@ -4,11 +4,13 @@
 #include "harken/media/MusicMedia.h"
 
 #include <optional>
+#include <span>
 
 namespace harken {
 struct Engine;
 struct EngineActionPlayScratch;
 struct EngineMusicLeaf;
+struct EngineMusicTree;
 struct EngineScheduleAggregateChild;
 struct EnginePlayableServiceRow;
 struct KnownCompletionFactsV1;
@@ -49,6 +51,15 @@ std::optional<std::uint64_t> MusicSegmentBoundary(const harken::EnginePlayableSe
     std::uint32_t rate, harken::ActionQuantizeTimingV1 timing, std::uint64_t after) noexcept;
 
 enum class StreamSlotUse { None, Acquire, AlreadyHeld };
+
+struct MusicCapacityClaims {
+    std::uint32_t voices{};
+    std::uint32_t streams{};
+};
+
+// Include staged trees only for the final capacity check of their own Action.
+MusicCapacityClaims OutstandingMusicClaims(const harken::Engine& engine,
+    std::span<harken::EngineMusicTree* const> staged = {}) noexcept;
 
 VnResult CheckPostponedMusicCapacity(const harken::Engine& engine,
     const harken::KnownCompletionFactsV1& incoming, std::uint64_t start, StreamSlotUse stream,

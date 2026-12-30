@@ -276,28 +276,17 @@ typedef struct VnConfig {
                                      * are not Virtual Voices. */
     uint32_t voiceStealPolicy;      /* 0 = refuse (default), 1 = steal-quietest,
                                      * 2 = steal-oldest */
-    uint32_t audibilityParkEnabled; /* 0 = off (default; prior behavior is
-                                     * preserved bit-for-bit), 1 = park inaudible
-                                     * voices: a voice whose audibility metric
-                                     * falls below the threshold releases its
-                                     * render slot but keeps its handle and
-                                     * timeline (virtual time advances at pitch),
-                                     * and returns when it rises past the fixed
-                                     * +6 dB hysteresis. The metric is the
-                                     * combine-resolved per-voice volume in dB
-                                     * (API-direct + Variable bindings +
-                                     * attenuation slots); it excludes bus gain
-                                     * and metering. Scope of this engine
-                                     * version: resident PCM one-shots, finite
-                                     * multi-pass loops, and infinite loops park;
-                                     * streamed voices stay live when inaudible.
-                                     * A deferred start that
-                                     * arrives inaudible parks directly without
-                                     * ever rendering. A parked voice's return is
-                                     * driven by distance attenuation — a
-                                     * cone-angle change alone does not trigger
-                                     * return while parked. Notifications
-                                     * VN_NOTIFY_VOICE_PARKED /
+    uint32_t audibilityParkEnabled; /* 0 = off (default), 1 = park eligible
+                                     * inaudible voices. The metric combines
+                                     * per-voice gain, Variable bindings and
+                                     * attenuation, excluding bus gain and
+                                     * metering. Return threshold = park
+                                     * threshold + 6 dB. By default resident PCM
+                                     * can yield a slot. Its detached distance
+                                     * model ignores isolated cone changes.
+                                     * See elapsedVoiceParkEnabled for retained
+                                     * sources and opt-in stream parking.
+                                     * VN_NOTIFY_VOICE_PARKED and
                                      * VN_NOTIFY_VOICE_RETURNED are advisory. */
     float parkThresholdDb;          /* park below this level; 0 selects the
                                      * documented default -60 dB (the enable
@@ -461,6 +450,28 @@ typedef struct VnConfig {
     uint64_t maxTransactionSpanFrames;      /* longest scheduled transaction,
                                              * including transition fades;
                                              * 0 = 8192 */
+    /* Optional elapsed-time parking for seekable PCM and Vorbis sources.
+     * Both this flag and audibilityParkEnabled must be 1. Eligible voices
+     * keep their identities and reserve render capacity even if they start
+     * inaudible. Streams also reserve return capacity after retiring their
+     * active ring. The source clock advances at pitch. Pressure waits and
+     * synchronized playback keep their existing scheduling rules.
+     * Older callers default to off. */
+    uint32_t elapsedVoiceParkEnabled;       /* 0 = off, 1 = on */
+    uint32_t streamReturnWindowFrames;      /* mixed frames to rejoin a stream
+                                             * after audibility returns; 0 keeps
+                                             * streams live. Pauses stop the clock.
+                                             * A missed window ends the voice. */
+    /* Optional dynamic scheduling of ordinary seekable Sound sources.
+     * Requires explicit maxVoices (R), both parking flags, zero maxParkedVoices
+     * and zero voiceStealPolicy. All logical sources can be virtual, including
+     * at startup. maxStreams = 0 uses the smaller of maxVoices
+     * and 4096. A nonzero streamReturnWindowFrames enables dynamic streams.
+     * Authored concurrency limits still count previously audible voices.
+     * A zero limit or a shorter config preserves the previous reservation
+     * semantics. The host must service Vn_Update for resource changes. */
+    uint32_t maxLogicalVoices;             /* 0 = off, otherwise (R, R + 16384] */
+    uint32_t reserved14;                    /* must be 0 */
 } VnConfig;
 
 /* Create the engine and initialize configured resources. Effect pool capacities
@@ -469,9 +480,10 @@ typedef struct VnConfig {
 VnResult Vn_Init(const VnConfig* config);
 
 /* Start opening the Windows output device before initializing the engine.
- * Requires the current VnConfig size, VN_DEVICE_REAL, an explicit sample rate
- * and mix/device channel layouts, and zero render workers. Other valid setups
- * return VN_CAPABILITY_UNAVAILABLE and can use ordinary Vn_Init.
+ * Requires VnConfig through maxTransactionSpanFrames or later, VN_DEVICE_REAL,
+ * an explicit sample rate and mix/device channel layouts, and zero render
+ * workers. Other valid setups return VN_CAPABILITY_UNAVAILABLE and can use
+ * ordinary Vn_Init.
  * On failure outTicket is zero. On success the calling thread owns the sole
  * reservation and must initialize with it or cancel it before unloading the
  * runtime. While reserved, ordinary Vn_Init returns VN_IN_USE. */
@@ -745,8 +757,9 @@ typedef struct VnPlayDesc {
 VnResult Vn_CommitVoiceStart(VnVoiceHandle handle);
 
 /* Stops a voice. fadeMs == 0 cuts at the next block boundary; otherwise
- * gain ramps linearly to zero over fadeMs, then the voice ends. Stopping an
- * already-ended (stale) handle is a benign no-op returning VN_STALE_HANDLE;
+ * audible gain ramps linearly to zero over fadeMs, then the voice ends.
+ * An already silent elapsed-time parked voice ends without a ramp.
+ * Stopping a stale handle is a benign no-op returning VN_STALE_HANDLE;
  * a full command queue returns VN_BACKPRESSURE with no state change. */
 VnResult Vn_Stop(VnVoiceHandle handle, uint32_t fadeMs);
 
@@ -1070,8 +1083,11 @@ VnResult Vn_SetVoiceOutputVolume(VnVoiceHandle handle, float volumeDb,
  * finite, positive, and at most 64 (VN_INVALID_ARG otherwise). The change
  * takes effect at the next block boundary with playback position
  * continuity — no restart, no click. Composes with Variable-driven pitch
- * contributions on the authored ratio. Stale handle and full-queue
- * behavior match Vn_SetVoiceVolume. */
+ * contributions on the authored ratio. In dynamic voice mode a direct stream
+ * change that cannot fit one output block plus interpolation history within
+ * the installed read window or the slot budget returns VN_INVALID_CONFIG
+ * without modifying the pitch.
+ * Stale handle and full-queue behavior match Vn_SetVoiceVolume. */
 VnResult Vn_SetVoicePitch(VnVoiceHandle handle, float ratio);
 
 /* Sets a voice's 3D emitter position. Components must be finite
@@ -1443,7 +1459,7 @@ typedef void (*VnPackByteReleaseFn)(
     VnPackByteSpan span);
 
 #define VN_ABI_VERSION_MAJOR 2u
-#define VN_ABI_VERSION_MINOR 0u
+#define VN_ABI_VERSION_MINOR 3u
 
 typedef struct VnAbiVersionInfo {
     uint32_t structSize;
@@ -2412,6 +2428,36 @@ VnResult Vn_SetEmitterValues(VnEmitterHandle emitter,
 
 /* Caller-minted Action id (asset-ID class). */
 typedef VnObjectId VnActionId;
+
+#define VN_VOICE_LIMIT_REJECT_NEW 0u
+#define VN_VOICE_LIMIT_STOP_OLDEST 1u
+#define VN_VOICE_LIMIT_SCOPE_GLOBAL 0u
+#define VN_VOICE_LIMIT_SCOPE_EMITTER 1u
+#define VN_VOICE_LIMIT_SCOPE_PLATFORM 2u
+
+/* One record for the rejected Sound or for each displaced Sound. The
+ * emitter is the original handle including its generation (0 = default).
+ * For a rejection, order is the attempted onset. For a replacement it is
+ * the victim's original onset. An instance identifies a source generation
+ * for correlation only. It is not a controllable public voice handle. */
+typedef struct VnVoiceLimitEventV1 {
+    VnObjectId soundId;
+    VnObjectId limitId; /* Node id, or platform id for the global budget. */
+    VnEmitterHandle emitter;
+    uint64_t instance;
+    uint64_t order;
+    uint64_t blockIndex;
+    uint32_t offsetFrames;
+    uint32_t behavior;
+    uint32_t scope;
+    uint32_t maxInstances;
+} VnVoiceLimitEventV1;
+
+/* Logic thread, single consumer. Drains up to capacity events in decision
+ * order. capacity=0 permits NULL events. outDropped is cumulative since
+ * Init and is independent of normal voice notifications and completions. */
+VnResult Vn_DrainVoiceLimitEvents(VnVoiceLimitEventV1* events, uint32_t capacity,
+                                  uint32_t* outCount, uint64_t* outDropped);
 
 typedef uint64_t VnActionFiringHandle;
 typedef uint64_t VnActionSeekTicket;

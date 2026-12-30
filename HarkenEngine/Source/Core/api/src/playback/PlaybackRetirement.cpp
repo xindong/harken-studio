@@ -1387,6 +1387,17 @@ void ReleaseOrdinaryTicketStorage(harken::Engine& engine,
     source = {};
 }
 
+static void ReleaseSubtreeRetirementHolds(
+    harken::Engine& engine, harken::PlayableInstanceHandle subtree) noexcept {
+    // The count includes ending holders until native retirement finishes.
+    if (engine.originalSingleCurrentCount == 0) return;
+    for (auto& current : engine.originalSingleCurrentHolders) {
+        const auto original = current.retirementHold.OriginalHandle();
+        if (current.retirementHold.Valid() && IsPlayableDescendant(engine, original, subtree))
+            engine.ReleaseOriginalSingleRetirementHold(original);
+    }
+}
+
 void ServiceOrdinaryRetiringSources(harken::Engine& engine) noexcept {
     if (engine.ordinaryRetiringSourceCount == 0) return;
     for (auto& source : engine.ordinaryRetiringSources) {
@@ -1471,11 +1482,7 @@ void ServiceOrdinaryRetiringSources(harken::Engine& engine) noexcept {
         if (engine.playableInstances.Classify(source.subtree).live) {
             // This original Source ticket has completed its real physical and
             // resource tails. End the exact Core hold before its final tree call.
-            for (auto& current : engine.originalSingleCurrentHolders) {
-                const auto original = current.retirementHold.OriginalHandle();
-                if (current.retirementHold.Valid() && IsPlayableDescendant(engine, original, source.subtree))
-                    engine.ReleaseOriginalSingleRetirementHold(original);
-            }
+            ReleaseSubtreeRetirementHolds(engine, source.subtree);
             (void)harken::PlayableTreeExecutor::RetirePlayableTreeBottomUp(
                 engine.playableInstances, engine.containerPlayback,
                 source.subtree, source.terminalKind);
@@ -1543,18 +1550,25 @@ void CancelUnheardPreparedLoopSound(harken::Engine& engine, harken::EnginePlayab
 }
 
 void CancelPreparedLoopSubtree(harken::Engine& engine, harken::EnginePlayableServiceRow& root) noexcept {
-    for (std::uint32_t cursor = 0; auto* row = engine.NextOccupiedPlayableService(&cursor);) {
-        if (row->runtimeProgram.cancelledStartGeneration == &row->cancelledStartGeneration &&
-            IsPlayableServiceDescendant(engine, *row, root)) {
+    const auto cancel = [&](harken::EnginePlayableServiceRow& row) {
+        if (row.runtimeProgram.cancelledStartGeneration == &row.cancelledStartGeneration &&
+            IsPlayableServiceDescendant(engine, row, root)) {
             // Remove only the exact unpublished transaction. Frozen pages still
             // reference this program and observe Stop via its generation.
-            row->cancelledStartGeneration.store(row->runtimeProgram.generation, std::memory_order_release);
-            if (CaptureOrdinaryUnpublishedStartProof(engine, *row))
-                (void)ServiceOrdinaryUnpublishedStartExit(engine, *row);
+            row.cancelledStartGeneration.store(row.runtimeProgram.generation, std::memory_order_release);
+            if (CaptureOrdinaryUnpublishedStartProof(engine, row))
+                (void)ServiceOrdinaryUnpublishedStartExit(engine, row);
         }
-        if (row->HasFeatureArrays() && (row->PreparedLoopSound().bank != nullptr ||
-            row->QueuePayload().queueCurrentProgramBank != nullptr) && IsPlayableServiceDescendant(engine, *row, root))
-            CancelUnheardPreparedLoopSound(engine, *row);
+        if (row.HasFeatureArrays() && (row.PreparedLoopSound().bank != nullptr ||
+            row.QueuePayload().queueCurrentProgramBank != nullptr) && IsPlayableServiceDescendant(engine, row, root))
+            CancelUnheardPreparedLoopSound(engine, row);
+    };
+    if (root.IsStandaloneSound()) {
+        cancel(root);
+        return;
+    }
+    for (std::uint32_t cursor = 0; auto* row = engine.NextOccupiedPlayableService(&cursor);) {
+        cancel(*row);
     }
 }
 
@@ -1742,12 +1756,13 @@ engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
 bool RetirePlayableInstanceTree(harken::Engine& engine,
                                 harken::PlayableInstanceHandle handle,
                                 harken::PlayableTerminalKind terminalKind) noexcept {
-    ObservePlayablePlayback(engine);
-    for (std::uint32_t cursor = 0;;) {
-        const auto token = engine.sourceTerminals.NextOccupied(&cursor);
-        if (!token.Valid()) break;
-        auto& source = *engine.sourceTerminals.At(token.slot);
-        if (!IsPlayableDescendant(engine, source.leaf, handle)) continue;
+#if HARKEN_ENGINE_DEV
+    // The timeline pass observes playback in frame order. A settled root has
+    // no descendants and no remaining events to capture before slot reuse.
+    if (!engine.playableInstances.RootSoundPlaybackObserved(handle))
+        ObservePlayablePlayback(engine);
+#endif
+    const auto retire = [&](auto& source) {
         source.retiring = true;
         if (terminalKind == harken::PlayableTerminalKind::RequestedStop)
             source.ownerResult = harken::SourceTerminalKind::Stop;
@@ -1755,14 +1770,24 @@ bool RetirePlayableInstanceTree(harken::Engine& engine,
             source.ownerResult = harken::SourceTerminalKind::ProducerFailure;
         else if (terminalKind != harken::PlayableTerminalKind::NaturalCompletion)
             source.ownerResult = harken::SourceTerminalKind::Cancelled;
+    };
+    const auto view = engine.playableInstances.Classify(handle);
+    if (view.live && view.kind == harken::PlayableKind::Sound && !view.firstChild) {
+        // Source terminal storage is keyed by the exact leaf instance slot.
+        const auto slot = engine.playableInstances.SourceRetirementSlot(handle);
+        auto* source = engine.sourceTerminals.At(slot);
+        if (source && source->occupied && source->leaf == handle) retire(*source);
+    } else {
+        for (std::uint32_t cursor = 0;;) {
+            const auto token = engine.sourceTerminals.NextOccupied(&cursor);
+            if (!token.Valid()) break;
+            auto& source = *engine.sourceTerminals.At(token.slot);
+            if (IsPlayableDescendant(engine, source.leaf, handle)) retire(source);
+        }
     }
     // The complete real retirement call ends the native self-loan hold. It
     // then repeats every existing child, Source, unlink and foreign-loan gate.
-    for (auto& current : engine.originalSingleCurrentHolders) {
-        const auto original = current.retirementHold.OriginalHandle();
-        if (current.retirementHold.Valid() && IsPlayableDescendant(engine, original, handle))
-            engine.ReleaseOriginalSingleRetirementHold(original);
-    }
+    ReleaseSubtreeRetirementHolds(engine, handle);
     const bool retired = harken::PlayableTreeExecutor::RetirePlayableTreeBottomUp(
         engine.playableInstances, engine.containerPlayback, handle, terminalKind);
     if (retired) engine.ServiceOriginalSingleRetiredInstallations();
@@ -2025,9 +2050,11 @@ bool RetirePlayableRoot(harken::Engine& engine,
     }
     if (!OrdinaryRootReleaseReady(engine, row)) return false;
     // Child services retain their tree until source tickets and storage fences are released.
-    for (const auto& child : engine.playableServices) {
-        if (child.ordinaryLifecycleOwned && !child.variableControlInstance.Valid() &&
-            !child.partitionRetiring && engine.ResolvePlayableService(child.parentService) == &row) return false;
+    if (!row.IsStandaloneSound()) {
+        for (const auto& child : engine.playableServices) {
+            if (child.ordinaryLifecycleOwned && !child.variableControlInstance.Valid() &&
+                !child.partitionRetiring && engine.ResolvePlayableService(child.parentService) == &row) return false;
+        }
     }
     const bool publicOwner = !row.parentService.Valid();
     const harken::PlayableInstanceHandle treeRoot =
@@ -2606,14 +2633,6 @@ void CatchUpTimelineWindow(
 }
 
 void CatchUpTimelineWindowIfSilent(harken::Engine& engine) noexcept {
-    for (const harken::EnginePlayableServiceRow& row : engine.playableServices) {
-        if (row.phase == harken::EnginePlayableStartPhase::Free) {
-            continue;
-        }
-        if (engine.voices.IsAlive(row.renderHandle)) {
-            return;
-        }
-    }
     const std::uint32_t blockFrames = engine.config.blockFrames;
     const std::uint64_t sequence = engine.mixer.BlocksRendered();
     const std::uint64_t nowFrame =
@@ -2626,9 +2645,13 @@ void CatchUpTimelineWindowIfSilent(harken::Engine& engine) noexcept {
     const std::uint64_t futureFrame =
         nowFrame > UINT64_MAX - leadFrames ? UINT64_MAX
                                            : nowFrame + leadFrames;
-    CatchUpTimelineWindow(
-        engine,
-        std::max(futureFrame, engine.timelinePool.PublishCutoffFrame()));
+    const auto needFrame = std::max(futureFrame, engine.timelinePool.PublishCutoffFrame());
+    if (engine.timelinePool.WindowEndFrame() > needFrame) return;
+    for (const auto& row : engine.playableServices) {
+        if (row.phase != harken::EnginePlayableStartPhase::Free &&
+            engine.voices.IsAlive(row.renderHandle)) return;
+    }
+    CatchUpTimelineWindow(engine, needFrame);
 }
 
 bool AcceptedVariableControlAlive(

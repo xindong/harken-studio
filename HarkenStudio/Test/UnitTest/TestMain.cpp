@@ -3,6 +3,10 @@
 #include <QDir>
 #include <QSettings>
 #include <QStandardPaths>
+#include <QStyleFactory>
+
+#include "Core/HarkenStyle.h"
+#include "Core/ThemeManager.h"
 
 #include <gtest/gtest.h>
 
@@ -52,6 +56,11 @@ int main(int argc, char* argv[])
                        settingsRoot());
     qputenv("HARKEN_HUB_USER_ROOT",
             (settingsRoot() + QStringLiteral("/hub")).toUtf8());
+
+    // Same order as the application: the style needs the theme before any widget exists.
+    QApplication::setStyle(new harken::studio::HarkenStyle(
+        QStyleFactory::create(QStringLiteral("Fusion"))));
+    harken::studio::ThemeManager::instance();
 
     const int status = RUN_ALL_TESTS();
 

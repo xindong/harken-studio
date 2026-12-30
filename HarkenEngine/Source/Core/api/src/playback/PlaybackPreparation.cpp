@@ -2354,10 +2354,7 @@ bool MonitorSourceFinishedIndependently(harken::Engine& engine,
     harken::SourceTerminalPayload payload{};
     if (!engine.sourceTerminals.Capture({slot, source->generation},
             engine.mixer.BlocksRendered(), &payload)) return false;
-    return payload.kind == harken::SourceTerminalKind::Natural ||
-        payload.kind == harken::SourceTerminalKind::Capacity ||
-        payload.kind == harken::SourceTerminalKind::ProducerFailure ||
-        payload.kind == harken::SourceTerminalKind::IntegrityAbort;
+    return payload.kind == harken::SourceTerminalKind::Natural || harken::SourceFailureResult(payload.kind) != VN_OK;
 }
 
 const harken::MonitorControlCause* MonitorCauseForInstance(harken::Engine& engine,
@@ -2367,6 +2364,13 @@ const harken::MonitorControlCause* MonitorCauseForInstance(harken::Engine& engin
 
 void WakePlayableServiceTree(harken::Engine& engine,
     const harken::EnginePlayableServiceRow& root) noexcept {
+    if (root.IsStandaloneSound()) {
+        if (auto* row = engine.ResolvePlayableService(root.identity, root.ownerInstance, root.ownerEpoch);
+            row == &root) {
+            engine.SetPlayableServiceNeedsWork(*row, true);
+            return;
+        }
+    }
     // Control must also reach descendants without an active render voice.
     for (std::uint32_t cursor = 0; auto* row = engine.NextOccupiedPlayableService(&cursor);)
         if (row == &root || IsPlayableServiceDescendant(engine, *row, root))

@@ -1,4 +1,5 @@
 #include "ItemTypeCatalog.h"
+#include "PlayablePropertyAuthoringV1.h"
 #include "ProjectTypes.h"
 #include "Widgets/Inspector/ActionInspectorSchema.h"
 #include "Widgets/Inspector/AttenuationInspectorSchema.h"
@@ -14,6 +15,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <stdexcept>
 #include <utility>
 #include <vector>
@@ -39,6 +41,17 @@ const std::vector<std::pair<ProjectItem::Type, const harken::studio::PropertySch
     return rows;
 }
 
+}
+
+TEST(InspectorRowSetGold, VoiceLimitIsOfferedOnlyOnContentObjects)
+{
+    using namespace harken::studio;
+    for (const auto& [type, schema] : itemTypeSchemas()) {
+        SCOPED_TRACE(ItemTypeCatalog::canonicalName(type).toStdString());
+        EXPECT_EQ(std::any_of(schema->begin(), schema->end(), [](const PropertyDescriptor& field) {
+            return field.section == PropertySection::VoiceLimit;
+        }), PlayablePropertyAuthoringV1::isFieldGroupDefinitionType(type));
+    }
 }
 
 TEST(InspectorRowSetGold, EveryRootFieldHasOneRegisteredSectionAndAUniqueIdentity)

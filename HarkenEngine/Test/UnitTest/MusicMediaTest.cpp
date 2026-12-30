@@ -314,14 +314,28 @@ TEST(MusicMedia, PrivateLoanIsTakenOnceAtExactGenerationLoopAndPhase) {
     const StreamManager::ReplacementRequest install{proof.fileIndex, proof.sourceGeneration, proof.contentRevision,
         proof.firstSource, r.loopStartFrame, r.loopEndFrame, r.loopCount};
     {
+        MusicInstallScope refused(&loan, &proof, &binding);
+        EXPECT_EQ(VN_STALE_HANDLE, refused.Commit(55));
+        ASSERT_EQ(VN_OK, refused.Borrow(streams, install, r.sourcePhase, stream));
+        ASSERT_TRUE(MusicInstallScope::Borrowed(stream.ring));
+        EXPECT_EQ(proof.ringToken, stream.ringToken);
+        // No seat. The next attempt must see the same prefix without a re-read.
+    }
+    EXPECT_EQ(0u, binding.render);
+    EXPECT_FALSE(MusicInstallScope::Borrowed(stream.ring));
+    const auto* original = stream.ring;
+    {
         MusicInstallScope scope(&loan, &proof, &binding);
         EXPECT_EQ(&scope, MusicInstallScope::Current());
-        EXPECT_EQ(VN_STALE_HANDLE, scope.Take(streams, install, {}, stream));
-        ASSERT_EQ(VN_OK, scope.Take(streams, install, r.sourcePhase, stream));
-        scope.Bound(55);
-        scope.Bound(99);
+        EXPECT_EQ(VN_STALE_HANDLE, scope.Borrow(streams, install, {}, stream));
+        ASSERT_EQ(VN_OK, scope.Borrow(streams, install, r.sourcePhase, stream));
+        EXPECT_EQ(original, stream.ring);
+        ASSERT_EQ(VN_OK, scope.Commit(55));
+        EXPECT_FALSE(MusicInstallScope::Borrowed(stream.ring));
+        EXPECT_EQ(VN_STALE_HANDLE, scope.Commit(99));
         EXPECT_EQ(55u, binding.render);
-        EXPECT_EQ(VN_STALE_HANDLE, scope.Take(streams, install, r.sourcePhase, stream));
+        StreamManager::PreparedStream duplicate;
+        EXPECT_EQ(VN_STALE_HANDLE, scope.Borrow(streams, install, r.sourcePhase, duplicate));
     }
     EXPECT_EQ(nullptr, MusicInstallScope::Current());
     EXPECT_EQ(before, file->allReads.load());

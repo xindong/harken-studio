@@ -221,7 +221,7 @@ QJsonObject IPCServer::handleInit(const QJsonObject& args)
     
     int sampleRate = args["sample_rate"].toInt(0);
     int bufferSize = args["buffer_size"].toInt(0);
-    int maxVoices = args["max_voices"].toInt(64);
+    int maxVoices = args["max_voices"].toInt(0);
     
     bool success = engine_->initialize(sampleRate, bufferSize, maxVoices);
     

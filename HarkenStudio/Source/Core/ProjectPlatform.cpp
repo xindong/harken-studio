@@ -394,6 +394,9 @@ bool validateItems(const ProjectData& project, const QVector<ProjectItem*>& item
     for (auto it = project.defaultConversionRefs.cbegin(); it != project.defaultConversionRefs.cend(); ++it)
         if (!find(project.platforms, it.key()))
             return fail(error, QStringLiteral("Default Conversion references an unknown platform"));
+    for (auto it = project.globalMaxVoiceInstances.cbegin(); it != project.globalMaxVoiceInstances.cend(); ++it)
+        if (!find(project.platforms, it.key()))
+            return fail(error, QStringLiteral("Global Max Voice Instances references an unknown platform"));
     QJsonObject root{{QStringLiteral("deployPlatforms"), platformsToJson(project.platforms)}};
     QMap<QString, QJsonObject> documents;
     for (const auto* item : items)
