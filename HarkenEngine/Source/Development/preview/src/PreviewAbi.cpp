@@ -6,6 +6,7 @@
 #include "TimelineControl.h"
 #include "Engine.h"
 #include "container/MusicRuntime.h"
+#include "schedule/TimelineWorker.h"
 #include "ProjectGenerationTransaction.h"
 #include "MonitorRequestObservation.h"
 
@@ -242,6 +243,7 @@ VnPreviewResult VnPreview_CapturePlaybackPathsV2(
 static VnPreviewResult PlayPlayable(
     const VnPreviewPlayPlayableDescV2* desc, const int64_t* position,
     VnPreviewPlayableHandle* outHandle) {
+    harken::detail::TimelineControlScope control;
     const auto request = harken::detail::BeginMonitorRequest(
         harken::MonitorRequestOrigin::StudioPreview,
         VN_MONITOR_OPERATION_PLAY_PREVIEW);
@@ -293,6 +295,7 @@ static VnPreviewResult PlayPlayable(
                   position ? static_cast<std::uint64_t>(*position) : 0);
         const VnPreviewResult mapped = MapStart(result.status);
         if (mapped == VN_PREVIEW_OK) {
+            harken::detail::ArmTimelineWorker();
             *outHandle = ToPreviewHandle(result.instance);
             observation.TargetValidated();
             harken::detail::CaptureMonitorAcceptedRequest(
@@ -358,6 +361,7 @@ VnPreviewResult VnPreview_QueryPlayableFiring(VnPreviewPlayableHandle handle,
 
 VnPreviewResult VnPreview_ResetPlayable(
     const VnPreviewResetPlayableDescV2* desc) {
+    harken::detail::TimelineControlScope control;
     if (!kGateOpen) {
         harken::RecordPreviewResetPlayable(
             false, 0, 0, {}, 0, 0, 0,
@@ -405,6 +409,7 @@ VnPreviewResult VnPreview_ResetPlayable(
 
 VnPreviewResult VnPreview_StopPlayable(VnPreviewPlayableHandle handle,
                                        uint32_t fadeMs) {
+    harken::detail::TimelineControlScope control;
     const harken::MonitorControlCause cause{harken::detail::BeginMonitorRequest(
         harken::MonitorRequestOrigin::StudioPreview,
         VN_MONITOR_OPERATION_STOP_PREVIEW)};
@@ -437,6 +442,7 @@ VnPreviewResult VnPreview_StopPlayable(VnPreviewPlayableHandle handle,
 
 VnPreviewResult VnPreview_QueryPlayable(VnPreviewPlayableHandle handle,
                                         VnPreviewPlayableStateV2* outState) {
+    harken::detail::TimelineControlScope control;
     if (!kGateOpen) {
         harken::RecordPreviewQueryPlayable(
             handle, false, 0, VN_PREVIEW_DEVELOPMENT_API_DISABLED, nullptr);

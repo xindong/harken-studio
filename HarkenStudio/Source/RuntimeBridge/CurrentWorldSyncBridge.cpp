@@ -269,6 +269,12 @@ CurrentWorldSyncResult prepareAndCommitHold(PreparedProjectGenerationHold& hold)
         result.status = CurrentWorldSyncStatus::Pending;
         return result;
     }
+    if (commitStatus == Detail::RuntimeProjectGenerationCommitStatus::InvalidPrepared) {
+        // A sound that starts between the two calls can wake a bus the preparation counted on. The next pass prepares again.
+        Detail::runtimeCancelPreparedProjectGeneration(std::move(hold.prepared));
+        result.status = CurrentWorldSyncStatus::Pending;
+        return result;
+    }
     if (commitStatus != Detail::RuntimeProjectGenerationCommitStatus::Ok) {
         Detail::runtimeCancelPreparedProjectGeneration(std::move(hold.prepared));
         result.status = mapCommitStatus(commitStatus);
