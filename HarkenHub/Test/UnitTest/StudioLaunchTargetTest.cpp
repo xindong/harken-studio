@@ -55,6 +55,26 @@ TEST(StudioLaunchTargetTest, BreaksVersionTiesByBuildId)
     EXPECT_EQ(target->buildId, QStringLiteral("b2"));
 }
 
+TEST(StudioLaunchTargetTest, PrereleaseIsDefaultOnlyWhenPinnedOrAlone)
+{
+    const std::vector<harken::hub::InstalledVersion> versions = {
+        version(QStringLiteral("beta"), QStringLiteral("0.11.0-beta.1")),
+        version(QStringLiteral("stable"), QStringLiteral("0.10.2"))};
+
+    const auto* target = harken::hub::StudioLaunchTarget::pick(versions, QString(), {});
+    ASSERT_NE(target, nullptr);
+    EXPECT_EQ(target->buildId, QStringLiteral("stable"));
+
+    target = harken::hub::StudioLaunchTarget::pick(versions, QStringLiteral("beta"), {});
+    ASSERT_NE(target, nullptr);
+    EXPECT_EQ(target->buildId, QStringLiteral("beta"));
+
+    target = harken::hub::StudioLaunchTarget::pick(
+        versions, QString(), {QStringLiteral("stable")});
+    ASSERT_NE(target, nullptr);
+    EXPECT_EQ(target->buildId, QStringLiteral("beta"));
+}
+
 TEST(StudioLaunchTargetTest, PinnedBuildOverridesLatest)
 {
     const std::vector<harken::hub::InstalledVersion> versions = {

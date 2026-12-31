@@ -3,6 +3,8 @@
 #include <QSettings>
 #include <QVersionNumber>
 
+#include <tuple>
+
 namespace harken::hub {
 
 namespace {
@@ -27,24 +29,18 @@ const InstalledVersion* StudioLaunchTarget::pick(
         }
     }
 
+    const auto rank = [](const InstalledVersion& version) {
+        const bool released = !version.semanticVersion.contains(QLatin1Char('-'));
+        return std::make_tuple(released,
+                               QVersionNumber::fromString(version.semanticVersion),
+                               version.buildId);
+    };
     const InstalledVersion* best = nullptr;
-    QVersionNumber bestNumber;
     for (const auto& version : versions) {
         if (excludedBuildIds.contains(version.buildId))
             continue;
-        const QVersionNumber number =
-            QVersionNumber::fromString(version.semanticVersion);
-        if (!best) {
+        if (!best || rank(*best) < rank(version))
             best = &version;
-            bestNumber = number;
-            continue;
-        }
-        const int comparison = QVersionNumber::compare(number, bestNumber);
-        if (comparison > 0 ||
-            (comparison == 0 && version.buildId > best->buildId)) {
-            best = &version;
-            bestNumber = number;
-        }
     }
     return best;
 }
