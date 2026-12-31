@@ -734,6 +734,9 @@ private:
             if (QWidget* w = it->widget()) {
                 for (auto* reference : w->findChildren<ObjectRefWidget*>())
                     reference->cancelPendingSelection();
+                // Hiding ends a drag, which must not write into the new steps.
+                for (auto* host : w->findChildren<ParameterControlHost*>())
+                    host->binding()->disconnect(this);
                 w->hide();
                 w->deleteLater();
             }
