@@ -397,6 +397,20 @@ TimelineDeferredMaterializeStatus MaterializeActionDeferredPlayOrStop(
                 continue;
             }
         }
+        // An in-window Play waiting only for media already passed its draw.
+        if (!record.pendingMediaEntry && step.playSkipBasisPoints != 0 &&
+            SkipActionPlay(plan, ordinal, step.playSkipBasisPoints)) {
+            auto member = record;
+            member.step = step;
+            member.stepIndex = step.authoredEventIndex;
+            member.executionOrdinal = ordinal;
+            const auto result = DeferredActionResult(member, ActionStepState::Suppressed,
+                                                     VN_OK, ActionTerminalReason::None);
+            if (!TransitionActionDeferredStep(engine, member, result))
+                return TimelineDeferredMaterializeStatus::NotOwned;
+            --plan.playCount;
+            continue;
+        }
         auto& row = engine.actionStepPlanScratch[plan.stepCount++];
         row = {};
         row.step = &step;
@@ -1693,7 +1707,7 @@ TimelineDeferredMaterializeStatus MaterializeActionDeferredPostAction(
     for (std::uint32_t index = 0; index < plan.stepCount; ++index) {
         const auto& step = engine.actionStepPlanScratch[index];
         if (step.step != nullptr && step.step->opcode == ActionOpcodeV1::Play &&
-            !step.cooldownSuppressed && !step.quantizeSuppressed && step.deferredFrame != 0 &&
+            !step.suppressed && step.deferredFrame != 0 &&
             rendered > step.deferredFrame / engine.config.blockFrames) {
             return finish(ActionStepState::Failed, VN_BACKPRESSURE, ActionTerminalReason::Deadline);
         }

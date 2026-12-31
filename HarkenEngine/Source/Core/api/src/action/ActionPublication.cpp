@@ -3691,8 +3691,7 @@ engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
                 engine.actionStepPlanScratch[stepIndex];
             if (planned.firingIndex == firingIndex &&
                 planned.step->opcode == harken::ActionOpcodeV1::Play &&
-                !planned.cooldownSuppressed &&
-                !planned.quantizeSuppressed &&
+                !planned.suppressed &&
                 !planned.deferred) {
                 ++livePlayableCount;
             }

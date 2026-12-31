@@ -95,7 +95,7 @@ harken::EngineActionStepPlanRow* FindQueueInitializationReset(
     harken::EngineActionStepPlanRow* match = nullptr;
     for (std::uint32_t index = 0; index < plan.stepCount; ++index) {
         auto& step = engine.actionStepPlanScratch[index];
-        if (step.step == nullptr || step.deferred || step.cooldownSuppressed || step.quantizeSuppressed ||
+        if (step.step == nullptr || step.deferred || step.suppressed ||
             step.step->opcode != harken::ActionOpcodeV1::Reset || step.step->scope != harken::ActionScopeV1::Emitter ||
             step.container == nullptr || step.firingIndex >= plan.firingCount ||
             step.step->target.stableId != key.containerStableId ||
@@ -532,7 +532,7 @@ static void CapturePendingMediaStops(ImmediateActionPlan& plan) {
         std::uint32_t selected = UINT32_MAX;
         for (std::uint32_t j = first; j < plan.stepCount; ++j) {
             const auto& stop = steps[j];
-            if (!stop.step || stop.cooldownSuppressed || stop.quantizeSuppressed ||
+            if (!stop.step || stop.suppressed ||
                 stop.step->opcode != harken::ActionOpcodeV1::Stop ||
                 stop.step->target.kind != play.target.kind || stop.step->target.stableId != play.target.stableId ||
                 stop.step->target.expectedProgramSemanticFingerprint != play.target.expectedProgramSemanticFingerprint)
@@ -559,7 +559,7 @@ static void CapturePendingMediaStops(ImmediateActionPlan& plan) {
     for (std::uint32_t i = 0; i < plan.stepCount; ++i) {
         auto& row = steps[i];
         if (row.deferred && row.step && row.step->opcode == harken::ActionOpcodeV1::Play &&
-            !row.cooldownSuppressed && !row.quantizeSuppressed)
+            !row.suppressed)
             row.followingStopIndex = capture(*row.step, i + 1, &row);
     }
     if (!engine.actionDeferredRecords.LiveCount()) return;
@@ -609,7 +609,7 @@ static VnResult PrepareExpandedActionMedia(ImmediateActionPlan& plan) noexcept t
     }
     const auto audible = [](const auto& row) {
         return row.step && row.step->opcode == harken::ActionOpcodeV1::Play &&
-            !row.cooldownSuppressed && !row.quantizeSuppressed;
+            !row.suppressed;
     };
     using Key = std::pair<std::uint32_t, std::uint64_t>;
     std::map<Key, std::vector<std::uint32_t>> cold;
@@ -640,6 +640,7 @@ static VnResult PrepareExpandedActionMedia(ImmediateActionPlan& plan) noexcept t
         bool pure = true;
         for (std::uint32_t i = 0; i < plan.stepCount; ++i) {
             const auto& row = steps[i];
+            if (row.suppressed) continue;
             if (row.firingIndex != 0 || !row.step || row.step->opcode != harken::ActionOpcodeV1::Play ||
                 row.step->target.kind != harken::ActionTargetKindV1::Sound) {
                 pure = false;
@@ -649,7 +650,9 @@ static VnResult PrepareExpandedActionMedia(ImmediateActionPlan& plan) noexcept t
         if (pure) {
             auto sounds = std::make_shared<std::vector<VnObjectId>>();
             sounds->reserve(plan.stepCount);
-            for (std::uint32_t i = 0; i < plan.stepCount; ++i) sounds->push_back(steps[i].step->target.stableId);
+            for (std::uint32_t i = 0; i < plan.stepCount; ++i) {
+                if (!steps[i].suppressed) sounds->push_back(steps[i].step->target.stableId);
+            }
             std::sort(sounds->begin(), sounds->end());
             sounds->erase(std::unique(sounds->begin(), sounds->end()), sounds->end());
             plan.independentSounds = std::move(sounds);
@@ -672,9 +675,11 @@ static VnResult PrepareExpandedActionMedia(ImmediateActionPlan& plan) noexcept t
         std::shared_ptr<harken::DeferredSoundGroup> group;
         if (members.size() > 1) {
             // A composite can resolve to zero, one or several real voices.
-            // Only direct Sounds establish an unconditional minimum here.
+            // Deferred probability draws have not yet established a voice requirement.
             const auto minimum = std::count_if(members.begin(), members.end(), [&](auto i) {
-                return steps[i].step->target.kind == harken::ActionTargetKindV1::Sound;
+                const auto& row = steps[i];
+                return row.step->target.kind == harken::ActionTargetKindV1::Sound &&
+                    (!row.deferred || row.step->playSkipBasisPoints == 0);
             });
             if (static_cast<std::size_t>(minimum) > engine.voices.Capacity()) return VN_NO_VOICE;
             group = std::make_shared<harken::DeferredSoundGroup>();
@@ -1608,7 +1613,7 @@ bool ResolveActionQuantizeExecutionFrame(
     }
     if (missing) {
         if (step.ifSilent == harken::ActionIfSilentV1::Drop) {
-            planned.quantizeSuppressed = true;
+            planned.suppressed = true;
             planned.deferredFrame = delayedFrame;
             return true;
         }
@@ -1693,7 +1698,7 @@ bool PrepareActionCooldown(ImmediateActionPlan& plan,
     const auto prepared = plan.engine->actionCooldowns.Prepare(
         key, observed, observed + durationFrames);
     if (prepared.status == harken::ActionCooldownPrepareStatus::Suppressed) {
-        planned.cooldownSuppressed = true;
+        planned.suppressed = true;
         return true;
     }
     if (prepared.status != harken::ActionCooldownPrepareStatus::Prepared) {
@@ -1742,6 +1747,24 @@ harken::LogicCommitSequence ActionPlanCommitSequence(
     return plan.materializationSequence != 0
                ? plan.materializationSequence
                : currentSequence + 1u;
+}
+
+bool SkipActionPlay(const ImmediateActionPlan& plan, std::uint32_t executionOrdinal,
+                    std::uint32_t skipBasisPoints) noexcept {
+    if (skipBasisPoints == 0) return false;
+    if (skipBasisPoints == HK_PACK_PLAY_PROBABILITY_SCALE) return true;
+
+    // Address a single draw by occurrence. Retrying a reservation cannot
+    // reroll it or consume a choice from the target container.
+    static constexpr char kDomain[] = "HARKEN-ACTION-PLAY-PROBABILITY-V1";
+    harken::MediaContentRevisionHasherV1 hash(kDomain, sizeof(kDomain));
+    hash.AddU64(plan.engine->config.randomSeed);
+    hash.AddU64(plan.callerSeed);
+    hash.AddObjectId(plan.rootActionStableId);
+    hash.AddU64(plan.materializingDeferred ? plan.materializationSequence : plan.postDrawSequence);
+    hash.AddU32(executionOrdinal);
+    harken::SplitMix64 stream(hash.Finish());
+    return stream.Bounded(HK_PACK_PLAY_PROBABILITY_SCALE) < skipBasisPoints;
 }
 
 harken::LogicCommitSequence ResolveInitialActionPreparationSequence(ImmediateActionPlan& plan,
@@ -1827,7 +1850,7 @@ harken::ActionFiringStepResult MakeImmediateActionStepResult(
     harken::ActionFiringStepResult result{};
 #if HARKEN_ENGINE_DEV
     result.monitorExecutionOnCommit = !planned.deferred &&
-        !planned.cooldownSuppressed && !planned.quantizeSuppressed;
+        !planned.suppressed;
 #endif
     result.state = state;
     result.result = VN_OK;
@@ -2049,17 +2072,21 @@ bool ExpandImmediateAction(ImmediateActionPlan* plan,
             if (!PrepareActionCooldown(*plan, step, owner)) {
                 return false;
             }
-            if (step.cooldownSuppressed) {
+            if (step.suppressed) {
                 continue;
             }
             if (!ResolveActionQuantizeExecutionFrame(*plan, step,
                                                      delayedFrame)) {
                 return false;
             }
-            if (step.quantizeSuppressed) {
+            if (step.suppressed) {
                 continue;
             }
             bool defer = ActionDelayedFrameIsFar(*plan->engine, step.deferredFrame);
+            if (!defer && SkipActionPlay(*plan, step.executionOrdinal, step.step->playSkipBasisPoints)) {
+                step.suppressed = true;
+                continue;
+            }
             if (!defer && depth == 1 && action->stepCount == 1) {
                 if (step.step->target.kind == harken::ActionTargetKindV1::Sound) {
                     defer = NeedsAsyncSoundOpen(*plan, owner, step, plan->hotLease);
@@ -2102,14 +2129,14 @@ bool ExpandImmediateAction(ImmediateActionPlan* plan,
             if (!PrepareActionCooldown(*plan, step, owner)) {
                 return false;
             }
-            if (step.cooldownSuppressed) {
+            if (step.suppressed) {
                 continue;
             }
             if (!ResolveActionQuantizeExecutionFrame(*plan, step,
                                                      delayedFrame)) {
                 return false;
             }
-            if (step.quantizeSuppressed) {
+            if (step.suppressed) {
                 continue;
             }
             if (ActionStopTimingIsLocal(*step.step)) {
@@ -2196,10 +2223,9 @@ bool ExpandImmediateAction(ImmediateActionPlan* plan,
         if (!PrepareActionCooldown(*plan, step, owner)) {
             return false;
         }
-        if (!step.cooldownSuppressed &&
+        if (!step.suppressed &&
             !ResolveActionQuantizeExecutionFrame(*plan, step, delayedFrame)) return false;
-        const bool suppressed = step.cooldownSuppressed || step.quantizeSuppressed;
-        if (suppressed || ActionDelayedFrameIsFar(*plan->engine, step.deferredFrame)) {
+        if (step.suppressed || ActionDelayedFrameIsFar(*plan->engine, step.deferredFrame)) {
             const auto id = step.step->target.stableId;
             const auto* definition = [&]() -> const harken::ActionProgramViewV1* {
                 if (owner.kind == harken::ActionFiringOwnerKind::Pack) {
@@ -2217,7 +2243,7 @@ bool ExpandImmediateAction(ImmediateActionPlan* plan,
                 return false;
             }
             nextOrdinal += definition->expandedStepOccurrenceCount;
-            if (!suppressed) {
+            if (!step.suppressed) {
                 step.deferred = true;
                 ++plan->deferredCount;
             }
@@ -2410,7 +2436,7 @@ bool ImmediateActionHasOnlyIndependentSounds(const ImmediateActionPlan& plan) no
         const auto& planned = plan.engine->actionStepPlanScratch[index];
         if (planned.step == nullptr || planned.depth != 1 || planned.firingIndex != 0 ||
             planned.deferred || planned.deferredFrame != 0 ||
-            planned.cooldownSuppressed || planned.quantizeSuppressed ||
+            planned.suppressed ||
             planned.step->opcode != harken::ActionOpcodeV1::Play ||
             planned.step->target.kind != harken::ActionTargetKindV1::Sound) return false;
     }
@@ -2438,7 +2464,7 @@ bool ReserveImmediateActionFirings(void* opaque,
         bool needsStopStorage = false;
         for (std::uint32_t index = 0; index < plan->stepCount; ++index) {
             const auto& planned = engine.actionStepPlanScratch[index];
-            if (planned.step == nullptr || planned.cooldownSuppressed || planned.quantizeSuppressed) continue;
+            if (planned.step == nullptr || planned.suppressed) continue;
             needsPlayableStorage |= planned.step->opcode == harken::ActionOpcodeV1::Play ||
                 planned.step->opcode == harken::ActionOpcodeV1::PostAction;
             if (!needsStopStorage && engine.authoredStopResources.size() < engine.authoredStopResources.Capacity())
@@ -2462,7 +2488,7 @@ bool ReserveImmediateActionFirings(void* opaque,
         const auto& planned = engine.actionStepPlanScratch[stepIndex];
         if (!planned.deferred && planned.step != nullptr &&
             planned.step->opcode == harken::ActionOpcodeV1::Play &&
-            !planned.cooldownSuppressed && !planned.quantizeSuppressed) {
+            !planned.suppressed) {
             hasImmediatePlay = true;
             hasRelativePlay |= planned.deferredFrame == 0;
             relativeSchedule |= !planned.deferredFrame &&
@@ -2550,7 +2576,7 @@ bool ReserveImmediateActionFirings(void* opaque,
         const auto& firing =
             plan->engine->actionFiringPlanScratch[planned.firingIndex];
         const harken::ActionFiringStepResult result =
-            (planned.cooldownSuppressed || planned.quantizeSuppressed)
+            planned.suppressed
                 ? MakeImmediateActionStepResult(
                       *plan, planned, harken::ActionStepState::Suppressed)
                 : planned.deferred
@@ -2655,7 +2681,7 @@ static VnResult CaptureDeferredPlayInputs(ImmediateActionPlan& plan, std::uint32
         const auto frame = ObserveVariableCall(engine).requestedEffectiveFrame;
         for (std::uint32_t j = 0; j < plan.stepCount; ++j) {
             const auto& write = steps[j];
-            if (!write.step || write.deferred || write.cooldownSuppressed || write.quantizeSuppressed ||
+            if (!write.step || write.deferred || write.suppressed ||
                 write.step->opcode != harken::ActionOpcodeV1::SetVariable) continue;
             const auto id = write.step->target.stableId;
             if (!inputs) inputs = std::make_shared<harken::DeferredPlayInputs>();
@@ -3465,7 +3491,7 @@ bool PrepareImmediateActionMultiVcSelection(ImmediateActionPlan& plan) noexcept 
         const auto& planned = steps[index];
         if (planned.step == nullptr) return true;
         if (planned.step->opcode != harken::ActionOpcodeV1::Play ||
-            planned.cooldownSuppressed || planned.quantizeSuppressed) continue;
+            planned.suppressed) continue;
         if (planned.deferred || planned.deferredFrame != 0 || planned.firingIndex != 0 ||
             planned.step->target.kind != harken::ActionTargetKindV1::Container) return true;
         ++plays;
@@ -3476,7 +3502,7 @@ bool PrepareImmediateActionMultiVcSelection(ImmediateActionPlan& plan) noexcept 
     for (std::uint32_t index = 0; index < plan.stepCount; ++index) {
         const auto& planned = steps[index];
         if (planned.step->opcode != harken::ActionOpcodeV1::Play ||
-            planned.cooldownSuppressed || planned.quantizeSuppressed) continue;
+            planned.suppressed) continue;
         bool eligible = false;
         bool staticSelectionTree = false, hasSelection = false;
         if (!CaptureImmediateActionInitialVcSelection(plan, index, &eligible,
@@ -3545,6 +3571,9 @@ VnResult SubmitImmediateAction(harken::Engine* engine, const VnPostActionDesc* d
                                const void* context, const harken::MonitorRequestContext& request,
                                std::uint64_t ownerPackStableId, harken::TraceCallScribe& trace, const std::int64_t* position,
                                harken::monitor::RequestObservation* observation) {
+    // Both attempts belong to the same post, even if servicing a new window
+    // commits other work before the second reservation.
+    const auto postDrawSequence = engine->logicCommits.Current() + 1u;
     bool refresh = false;
     bool deferSelectedMedia = false;
     harken::StreamManager::ReplacementRequest initialRead{};
@@ -3561,6 +3590,7 @@ VnResult SubmitImmediateAction(harken::Engine* engine, const VnPostActionDesc* d
                                           : desc->emitter;
         plan.emitterOrigin = engine->monitorEmitters.CaptureOrigin(plan.emitter);
         plan.callerSeed = desc->callerSeed;
+        plan.postDrawSequence = postDrawSequence;
         try {
             result = [&]() -> VnResult {
                 const auto consumer = engine->timelinePool.ConsumerFrontier().load(std::memory_order_acquire);
@@ -3698,7 +3728,7 @@ VnResult SubmitImmediateAction(harken::Engine* engine, const VnPostActionDesc* d
                     plan.deferredCount == 0 && plan.queueResetCount == 0;
                 for (std::uint32_t index = 0; plan.nativeFixedSelection && index < plan.stepCount; ++index) {
                     const auto& step = engine->actionStepPlanScratch[index];
-                    if (step.step->opcode != harken::ActionOpcodeV1::Play || step.deferred) continue;
+                    if (step.step->opcode != harken::ActionOpcodeV1::Play || step.deferred || step.suppressed) continue;
                     if ((step.step->target.kind != harken::ActionTargetKindV1::Sound &&
                          step.step->target.kind != harken::ActionTargetKindV1::Container) ||
                         (step.container != nullptr &&

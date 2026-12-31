@@ -219,7 +219,7 @@ ContainerPreparationContext MakeActionContainerPreparationContext(
             continue;
         }
         if (member.step->opcode != harken::ActionOpcodeV1::Play ||
-            member.cooldownSuppressed || member.quantizeSuppressed) continue;
+            member.suppressed) continue;
         const bool sound = member.step->target.kind == harken::ActionTargetKindV1::Sound;
         const bool container = member.step->target.kind == harken::ActionTargetKindV1::Container;
         context.hasRelativeSoundMember |= sound && member.deferredFrame == 0 && !member.deferred;
@@ -826,7 +826,7 @@ bool ActionNeedsMusicSelection(const ImmediateActionPlan& plan) noexcept {
         : harken::PlayableExecutionAuthority::Current(world);
     for (std::uint32_t index = 0; index < plan.stepCount; ++index) {
         const auto& step = engine.actionStepPlanScratch[index];
-        if (step.deferred || step.step->opcode != harken::ActionOpcodeV1::Play) continue;
+        if (step.deferred || step.suppressed || step.step->opcode != harken::ActionOpcodeV1::Play) continue;
         if (step.step->target.kind == harken::ActionTargetKindV1::Track ||
             step.step->target.kind == harken::ActionTargetKindV1::Segment) {
             const auto& target = step.step->target;

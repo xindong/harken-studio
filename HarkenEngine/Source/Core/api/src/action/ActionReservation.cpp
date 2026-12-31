@@ -2146,7 +2146,7 @@ void ClassifyRelativeActionStarts(ImmediateActionPlan& plan) noexcept {
     for (std::uint32_t index = 0; index < plan.stepCount; ++index) {
         const auto& member = plan.engine->actionStepPlanScratch[index];
         if (member.step == nullptr) return;
-        if (member.cooldownSuppressed || member.quantizeSuppressed) continue;
+        if (member.suppressed) continue;
         if (member.step->opcode != harken::ActionOpcodeV1::Play) {
             if (member.deferred) return;
             continue;
@@ -2191,7 +2191,7 @@ bool InitialSoundSequenceQueueRouteEligible(const ImmediateActionPlan& plan) noe
         const auto& actual = plan.engine->actionStepPlanScratch[i];
         if (actual.step == nullptr || actual.step->opcode != harken::ActionOpcodeV1::Play ||
             actual.firingIndex != 0 || actual.deferred || actual.deferredFrame != 0 ||
-            actual.cooldownSuppressed || actual.quantizeSuppressed ||
+            actual.suppressed ||
             actual.step->target.kind != (i == 0 ? harken::ActionTargetKindV1::Sound :
                 harken::ActionTargetKindV1::Container)) return false;
     }
@@ -2292,7 +2292,7 @@ bool ReserveImmediateActionPlaysImpl(void* opaque,
             plan->originalPlainSoundRoute = false;
             continue;
         }
-        if (step.cooldownSuppressed || step.quantizeSuppressed) continue;
+        if (step.suppressed) continue;
         if (step.step->opcode == harken::ActionOpcodeV1::Play) {
             plan->originalPlainSoundRoute &= step.step->target.kind == harken::ActionTargetKindV1::Sound;
             hasRelativePlainPlay |= step.deferredFrame == 0;
@@ -2317,7 +2317,7 @@ bool ReserveImmediateActionPlaysImpl(void* opaque,
         }
         const harken::ActionOpcodeV1 opcode = planned.step->opcode;
         if (opcode == harken::ActionOpcodeV1::Stop) {
-            if (planned.cooldownSuppressed || planned.quantizeSuppressed) {
+            if (planned.suppressed) {
                 continue;
             }
             if (!PrepareImmediateActionStop(*plan, stepIndex)) {
@@ -2335,7 +2335,7 @@ bool ReserveImmediateActionPlaysImpl(void* opaque,
         if (opcode != harken::ActionOpcodeV1::Play) {
             continue;
         }
-        if (planned.cooldownSuppressed || planned.quantizeSuppressed) {
+        if (planned.suppressed) {
             continue;
         }
         harken::EngineFrontierAttemptToken attemptToken{};
@@ -3274,7 +3274,7 @@ bool FailCommittedImmediateActionPlaySteps(
     for (std::uint32_t index = 0; index < plan.stepCount; ++index) {
         const auto& planned = plan.engine->actionStepPlanScratch[index];
         if (planned.step == nullptr || planned.deferred ||
-            planned.cooldownSuppressed || planned.quantizeSuppressed ||
+            planned.suppressed ||
             planned.step->opcode != harken::ActionOpcodeV1::Play) {
             continue;
         }
