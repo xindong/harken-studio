@@ -57,7 +57,7 @@ namespace Harken.Unity.Editor
             EnsureFolder("Assets/Editor");
             settings = CreateInstance<HarkenEditorProjectSettings>();
             AssetDatabase.CreateAsset(settings, AssetPath);
-            AssetDatabase.SaveAssetIfDirty(settings);
+            HarkenEditorCompatibility.SaveAsset(settings);
             return settings;
         }
 

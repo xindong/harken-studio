@@ -5,6 +5,11 @@ using UnityEditor;
 using UnityEditor.Build;
 using UnityEditor.Build.Reporting;
 using UnityEngine;
+#if UNITY_2020_3
+using DefineTarget = UnityEditor.BuildTargetGroup;
+#else
+using DefineTarget = UnityEditor.Build.NamedBuildTarget;
+#endif
 
 namespace Harken.Unity.Editor
 {
@@ -229,9 +234,9 @@ namespace Harken.Unity.Editor
         internal const string ReleaseDefine = "HARKEN_NATIVE_RELEASE";
         internal const string DevelopmentDefine = "HARKEN_NATIVE_DEVELOPMENT";
 
-        private static readonly NamedBuildTarget[] DefineTargets =
+        private static readonly DefineTarget[] DefineTargets =
         {
-            NamedBuildTarget.Standalone, NamedBuildTarget.Android, NamedBuildTarget.iOS
+            DefineTarget.Standalone, DefineTarget.Android, DefineTarget.iOS
         };
 
         internal static HarkenNativeLibrary Current =>
@@ -246,14 +251,14 @@ namespace Harken.Unity.Editor
         internal static void ApplyScriptingDefines()
         {
             HarkenNativeLibrary current = Current;
-            foreach (NamedBuildTarget target in DefineTargets)
+            foreach (DefineTarget target in DefineTargets)
             {
-                PlayerSettings.GetScriptingDefineSymbols(target, out string[] defines);
+                string[] defines = HarkenEditorCompatibility.GetScriptingDefines(target);
                 var next = defines.Where(define => define != ReleaseDefine && define != DevelopmentDefine).ToList();
                 if (current == HarkenNativeLibrary.Release) next.Add(ReleaseDefine);
                 else if (current == HarkenNativeLibrary.Development) next.Add(DevelopmentDefine);
                 if (!next.SequenceEqual(defines))
-                    PlayerSettings.SetScriptingDefineSymbols(target, next.ToArray());
+                    HarkenEditorCompatibility.SetScriptingDefines(target, next.ToArray());
             }
         }
     }

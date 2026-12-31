@@ -17,8 +17,8 @@ namespace Harken
             Category = (VnRuntimeFaultCategory)native.category;
             Line = native.line;
             RepeatCount = native.repeatCount;
-            File = native.file == IntPtr.Zero ? string.Empty : Marshal.PtrToStringUTF8(native.file);
-            Function = native.function == IntPtr.Zero ? string.Empty : Marshal.PtrToStringUTF8(native.function);
+            File = native.file == IntPtr.Zero ? string.Empty : Utf8.Decode(native.file);
+            Function = native.function == IntPtr.Zero ? string.Empty : Utf8.Decode(native.function);
         }
 
         public override string ToString() => Category == VnRuntimeFaultCategory.VN_RUNTIME_FAULT_NONE
