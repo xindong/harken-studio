@@ -2079,8 +2079,10 @@ void ScheduleDynamicVoices(harken::Engine& engine) {
         }
         // A louder source may still fail its resource or hard-limit proof.
         // Only an inaudible incumbent may give up its seat unconditionally.
-        if (row.state != State::Virtual)
-            pool.SetDynamicWanted(row.source, row.state == State::Live ? row.eligible : row.selected);
+        if (row.state != State::Virtual) {
+            const bool owner = row.state == State::Live || (row.preparing && row.reserved);
+            pool.SetDynamicWanted(row.source, owner ? row.eligible : row.selected);
+        }
     }
     const auto block = engine.mixer.BlocksRendered();
     if (engine.dynamicPreparationBlock != block) {
@@ -2117,8 +2119,9 @@ void ScheduleDynamicVoices(harken::Engine& engine) {
         if (!vacant) {
             while (last) {
                 const auto& old = candidates[--last];
-                if (!old.selected && old.reserved && old.state == State::Live &&
-                    pool.CanYieldRender(old.source)) {
+                if (old.selected || !old.reserved) continue;
+                if ((old.state == State::Queued && old.preparing && pool.HasDynamicOffer(old.source)) ||
+                    (old.state == State::Live && pool.CanYieldRender(old.source))) {
                     incumbent = old.source;
                     break;
                 }
