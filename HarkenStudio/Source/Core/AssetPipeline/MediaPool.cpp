@@ -85,9 +85,12 @@ MediaPool::MediaPool(QObject* parent)
             emit waveformReady(asset->sourceID);
     });
     auto& pm = ProjectManager::instance();
-    connect(&pm, &ProjectManager::externalFilesAdded, this, &MediaPool::synchronizeSourceFiles);
-    connect(&pm, &ProjectManager::externalFilesRemoved, this, &MediaPool::synchronizeSourceFiles);
-    connect(&pm, &ProjectManager::externalFilesModified, this, &MediaPool::synchronizeSourceFiles);
+    const auto synchronize = [this](SourceFileChange change) {
+        return [this, change](const QStringList& paths) { synchronizeSourceFiles(paths, change); };
+    };
+    connect(&pm, &ProjectManager::externalFilesAdded, this, synchronize(SourceFileChange::Availability));
+    connect(&pm, &ProjectManager::externalFilesRemoved, this, synchronize(SourceFileChange::Availability));
+    connect(&pm, &ProjectManager::externalFilesModified, this, synchronize(SourceFileChange::Contents));
     connect(&pm, &ProjectManager::projectOpened, this, [this](ProjectData*) {
         statusCache_.clear();
         statusCacheValid_ = false;
@@ -437,7 +440,7 @@ void MediaPool::refreshStatusCacheAsync(ProjectPlatformId platform)
 }
 
 
-void MediaPool::synchronizeSourceFiles(const QStringList& paths)
+void MediaPool::synchronizeSourceFiles(const QStringList& paths, SourceFileChange change)
 {
     if (sourceFileChangeDepth_ != 0) {
         for (const auto& path : paths)
@@ -455,7 +458,8 @@ void MediaPool::synchronizeSourceFiles(const QStringList& paths)
             const QString hash = asset->contentHash;
             if (registry.sourceFileExists(sourceID)) {
                 if (!refreshSourceFile(sourceID, path)) continue;
-                if (registry.getAsset(sourceID)->contentHash == hash)
+                // A file that is back needs announcing even with the same contents. One that was only touched does not.
+                if (change == SourceFileChange::Availability && registry.getAsset(sourceID)->contentHash == hash)
                     emit registry.assetModified(sourceID);
             } else {
                 emit registry.assetModified(sourceID);

@@ -130,7 +130,7 @@ public:
                                  refreshNames();
                          }, Qt::QueuedConnection);
         QObject::connect(&AssetRegistry::instance(), &AssetRegistry::assetModified, this,
-                         [this](uint32_t) { reloadFromItem(); });
+                         [this](uint32_t sourceId) { refreshWaveforms(sourceId); });
         QObject::connect(&PlatformContextService::instance(), &PlatformContextService::contextChanged,
                          this, [this](const PlatformContext&) { refreshActiveColumn(); });
         QObject::connect(&LanguageContextService::instance(), &LanguageContextService::languageChanged,
@@ -755,6 +755,15 @@ private:
                 edit->setText(name);
         }
         refreshActiveColumn();
+    }
+
+    void refreshWaveforms(uint32_t sourceId)
+    {
+        for (QWidget* row : rowWidgets_) {
+            const auto& entry = sources_[row->property("rowIndex").toInt()].entry;
+            if (entry.sourceId == sourceId)
+                row->findChild<SourceRangeThumb*>()->setSource(entry, AssetRegistry::instance().getAsset(sourceId));
+        }
     }
 
     void openSourceEditor(int index)

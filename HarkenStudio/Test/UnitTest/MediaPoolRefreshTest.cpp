@@ -6,6 +6,7 @@
 #include "AssetPipeline/SourceFileSystem.h"
 #include "AssetPipeline/SourceFileState.h"
 #include "AssetPipeline/WaveformCache.h"
+#include "ProjectManager.h"
 
 #include <gtest/gtest.h>
 
@@ -256,4 +257,52 @@ TEST(MediaPoolRefreshTest, SourceChangesInvalidateQueuedReadsAndResumeDeferredWa
     ASSERT_NE(resumed, nullptr);
     EXPECT_FLOAT_EQ(resumed->levels.front().peaks[0].high, 0.7f);
     EXPECT_EQ(AssetImporter::computeContentHash(path), AssetImporter::computeContentHash(replacement));
+}
+
+TEST(MediaPoolRefreshTest, TouchingAFileIsNotReportedAsAChange)
+{
+    using namespace harken::studio;
+    QTemporaryDir dir;
+    ASSERT_TRUE(dir.isValid());
+    auto& registry = AssetRegistry::instance();
+    MediaPool::instance();
+    registry.clear();
+    registry.setProjectRoot(dir.path());
+    const auto clearRegistry = qScopeGuard([&] {
+        QThreadPool::globalInstance()->waitForDone();
+        registry.clear();
+    });
+    const QString path = QDir(PathUtils::getAudioSourcesDir(dir.path())).filePath(QStringLiteral("touched.wav"));
+    writeWav(path, 480, 0.1f);
+    AssetInfo asset;
+    asset.sourceID = 8701;
+    asset.relativePath = QStringLiteral("touched.wav");
+    asset.absolutePath = path;
+    asset.metadata = AssetImporter().analyzeFile(path);
+    asset.contentHash = AssetImporter::computeContentHash(path);
+    ASSERT_TRUE(registry.registerAsset(asset, false));
+
+    int changes = 0;
+    const auto connection = QObject::connect(&registry, &AssetRegistry::assetModified,
+        [&](uint32_t sourceID) { changes += sourceID == asset.sourceID; });
+    const auto disconnect = qScopeGuard([&] { QObject::disconnect(connection); });
+    auto& manager = ProjectManager::instance();
+    {
+        QFile file(path);
+        ASSERT_TRUE(file.open(QIODevice::ReadWrite));
+        ASSERT_TRUE(file.setFileTime(QDateTime::currentDateTime().addSecs(5), QFileDevice::FileModificationTime));
+    }
+    emit manager.externalFilesModified({path});
+    EXPECT_EQ(changes, 0);
+
+    writeWav(path, 480, 0.6f);
+    emit manager.externalFilesModified({path});
+    EXPECT_EQ(changes, 1);
+
+    ASSERT_TRUE(QFile::rename(path, path + QStringLiteral(".away")));
+    emit manager.externalFilesRemoved({path});
+    EXPECT_EQ(changes, 2);
+    ASSERT_TRUE(QFile::rename(path + QStringLiteral(".away"), path));
+    emit manager.externalFilesAdded({path});
+    EXPECT_EQ(changes, 3);
 }
