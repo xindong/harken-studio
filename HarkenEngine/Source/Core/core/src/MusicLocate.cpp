@@ -6,6 +6,7 @@
 #include <ranges>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 
 namespace harken::music::detail {
 

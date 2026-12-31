@@ -3,6 +3,7 @@
 
 #include <string>
 #include <tuple>
+#include <utility>
 
 namespace {
 using namespace harkentest::musichost;
