@@ -86,10 +86,10 @@ struct TimelineClipItem
     std::optional<int> emergencePixel;
     std::optional<int64_t> emergenceCoordinate;
     bool emergenceClamped = false;
-    const WaveformPeakData* waveform = nullptr;
+    std::shared_ptr<const WaveformPeakData> waveform;
     std::optional<SourceWaveformView> waveformView;
     QString waveformPath;
-    QRect waveformRect;
+    QRectF waveformRect;
     QRect waveformViewport;
     double waveformStartFrame = 0.0;
     double waveformFrameCount = 0.0;

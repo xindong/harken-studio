@@ -2,6 +2,7 @@
 #include "TransitionText.h"
 
 #include "Core/AssetPipeline/WaveformCache.h"
+#include "Core/AssetPipeline/WaveformDetail.h"
 #include "Core/CurveSemantics.h"
 #include "Core/FontManager.h"
 #include "Core/ThemeManager.h"
@@ -81,13 +82,33 @@ TransitionFadeTimeline::TransitionFadeTimeline(QWidget* parent)
         updateGeometry();
         update();
     });
-    connect(&WaveformCache::instance(), &WaveformCache::cacheReady, this, qOverload<>(&QWidget::update));
+    const auto shows = [this](const QString& path) {
+        return preview_.source.waveformPath == path || preview_.target.waveformPath == path;
+    };
+    connect(&WaveformCache::instance(), &WaveformCache::cacheReady, this, [this, shows](const QString& path) {
+        if (!shows(path)) return;
+        loadWaveforms();
+        update();
+    });
+    connect(&WaveformDetail::instance(), &WaveformDetail::ready, this, [this, shows](const QString& path) {
+        if (shows(path)) update();
+    });
+}
+
+void TransitionFadeTimeline::loadWaveforms()
+{
+    const auto load = [](const TransitionPreviewLane& lane) {
+        return lane.waveformView ? WaveformCache::loadShared(lane.waveformPath) : nullptr;
+    };
+    sourceWaveform_ = load(preview_.source);
+    targetWaveform_ = load(preview_.target);
 }
 
 void TransitionFadeTimeline::setPreview(const TransitionPreview& preview)
 {
     if (active_) return;
     preview_ = preview;
+    loadWaveforms();
     if (selected_ && !field(*selected_).used()) selected_.reset();
     hovered_ = {};
     update();
@@ -491,23 +512,22 @@ void TransitionFadeTimeline::paintContent(QPainter& painter, const ThemeSnapshot
 void TransitionFadeTimeline::paintWaveform(QPainter& painter, const ThemeSnapshot& theme, Side side) const
 {
     const auto& content = lane(side);
-    const auto peaks = content.waveformView ? WaveformCache::loadShared(content.waveformPath) : nullptr;
+    const auto& peaks = side == Side::Out ? sourceWaveform_ : targetWaveform_;
     const int inset = theme.ui.metrics.timeAxis.handleBandHeight;
     const QRect area = spanRect(side, content.start, content.end).toAlignedRect()
         .intersected(contentRect(side).adjusted(0, inset, 0, -inset));
-    if (!peaks || !peaks->isValid() || area.isEmpty()) return;
+    if (!peaks || area.isEmpty()) return;
     const double frames = double(content.waveformView->endFrame() - content.waveformView->startFrame())
         / (content.end - content.start);
     WaveformRenderOptions options;
     options.sourceView = content.waveformView;
-    options.startFrame = double(content.waveformView->startFrame())
+    const double startFrame = double(content.waveformView->startFrame())
         + (secondsAt(area.left()) - content.start) * frames;
-    options.frameCount = area.width() * viewSpan_ / width() * frames;
-    options.sampleCurve = true;
+    const double frameCount = area.width() * viewSpan_ / width() * frames;
     if (content.color.isValid()) options.accentColor = content.color;
     painter.save();
     painter.setClipRect(area, Qt::IntersectClip);
-    WaveformRenderer::render(painter, area, *peaks, theme.domains.waveform, options);
+    WaveformRenderer::render(painter, area, *peaks, startFrame, frameCount, theme.domains.waveform, options);
     painter.restore();
 }
 

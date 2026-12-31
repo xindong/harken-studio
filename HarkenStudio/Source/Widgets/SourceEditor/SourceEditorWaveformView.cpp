@@ -1,6 +1,7 @@
 #include "SourceEditorWaveformView.h"
 #include "Widgets/Common/AmbientLightLayer.h"
 #include "Core/AssetPipeline/MediaPool.h"
+#include "Core/AssetPipeline/WaveformDetail.h"
 
 #include "Core/SoundSourceSemantics.h"
 #include "Core/NumericFormat.h"
@@ -63,10 +64,17 @@ SourceEditorWaveformView::SourceEditorWaveformView(QWidget* parent, Presentation
     connect(&ThemeManager::instance(), &ThemeManager::appearanceChanged,
             this, [this]() { refreshTimelineAppearance(); update(); });
     connect(&MediaPool::instance(), &MediaPool::waveformReady, this, [this](uint32_t sourceID) {
-        if (asset_ && asset_->sourceID == sourceID && WaveformCache::load(path_, peaks_)) {
+        if (!asset_ || asset_->sourceID != sourceID)
+            return;
+        if (auto peaks = WaveformCache::loadShared(path_)) {
+            peaks_ = std::move(peaks);
             ++requestRevision_;
             setState(State::Ready);
         }
+    });
+    connect(&WaveformDetail::instance(), &WaveformDetail::ready, this, [this](const QString& path) {
+        if (path == path_)
+            update();
     });
     if (presentation_ == Presentation::TrimEditor)
         setupTimeline();
@@ -84,9 +92,6 @@ void SourceEditorWaveformView::setAsset(const AssetInfo* asset)
         && asset_->metadata.channels == asset->metadata.channels;
     if (!sameContent) {
         cancelGesture();
-        detailTimer_.stop();
-        detail_ = {};
-        detailCount_ = 0;
         viewStart_ = 0.0;
         viewCount_ = 0.0;
     }
@@ -97,7 +102,7 @@ void SourceEditorWaveformView::setAsset(const AssetInfo* asset)
         if (state_ != State::MissingSource) {
             ++requestRevision_;
             path_.clear();
-            peaks_ = {};
+            peaks_.reset();
             setState(State::MissingSource);
         }
         return;
@@ -112,7 +117,7 @@ void SourceEditorWaveformView::setAsset(const AssetInfo* asset)
 
     ++requestRevision_;
     path_.clear();
-    peaks_ = {};
+    peaks_.reset();
 
     if (nextPath.isEmpty() || !QFileInfo::exists(nextPath)) {
         setState(State::Unavailable);
@@ -276,13 +281,14 @@ void SourceEditorWaveformView::paintEvent(QPaintEvent*)
     painter.setPen(theme->domains.waveform.border);
     painter.drawRect(rect().adjusted(0, 0, -1, -1));
 
-    if (state_ == State::Ready && peaks_.isValid()) {
+    if (state_ == State::Ready) {
         const QRect waveformRect = rect().adjusted(timeAxisMetrics().waveformInset, timeAxisMetrics().waveformInset,
                                                    -timeAxisMetrics().waveformInset, -timeAxisMetrics().waveformInset);
         WaveformRenderOptions options;
         options.amplitudeExponent = amplitudeExponent_;
         options.sourceView = SourceWaveformView(previewSource_, totalFrames());
-        WaveformRenderer::render(painter, waveformRect, peaks_, theme->domains.waveform, options);
+        WaveformRenderer::render(painter, waveformRect, *peaks_, 0.0, double(totalFrames()),
+                                 theme->domains.waveform, options);
         WaveformRenderer::drawDbScale(painter, waveformRect, theme->domains.waveform, amplitudeExponent_);
         if (totalFrames() != 0) {
             const int trimStart = handlePosition(static_cast<int>(Handle::TrimStart));
@@ -507,14 +513,13 @@ void SourceEditorWaveformView::setState(State state)
         return QString{};
     }());
     refreshTimelineControls();
-    if (state == State::Ready && presentation_ == Presentation::TrimEditor)
-        detailTimer_.start();
     update();
 }
 
 void SourceEditorWaveformView::loadAsset(const QString& path)
 {
-    if (WaveformCache::load(path, peaks_)) {
+    peaks_ = WaveformCache::loadShared(path);
+    if (peaks_) {
         setState(State::Ready);
         return;
     }
@@ -527,10 +532,8 @@ void SourceEditorWaveformView::loadAsset(const QString& path)
         if (revision != requestRevision_ || path != path_)
             return;
 
-        peaks_ = {};
-        setState(WaveformCache::load(path, peaks_)
-                     ? State::Ready
-                     : State::Unavailable);
+        peaks_ = WaveformCache::loadShared(path);
+        setState(peaks_ ? State::Ready : State::Unavailable);
         if (state_ == State::Ready && asset_)
             emit MediaPool::instance().waveformReady(asset_->sourceID);
     });

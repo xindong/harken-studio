@@ -56,6 +56,7 @@ add_executable(harken_studio_tests
     UnitTest/ProjectMigrationTest.cpp
     UnitTest/AudioFormatDecodeTest.cpp
     UnitTest/MediaPoolRefreshTest.cpp
+    UnitTest/WaveformTest.cpp
     UnitTest/FileWatcherTest.cpp
     UnitTest/ProjectPackExportTest.cpp
     UnitTest/ExportedPackLifecycleTest.cpp

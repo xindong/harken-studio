@@ -529,12 +529,10 @@ TEST(ThemeMetricsMigration, BlueprintWaveformPreviewsFollowSharedColors)
     auto& theme = ThemeManager::instance();
     const auto restore = qScopeGuard([&] { theme.cancelAppearancePreview(); });
     auto data = std::make_shared<WaveformPeakData>();
-    data->numPeaks = 2;
-    data->samplesPerPeak = 24000;
     data->numChannels = 1;
     data->sampleRate = 48000;
-    data->durationSec = 1.0;
-    data->peaks = {-0.1f, 0.1f, -1.0f, 1.0f};
+    data->totalFrames = 48000;
+    data->levels.push_back({24000, 2, {{-0.1f, 0.1f}, {-1.0f, 1.0f}}});
 
     NodeItem node(QStringLiteral("Sound"), nullptr);
     node.setContentFields(NodeContentField::Waveform);

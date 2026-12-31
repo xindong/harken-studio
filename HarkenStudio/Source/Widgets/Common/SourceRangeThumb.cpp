@@ -3,6 +3,7 @@
 #include "Core/SoundSourceSemantics.h"
 #include "Core/AssetPipeline/AssetRegistry.h"
 #include "Core/AssetPipeline/MediaPool.h"
+#include "Core/AssetPipeline/WaveformDetail.h"
 #include "Core/QtControlSkin.h"
 #include "Core/ThemeManager.h"
 #include "Widgets/Common/WaveformRenderer.h"
@@ -35,6 +36,10 @@ SourceRangeThumb::SourceRangeThumb(QWidget* parent)
     connect(&MediaPool::instance(), &MediaPool::waveformReady, this, [this](uint32_t sourceID) {
         if (source_.sourceId == sourceID)
             setSource(source_, AssetRegistry::instance().getAsset(sourceID));
+    });
+    connect(&WaveformDetail::instance(), &WaveformDetail::ready, this, [this](const QString& path) {
+        if (peaks_ && peaks_->path == path)
+            update();
     });
 }
 
@@ -75,10 +80,10 @@ void SourceRangeThumb::paintPreview(QPainter& painter, const QRectF& bounds)
     const auto& colors = ThemeManager::instance().colors();
     const auto& style = ThemeManager::instance().snapshot()->domains.waveform;
     const uint64_t total = asset_ ? asset_->metadata.totalSamples : 0;
-    if (peaks_ && peaks_->isValid()) {
+    if (peaks_) {
         WaveformRenderOptions options;
         options.sourceView = SourceWaveformView(source_, total);
-        WaveformRenderer::render(painter, inner, *peaks_, style, options);
+        WaveformRenderer::render(painter, inner, *peaks_, 0.0, double(total), style, options);
     } else {
         painter.setPen(isEnabled() ? colors.textSecondary : colors.disabled(colors.textSecondary));
         painter.drawText(inner, Qt::AlignCenter,

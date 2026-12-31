@@ -214,13 +214,13 @@ void paintWaveform(QPainter& painter, const ThemeSnapshot& theme, const QRectF& 
     painter.drawRoundedRect(rect, radius, radius);
     if (!peaks || !peaks->isValid()) return;
 
+    const double start = view ? double(view->startFrame()) : 0.0;
+    const double end = view ? double(view->endFrame()) : double(peaks->totalFrames);
     WaveformRenderOptions options;
     options.sourceView = view;
-    options.sourceExtent = WaveformSourceExtent::Trimmed;
     painter.save();
     painter.setOpacity(painter.opacity() * opacity);
-    WaveformRenderer::render(painter, QRect(int(rect.x()), int(rect.y()), int(rect.width()), int(rect.height())),
-                             *peaks, theme.domains.waveform, options);
+    WaveformRenderer::render(painter, rect, *peaks, start, end - start, theme.domains.waveform, options);
     painter.restore();
 }
 

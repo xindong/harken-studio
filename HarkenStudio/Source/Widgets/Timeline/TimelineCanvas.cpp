@@ -8,6 +8,7 @@
 #include "TimelineTicks.h"
 #include "Core/AssetPipeline/AssetRegistry.h"
 #include "Core/AssetPipeline/AudioImportGate.h"
+#include "Core/AssetPipeline/WaveformDetail.h"
 #include "Widgets/Shared/PartArrivalText.h"
 #include "Core/Components/VSegment.h"
 #include "Core/Components/VTrack.h"
@@ -45,7 +46,6 @@
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPaintEvent>
-#include <QSet>
 #include <QScreen>
 #include <QShortcut>
 #include "Core/ToolTip.h"
@@ -122,6 +122,11 @@ TimelineCanvas::TimelineCanvas(TimelineEditorPanel* panel, QWidget* parent)
     connect(&WaveformCache::instance(), &WaveformCache::cacheReady, this,
         [this](const QString& path) {
             if (waveformCache_.remove(path) > 0)
+                update();
+        });
+    connect(&WaveformDetail::instance(), &WaveformDetail::ready, this,
+        [this](const QString& path) {
+            if (waveformCache_.contains(path))
                 update();
         });
 }
@@ -227,18 +232,14 @@ QRect TimelineCanvas::rangeRect(int laneIndex, int64_t start, int64_t duration) 
             lane.height() - metrics.clipBottomInset};
 }
 
-const WaveformPeakData* TimelineCanvas::waveformForPath(const QString& absolutePath) const
+std::shared_ptr<const WaveformPeakData> TimelineCanvas::waveformForPath(const QString& absolutePath) const
 {
     if (absolutePath.isEmpty())
-        return nullptr;
-    const auto it = waveformCache_.constFind(absolutePath);
-    if (it != waveformCache_.constEnd())
-        return it->isValid() ? &*it : nullptr;
-    WaveformPeakData peaks;
-    if (!WaveformCache::load(absolutePath, peaks))
-        peaks = {};
-    const auto inserted = waveformCache_.insert(absolutePath, std::move(peaks));
-    return inserted->isValid() ? &*inserted : nullptr;
+        return {};
+    auto it = waveformCache_.constFind(absolutePath);
+    if (it == waveformCache_.constEnd())
+        it = waveformCache_.insert(absolutePath, WaveformCache::loadShared(absolutePath));
+    return *it;
 }
 
 QString TimelineCanvas::clipTooltip(int laneIndex, int clipIndex) const
@@ -457,8 +458,8 @@ TimelineRenderData TimelineCanvas::buildRenderData(const QRect& exposed, bool li
                 item.waveformView = content.waveformView;
                 item.waveformViewport = data.frameless ? trackViewport : area.adjusted(0, titleHeight, 0, 0);
                 item.waveformRect = data.frameless ? trackWaveform : item.waveformViewport;
-                item.waveformRect.setLeft(int(std::lround(visibleLeft)));
-                item.waveformRect.setWidth(int(std::lround(visibleRight)) - int(std::lround(visibleLeft)));
+                item.waveformRect.setLeft(visibleLeft);
+                item.waveformRect.setRight(visibleRight);
                 const double sourceFrames = double(content.waveformView->endFrame() - content.waveformView->startFrame());
                 item.waveformStartFrame = double(content.waveformView->startFrame())
                     + sourceFrames * (visibleLeft - left) / (sourceRight - left);
@@ -555,13 +556,6 @@ TimelineRenderData TimelineCanvas::buildRenderData(const QRect& exposed, bool li
         }
     }
 
-    QSet<QString> waveformPaths;
-    for (const TimelineClipItem& item : data.clipItems) {
-        if (!item.waveformPath.isEmpty())
-            waveformPaths.insert(item.waveformPath);
-    }
-    for (const QString& path : waveformPaths)
-        waveformForPath(path);
     for (TimelineClipItem& item : data.clipItems)
         item.waveform = waveformForPath(item.waveformPath);
 
@@ -587,8 +581,6 @@ void TimelineCanvas::paintEvent(QPaintEvent* event)
     painter.setRenderHint(QPainter::Antialiasing, true);
     lastRenderData_ = buildRenderData(event->rect());
     TimelineRenderer::render(painter, styleView(), lastRenderData_);
-    for (TimelineClipItem& item : lastRenderData_.clipItems)
-        item.waveform = nullptr;
     for (int lane = 0; lane < panel_->laneCount(); ++lane) {
         if (!panel_->isLaneLifted(lane)) continue;
         const QRect lifted = laneRect(lane);

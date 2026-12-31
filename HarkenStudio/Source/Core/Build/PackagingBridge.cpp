@@ -27,6 +27,7 @@
 #include <QSaveFile>
 #include <QMutex>
 #include <QMutexLocker>
+#include <QScopeGuard>
 
 #include <algorithm>
 #include <array>
@@ -47,6 +48,8 @@ namespace harken::studio {
 namespace bridge {
 
 namespace {
+
+constexpr uint64_t kDecodeChunkFrames = 4096;
 
 uint32_t fnv1a32(const QByteArray& bytes)
 {
@@ -222,60 +225,63 @@ bool readAiffFile(const QString& path, QByteArray& bytes, AiffDescriptor& descri
     return !bytes.isEmpty() && parseAiff(bytes, descriptor);
 }
 
-bool decodeAiffFile(const QString& path, std::vector<float>& outInterleaved,
-                    int& outChannels, int& outSampleRate)
+bool streamAiffFile(const QString& path, uint64_t startFrame, const AudioFrameSink& sink)
 {
     QByteArray bytes;
     AiffDescriptor descriptor;
-    if (!readAiffFile(path, bytes, descriptor))
+    if (!readAiffFile(path, bytes, descriptor) || startFrame >= descriptor.frameCount)
         return false;
 
-    const uint64_t sampleCount = descriptor.frameCount * descriptor.channels;
-    if (sampleCount > static_cast<uint64_t>(outInterleaved.max_size()))
-        return false;
-    outInterleaved.resize(static_cast<size_t>(sampleCount));
-    const auto* sample = reinterpret_cast<const unsigned char*>(bytes.constData()) +
-                         descriptor.sampleOffset;
     const uint32_t sampleBytes = (descriptor.bitDepth + 7u) / 8u;
-    for (uint64_t index = 0; index < sampleCount; ++index, sample += sampleBytes)
+    const auto* sample = reinterpret_cast<const unsigned char*>(bytes.constData()) +
+                         descriptor.sampleOffset + startFrame * descriptor.channels * sampleBytes;
+    std::vector<float> chunk;
+    for (uint64_t frame = startFrame; frame < descriptor.frameCount;)
     {
-        float value = 0.0f;
-        if (descriptor.floatingPoint)
+        const uint64_t frames = std::min(kDecodeChunkFrames, descriptor.frameCount - frame);
+        chunk.resize(static_cast<size_t>(frames * descriptor.channels));
+        for (float& out : chunk)
         {
-            const uint32_t bits = descriptor.littleEndian
-                ? readLe32(sample) : readBe32(sample);
-            std::memcpy(&value, &bits, sizeof(value));
-            if (!std::isfinite(value))
-                return false;
-        }
-        else if (descriptor.bitDepth == 8)
-        {
-            value = static_cast<float>(static_cast<int8_t>(sample[0])) / 128.0f;
-        }
-        else
-        {
-            uint32_t raw = 0;
-            if (descriptor.littleEndian)
+            float value = 0.0f;
+            if (descriptor.floatingPoint)
             {
-                for (uint32_t byte = 0; byte < sampleBytes; ++byte)
-                    raw |= static_cast<uint32_t>(sample[byte]) << (byte * 8u);
+                const uint32_t bits = descriptor.littleEndian
+                    ? readLe32(sample) : readBe32(sample);
+                std::memcpy(&value, &bits, sizeof(value));
+                if (!std::isfinite(value))
+                    return false;
+            }
+            else if (descriptor.bitDepth == 8)
+            {
+                value = static_cast<float>(static_cast<int8_t>(sample[0])) / 128.0f;
             }
             else
             {
-                for (uint32_t byte = 0; byte < sampleBytes; ++byte)
-                    raw = (raw << 8) | sample[byte];
+                uint32_t raw = 0;
+                if (descriptor.littleEndian)
+                {
+                    for (uint32_t byte = 0; byte < sampleBytes; ++byte)
+                        raw |= static_cast<uint32_t>(sample[byte]) << (byte * 8u);
+                }
+                else
+                {
+                    for (uint32_t byte = 0; byte < sampleBytes; ++byte)
+                        raw = (raw << 8) | sample[byte];
+                }
+                const uint32_t shift = 32u - descriptor.bitDepth;
+                const int32_t signedValue = static_cast<int32_t>(raw << shift) >> shift;
+                value = static_cast<float>(
+                    static_cast<double>(signedValue) /
+                    static_cast<double>(uint64_t{1} << (descriptor.bitDepth - 1u)));
             }
-            const uint32_t shift = 32u - descriptor.bitDepth;
-            const int32_t signedValue = static_cast<int32_t>(raw << shift) >> shift;
-            value = static_cast<float>(
-                static_cast<double>(signedValue) /
-                static_cast<double>(uint64_t{1} << (descriptor.bitDepth - 1u)));
+            out = value;
+            sample += sampleBytes;
         }
-        outInterleaved[static_cast<size_t>(index)] = value;
+        if (!sink(chunk.data(), frames, static_cast<int>(descriptor.channels),
+                  static_cast<int>(descriptor.sampleRate)))
+            return true;
+        frame += frames;
     }
-
-    outChannels = static_cast<int>(descriptor.channels);
-    outSampleRate = static_cast<int>(descriptor.sampleRate);
     return true;
 }
 
@@ -330,87 +336,55 @@ bool openOgg(const QString& path, harken::studio::AudioFileReader& file, OggVorb
     return ov_open_callbacks(&file, &vorbis, nullptr, 0, callbacks) == 0;
 }
 
-bool decodeOggFile(const QString& path, std::vector<float>& outInterleaved,
-                   int& outChannels, int& outSampleRate)
+bool streamOggFile(const QString& path, uint64_t startFrame, const AudioFrameSink& sink)
 {
     harken::studio::AudioFileReader file;
     OggVorbis_File vorbis{};
     if (!openOgg(path, file, vorbis))
         return false;
+    const auto close = qScopeGuard([&] { ov_clear(&vorbis); });
 
     const int streams = ov_streams(&vorbis);
     const ogg_int64_t totalFrames = ov_pcm_total(&vorbis, -1);
-    vorbis_info* first = streams > 0 ? ov_info(&vorbis, 0) : nullptr;
-    bool valid = totalFrames > 0 && first != nullptr && first->channels > 0 &&
-                 first->channels <= 32 && first->rate > 0 && first->rate <= 768000;
-    for (int stream = 1; valid && stream < streams; ++stream)
-    {
-        vorbis_info* info = ov_info(&vorbis, stream);
-        valid = info != nullptr && info->channels == first->channels &&
-                info->rate == first->rate;
-    }
-    if (valid && static_cast<uint64_t>(totalFrames) >
-                     outInterleaved.max_size() / static_cast<size_t>(first->channels))
-        valid = false;
-    if (!valid)
-    {
-        ov_clear(&vorbis);
+    const vorbis_info* first = streams > 0 ? ov_info(&vorbis, 0) : nullptr;
+    if (totalFrames <= 0 || first == nullptr || first->channels <= 0 ||
+        first->channels > 32 || first->rate <= 0 || first->rate > 768000)
         return false;
+    const int channelCount = first->channels;
+    const int sampleRate = static_cast<int>(first->rate);
+    for (int stream = 1; stream < streams; ++stream)
+    {
+        const vorbis_info* info = ov_info(&vorbis, stream);
+        if (info == nullptr || info->channels != channelCount || info->rate != sampleRate)
+            return false;
     }
+    if (startFrame >= static_cast<uint64_t>(totalFrames) ||
+        (startFrame > 0 && ov_pcm_seek(&vorbis, static_cast<ogg_int64_t>(startFrame)) != 0))
+        return false;
 
-    outChannels = first->channels;
-    outSampleRate = first->rate;
-    outInterleaved.reserve(static_cast<size_t>(totalFrames) *
-                           static_cast<size_t>(outChannels));
-    ogg_int64_t decodedFrames = 0;
+    std::vector<float> chunk;
+    ogg_int64_t position = static_cast<ogg_int64_t>(startFrame);
     int bitstream = 0;
     for (;;)
     {
         float** channels = nullptr;
-        const long frames = ov_read_float(&vorbis, &channels, 4096, &bitstream);
+        const long frames = ov_read_float(&vorbis, &channels, static_cast<int>(kDecodeChunkFrames), &bitstream);
         if (frames == 0)
-            break;
-        vorbis_info* info = frames > 0 ? ov_info(&vorbis, bitstream) : nullptr;
-        if (frames < 0 || info == nullptr || info->channels <= 0 ||
-            info->channels > 32 || info->rate <= 0 || info->rate > 768000 ||
-            channels == nullptr)
+            return position == totalFrames;
+        const vorbis_info* info = frames > 0 ? ov_info(&vorbis, bitstream) : nullptr;
+        if (info == nullptr || channels == nullptr || info->channels != channelCount ||
+            info->rate != sampleRate || frames > totalFrames - position)
+            return false;
+        chunk.resize(static_cast<size_t>(frames) * static_cast<size_t>(channelCount));
+        for (long frame = 0; frame < frames; ++frame)
         {
-            valid = false;
-            break;
+            for (int channel = 0; channel < channelCount; ++channel)
+                chunk[static_cast<size_t>(frame) * channelCount + channel] = channels[channel][frame];
         }
-        if (outChannels != info->channels || outSampleRate != info->rate ||
-            frames > totalFrames - decodedFrames)
-        {
-            valid = false;
-            break;
-        }
-        const size_t frameCount = static_cast<size_t>(frames);
-        const size_t channelCount = static_cast<size_t>(outChannels);
-        if (frameCount > (outInterleaved.max_size() - outInterleaved.size()) /
-                             channelCount)
-        {
-            valid = false;
-            break;
-        }
-        const size_t oldSize = outInterleaved.size();
-        outInterleaved.resize(oldSize + frameCount * channelCount);
-        for (size_t frame = 0; frame < frameCount; ++frame)
-        {
-            for (size_t channel = 0; channel < channelCount; ++channel)
-                outInterleaved[oldSize + frame * channelCount + channel] =
-                    channels[channel][frame];
-        }
-        decodedFrames += frames;
+        if (!sink(chunk.data(), static_cast<uint64_t>(frames), channelCount, sampleRate))
+            return true;
+        position += frames;
     }
-    ov_clear(&vorbis);
-    if (!valid || decodedFrames != totalFrames || outInterleaved.empty())
-    {
-        outInterleaved.clear();
-        outChannels = 0;
-        outSampleRate = 0;
-        return false;
-    }
-    return true;
 }
 
 bool isOggPath(const QString& path)
@@ -591,6 +565,46 @@ uint32_t packLanguageIdFromName(const QString& name)
     return fnv1a32(trimmed.toUtf8());
 }
 
+bool streamAudioFile(const QString& filePath, uint64_t startFrame, const AudioFrameSink& sink)
+{
+    if (isOggPath(filePath))
+        return streamOggFile(filePath, startFrame, sink);
+    if (isAiffPath(filePath))
+        return streamAiffFile(filePath, startFrame, sink);
+
+    ma_decoder decoder{};
+    harken::studio::AudioFileReader file(filePath);
+    if (!initAudioDecoder(file, decoder))
+        return false;
+    const auto close = qScopeGuard([&] { ma_decoder_uninit(&decoder); });
+
+    const ma_uint32 channels = decoder.outputChannels;
+    const ma_uint32 sampleRate = decoder.outputSampleRate;
+    if (channels == 0 || sampleRate == 0)
+        return false;
+    if (startFrame > 0 && ma_decoder_seek_to_pcm_frame(&decoder, startFrame) != MA_SUCCESS)
+        return false;
+
+    std::vector<float> chunk(static_cast<size_t>(kDecodeChunkFrames) * static_cast<size_t>(channels));
+    bool decoded = false;
+    for (;;)
+    {
+        ma_uint64 framesRead = 0;
+        const ma_result result =
+            ma_decoder_read_pcm_frames(&decoder, chunk.data(), kDecodeChunkFrames, &framesRead);
+        if (framesRead > 0)
+        {
+            decoded = true;
+            if (!sink(chunk.data(), framesRead, static_cast<int>(channels), static_cast<int>(sampleRate)))
+                return true;
+        }
+        if (result != MA_SUCCESS && result != MA_AT_END)
+            return false;
+        if (result == MA_AT_END || framesRead == 0)
+            return decoded;
+    }
+}
+
 bool decodeAudioFileInterleaved(const QString& filePath,
                                 std::vector<float>& outInterleaved,
                                 int& outChannels,
@@ -599,60 +613,21 @@ bool decodeAudioFileInterleaved(const QString& filePath,
     outInterleaved.clear();
     outChannels = 0;
     outSampleRate = 0;
-
-    if (isOggPath(filePath))
-        return decodeOggFile(filePath, outInterleaved, outChannels, outSampleRate);
-    if (isAiffPath(filePath))
-        return decodeAiffFile(filePath, outInterleaved, outChannels, outSampleRate);
-
-    ma_decoder decoder{};
-    harken::studio::AudioFileReader file(filePath);
-    if (!initAudioDecoder(file, decoder))
-        return false;
-
-    const ma_uint32 channels = decoder.outputChannels;
-    const ma_uint32 sampleRate = decoder.outputSampleRate;
-    if (channels == 0 || sampleRate == 0)
-    {
-        ma_decoder_uninit(&decoder);
-        return false;
-    }
-
-    constexpr ma_uint64 kChunkFrames = 4096;
-    std::vector<float> chunk(static_cast<size_t>(kChunkFrames) * static_cast<size_t>(channels));
-    for (;;)
-    {
-        ma_uint64 framesRead = 0;
-        const ma_result result =
-            ma_decoder_read_pcm_frames(&decoder, chunk.data(), kChunkFrames, &framesRead);
-        if (framesRead > 0)
-        {
-            const size_t sampleCount =
-                static_cast<size_t>(framesRead) * static_cast<size_t>(channels);
-            outInterleaved.insert(outInterleaved.end(), chunk.begin(), chunk.begin() + sampleCount);
-        }
-        if (result == MA_AT_END)
-            break;
-        if (result != MA_SUCCESS)
-        {
-            ma_decoder_uninit(&decoder);
-            outInterleaved.clear();
-            return false;
-        }
-        if (framesRead == 0)
-            break;
-    }
-    ma_decoder_uninit(&decoder);
-
-    if (outInterleaved.empty())
+    const bool decoded = streamAudioFile(filePath, 0,
+        [&](const float* samples, uint64_t frames, int channels, int sampleRate) {
+            outInterleaved.insert(outInterleaved.end(), samples,
+                samples + static_cast<size_t>(frames) * static_cast<size_t>(channels));
+            outChannels = channels;
+            outSampleRate = sampleRate;
+            return true;
+        });
+    if (!decoded)
     {
         outInterleaved.clear();
-        return false;
+        outChannels = 0;
+        outSampleRate = 0;
     }
-
-    outChannels = static_cast<int>(channels);
-    outSampleRate = static_cast<int>(sampleRate);
-    return true;
+    return decoded;
 }
 
 bool computePackMediaContentRevision(const PackMediaDesc& media, uint64_t* revision)
