@@ -100,8 +100,7 @@ struct EngineActionStepPlanRow {
     bool deferredSoundFollower = false;
     std::uint32_t followingStopIndex = UINT32_MAX;
     std::uint32_t deferredPlayCaptures = 0;
-    bool cooldownSuppressed = false;
-    bool quantizeSuppressed = false;
+    bool suppressed = false;
     bool initialQueueResetApplied = false;
 };
 

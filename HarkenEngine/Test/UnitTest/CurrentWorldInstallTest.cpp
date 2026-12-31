@@ -679,6 +679,9 @@ TEST(CurrentWorldInstall, StopControlReferenceMayBeAbsentButMustBeWellFormed) {
     };
     ASSERT_EQ(harken::WorldInstallStatus::Ok, validate());
     const auto valid = step;
+    step.playSkipBasisPoints = 1;
+    EXPECT_EQ(harken::WorldInstallStatus::InvalidWorld, validate());
+    step = valid;
     harken::VariableDefinitionV1 variable{};
     variable.variableId = harkentest::ObjectId(98);
     variable.kind = harken::VariableKindV1::Smooth;
