@@ -1056,6 +1056,35 @@ TEST_F(AuditionLifecycleTest, PlaybackMediaClosureExcludesControlAndQuantization
     EXPECT_EQ(media, QSet<harken::studio::types::ObjectId>{sounds[0]->runtimeId()});
 }
 
+TEST_F(AuditionLifecycleTest, PlayProbabilityIsDrawnPerAuditionAndAMissEndsNormally)
+{
+    makeLooping();
+    int failures = 0;
+    QObject::connect(&audition, &harken::studio::AuditionManager::auditionStartFailed, &audition,
+                     [&] { ++failures; });
+    const auto hits = [&](int probability) {
+        action->comp<harken::studio::VAction>()->steps.front().probability = probability;
+        harken::studio::ProjectManager::syncProjectToRuntime(projects.currentProject());
+        EXPECT_TRUE(serviceUntilCurrentWorldReady(engine));
+        int count = 0;
+        for (int i = 0; i < 16; ++i) {
+            EXPECT_NE(audition.playItem(*action), 0u);
+            const bool heard = pump(16) > 0.0f;
+            EXPECT_EQ(audition.activeAuditionCount(), heard ? 1 : 0);
+            count += heard;
+            audition.stopAll();
+            pump(64);
+        }
+        return count;
+    };
+    EXPECT_EQ(hits(0), 0);
+    const int half = hits(50);
+    EXPECT_GT(half, 0);
+    EXPECT_LT(half, 16);
+    EXPECT_EQ(hits(100), 16);
+    EXPECT_EQ(failures, 0);
+}
+
 TEST_F(AuditionLifecycleTest, SilentScheduledTreesRemainControllableUntilTheyReallyEnd)
 {
     makeLooping();
