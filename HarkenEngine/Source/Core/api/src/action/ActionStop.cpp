@@ -1504,8 +1504,8 @@ bool PrepareImmediateActionStop(
                 harken::CommandRecord stop{};
                 stop.opcode = harken::kOpcodeStop;
                 stop.payload.stop.handle = installation.renderHandle;
-                stop.payload.stop.fadeMs = 0;
                 stop.payload.stop.fadeFrames = effectiveFade;
+                stop.payload.stop.fadeMs = harken::PlayableStopFadeMs(0); // if there is no other
                 engine.actionPlayCommandScratch[plan.playCommandCount++] = stop;
                 return true;
             });

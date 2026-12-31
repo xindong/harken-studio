@@ -2398,7 +2398,8 @@ VnResult Vn_SetEmitterOrientation(VnEmitterHandle handle, VnVec3 forward);
 VnResult Vn_SetEmitterDistanceScale(VnEmitterHandle handle, float scale);
 
 /* Stops every voice currently attached to the emitter — live voices fade over
- * fadeMs (0 = immediate cut) and voices still awaiting a render slot are
+ * fadeMs (0 = immediate cut, or what Vn_StopActionFiring does for the sounds
+ * of an Action) and voices still awaiting a render slot are
  * cancelled — leaving the emitter itself intact for reuse. A stale handle is a
  * benign no-op returning VN_STALE_HANDLE; VN_BACKPRESSURE if the command queue
  * cannot currently admit the stops (no voice is stopped — retry after a pump),
@@ -2624,6 +2625,10 @@ VnResult Vn_PostAction(const VnPostActionDesc* desc,
  * Containers and Actions without a single immediate Play have no single cursor. */
 VnResult Vn_PostActionAtPosition(const VnPostActionDesc* desc, int64_t positionFrame,
                                   VnActionFiringHandle* outFiring);
+
+/* Stops everything the Action plays and cancels what has not started. With
+ * fadeMs == 0 audible sounds still ramp to zero, over 5 ms, so that no click
+ * is heard. A Stop step without a fade does the same. */
 VnResult Vn_StopActionFiring(VnActionFiringHandle firing, uint32_t fadeMs);
 VnResult Vn_QueryActionFiring(VnActionFiringHandle firing,
                               VnActionFiringInfo* outInfo);
@@ -2772,7 +2777,8 @@ VnResult Vn_ControlMusicAction(const VnMusicActionControlV1* desc,
                                VnMusicActionStatusV1* outStatus);
 
 /* Atomically stops all logical voices in the engine. Pending-start and parked
- * voices end immediately, and live voices stop with fadeMs. The command batch is
+ * voices end immediately, and live voices stop with fadeMs (0 as with
+ * Vn_StopEmitter). The command batch is
  * preflighted before any state changes; VN_BACKPRESSURE has zero effects.
  * Registered content, emitters, buses, and authored state are preserved.
  * Logic thread only. */

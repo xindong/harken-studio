@@ -460,6 +460,7 @@ TEST(DynamicVoice, StopAllRecyclesInterleavedDeferredAndAudibleRoots) {
         ASSERT_EQ(VN_OK, Vn_StopAll(0));
         ASSERT_EQ(0u, engine.actionDeferredRecords.LiveCount());
         ASSERT_EQ(VN_OK, Vn_StopAll(0));
+        mix.Pump(4); // What was audible fades out for a few milliseconds.
         const auto silence = mix.Pump(200);
         EXPECT_TRUE(std::all_of(silence.left.begin(), silence.left.end(), [](float v) { return v == 0.f; }));
         EXPECT_TRUE(std::all_of(silence.right.begin(), silence.right.end(), [](float v) { return v == 0.f; }));

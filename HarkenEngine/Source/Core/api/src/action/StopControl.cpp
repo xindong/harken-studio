@@ -15,6 +15,7 @@
 #include "ActionStop.h"
 #include "DeferredClaims.h"
 
+#include "harken/abi/TimelineStopContract.h"
 #include "harken/core/PackComposition.h"
 
 namespace harken_api {
@@ -57,6 +58,7 @@ bool CommitPlayableStop(harken::Engine& engine, const harken::EngineActionStopSc
 VnResult StopEmitterPlayablesCore(harken::Engine& engine, VnEmitterHandle emitter,
                                 std::uint32_t fadeMs, std::uint32_t directCommandCount,
                                 const harken::MonitorControlCause& cause, CapturedGroupStop& group) {
+    const auto playableFadeMs = harken::PlayableStopFadeMs(fadeMs);
     std::uint32_t scratchCount = 0;
     std::uint32_t cancellationCount = 0;
     std::uint32_t commandCount = directCommandCount;
@@ -68,7 +70,7 @@ VnResult StopEmitterPlayablesCore(harken::Engine& engine, VnEmitterHandle emitte
         auto& scratch = engine.actionStopScratch[scratchCount++];
         scratch = {};
         scratch.row = &row;
-        const auto result = AccumulatePlayableStop(engine, scratch, fadeMs, true, commandCount, cancellationCount);
+        const auto result = AccumulatePlayableStop(engine, scratch, playableFadeMs, true, commandCount, cancellationCount);
         if (result != VN_OK) return result;
     }
     const auto prepared = group.Prepare(engine, emitter, directCommandCount, commandCount, fadeMs);
@@ -83,7 +85,7 @@ VnResult StopEmitterPlayablesCore(harken::Engine& engine, VnEmitterHandle emitte
     // Preserve retirement observers and independent, not-yet-started Action steps.
     for (std::uint32_t index = 0; index < scratchCount; ++index) {
         auto& scratch = engine.actionStopScratch[index];
-        if (!CommitPlayableStop(engine, scratch, fadeMs, cause, &group)) {
+        if (!CommitPlayableStop(engine, scratch, playableFadeMs, cause, &group)) {
             engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
         }
     }
@@ -93,6 +95,7 @@ VnResult StopEmitterPlayablesCore(harken::Engine& engine, VnEmitterHandle emitte
 VnResult StopAllPlayablesCore(harken::Engine &engine, std::uint32_t fadeMs,
                               std::uint32_t directCommandCount, const harken::MonitorControlCause& cause,
                               CapturedGroupStop& group) {
+    const auto playableFadeMs = harken::PlayableStopFadeMs(fadeMs);
     std::uint32_t scratchCount = 0;
     std::uint32_t cancellationCount = 0;
     std::uint32_t commandCount = directCommandCount;
@@ -114,7 +117,7 @@ VnResult StopAllPlayablesCore(harken::Engine &engine, std::uint32_t fadeMs,
         scratch.retirementObserver = observer;
         scratch.treeObserver = scratch.retirementObserver.actionFiring != 0;
         if (!cancellation) continue;
-        const auto result = AccumulatePlayableStop(engine, scratch, fadeMs, true, commandCount, cancellationCount);
+        const auto result = AccumulatePlayableStop(engine, scratch, playableFadeMs, true, commandCount, cancellationCount);
         if (result != VN_OK) return result;
     }
     const auto prepared = group.Prepare(engine, 0, directCommandCount, commandCount, fadeMs);
@@ -151,7 +154,7 @@ VnResult StopAllPlayablesCore(harken::Engine &engine, std::uint32_t fadeMs,
     }
     for (std::uint32_t index = 0; index < scratchCount; ++index) {
         auto &scratch = engine.actionStopScratch[index];
-        if (!CommitPlayableStop(engine, scratch, fadeMs, cause, &group))
+        if (!CommitPlayableStop(engine, scratch, playableFadeMs, cause, &group))
             invariantFailed = true;
     }
     if (!harken::StopAllActionTrees(engine, cause)) invariantFailed = true;
