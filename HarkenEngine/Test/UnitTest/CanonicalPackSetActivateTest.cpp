@@ -6513,6 +6513,51 @@ TEST(CanonicalPackSetActivate, HostFarStopCapturesOnlyTheOriginalImmediatePlay) 
     }
 }
 
+TEST(CanonicalPackSetActivate, PlayProbabilitySkipsOnlyTheSelectedPackStep) {
+    using namespace packstream;
+    constexpr unsigned frames = 4096;
+    const std::vector<float> samples(2 * frames, 0.25f);
+    const harken::RuntimeMediaInfo info{48000, 2, HK_PACK_SAMPLE_FORMAT_F32_PLANAR, frames};
+    const std::span bytes(reinterpret_cast<const std::uint8_t*>(samples.data()), samples.size() * sizeof(float));
+    std::vector<std::uint8_t> media;
+    ASSERT_EQ(VN_OK, harken::BuildRuntimeMedia(info, bytes, media));
+    RuntimeMediaReferenceFixture ref{harkentest::ObjectId(8391), false, true, media,
+        harkentest::ObjectId(8301), harkentest::ObjectId(harkentest::packfoundation::kActionBase + 1)};
+    ref.pair = RuntimeMediaReferenceFixture::Pair::ResidentLast;
+    ref.firstPairSkipBasisPoints = 10000;
+    for (const bool delayed : {false, true}) {
+        SCOPED_TRACE(delayed);
+        ref.delayNs = delayed ? 200'000'000 : 0;
+        PathSet set("pack-play-probability");
+        ASSERT_TRUE(harkentest::WriteBytes(set.content, BuildSoundContent(
+            PathSet::ContentId(), 1, true, samples, 0, false, 0, nullptr, 0, 0.0f, &ref)));
+        auto config = StreamConfig();
+        config.scheduleHorizonFrames = 8192;
+        EngineSession session(config);
+        ASSERT_EQ(VN_OK, session.InitResult());
+        VnCanonicalPackSetActivationReportV1 report{};
+        ASSERT_EQ(VN_OK, Activate(set.members, report));
+        VnPostActionDesc desc{};
+        desc.structSize = sizeof(desc);
+        desc.actionId = action;
+        VnActionFiringHandle firing{};
+        ASSERT_EQ(VN_OK, Vn_PostAction(&desc, &firing));
+        VnActionStepResult step{sizeof(step)};
+        ASSERT_EQ(VN_OK, Vn_QueryActionStep(firing, 0, &step));
+        EXPECT_EQ(delayed ? VN_ACTION_STEP_AWAITING_MATERIALIZATION : VN_ACTION_STEP_SUPPRESSED, step.state);
+        harkentest::Capture capture;
+        PumpFiring(session.Engine(), 80, capture);
+        ASSERT_EQ(VN_OK, Vn_QueryActionStep(firing, 0, &step));
+        EXPECT_EQ(VN_ACTION_STEP_SUPPRESSED, step.state);
+        EXPECT_EQ(0u, step.producedPlayableInstance);
+        ASSERT_EQ(VN_OK, Vn_QueryActionStep(firing, 1, &step));
+        EXPECT_EQ(VN_ACTION_STEP_SUCCEEDED, step.state);
+        EXPECT_NE(0u, step.producedPlayableInstance);
+        EXPECT_EQ(frames, std::count(capture.left.begin(), capture.left.end(), 0.25f));
+        EXPECT_EQ(VN_OK, Vn_ReleaseActionFiring(firing));
+    }
+}
+
 TEST(CanonicalPackSetActivate, HostFixedGroupStopsOnlyTheColdTargetBeforeOnset) {
     using namespace packstream;
     using Pair = RuntimeMediaReferenceFixture::Pair;
