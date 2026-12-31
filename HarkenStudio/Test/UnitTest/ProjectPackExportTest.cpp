@@ -2798,17 +2798,21 @@ TEST(ProjectPackExport, PartialPublicationUpdatesSharedSoundRoutesIndependently)
         {{"One", 21, kSharedSoundObjectId}, {"Two", 22, kSharedSoundObjectId}}));
     const auto bus = makeItem("Music", ProjectItem::Type::Bus, 202);
     addChild(project, project.busses().front().rootItem, bus);
-    auto& sidechains = project.layers().front().rootItem->fieldGroups.sidechain.shared;
-    sidechains = {FieldGroupMode::Local, SidechainFieldGroup{{{toFieldGroupGuid(QUuid::createUuid()),
-                                                               toFieldGroupGuid(bus->guid()), -12.0f, true}}}};
 
     ProjectPackExporter exporter;
     ProjectPackExporter::ExportOptions options;
     options.platform = HarkenTest::platformIdString("Windows");
     const QDir live(directory.filePath("exports"));
     const auto exportPacks = [&] { return exporter.ExportAllPacks(project, live.path(), options); };
+    const auto withoutDucking = exportPacks();
+    ASSERT_TRUE(withoutDucking.success) << withoutDucking.error.toStdString();
+    const auto init = readFileBytes(live.filePath("Init.bytes"));
+    auto& sidechains = project.layers().front().rootItem->fieldGroups.sidechain.shared;
+    sidechains = {FieldGroupMode::Local, SidechainFieldGroup{{{toFieldGroupGuid(QUuid::createUuid()),
+                                                               toFieldGroupGuid(bus->guid()), -12.0f, true}}}};
     const auto first = exportPacks();
     ASSERT_TRUE(first.success) << first.error.toStdString();
+    EXPECT_EQ(readFileBytes(live.filePath("Init.bytes")), init);
     QMap<QString, QByteArray> previous;
     for (const QString& name : {QStringLiteral("One.bytes"), QStringLiteral("Two.bytes"), QStringLiteral("Init.bytes")})
         previous.insert(name, readFileBytes(live.filePath(name)));

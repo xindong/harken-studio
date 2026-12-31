@@ -8,10 +8,12 @@
 #include "ActionStepEditing.h"
 #include "AudioEngine.h"
 #include "AuditionManager.h"
+#include "BindingEditing.h"
 #include "Components/VAction.h"
 #include "Components/VMixNode.h"
 #include "Components/VSelection.h"
 #include "Components/VSound.h"
+#include "FieldGroupProjectAdapter.h"
 #include "RuntimeSyncCoordinator.h"
 #include "Tooling/Harkenizer/Core/ProjectPackExporter.h"
 #include "VariableRehearsal.h"
@@ -176,6 +178,21 @@ protected:
         ProjectPackExporter::ExportOptions options;
         options.platform = ProjectPlatformSemantics::idString(project.platforms.front().id);
         return ProjectPackExporter().ExportAllPacks(project, output_.path(), options, records);
+    }
+
+    QByteArray exportedPack(const QString& name)
+    {
+        const auto result = exportPacks();
+        EXPECT_TRUE(result.success) << result.error.toStdString();
+        QFile file(QDir(output_.path()).filePath(name + QStringLiteral(".bytes")));
+        EXPECT_TRUE(file.open(QIODevice::ReadOnly));
+        return file.readAll();
+    }
+
+    static void setVolume(ProjectItem* item, float decibels)
+    {
+        item->comp<VMixNode>()->volume = decibels;
+        item->playablePropertyPresence.Set(harkenplayableproperties::PlayablePropertyIdV1::Volume);
     }
 
     std::vector<double> mix(const std::vector<Voice>& voices, double seconds) const
@@ -641,13 +658,7 @@ TEST_F(MusicPackTest, AnActionSetsAVariableInTheGameAsInAnAudition)
     match(music, mood, {calm, tense}, true);
     rules(music, {rule(TransitionEndpoint::any(), TransitionEndpoint::any(), TransitionExitAt::NextBar)});
     auto* action = play(music);
-    const auto init = [&] {
-        const auto result = exportPacks();
-        EXPECT_TRUE(result.success) << result.error.toStdString();
-        QFile file(QDir(output_.path()).filePath(QStringLiteral("Init.bytes")));
-        EXPECT_TRUE(file.open(QIODevice::ReadOnly));
-        return file.readAll();
-    };
+    const auto init = [&] { return exportedPack(QStringLiteral("Init")); };
     const auto definitions = init();
     const auto playOnly = action->comp<VAction>()->steps;
     const auto setFirst = [&](float delay) {
@@ -700,23 +711,64 @@ TEST_F(MusicPackTest, AnActionPackPlaysAtTheVolumeItsBusHasInInit)
 {
     auto* tune = phrase(nullptr, "Tune", 0, 0.5, 0);
     auto* action = play(tune);
-    const auto pack = [&] {
-        const auto result = exportPacks();
-        EXPECT_TRUE(result.success) << result.error.toStdString();
-        QFile file(QDir(output_.path()).filePath(action->name() + QStringLiteral(".bytes")));
-        EXPECT_TRUE(file.open(QIODevice::ReadOnly));
-        return file.readAll();
-    };
-    const auto exported = pack();
+    const auto exported = exportedPack(action->name());
     auto expected = mix({{tune, 0, 0, 0.5}}, 0.6);
     expectGamePlays(action, {}, expected);
-    auto* master = manager().currentProject()->busses().front().rootItem.get();
-    master->comp<VMixNode>()->volume = -6;
-    master->playablePropertyPresence.Set(harkenplayableproperties::PlayablePropertyIdV1::Volume);
-    EXPECT_EQ(pack(), exported);
+    setVolume(manager().currentProject()->busses().front().rootItem.get(), -6);
+    EXPECT_EQ(exportedPack(action->name()), exported);
     for (double& sample : expected) sample *= std::pow(10.0, -6 / 20.0);
     expectGamePlays(action, {}, expected);
     expectAuditionPlays(*action, {}, expected);
+}
+
+TEST_F(MusicPackTest, AnActionPackBringsTheSettingsOfItsLayersAndInitTheirCurves)
+{
+    auto* drive = create(nullptr, "Drive", Type::Variable);
+    auto* outer = create(nullptr, "Outer", Type::Layer);
+    auto* inner = create(outer, "Inner", Type::Layer);
+    auto* tune = phrase(inner, "Tune", 0, 0.5, 0);
+    auto* action = play(tune);
+    const auto quieterBy = [&](double decibels) {
+        auto expected = mix({{tune, 0, 0, 0.5}}, 0.6);
+        for (double& sample : expected) sample *= std::pow(10.0, -decibels / 20.0);
+        return expected;
+    };
+    const auto init = exportedPack(QStringLiteral("Init"));
+    expectGamePlays(action, {}, quieterBy(0));
+    setVolume(outer, -6);
+    setVolume(inner, -3);
+    EXPECT_EQ(exportedPack(QStringLiteral("Init")), init);
+    expectGamePlays(action, {}, quieterBy(9));
+    expectAuditionPlays(*action, {}, quieterBy(9));
+
+    const auto exported = exportedPack(action->name());
+    ParameterBindingDef quieter;
+    quieter.guid = QUuid::createUuid();
+    quieter.variable = drive->guid();
+    quieter.address = BindingSemantics::volumeAddress(Type::Layer);
+    quieter.curve = {{0, -4}, {100, -8}};
+    quieter.handles = {{25, -5, 75, -7}};
+    quieter.outputMin = -8;
+    quieter.outputMax = -4;
+    ASSERT_TRUE(BindingEditing::upsert(outer, quieter));
+    EXPECT_EQ(exportedPack(action->name()), exported);
+    expectGamePlays(action, {}, quieterBy(13));
+}
+
+TEST_F(MusicPackTest, ActionsThatDuckTheSameBusLoadTogether)
+{
+    auto* bus = create(manager().currentProject()->busses().front().rootItem.get(), "Music", Type::Bus);
+    auto* tune = phrase(nullptr, "Tune", 0, 0.5, 0);
+    auto* action = play(tune);
+    const auto init = exportedPack(QStringLiteral("Init"));
+    for (const char* name : {"Shout", "Siren"}) {
+        auto* loud = sound(nullptr, name, 0.1);
+        loud->fieldGroups.sidechain.shared = {FieldGroupMode::Local, SidechainFieldGroup{{{
+            toFieldGroupGuid(QUuid::createUuid()), toFieldGroupGuid(bus->guid()), 0, true}}}};
+        play(loud);
+    }
+    EXPECT_EQ(exportedPack(QStringLiteral("Init")), init);
+    expectGamePlays(action, {}, mix({{tune, 0, 0, 0.5}}, 0.6));
 }
 
 TEST_F(MusicPackTest, WhatTheEngineCannotPlayFailsAloneAndIsNamed)

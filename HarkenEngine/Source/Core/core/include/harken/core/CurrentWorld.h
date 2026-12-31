@@ -234,6 +234,12 @@ struct PlayablePropertyProgramViewV1 {
     PlayablePropertyPayloadViewV1 payload{};
 };
 
+// Such a row brings the settings of the Layers above it, so it plays without those Layers being loaded.
+inline bool CarriesLayerSettings(const PlayablePropertyProgramViewV1& row,
+                                 std::uint32_t bodyVintage) noexcept {
+    return UsesSharedInit(bodyVintage) && row.structuralAncestorCount != 0;
+}
+
 struct PlayableOccurrencePropertyViewV1 {
     playableproperties::ContentPropertyKindV1 parentKind =
         playableproperties::ContentPropertyKindV1::Track;

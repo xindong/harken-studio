@@ -1,4 +1,5 @@
 #include "Support/ProjectPlatformTestUtils.h"
+#include "Core/BindingSemantics.h"
 #include "Tooling/Harkenizer/Core/CanonicalPackSetExport.h"
 #include "Core/Components/VSelection.h"
 #include "Core/ActionManager.h"
@@ -743,6 +744,67 @@ TEST_F(ProjectPlatformBuild, BusChangesOnlyUpdateInit)
     expectNewInit("another Bus");
     ASSERT_TRUE(manager().deleteItem(bus));
     expectNewInit("one Bus less");
+}
+
+TEST_F(ProjectPlatformBuild, LayersOnlyConcernThePacksOfWhatIsBelowThem)
+{
+    const auto createAction = [&](ProjectItem* parent, const QString& name) {
+        auto* tone = manager().createItem(parent, name + QStringLiteral("Tone"), ProjectItem::Type::Sound);
+        auto* start = manager().createItem(nullptr, name, ProjectItem::Type::Action);
+        tone->comp<VSound>()->sources = sound->comp<VSound>()->sources;
+        tone->sourceID = source.sourceID;
+        VActionStep step;
+        step.targetGuid = tone->guid();
+        start->comp<VAction>()->steps.push_back(step);
+    };
+    const auto setCurve = [](ProjectItem* item, const QUuid& variable) {
+        ParameterBindingDef binding;
+        binding.guid = QUuid::createUuid();
+        binding.variable = variable;
+        binding.address = BindingSemantics::volumeAddress(ProjectItem::Type::Layer);
+        binding.curve = {{0.0f, -6.0f}, {100.0f, 0.0f}};
+        ASSERT_TRUE(item->comp<VMixNode>()->bindings.upsert(binding));
+    };
+    auto* speed = manager().createItem(nullptr, QStringLiteral("Speed"), ProjectItem::Type::Variable);
+    auto* other = manager().createItem(nullptr, QStringLiteral("Other"), ProjectItem::Type::Layer);
+    auto* spare = manager().createItem(nullptr, QStringLiteral("Spare"), ProjectItem::Type::Layer);
+    createAction(other, QStringLiteral("PlayOther"));
+
+    const QDir root(directory.filePath("Delivery"));
+    ProjectPackBuildService::Request request;
+    request.outputRoot = root.path();
+    request.platforms = {Platforms::idString(low)};
+    QMap<QString, QByteArray> packs;
+    const auto expectNewPacks = [&](const char* change, const QStringList& expected) {
+        SCOPED_TRACE(change);
+        request.options.snapshot = ProjectBuildSnapshot::capture(project());
+        const auto built = ProjectPackBuildService::run(request);
+        ASSERT_TRUE(built.allPlatformsSucceeded)
+            << built.preflightError.toStdString()
+            << (built.platforms.empty() ? "" : built.platforms.front().result.error.toStdString());
+        const auto current = directoryContents(root.path(), {"*.bytes"});
+        QStringList changed;
+        for (auto pack = current.cbegin(); pack != current.cend(); ++pack)
+            if (packs.value(pack.key()) != pack.value()) changed.append(QFileInfo(pack.key()).completeBaseName());
+        EXPECT_EQ(changed, expected);
+        packs = current;
+    };
+    expectNewPacks("everything", {"Init", "PlayOther", "PlayTone"});
+    layer->comp<VMixNode>()->volume = -6.0f;
+    layer->playablePropertyPresence.Set(harkenplayableproperties::PlayablePropertyIdV1::Volume);
+    expectNewPacks("volume", {"PlayTone"});
+    auto* parent = manager().createItem(nullptr, QStringLiteral("Parent"), ProjectItem::Type::Layer);
+    ASSERT_TRUE(manager().moveItem(layer, parent));
+    expectNewPacks("another Layer above", {"PlayTone"});
+    ASSERT_NO_FATAL_FAILURE(setCurve(layer, speed->guid()));
+    expectNewPacks("curve", {"Init"});
+    ASSERT_NO_FATAL_FAILURE(setCurve(spare, speed->guid()));
+    expectNewPacks("curve of an unused Layer", {"Init"});
+    createAction(spare, QStringLiteral("PlaySpare"));
+    expectNewPacks("first Action below that Layer", {"PlaySpare"});
+    auto* unfinished = manager().createItem(nullptr, QStringLiteral("Unfinished"), ProjectItem::Type::Layer);
+    ASSERT_NO_FATAL_FAILURE(setCurve(unfinished, QUuid::createUuid()));
+    expectNewPacks("curve without a Variable on an unused Layer", {});
 }
 
 TEST_F(ProjectPlatformBuild, ProtectedWaveformDirBlocksBeforeAnyPlatformWrites)

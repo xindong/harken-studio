@@ -3913,6 +3913,7 @@ struct InitOptions {
     std::uint32_t vintage = kCurrentWorldBodyVintageV21;
     bool withBus = false;
     bool omitPolicy = false;
+    bool withLayers = true;
     harkentest::packfoundation::RuntimeBusFixture buses = harkentest::packfoundation::DefaultRuntimeBusFixture();
 };
 
@@ -3931,9 +3932,11 @@ Provider Init(InitOptions options = {}) {
     world.sourceBodyVintage = options.vintage;
     world.variables = variables.data();
     world.variableCount = static_cast<std::uint32_t>(variables.size());
-    world.playableProperties = layers.data();
-    world.playablePropertyCount = layers.size();
-    world.identity.capabilityMask = kWorldCapabilityPlayableProperties;
+    if (options.withLayers) {
+        world.playableProperties = layers.data();
+        world.playablePropertyCount = layers.size();
+        world.identity.capabilityMask = kWorldCapabilityPlayableProperties;
+    }
     if (!variables.empty()) {
         world.identity.capabilityMask |= kWorldCapabilityVariableDefinitions;
         if (!options.omitPolicy) AddPolicy(image, variables, options.writers);
@@ -3958,7 +3961,7 @@ std::uint64_t Id(Path path) { return PackId("action_" + ObjectIdString(Root(path
 Provider Content(Path path = Path::Structural, bool copyLayer = false,
                  std::uint32_t vintage = kCurrentWorldBodyVintageV21, std::uint64_t expectedInit = 0,
                  CanonicalBusTriple triple = harkentest::packfoundation::DefaultRuntimeBusFixture().triple,
-                 std::uint64_t initId = PackId("Init"), VnBusId bus = VN_BUS_MASTER) {
+                 std::uint64_t initId = PackId("Init"), VnBusId bus = VN_BUS_MASTER, float layerDb = 0) {
     using namespace harkentest::packfoundation;
     ImageBuilder image(HK_PACK_KIND_CANONICAL_CONTENT);
     std::vector<float> samples(1024, 0.5f);
@@ -3976,7 +3979,12 @@ Provider Content(Path path = Path::Structural, bool copyLayer = false,
     std::array<LayerAncestorRefV1, 2> organization{};
     std::array<StructuralAncestorRefV1, 2> structural{};
     for (unsigned i = 0; i < 2; ++i) {
-        const auto layer = Layer(i);
+        auto layer = Layer(i);
+        if (layerDb != 0) {
+            layer.payload.presentMask |= 1;
+            layer.payload.values[0].bits = std::bit_cast<std::uint32_t>(layerDb);
+            layer.programSemanticFingerprint = ComputePlayablePropertyFingerprintV1(layer);
+        }
         organization[i] = {layer.stableId, layer.programSemanticFingerprint};
         structural[i] = {layer.contentPropertyKind, 0, layer.stableId, layer.programSemanticFingerprint,
                          MakeStructuralAncestorPayloadV1(layer.payload)};
@@ -4467,6 +4475,64 @@ TEST(CanonicalPackSetActivate, LoadedContentFollowsTheBusesOfANewInit) {
     ASSERT_EQ(VN_OK, Activate(members, report, 2));
     EXPECT_NEAR(Peak(engine, Path::Outside) / before, 1, 0.002f);
     EXPECT_EQ(1u, content.reads);
+}
+
+TEST(CanonicalPackSetActivate, ContentBringsTheSettingsOfItsLayers) {
+    using namespace layerpack;
+    EngineSession session(CanonicalActivationConfig());
+    ASSERT_EQ(VN_OK, session.InitResult());
+    auto* engine = session.Engine();
+    const auto id = Id(Path::Structural);
+    auto init = Init({.withLayers = false});
+    auto plain = Content(Path::Outside);
+    auto content = Content();
+    std::vector members{Member(PackId("Init"), true, &init), Member(id, false, &content),
+                        Member(Id(Path::Outside), false, &plain)};
+    std::sort(members.begin() + 1, members.end(), [](const auto& a, const auto& b) {
+        return a.source.packStableId < b.source.packStableId;
+    });
+    const auto keep = [](auto& member) {
+        member = Member(member.source.packStableId, member.source.packKind == VN_CANONICAL_PACK_SET_MEMBER_INIT,
+                        nullptr, member.source.expectedHandle, VN_PACK_MEMBER_KEEP);
+    };
+    VnCanonicalPackSetActivationReportV1 report{};
+    ASSERT_EQ(VN_OK, Activate(members, report));
+    const float reference = Peak(engine, Path::Outside);
+    ASSERT_GT(reference, 0.01f);
+    const auto expect = [&](float db) { EXPECT_NEAR(Peak(engine) / reference, std::pow(10.0f, db / 20.0f), 0.002f); };
+    expect(-6);
+
+    // Changing a Layer changes the content below it, and only the curves of the Layer come from Init.
+    auto quieter = Content(Path::Structural, false, kCurrentWorldBodyVintageV21, 0,
+                           harkentest::packfoundation::DefaultRuntimeBusFixture().triple, PackId("Init"),
+                           VN_BUS_MASTER, -9);
+    for (auto& member : members) {
+        const auto handle = member.source.expectedHandle;
+        if (member.source.packStableId == id) member = Member(id, false, &quieter, handle);
+        else keep(member);
+    }
+    ASSERT_EQ(VN_OK, Activate(members, report, 1));
+    expect(-15);
+    for (auto& member : members) keep(member);
+    init = Init({.revision = 2, .gain = -12, .withLayers = false});
+    members.front() = Member(PackId("Init"), true, &init, members.front().source.expectedHandle);
+    ASSERT_EQ(VN_OK, Activate(members, report, 2));
+    expect(-21);
+    EXPECT_EQ(1u, plain.reads);
+    EXPECT_EQ(1u, quieter.reads);
+}
+
+TEST(CanonicalPackSetActivate, ContentWithoutTheSettingsOfItsLayersNeedsThemInInit) {
+    using namespace layerpack;
+    EngineSession session(CanonicalActivationConfig());
+    ASSERT_EQ(VN_OK, session.InitResult());
+    auto init = Init({.withLayers = false});
+    auto content = Content(Path::Organization);
+    std::vector members{Member(PackId("Init"), true, &init), Member(Id(Path::Organization), false, &content)};
+    VnCanonicalPackSetActivationReportV1 report{};
+    EXPECT_NE(VN_OK, Activate(members, report));
+    init = Init();
+    EXPECT_EQ(VN_OK, Activate(members, report));
 }
 
 TEST(CanonicalPackSetActivate, ContentIsRefusedWithoutTheBusItUses) {

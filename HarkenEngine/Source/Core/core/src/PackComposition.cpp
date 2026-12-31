@@ -1545,14 +1545,16 @@ VnResult ValidateOwnerExternalRefs(
     if (const auto& bindings = published.owners[slot].voiceBindings) {
         for (const auto& binding : *bindings) {
             if (UsesSharedInit(view.sourceBodyVintage)) {
+                const bool init = published.owners[slot].packStableId == published.initPackStableId;
                 const auto* host = FindIdentityProvider(published, binding.objectId,
-                    [slot](std::uint32_t candidate) { return candidate == slot; });
-                if (host == nullptr || host->identityClass != kInitCatalogIdentityClassPlayable)
+                    [&](std::uint32_t candidate) { return init || candidate == slot; });
+                if (host != nullptr && host->identityClass != kInitCatalogIdentityClassPlayable)
                     return VN_BAD_PACK;
-                const bool layer = view.playableProperties[host->localRow].contentPropertyKind ==
-                    playableproperties::ContentPropertyKindV1::Layer;
-                if (layer != (published.owners[slot].packStableId == published.initPackStableId))
-                    return VN_BAD_PACK;
+                // Init holds the curves of Layers. Only a Layer has no definition in any Pack.
+                const bool layer = host == nullptr ||
+                    published.owners[host->packSlot].view.playableProperties[host->localRow].contentPropertyKind ==
+                        playableproperties::ContentPropertyKindV1::Layer;
+                if (layer != init) return VN_BAD_PACK;
             } else if (!IdentityOwnedInSlot(published, slot, binding.objectId)) {
                 const auto* host = FindIdentityInClosure(
                     published, member, binding.objectId);
@@ -1579,6 +1581,8 @@ VnResult ValidateOwnerExternalRefs(
              a < property.organizationLayerAncestorCount; ++a) {
             const LayerAncestorRefV1& ancestor =
                 property.organizationLayerAncestors[a];
+            if (CarriesLayerSettings(property, view.sourceBodyVintage) &&
+                FindIdentityInClosure(published, member, ancestor.layerStableId) == nullptr) continue;
             const PackComposition::IdentityIndexEntry* hit = nullptr;
             const PackComposition::PublishedOwner* owner = nullptr;
             const VnResult resolved = ResolveInDeclaredClosure(
@@ -2444,6 +2448,10 @@ VnResult ValidateCompositeScope(
     DeduplicateRows(scratch.containers, [](const auto& row) { return row.containerStableId; });
     DeduplicateRows(scratch.transitions, [](const auto& row) { return row.ownerContainerStableId; });
     DeduplicateRows(scratch.actions, [](const auto& row) { return row.actionStableId; });
+    // Every Pack brings the receivers of its own relations.
+    DeduplicateRows(scratch.signalReceivers, [](const auto& row) {
+        return std::tuple(row.target.kind, row.target.stableId, row.algorithm, row.attackMs, row.releaseMs);
+    });
     const auto& capacity = scratch.view.capacity;
     if (scratch.variables.size() > capacity.maxVariableDefinitions ||
         scratch.properties.size() > capacity.maxPlayablePropertyPrograms ||

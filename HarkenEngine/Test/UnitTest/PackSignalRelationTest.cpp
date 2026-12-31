@@ -111,10 +111,31 @@ TEST(PackSignalRelation, ReceiverConfigurationAlsoRequiresDeclaredClosure) {
         nullptr, 0, 8, 0, &prepared), VN_BAD_PACK);
     EXPECT_EQ(composition.PrepareCommit({Candidate(1, provider), Candidate(2, consumer, 1)},
         nullptr, 0, 8, 0, &prepared), VN_OK);
-    consumer.signalReceivers = &receiver;
-    consumer.signalReceiverCount = 1;
-    EXPECT_EQ(composition.PrepareCommit({Candidate(1, provider), Candidate(2, consumer, 1)},
-        nullptr, 0, 8, 0, &prepared), VN_BAD_PACK);
+}
+
+TEST(PackSignalRelation, PacksThatBringTheSameReceiverShareIt) {
+    SignalReceiverV1 receiver;
+    receiver.target.stableId = VN_BUS_MASTER;
+    std::array<SignalRelationV1, 3> relations;
+    std::array<ContainerWorldInstallViewV1, 3> packs;
+    for (unsigned i = 0; i < packs.size(); ++i) {
+        relations[i].stableId = harkentest::ObjectId(200 + i);
+        relations[i].source.stableId = harkentest::ObjectId(101);
+        relations[i].target = receiver.target;
+        packs[i].signalRelations = &relations[i];
+        packs[i].signalRelationCount = 1;
+        packs[i].signalReceivers = &receiver;
+        packs[i].signalReceiverCount = 1;
+    }
+    PackComposition composition{};
+    ASSERT_EQ(VN_OK, composition.Commit({Candidate(1, packs[0]), Candidate(2, packs[1]), Candidate(3, packs[2], 2)},
+        nullptr, 0, 8, 0));
+    ASSERT_EQ(1u, composition.Published()->signalReceivers.size());
+    EXPECT_EQ(receiver.target, composition.Published()->signalReceivers.front().target);
+    auto other = receiver;
+    other.releaseMs = 50;
+    packs[1].signalReceivers = &other;
+    EXPECT_EQ(VN_BAD_PACK, composition.Commit({Candidate(1, packs[0]), Candidate(2, packs[1])}, nullptr, 0, 8, 0));
 }
 
 TEST(PackSignalRelation, ReplicatedSoundKeepsOneRouteAndRejectsConflictingOwners) {
