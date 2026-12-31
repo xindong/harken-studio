@@ -669,6 +669,32 @@ TEST_F(MusicPackTest, AnActionSetsAVariableInTheGameAsInAnAudition)
     EXPECT_EQ(definitions, init());
 }
 
+// Its Pack holds more Actions than the others, which know nothing of it.
+TEST_F(MusicPackTest, AnActionThatPostsManyOthersPlaysNextToASmallOne)
+{
+    auto* tune = phrase(nullptr, "Tune", 0, 0.5, 0);
+    auto* small = play(tune);
+    auto* tick = sound(nullptr, "Tick", 0.01);
+    auto* crowd = create(nullptr, "Crowd", Type::Action);
+    std::vector<Voice> ticks;
+    for (int index = 0; index < 64; ++index) {
+        auto* one = create(nullptr, "One", Type::Action);
+        VActionStep start;
+        start.targetGuid = tick->guid();
+        one->comp<VAction>()->steps.push_back(start);
+        VActionStep post;
+        post.type = VActionStep::Type::PostAction;
+        post.targetGuid = one->guid();
+        post.delay = 20.0f * index;
+        crowd->comp<VAction>()->steps.push_back(post);
+        ticks.push_back({tick, 0.02 * index, 0, 0.02 * index + 0.01});
+    }
+    const auto result = exportPacks();
+    ASSERT_TRUE(result.success) << result.error.toStdString();
+    expectPlays(crowd, {}, ticks, 1.4);
+    expectPlays(small, {}, {{tune, 0, 0, 0.5}}, 0.6);
+}
+
 TEST_F(MusicPackTest, WhatTheEngineCannotPlayFailsAloneAndIsNamed)
 {
     play(sound(nullptr, "Hit", 0.1));

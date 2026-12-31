@@ -12,6 +12,7 @@
 #include "harken/param/VariableService.h"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <bit>
 #include <cassert>
@@ -2103,11 +2104,31 @@ bool AppendRows(std::vector<T>* destination, const T* rows,
     return true;
 }
 
-bool SameCapacitySummary(const WorldCapacitySummaryV1& left,
-                         const WorldCapacitySummaryV1& right) noexcept {
-    static_assert(sizeof(WorldCapacitySummaryV1) ==
-                  37 * sizeof(std::uint32_t));
-    return std::memcmp(&left, &right, sizeof(left)) == 0;
+// Every Pack declares the needs of its own content. A union has to meet each of them.
+void ExtendCapacity(WorldCapacitySummaryV1& target, const WorldCapacitySummaryV1& source) noexcept {
+    using Bounds = std::array<std::uint32_t, 37>;
+    auto bounds = std::bit_cast<Bounds>(target);
+    const auto required = std::bit_cast<Bounds>(source);
+    for (std::size_t i = 0; i < bounds.size(); ++i) bounds[i] = std::max(bounds[i], required[i]);
+    target = std::bit_cast<WorldCapacitySummaryV1>(bounds);
+}
+
+// The totals of a union follow from its rows. They are limited by the format, not by any one Pack.
+void OpenCapacityTotals(WorldCapacitySummaryV1& capacity) noexcept {
+    capacity.maxVariableDefinitions = kHardVariableDefinitionCapacity;
+    capacity.maxContainerPrograms = kHardContainerProgramCapacity;
+    capacity.maxPlayablePropertyPrograms = kHardPlayablePropertyProgramCapacity;
+    capacity.maxPlayableOccurrencePropertyRows = kHardPlayableOccurrencePropertyCapacity;
+    capacity.maxPlayablePropertySendsTotal = kHardPlayablePropertyChildRowCapacity;
+    capacity.maxPlayablePropertyLayerAncestorRefsTotal = kHardPlayablePropertyChildRowCapacity;
+    capacity.maxPlayablePropertyEffectNodesTotal = kHardPlayablePropertyChildRowCapacity;
+    capacity.maxPlayablePropertyEffectParamsTotal = kHardPlayablePropertyEffectParamCapacity;
+    capacity.maxPlayablePropertyEffectEdgesTotal = kHardPlayablePropertyEffectEdgeCapacity;
+    capacity.maxTrackSchedulePrograms = kHardTrackScheduleProgramCapacity;
+    capacity.maxSegmentSchedulePrograms = kHardSegmentScheduleProgramCapacity;
+    capacity.maxScheduleTrackRefsTotal = kHardScheduleTrackRefCapacity;
+    capacity.maxSchedulePlacementsTotal = kHardSchedulePlacementCapacity;
+    capacity.maxScheduleMarkersTotal = kHardScheduleMarkerCapacity;
 }
 
 bool CheckedCompositeCount(std::uint64_t* total, std::uint32_t add,
@@ -2237,9 +2258,7 @@ VnResult ValidateCompositeScope(
             return VN_PACK_RESIDENT_CAPACITY;
         if (first == nullptr) {
             first = &owner;
-        } else if (first->view.identity.projectId != owner.view.identity.projectId ||
-                   !SameCapacitySummary(first->view.capacity,
-                                        owner.view.capacity)) {
+        } else if (first->view.identity.projectId != owner.view.identity.projectId) {
             return VN_PACK_INCOMPATIBLE;
         }
         if (!CheckedCompositeCount(&variableCount, owner.view.variableCount,
@@ -2291,11 +2310,13 @@ VnResult ValidateCompositeScope(
     scratch.view.identity.format = first->view.identity.format;
     scratch.view.identity.projectId = first->view.identity.projectId;
     scratch.view.capacity = first->view.capacity;
+    OpenCapacityTotals(scratch.view.capacity);
     for (const PackComposition::PublishedOwner& owner : published.owners) {
         if (owner.readiness != PackOwnerReadiness::Active ||
             (member != nullptr && (*member)[&owner - published.owners.data()] == 0)) {
             continue;
         }
+        ExtendCapacity(scratch.view.capacity, owner.view.capacity);
         if (const auto* music = owner.view.musicProgram) {
             for (std::uint32_t i = 0; i < music->nodes.size(); ++i)
                 scratch.musicDefinitions.push_back(music::DefinitionAt(*music, i));
@@ -2432,8 +2453,7 @@ VnResult ValidateCompositeScope(
         scratch.containers.size() > capacity.maxContainerPrograms) {
         return VN_PACK_RESIDENT_CAPACITY;
     }
-    // Each owner has already passed its partition's Action format bounds.
-    // The union is memory-budgeted, not bounded by the first owner's counts.
+    // Each owner has already passed its partition's format bounds. The union is memory-budgeted.
 
     for (ContainerProgramViewV3& container : scratch.containers) {
         if (container.transitionProgramIndex == UINT32_MAX) {

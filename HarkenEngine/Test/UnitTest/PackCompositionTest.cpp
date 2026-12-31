@@ -6683,84 +6683,55 @@ TEST(PackCompositionContract, RequiredDependencyRevisionMismatchKeepsPublication
     EXPECT_EQ(nullptr, composition.FindAction(kConsumerAction));
 }
 
-TEST(PackComposition, CapacitySummaryMismatchKeepsPublication) {
+TEST(PackComposition, PacksWithDifferentNeedsPlayTogether) {
     constexpr std::uint64_t kFirstPack = 22;
     constexpr std::uint64_t kSecondPack = 33;
     constexpr VnObjectId kFirstSound = harkentest::ObjectId(8101);
     constexpr VnObjectId kSecondSound = harkentest::ObjectId(8201);
-    constexpr VnPackHandle kFirstHandle =
-        static_cast<VnPackHandle>(1) << 32;
-    constexpr VnPackHandle kSecondHandle =
-        static_cast<VnPackHandle>(2) << 32;
     const PlayablePropertyProgramViewV1 firstSound =
         MakeSoundProperty(kFirstSound);
     const PlayablePropertyProgramViewV1 secondSound =
         MakeSoundProperty(kSecondSound);
-    const std::vector<std::uint8_t> firstPartition =
-        PartitionWithCapacityLimit(
-            kFirstPack, 7,
-            SharedSoundPartitionPayload(kFirstPack, 7, firstSound),
-            &WorldCapacitySummaryV1::maxKnownScheduleLeaves, 16);
-    const std::vector<std::uint8_t> secondPartition =
-        PartitionWithCapacityLimit(
-            kSecondPack, 9,
-            SharedSoundPartitionPayload(kSecondPack, 9, secondSound),
-            &WorldCapacitySummaryV1::maxKnownScheduleLeaves, 15);
-    const std::vector<std::uint8_t> firstBytes = BuildCanonicalPartitionPack(
-        kFirstPack, 1, 7, firstPartition);
-    const std::vector<std::uint8_t> secondBytes = BuildCanonicalPartitionPack(
-        kSecondPack, 1, 9, secondPartition);
-    PackCanonicalImage firstImage;
-    PackCanonicalImage secondImage;
-    ASSERT_EQ(VN_OK, ParsePackCanonicalImage(
-                         firstBytes.data(), firstBytes.size(), &firstImage));
-    ASSERT_EQ(VN_OK, ParsePackCanonicalImage(
-                         secondBytes.data(), secondBytes.size(), &secondImage));
-    PackComposition composition{};
-    PackComposition::CandidateOwner firstOwner;
-    ASSERT_EQ(VN_OK, composition.PrepareCandidate(
-                         firstImage, kFirstHandle, &firstOwner));
-    std::vector<PackComposition::CandidateOwner> initial;
-    initial.push_back(std::move(firstOwner));
-    ASSERT_EQ(VN_OK,
-              composition.Commit(std::move(initial), nullptr, 0, 8, 0));
-    const auto publishedBefore = composition.PublishedHandle();
-    ASSERT_NE(nullptr, publishedBefore);
-    const std::uint64_t generationBefore =
-        composition.CompositeGeneration();
-    PackComposition::CandidateOwner secondOwner;
-    ASSERT_EQ(VN_OK, composition.PrepareCandidate(
-                         secondImage, kSecondHandle, &secondOwner));
-    ASSERT_GE(secondPartition.size(),
-              kPackBytes<HkPackCanonicalPartitionHeader>);
-    CurrentWorldBodyImage secondBody;
-    ASSERT_EQ(CurrentWorldBodyDecodeResult::Ok,
-              secondBody.DecodeWithResult(
-                  secondPartition.data() +
-                      kPackBytes<HkPackCanonicalPartitionHeader>,
-                  secondPartition.size() -
-                      kPackBytes<HkPackCanonicalPartitionHeader>,
-                  kCanonicalDefinitionPartitionBodyVintage,
-                  CurrentWorldDecodeMode::StrictArtifact));
-    const ContainerWorldInstallViewV1& secondWorld = *secondBody.ProductionView();
-    WorldCapacitySummaryV1 normalizedSecond = secondWorld.capacity;
-    normalizedSecond.maxKnownScheduleLeaves =
-        publishedBefore->owners[0].view.capacity.maxKnownScheduleLeaves;
-    EXPECT_EQ(0, std::memcmp(&publishedBefore->owners[0].view.capacity,
-                             &normalizedSecond,
-                             sizeof(WorldCapacitySummaryV1)));
-    std::vector<PackComposition::CandidateOwner> combined;
-    combined.push_back(PackComposition::Keep(publishedBefore->owners[0]));
-    combined.push_back(std::move(secondOwner));
-    EXPECT_EQ(VN_PACK_INCOMPATIBLE,
-              composition.Commit(std::move(combined), nullptr, 0, 8, 0));
-    EXPECT_EQ(generationBefore, composition.CompositeGeneration());
-    EXPECT_EQ(publishedBefore, composition.PublishedHandle());
-    EXPECT_EQ(PackIdentityReadiness::Absent,
-              composition.Lookup(kSecondSound).readiness);
+    for (const auto& [firstNeed, secondNeed] : {std::pair{16u, 15u}, std::pair{15u, 16u}}) {
+        SCOPED_TRACE(firstNeed);
+        const std::vector<std::uint8_t> firstBytes = BuildCanonicalPartitionPack(
+            kFirstPack, 1, 7, PartitionWithCapacityLimit(
+                kFirstPack, 7, SharedSoundPartitionPayload(kFirstPack, 7, firstSound),
+                &WorldCapacitySummaryV1::maxKnownScheduleLeaves, firstNeed));
+        const std::vector<std::uint8_t> secondBytes = BuildCanonicalPartitionPack(
+            kSecondPack, 1, 9, PartitionWithCapacityLimit(
+                kSecondPack, 9, SharedSoundPartitionPayload(kSecondPack, 9, secondSound),
+                &WorldCapacitySummaryV1::maxKnownScheduleLeaves, secondNeed));
+        PackCanonicalImage firstImage;
+        PackCanonicalImage secondImage;
+        ASSERT_EQ(VN_OK, ParsePackCanonicalImage(
+                             firstBytes.data(), firstBytes.size(), &firstImage));
+        ASSERT_EQ(VN_OK, ParsePackCanonicalImage(
+                             secondBytes.data(), secondBytes.size(), &secondImage));
+        PackComposition composition{};
+        PackComposition::CandidateOwner firstOwner;
+        PackComposition::CandidateOwner secondOwner;
+        ASSERT_EQ(VN_OK, composition.PrepareCandidate(
+                             firstImage, VnPackHandle{1} << 32, &firstOwner));
+        ASSERT_EQ(VN_OK, composition.PrepareCandidate(
+                             secondImage, VnPackHandle{2} << 32, &secondOwner));
+        std::vector<PackComposition::CandidateOwner> initial;
+        initial.push_back(std::move(firstOwner));
+        ASSERT_EQ(VN_OK,
+                  composition.Commit(std::move(initial), nullptr, 0, 8, 0));
+        std::vector<PackComposition::CandidateOwner> combined;
+        combined.push_back(PackComposition::Keep(composition.Published()->owners[0]));
+        combined.push_back(std::move(secondOwner));
+        ASSERT_EQ(VN_OK,
+                  composition.Commit(std::move(combined), nullptr, 0, 8, 0));
+        EXPECT_EQ(PackIdentityReadiness::Active,
+                  composition.Lookup(kFirstSound).readiness);
+        EXPECT_EQ(PackIdentityReadiness::Active,
+                  composition.Lookup(kSecondSound).readiness);
+    }
 }
 
-TEST(PackComposition, CompositeRowAggregateExactThenPlusOneKeepsPublication) {
+TEST(PackComposition, PacksThatOnlyDeclareTheirOwnRowsAreCombined) {
     struct Case {
         const char* name;
         CompositeAggregateRow row;
@@ -6844,19 +6815,11 @@ TEST(PackComposition, CompositeRowAggregateExactThenPlusOneKeepsPublication) {
         combined.push_back(PackComposition::Keep(
             publishedBefore->owners[0]));
         combined.push_back(std::move(secondOwner));
-        if (item.row == CompositeAggregateRow::Action) {
-            ASSERT_EQ(VN_OK, composition.Commit(std::move(combined), nullptr, 0, 1, 0));
-            EXPECT_EQ(generationBefore + 1, composition.CompositeGeneration());
-            ASSERT_EQ(2u, composition.Published()->owners.size());
-            EXPECT_NE(nullptr, composition.FindAction(harkentest::OffsetObjectId(firstStableId, 1)));
-            EXPECT_NE(nullptr, composition.FindAction(harkentest::OffsetObjectId(secondStableId, 1)));
-        } else {
-            EXPECT_EQ(VN_PACK_RESIDENT_CAPACITY,
-                      composition.Commit(std::move(combined), nullptr, 0, 8, 0));
-            EXPECT_EQ(generationBefore, composition.CompositeGeneration());
-            EXPECT_EQ(publishedBefore, composition.PublishedHandle());
-            ASSERT_EQ(1u, composition.Published()->owners.size());
-        }
+        ASSERT_EQ(VN_OK, composition.Commit(std::move(combined), nullptr, 0, 1, 0));
+        EXPECT_EQ(generationBefore + 1, composition.CompositeGeneration());
+        ASSERT_EQ(2u, composition.Published()->owners.size());
+        for (const auto& owner : composition.Published()->owners)
+            EXPECT_EQ(1u, AggregateRowCount(item.row, owner.view));
     }
 }
 

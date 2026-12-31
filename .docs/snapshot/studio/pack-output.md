@@ -47,6 +47,7 @@ Export Directory 默认为工程下的 `BuildPacks/`。相对路径以工程目�
 | 情况 | 处理 |
 |---|---|
 | 判断是否重建 | 对照生效的平台配置、Action 依赖与祖先属性、源文件内容和转换规则。Init 还受总线、变量、衰减和本次包集合影响 |
+| 增删 Action，或增删包内的对象 | 增量导出只重写受影响的 Action 包，与工程规模无关。Action 用到的 Layer 或 Ducking 目标随之增减时，同步更新 Init |
 | 仅修改 Variable 默认值、写入权限或 Layer、Bus 上的变量绑定 | 增量导出只更新 Init，复用所有 Action 包 |
 | 修改包内对象引用的变量 ID、Match 匹配值、SetVariable 步骤或直接绑定的曲线 | 增量导出只重写受影响的 Action 包，变量定义有变化时同步更新 Init |
 | 仅修改对象的 Voice Limit | 增量导出只重写含有受影响 Sound 的 Action 包。只影响其他平台的覆盖不触发重写 |
