@@ -2013,7 +2013,7 @@ PendingStartOutcome ServicePendingRenderRequest(harken::Engine& engine,
 // A seat can have one current source and one proposed successor. Selection
 // only publishes intent. Audio retains the incumbent until the successor is
 // ready, including the first-render checks for authored limits.
-static void ScheduleDynamicVoices(harken::Engine& engine) {
+void ScheduleDynamicVoices(harken::Engine& engine) {
     using State = harken::VoicePool::DynamicState;
     auto& pool = engine.voices;
     auto& candidates = engine.dynamicCandidates;
@@ -2128,6 +2128,20 @@ static void ScheduleDynamicVoices(harken::Engine& engine) {
         if (pool.QueueDynamic(row.source, incumbent, facts.view, engine.streams, pending, row.windowFrames) && !incumbent)
             --vacant;
     }
+}
+
+// Rank all fresh sources in this publication together. Existing owners
+// are not candidates here, so only vacant seats can be offered at birth.
+void CollectInitialDynamicVoice(harken::Engine& engine, VnVoiceHandle source) {
+    using State = harken::VoicePool::DynamicState;
+    if (engine.voices.DynamicStatus(source) != State::Virtual) return;
+    const auto& facts = engine.voicePlayFacts[static_cast<std::uint32_t>(source)];
+    if (facts.renderHandle != source || facts.belowThreshold) return;
+    const auto window = facts.isStream ? facts.DynamicWindowFrames(engine.config, facts.basePitchRatio) : 0u;
+    if (facts.isStream && !window) return;
+    auto& candidates = engine.dynamicCandidates;
+    const auto volume = engine.params.ResolvedValue(source, harken::kTargetVoiceVolume);
+    candidates.push_back({source, candidates.size(), volume, State::Virtual, true, false, true, window});
 }
 
 static bool CollectResidentRequests(harken::Engine& engine) {
