@@ -113,7 +113,6 @@ namespace HarkenCrossProduct
         [SetUp]
         public void SetUp()
         {
-            LogAssert.ignoreFailingMessages = true;
             inputs = Inputs.Load();
         }
 
@@ -129,6 +128,8 @@ namespace HarkenCrossProduct
 
         private void CreateRuntime(string language = null, string platform = null)
         {
+            // The flag only covers the scope that sets it, so setting it in SetUp would not reach the test body.
+            LogAssert.ignoreFailingMessages = true;
             owner = new GameObject("Harken Cross-Product Runtime");
             owner.SetActive(false);
             runtime = owner.AddComponent<HarkenAudioSystem>();
@@ -356,6 +357,8 @@ namespace HarkenCrossProduct
 
             Assert.That(runtime.PlayAction(inputs.shortAction, inputs.projectId, out ActionFiring shortFiring), Is.EqualTo(VnResult.VN_OK));
             yield return Measure(_ => { }, 400);
+            // A finished instance is released by a block rendered after the next engine update, not within the same batch.
+            yield return Measure(_ => { }, 1);
             yield return null;
             VnResult query = shortFiring.Query(out VnActionFiringInfo info);
             Assert.That(query != VnResult.VN_OK || info.livePlayableCount == 0, Is.True, "natural completion releases playables");
@@ -490,6 +493,7 @@ namespace HarkenCrossProduct
             VnObjectId actionId = VnObjectId.Parse(inputs.toneActionId);
             yield return StartFrom(PackSource.FromDirectory(Main));
             AssertReady();
+            DevelopmentMeter.Enable();
             PackBootstrapSession session = runtime.Session;
             Assert.That(session.PrepareActions(new[] { inputs.toneAction }, inputs.projectId, out ActionPreparation preparation),
                 Is.EqualTo(VnResult.VN_OK));

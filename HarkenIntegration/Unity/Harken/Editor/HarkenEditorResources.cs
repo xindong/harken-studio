@@ -18,7 +18,7 @@ namespace Harken.Unity.Editor
         {
             string root = Path.GetFullPath(resourceRoot);
             string platform = Path.GetFullPath(platformDirectory);
-            string relative = Path.GetRelativePath(root, platform).Replace('\\', '/');
+            string relative = HarkenEditorCompatibility.RelativePath(root, platform).Replace('\\', '/');
             return new HarkenEditorResources(relative, null, root);
         }
         /// <summary>Paths delivered to the reader are normalized relative to its declared resource root.</summary>
