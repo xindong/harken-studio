@@ -64,6 +64,9 @@ std::size_t FindParkedEffectIndex(const harken::ParkRecord& rec,
 PendingStartOutcome ServicePendingRenderRequest(harken::Engine& engine,
                                                std::uint32_t ledgerSlot);
 
+void CollectInitialDynamicVoice(harken::Engine& engine, VnVoiceHandle source);
+void ScheduleDynamicVoices(harken::Engine& engine);
+
 void RunAudibilityPass(harken::Engine& engine);
 
 } // namespace harken_api

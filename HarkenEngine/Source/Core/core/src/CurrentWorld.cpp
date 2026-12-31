@@ -219,7 +219,7 @@ void HashActionProgram(Fnv64& hash, const ActionProgramViewV1& program,
         hash.U32(static_cast<std::uint32_t>(step.scope));
         HashActionTime(hash, step.cooldown);
         hash.U32(step.valueBits);
-        hash.U32(step.playSkipBasisPoints);
+        hash.U32(step.PlaySkipBasisPoints());
     }
 }
 
@@ -4120,8 +4120,8 @@ WorldInstallStatus ValidateCurrentWorldImpl(
             if (step.authoredEventIndex != stepIndex ||
                 step.target.reserved != 0 || step.target.stableId == VnObjectId{} ||
                 step.quantizeReference.reserved != 0 ||
-                step.playSkipBasisPoints > HK_PACK_PLAY_PROBABILITY_SCALE ||
-                (step.opcode != ActionOpcodeV1::Play && step.playSkipBasisPoints != 0)) {
+                step.playSkipPercent > 100u ||
+                (step.opcode != ActionOpcodeV1::Play && step.playSkipPercent != 0)) {
                 return WorldInstallStatus::InvalidWorld;
             }
             if (step.opcode == ActionOpcodeV1::Play ||

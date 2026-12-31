@@ -30,7 +30,7 @@ struct RuntimeMediaReferenceFixture {
     std::uint64_t postDelayNs = 0;
     float volumeDb = 0.f;
     std::uint32_t loopCount = 1;
-    std::uint32_t firstPairSkipBasisPoints = 0;
+    std::uint32_t firstPairSkipPercent = 0;
 };
 
 // Content pack whose action plays one Sound backed by its own stereo media.
@@ -116,7 +116,7 @@ inline std::vector<std::uint8_t> BuildSoundContent(VnObjectId project, VnObjectI
     if (pair != Pair::None) {
         EXPECT_TRUE(twoSounds);
         if (pair == Pair::ResidentFirst) std::swap(pairedSteps[0], pairedSteps[1]);
-        pairedSteps[0].playSkipBasisPoints = runtimeMedia->firstPairSkipBasisPoints;
+        pairedSteps[0].playSkipPercent = runtimeMedia->firstPairSkipPercent;
         pairedSteps[1].authoredEventIndex = 1;
         programs[0].steps = pairedSteps.data();
         programs[0].expandedStepOccurrenceCount = programs[0].stepCount = 2;

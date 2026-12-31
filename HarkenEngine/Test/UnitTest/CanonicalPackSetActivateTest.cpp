@@ -6488,7 +6488,7 @@ TEST(CanonicalPackSetActivate, PlayProbabilitySkipsOnlyTheSelectedPackStep) {
     RuntimeMediaReferenceFixture ref{harkentest::ObjectId(8391), false, true, media,
         harkentest::ObjectId(8301), harkentest::ObjectId(harkentest::packfoundation::kActionBase + 1)};
     ref.pair = RuntimeMediaReferenceFixture::Pair::ResidentLast;
-    ref.firstPairSkipBasisPoints = 10000;
+    ref.firstPairSkipPercent = 100;
     for (const bool delayed : {false, true}) {
         SCOPED_TRACE(delayed);
         ref.delayNs = delayed ? 200'000'000 : 0;

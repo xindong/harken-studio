@@ -311,6 +311,7 @@ public:
     bool InitializeDynamicStream(VnVoiceHandle source, StreamManager& streams, std::uint32_t fileIndex);
     bool NeedsDynamicFeed(VnVoiceHandle source) const noexcept;
     void SetDynamicWanted(VnVoiceHandle source, bool wanted) noexcept;
+    bool HasDynamicOffer(VnVoiceHandle source) const noexcept;
     bool QueueDynamic(VnVoiceHandle source, VnVoiceHandle incumbent, const PCMView& view,
                       StreamManager& streams, std::uint32_t pendingStreams, std::uint32_t windowFrames);
     bool PrepareStreamReturn(VnVoiceHandle source, StreamManager& streams,
@@ -1235,8 +1236,8 @@ private:
         // may inherit an earlier veto's seat on the audio coordinator.
         std::atomic<std::uint32_t> renderSeat{UINT32_MAX};
         std::atomic<Elapsed> elapsed{Elapsed::Live};
-        // Virtual -> Queued publishes the prepared decoder. The audio owner
-        // consumes it or retires it before publishing Live, Virtual or Off.
+        // Virtual -> Queued publishes the prepared decoder. The owner of
+        // the seat request consumes it or retires the unused preparation.
         std::atomic<DynamicState> dynamic{DynamicState::Off};
         std::atomic<bool> wanted{false};
         MediaDecoder* preparedDecoder = nullptr;
@@ -1522,7 +1523,19 @@ private:
     std::atomic<std::uint32_t> m_residentParks{0};
     std::atomic<std::uint32_t> m_residentReturns{0};
     struct RenderSeat {
+        // The high bit of the bounded slot index marks an unclaimed start.
+        // Keep all generation bits intact. Audio claims the request in one
+        // RMW, so a simultaneous re-rank cannot expose an empty seat.
+        static constexpr VnVoiceHandle kOffer = VnVoiceHandle{1} << 31;
         std::atomic<VnVoiceHandle> requested{0};
+        VnVoiceHandle Requested() const noexcept {
+            return requested.load(std::memory_order_acquire) & ~kOffer;
+        }
+        VnVoiceHandle ClaimRequest() noexcept {
+            const auto request = requested.load(std::memory_order_acquire);
+            if (!(request & kOffer)) return request;
+            return requested.fetch_and(~kOffer, std::memory_order_acq_rel) & ~kOffer;
+        }
         std::atomic<VnVoiceHandle> current{0};
         // A tentative pressure transfer protects this generation without
         // replacing its request before the authored start wins admission.
@@ -1592,7 +1605,8 @@ private:
     std::span<std::uint32_t> RankLiveAlternatives(std::uint32_t first) noexcept;
     void FinishPressureYields(bool commit) noexcept;
     void SettlePressureClaims(std::uint32_t unused) noexcept;
-    void ReserveRender(std::uint32_t index, VnVoiceHandle source) noexcept;
+    bool ReserveRender(std::uint32_t index, VnVoiceHandle source,
+                       bool offer = false, VnVoiceHandle replace = 0) noexcept;
     void WithdrawRender(Slot& slot, VnVoiceHandle source) noexcept;
     void PlanRenderGrants(std::uint32_t blockFrames, bool collective) noexcept;
     bool CommitRenderGrants(BlockArena& arena, std::uint32_t blockFrames, std::uint64_t blockIndex) noexcept;
