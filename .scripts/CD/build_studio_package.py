@@ -144,11 +144,9 @@ def verify_release_candidate(args: argparse.Namespace, version_report: dict) -> 
     if args.channel not in {"stable", "beta"}:
         return
     try:
-        report = schema_release_audit.verify_current_release("WORKTREE")
-        if report["errors"]:
-            raise ValueError("; ".join(report["errors"]))
-        schema_release_audit.require_current_reader({"currentReader": version_report})
-    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
+        schema_release_audit.verify_current_release()
+        schema_release_audit.require_current_reader(version_report)
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
         raise SystemExit(f"error: Schema release verification failed: {error}") from error
 
 
