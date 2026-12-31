@@ -61,6 +61,9 @@ bool ActionDelayedFrameIsFar(const harken::Engine& engine,
 
 std::uint64_t ActionImmediateStartFrame(const harken::Engine& engine) noexcept;
 
+bool ActionStopWaits(const harken::Engine& engine, const harken::EngineActionStepPlanRow& stop,
+                     std::uint64_t silence) noexcept;
+
 bool EnsurePlayableTimelineWindowAtFrame(harken::Engine& engine,
     std::uint64_t needFrame, std::uint64_t* admittedFrame,
     bool actionRecheck, bool allowIdleReclaim = false) noexcept;

@@ -51,6 +51,8 @@ struct DeferredIntent {
     std::uint64_t ownerHandle = 0;
     std::uint64_t ownerEpoch = 0;
     std::uint64_t dueFrame = 0;
+    // The long fade of a Stop begins this much before the frame it is due.
+    std::uint64_t leadFrames = 0;
     std::uint64_t payload = 0;
     LogicCommitSequence commitSequence = 0;
     std::uint64_t executionOrdinal = 0;
@@ -67,6 +69,11 @@ struct DeferredIntent {
     bool OrdersSoundBefore(const DeferredIntent& other) const noexcept {
         return mediaWait != DeferredMediaWait::Missed && !IsNull(independentSound) &&
                !IsNull(other.independentSound) && !IndependentOf(other);
+    }
+
+    // A Stop has captured its target. Neither pages nor the other steps of its frame wait for it.
+    bool HoldsNothing() const noexcept {
+        return soundTiming == DeferredSoundTiming::Relative && dueFrame != 0;
     }
 
     // Give an untried peer a turn, then rotate outstanding independent opens.

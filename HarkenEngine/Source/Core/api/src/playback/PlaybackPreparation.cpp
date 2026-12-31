@@ -1889,11 +1889,8 @@ bool MatchesPendingScheduleEntryParent(harken::Engine& engine,
     const bool cancellingOriginal = parent.phase == harken::EnginePlayableStartPhase::Cancelling &&
         scratch.storage.phase == harken::EngineFrontierAttemptPhase::CancelPending &&
         FindFrontierAttempt(engine, scratch.continuationScheduleAttempt) == &scratch &&
-        scratch.continuationParentSnapshot.instance == parent.ownerInstance &&
-        scratch.continuationParentSnapshot.expectedScheduleEpoch == parent.ownerEpoch &&
-        ((parent.scheduleAggregate && parent.scheduleAggregate->ordinary &&
-          parent.scheduleAggregate->ordinary->unpublished == scratch.pendingScheduleChild) ||
-         (parent.ordinaryChildHandoff && &parent.ordinaryChildHandoff->entry == scratch.pendingScheduleChild));
+        scratch.continuationService.owner == parent.ownerInstance &&
+        scratch.continuationService.epoch == parent.ownerEpoch;
     return scratch.pendingScheduleChild != nullptr &&
         engine.ResolvePlayableService(scratch.continuationService) == &parent &&
         engine.playablePartitions.Owns(scratch.continuationPartition, parent.identity) &&

@@ -11,13 +11,15 @@
 
 沿用 VnPreview_PrepareProjectV4，在最内层描述符中设置 bodyVintage = 22，body 和 bodyBytes 指向一份完整的 V22 工程数据。复用导出的编排转换，补齐本次试听所需的变量、属性、引用对象和 Action。Preview 不读取 Pack 文件头，也不会另行查找 Init 或其他内容包。总线、音量、发送和效果器仍通过原有的工程描述符提交。
 
-准备成功后可以释放输入字节。提交前按 Sound ID 注册常驻 PCM 或 Vorbis，注册得到的内容版本必须与工程一致。调用 VnPreview_CommitProject，等待 VnPreview_ProjectIsOpen 确认该次返回的工程代次已开放，再触发 Vn_PostAction 或用 VnPreview_PlayPlayable 直接试听对象。准备或提交失败时保留原来的工程。临时背压可以重试，放弃提交时调用 VnPreview_CancelProject。
+准备成功后可以释放输入字节。提交前按 Sound ID 注册常驻 PCM 或 Vorbis，注册得到的内容版本必须与工程一致。调用 VnPreview_CommitProject，等待 VnPreview_ProjectIsOpen 确认该次返回的工程代次已开放，再触发 Vn_PostAction 或用 VnPreview_PlayPlayable 直接试听对象。准备或提交失败时保留原来的工程。临时背压可以重试，放弃提交时调用 VnPreview_CancelProject。试听与游戏一样由引擎的后台线程推进，调用方停顿时照常起播和循环。
 
-段落层的 Random、Sequence 使用 Single 时只选一次。选中行的 Repeat 决定总播放次数，无限重复持续到停止或遇到上层播放边界。每次重复都创建新的子实例，前一次 Exit 对齐下一次 Entry，保留尾音和弱起，不加淡变。重复不会再次推进顺序、Avoid Repeat 或 Shuffle。计算结束点和从中途开播时都计入 Repeat。跳到最后一次的尾音中，会从对应位置继续播放到尾音结束。已跳过的前一次尾音不会补播。声部层的 Container 不支持 Repeat。
+段落层的 Random、Sequence 使用 Single 时只选一次。抽到此刻没有正文的子对象也算抽过一次，Single 这一次没有声音，Queue 直接越过。选中行的 Repeat 决定总播放次数，无限重复持续到停止或遇到上层播放边界。每次重复都创建新的子实例，前一次 Exit 对齐下一次 Entry，保留尾音和弱起，不加淡变。重复不会再次推进顺序、Avoid Repeat 或 Shuffle。计算结束点和从中途开播时都计入 Repeat。跳到最后一次的尾音中，会从对应位置继续播放到尾音结束。已跳过的前一次尾音不会补播。声部层的 Container 不支持 Repeat。
 
 可用 Entry 和 Exit 对齐交接，暂不支持按 Custom Marker 离场，也不支持依赖自定义标记的 Next Marker 量化。Studio 应在转换时指出涉及的对象，不能把这些设置改成另一种播放行为。
 
 ## 变量与时间边界
+
+等待交接期间，正在播放的内容继续响应变量，到交接点再按原安排交接。更换来不及时，保持原来的选择准时开播，之后立即跟上变量。
 
 游戏触发 Action 后按常规设置变量并持续调用 Vn_Update。Next Beat 和 Next Bar 取严格晚于变量到期帧、且仍能发布的第一个有效拍点或小节线。Exit 也作为最后一个候选点。没有时钟或后续拍点时退化为 Immediate。
 
@@ -35,7 +37,7 @@ Blend 选择 Fixed 时，按起播时的变量值确定各子对象的增益，�
 
 - 嵌套按音乐树的实际路径、选择工作量、并发实例和声部预算核验。不要把旧表的默认 8 层作为 V22 的编辑限制。区分缺少功能 VN_CAPABILITY_UNAVAILABLE、容量不足 VN_PACK_RESIDENT_CAPACITY 和暂时无法提交 VN_BACKPRESSURE。
 - 兼容的试听修订保留已经排定的交接和正在播放的实例。后续交接读取新规则，新实例读取新内容。
-- Vn_ControlMusicAction 和 Unity 的 ActionFiring.ControlMusic 控制整组播放。暂停冻结逻辑时间，恢复后继续。Query 和 Seek 的 positionFrame 都从 Entry 计数，弱起为负。Seek 到内容之前等于从头开始，到内容之后不受理。Vn_PostActionAtPosition 和 Actions.PostAtPosition 用同一坐标从指定位置开播，只接受一个立即执行的 Play，目标为 Segment、独立 Track 或 Sound，Sound 按源文件位置计算。Seek 使旧的待执行交接失效，按指定位置和变量重新定位。Stop 结束持续监听的 Match Live 和 Live By Region。
+- Vn_ControlMusicAction 和 Unity 的 ActionFiring.ControlMusic 控制整组播放。暂停冻结逻辑时间，恢复后继续。Query 和 Seek 的 positionFrame 都从 Entry 计数，弱起为负。Seek 到内容之前等于从头开始，到内容之后不受理。Vn_PostActionAtPosition 和 Actions.PostAtPosition 用同一坐标从指定位置开播，只接受一个立即执行的 Play，目标为 Segment、独立 Track 或 Sound，Sound 按源文件位置计算。Seek 使旧的待执行交接失效，按指定位置和变量重新定位。Stop 结束持续监听的 Match Live 和 Live By Region。停止 Action 或试听时，淡出为 0 也会在 5 毫秒内渐弱，直接播放的 Voice 则立即切断。
 
 ## 如何核对一次切换
 

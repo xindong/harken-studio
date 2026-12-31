@@ -592,6 +592,30 @@ static void CapturePendingMediaStops(ImmediateActionPlan& plan) {
     }
 }
 
+// Only a Sound can be stopped by the command batch which starts it. Any other
+// playback has to be installed first, so its Stop follows as a step of its own.
+static void PostponeStopsOfOwnPlayback(ImmediateActionPlan& plan) noexcept {
+    auto& steps = plan.engine->actionStepPlanScratch;
+    for (std::uint32_t index = 0; index < plan.stepCount; ++index) {
+        auto& stop = steps[index];
+        if (stop.deferred || stop.suppressed ||
+            stop.step->opcode != harken::ActionOpcodeV1::Stop ||
+            stop.step->target.kind == harken::ActionTargetKindV1::Sound ||
+            ActionStopTimingIsLocal(*stop.step)) continue;
+        for (std::uint32_t earlier = 0; earlier < index; ++earlier) {
+            const auto& play = steps[earlier];
+            if (play.suppressed ||
+                play.step->opcode != harken::ActionOpcodeV1::Play ||
+                play.step->target.kind != stop.step->target.kind ||
+                play.step->target.stableId != stop.step->target.stableId) continue;
+            stop.deferred = true;
+            --plan.stopCount;
+            ++plan.deferredCount;
+            break;
+        }
+    }
+}
+
 // The caller can release a hot source as soon as Post returns. Keep its
 // generation pinned until the normal reservation has taken ownership.
 static VnResult PrepareExpandedActionMedia(ImmediateActionPlan& plan) noexcept try {
@@ -600,6 +624,7 @@ static VnResult PrepareExpandedActionMedia(ImmediateActionPlan& plan) noexcept t
     if (plan.materializingDeferred || plan.stepCount < 2) {
         // A delayed Post selects Stop targets when its child expands.
         // Its own media preparation already runs on the timeline.
+        PostponeStopsOfOwnPlayback(plan);
         for (std::uint32_t i = 0; i < plan.stepCount; ++i) {
             if (steps[i].step->opcode != harken::ActionOpcodeV1::Stop) continue;
             CapturePendingMediaStops(plan);
@@ -659,6 +684,7 @@ static VnResult PrepareExpandedActionMedia(ImmediateActionPlan& plan) noexcept t
         }
     }
     if (cold.empty()) {
+        PostponeStopsOfOwnPlayback(plan);
         if (hasStop) CapturePendingMediaStops(plan);
         return VN_OK;
     }
@@ -701,6 +727,7 @@ static VnResult PrepareExpandedActionMedia(ImmediateActionPlan& plan) noexcept t
         }
         if (group) plan.soundGroups.push_back(std::move(group));
     }
+    PostponeStopsOfOwnPlayback(plan);
     if (hasStop) CapturePendingMediaStops(plan);
     return VN_OK;
 } catch (const std::bad_alloc&) {
@@ -728,6 +755,18 @@ std::uint64_t ActionImmediateStartFrame(const harken::Engine& engine) noexcept {
         ? UINT64_MAX
         : engine.mixer.BlocksRendered() * quantum;
     return std::max(cutoff, SaturatingAddFrames(observed, lead));
+}
+
+// One transaction cannot hold a long fade. An ordinary Stop command begins it once its first frame is due.
+static std::uint64_t StopLeadFrames(const harken::Engine& engine, std::uint64_t begin, std::uint64_t silence) noexcept {
+    return silence - begin > engine.timelinePool.MaxTransactionSpanFrames() ? silence - begin : 0;
+}
+
+bool ActionStopWaits(const harken::Engine& engine, const harken::EngineActionStepPlanRow& stop,
+                     std::uint64_t silence) noexcept {
+    const auto begin = std::max(stop.quantizeBaseFrame, silence - std::min<std::uint64_t>(silence, stop.fadeFrames));
+    return begin > ActionImmediateStartFrame(engine) &&
+        (ActionDelayedFrameIsFar(engine, silence) || StopLeadFrames(engine, begin, silence) != 0);
 }
 
 static void ReclaimIdleStartPages(harken::Engine& engine, std::uint64_t needFrame) noexcept {
@@ -1244,7 +1283,7 @@ void RebasePendingImmediateStopIntent(
         return;
     }
     if (!engine.actionDeferredRecords.RebaseHeldPendingStop(
-            token, &engine.timelineDeferred, fadeStart, silence))
+            token, &engine.timelineDeferred, fadeStart, silence, StopLeadFrames(engine, fadeStart, silence)))
         engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
 }
 
@@ -2178,7 +2217,7 @@ bool ExpandImmediateAction(ImmediateActionPlan* plan,
                         silence = ActionQuantizeBaseFrame(*plan->engine,
                                                           delayedFrame);
                     }
-                    if (ActionDelayedFrameIsFar(*plan->engine, silence)) {
+                    if (ActionStopWaits(*plan->engine, step, silence)) {
                         ++farLeaves;
                     } else {
                         ++nearLeaves;
@@ -2196,7 +2235,10 @@ bool ExpandImmediateAction(ImmediateActionPlan* plan,
                 ++plan->stopCount;
                 continue;
             }
-            if (ActionDelayedFrameIsFar(*plan->engine, step.deferredFrame)) {
+            const auto end = step.deferredFrame != 0 ? step.deferredFrame : step.quantizeBaseFrame;
+            if (ActionStopWaits(*plan->engine, step,
+                    step.step->quantizeTiming == harken::ActionQuantizeTimingV1::Immediate
+                        ? SaturatingAddFrames(end, step.fadeFrames) : end)) {
                 step.deferred = true;
                 ++plan->deferredCount;
                 continue;
@@ -2952,6 +2994,10 @@ engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
             intent.commitSequence =
                 ActionPlanCommitSequence(*plan, engine.logicCommits.Current());
             intent.executionOrdinal = planned.executionOrdinal;
+            if (record.step.opcode == harken::ActionOpcodeV1::Stop) {
+                intent.soundTiming = harken::DeferredSoundTiming::Relative;
+                intent.leadFrames = StopLeadFrames(engine, record.firstRowFrame, record.lastRowFrame);
+            }
             if (record.step.opcode == harken::ActionOpcodeV1::Play) {
                 intent.soundTiming = record.intendedBoundaryFrame
                     ? harken::DeferredSoundTiming::Fixed

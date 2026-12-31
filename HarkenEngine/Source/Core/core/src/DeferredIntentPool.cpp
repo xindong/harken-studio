@@ -235,7 +235,7 @@ std::uint32_t DeferredIntentPool::ClaimDue(
         Entry& entry = m_entries[slot];
         if (entry.state != DeferredIntentEntryState::Held ||
             entry.intent.mediaWait == DeferredMediaWait::Missed ||
-            entry.intent.dueFrame >= windowEndFrame) {
+            entry.intent.dueFrame - entry.intent.leadFrames >= windowEndFrame) {
             continue;
         }
         if (entry.intent.ownerDomain ==
@@ -258,7 +258,7 @@ std::uint32_t DeferredIntentPool::ClaimDue(
              blockerSlot < m_entries.size(); ++blockerSlot) {
             const Entry& blocker = m_entries[blockerSlot];
             if (blockerSlot == slot || blocker.state != DeferredIntentEntryState::Held ||
-                blocker.intent.dueFrame != entry.intent.dueFrame) continue;
+                blocker.intent.dueFrame != entry.intent.dueFrame || blocker.intent.HoldsNothing()) continue;
             if (precedes(entry.intent, blocker.intent) ||
                 (blockerSlot > slot && !precedes(blocker.intent, entry.intent))) continue;
             if (!blocker.retryReservation.Valid()) {

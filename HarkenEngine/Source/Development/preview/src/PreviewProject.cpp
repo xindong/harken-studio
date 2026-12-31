@@ -3,6 +3,7 @@
 #include "ProjectGenerationTransaction.h"
 #include "PreviewMusicProject.h"
 #include "HarkenApiInternal.h"
+#include "TimelineControl.h"
 #include "Engine.h"
 #include "ActionAdmission.h"
 #include "container/MusicActionHistory.h"
@@ -231,6 +232,8 @@ void PrunePreparedProjects() {
     std::erase_if(prepared, [](const auto& entry) { return !entry.second->transaction.Valid(); });
 }
 
+// Every entry point holds the control scope while it uses the engine. The timeline stays with the engine, so
+// that an audition goes on as a game does while the caller is busy.
 harken::Engine* ActiveEngine() {
     PrunePreparedProjects();
     return enabled ? harken::ActiveEngineForProjectGenerationV1() : nullptr;
@@ -501,6 +504,7 @@ VnPreviewPrepareStatus PrepareProjectImpl(
     VnPreviewProjectHandle* outHandle, const VnPreviewProjectDescV4* effects = nullptr,
     const VnPreviewProjectDescV5* limits = nullptr) {
     if (outHandle) *outHandle = 0;
+    harken::detail::TimelineControlScope control;
     auto* engine = ActiveEngine();
     if (!engine) return VN_PREVIEW_PREPARE_UNAVAILABLE;
     if (!desc || !outHandle || desc->structSize != expectedSize || !desc->body
@@ -626,6 +630,7 @@ VnPreviewPrepareStatus VnPreview_PrepareProjectV2(
         return VN_PREVIEW_PREPARE_INVALID;
     if (desc->reserved0 != 0 || desc->busVolumes == nullptr)
         return VN_PREVIEW_PREPARE_INVALID;
+    harken::detail::TimelineControlScope control;
     auto* engine = ActiveEngine();
     if (engine == nullptr) return VN_PREVIEW_PREPARE_UNAVAILABLE;
     try {
@@ -646,6 +651,7 @@ VnPreviewPrepareStatus VnPreview_PrepareProjectV3(
         desc->busSendLevelCount != desc->base.base.sendCount ||
         (desc->busSendLevelCount != 0 && desc->busSendLevelsDb == nullptr))
         return VN_PREVIEW_PREPARE_INVALID;
+    harken::detail::TimelineControlScope control;
     auto* engine = ActiveEngine();
     if (engine == nullptr) return VN_PREVIEW_PREPARE_UNAVAILABLE;
     try {
@@ -675,6 +681,7 @@ static VnPreviewPrepareStatus PrepareWithEffects(
         (desc->busEffectCount != 0 && !desc->busEffects) ||
         (desc->busEffectParameterCount != 0 && !desc->busEffectParameters))
         return VN_PREVIEW_PREPARE_INVALID;
+    harken::detail::TimelineControlScope control;
     auto* engine = ActiveEngine();
     if (!engine) return VN_PREVIEW_PREPARE_UNAVAILABLE;
     try {
@@ -705,6 +712,7 @@ VnPreviewPrepareStatus VnPreview_PrepareProjectV5(
 VnPreviewCommitStatus VnPreview_CommitProject(VnPreviewProjectHandle handle,
                                             uint64_t* outGeneration) {
     if (outGeneration) *outGeneration = 0;
+    harken::detail::TimelineControlScope control;
     auto* engine = ActiveEngine();
     if (!engine) return VN_PREVIEW_COMMIT_UNAVAILABLE;
     const auto found = prepared.find(handle);
@@ -723,35 +731,44 @@ VnPreviewCommitStatus VnPreview_CommitProject(VnPreviewProjectHandle handle,
     return CommitStatus(result.status);
 }
 
-void VnPreview_CancelProject(VnPreviewProjectHandle handle) { prepared.erase(handle); }
+void VnPreview_CancelProject(VnPreviewProjectHandle handle) {
+    harken::detail::TimelineControlScope control;
+    prepared.erase(handle);
+}
 
 uint32_t VnPreview_DrainProjectAcks(void) {
+    harken::detail::TimelineControlScope control;
     auto* engine = ActiveEngine();
     return engine ? harken::DrainProjectGenerationInstallAcksV1(*engine) : 0;
 }
 
 uint32_t VnPreview_ProjectIsOpen(uint64_t generation) {
+    harken::detail::TimelineControlScope control;
     auto* engine = ActiveEngine();
     return engine && generation != 0 && harken::CurrentWorldBusAdmissionIsOpenV1(*engine, generation);
 }
 
 uint32_t VnPreview_QueryOwnerRevision(uint64_t ownerId, uint64_t* outRevision) {
     if (outRevision) *outRevision = 0;
+    harken::detail::TimelineControlScope control;
     auto* engine = ActiveEngine();
     return engine && outRevision && harken::QueryLiveTopologyOwnerRevisionV1(*engine, ownerId, outRevision);
 }
 
 uint32_t VnPreview_HasPlayableConsumers(void) {
+    harken::detail::TimelineControlScope control;
     auto* engine = ActiveEngine();
     return engine && harken::HasCurrentWorldPlayableConsumers(*engine);
 }
 
 uint32_t VnPreview_HasEffectChainConsumers(void) {
+    harken::detail::TimelineControlScope control;
     auto* engine = ActiveEngine();
     return engine && harken::HasEffectChainPublicationConsumers(*engine);
 }
 
 uint64_t VnPreview_QueryVoiceWorldGeneration(uint64_t voiceInstance) {
+    harken::detail::TimelineControlScope control;
     const auto* engine = ActiveEngine();
     const auto slot = static_cast<std::uint32_t>(voiceInstance);
     if (!engine || slot >= engine->playbackPaths.ConstructedCount() || !engine->voices.IsAlive(voiceInstance)) return 0;
@@ -771,6 +788,7 @@ uint64_t VnPreview_QueryVoiceWorldGeneration(uint64_t voiceInstance) {
 }
 
 uint32_t VnPreview_HasWorldGeneration(uint64_t generation) {
+    harken::detail::TimelineControlScope control;
     const auto* engine = ActiveEngine();
     if (!engine || generation == 0) return 0;
     if (engine->variables.CurrentWorldGeneration() == generation) return 1;
@@ -803,15 +821,18 @@ uint32_t VnPreview_HasWorldGeneration(uint64_t generation) {
 }
 
 uint32_t VnPreview_HasAction(VnObjectId actionId) {
+    harken::detail::TimelineControlScope control;
     PrunePreparedProjects();
     return enabled && harken::detail::DirectWorldHasActionProgram(actionId);
 }
 
 void VnPreview_PumpNullMixer(uint32_t blockCount) {
+    harken::detail::TimelineControlScope control;
     if (auto* engine = ActiveEngine()) harken::PumpNullMixerForProjectGenerationV1(*engine, blockCount);
 }
 
 VnResult VnPreview_EnableChannelPeakMetering(void) {
+    harken::detail::TimelineControlScope control;
     auto* engine = ActiveEngine();
     if (!engine) return VN_NOT_INITIALIZED;
     try {
@@ -826,6 +847,7 @@ VnResult VnPreview_TakeChannelPeaks(VnPreviewChannelPeaksV1* outPeaks) {
     if (!outPeaks || outPeaks->structSize != sizeof(*outPeaks)) return VN_INVALID_ARG;
     *outPeaks = {};
     outPeaks->structSize = sizeof(*outPeaks);
+    harken::detail::TimelineControlScope control;
     auto* engine = ActiveEngine();
     if (!engine) return VN_NOT_INITIALIZED;
     harken::ChannelPeakBatch batch;
@@ -841,6 +863,7 @@ VnResult VnPreview_TakeChannelPeaks(VnPreviewChannelPeaksV1* outPeaks) {
 VnResult VnPreview_RegisterPcm(VnSoundId id, const VnPCMDesc* desc,
     uint64_t loopStartFrame, uint64_t loopEndFrame, uint64_t* revision) {
     if (revision) *revision = 0;
+    harken::detail::TimelineControlScope control;
     if (!ActiveEngine()) return VN_NOT_INITIALIZED;
     if (!desc || !revision) return VN_INVALID_ARG;
     return harken::RegisterPcmWithLoopRegionV1(id, *desc, {loopStartFrame, loopEndFrame}, revision);
@@ -849,6 +872,7 @@ VnResult VnPreview_RegisterPcm(VnSoundId id, const VnPCMDesc* desc,
 VnResult VnPreview_RegisterResidentVorbis(VnSoundId id, const VnPackByteSpan* media,
     uint64_t* revision) {
     if (revision) *revision = 0;
+    harken::detail::TimelineControlScope control;
     if (!ActiveEngine()) return VN_NOT_INITIALIZED;
     if (!ValidMediaSpan(media) || !revision) return VN_INVALID_ARG;
     return harken::RegisterResidentVorbis(id, *media, *revision);
@@ -874,6 +898,7 @@ VnResult VnPreview_ValidateResidentVorbis(const VnPackByteSpan* media) {
 }
 
 VnResult VnPreview_PlayVoiceRaw(const VnPlayDesc* desc, VnVoiceHandle* outHandle) {
+    harken::detail::TimelineControlScope control;
     if (!ActiveEngine()) return VN_NOT_INITIALIZED;
     return harken::detail::PlayVoiceRaw(desc, outHandle);
 }
@@ -884,6 +909,7 @@ VnResult VnPreview_RefreshVoiceBindings(uint64_t voiceInstance) {
 
 VnResult VnPreview_SetVoiceProperty(uint64_t voiceInstance,
     uint32_t property, float value, VnBusId sendBusId) {
+    harken::detail::TimelineControlScope control;
     if (!ActiveEngine()) return VN_NOT_INITIALIZED;
     if (property > UINT8_MAX) return VN_INVALID_ARG;
     return harken::SetPreviewVoiceProperty(voiceInstance,
@@ -893,6 +919,7 @@ VnResult VnPreview_SetVoiceProperty(uint64_t voiceInstance,
 VnResult VnPreview_SetVoiceEffect(uint64_t voiceInstance, VnObjectId effectId,
     uint32_t effectType, const float* parameters, uint32_t parameterCount,
     uint32_t bypass) {
+    harken::detail::TimelineControlScope control;
     if (!ActiveEngine()) return VN_NOT_INITIALIZED;
     return harken::SetPreviewVoiceEffect(voiceInstance, effectId, effectType,
         parameters, parameterCount, bypass);
@@ -901,6 +928,7 @@ VnResult VnPreview_SetVoiceEffect(uint64_t voiceInstance, VnObjectId effectId,
 VnResult VnPreview_SetBusEffect(uint64_t ownerId, VnBusId busId, VnObjectId effectId,
     uint32_t effectType, const float* parameters, uint32_t parameterCount,
     uint32_t bypass) {
+    harken::detail::TimelineControlScope control;
     if (!ActiveEngine()) return VN_NOT_INITIALIZED;
     return harken::SetPreviewBusEffect(ownerId, busId, effectId, effectType,
         parameters, parameterCount, bypass);

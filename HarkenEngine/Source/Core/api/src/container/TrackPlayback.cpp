@@ -587,9 +587,9 @@ std::uint64_t TrackRepeatPreparationLimit(const harken::Engine& engine) noexcept
 
 bool ResolveTrackMemberEnd(harken::Engine& engine, const harken::EnginePlayableServiceRow& parent,
     const harken::EngineScheduleAggregateChild& child, std::uint64_t* endOffset) noexcept {
-    // A caller with direct voice access can change the rate outside the
-    // scheduler. Wait for the source to report its actual end in this mode.
-    if (engine.callerOwnsTimeline) return false;
+    // A caller with direct voice access, or a preview of a project, can change the
+    // rate outside the scheduler. Wait for the source to report its actual end then.
+    if (engine.callerOwnsTimeline || parent.Invocation().packLease.leaseToken == 0) return false;
     auto* service = engine.ResolvePlayableService(child.service);
     std::uint64_t end = 0;
     if (!service || service->phase == harken::EnginePlayableStartPhase::Cancelling ||

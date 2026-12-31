@@ -26,7 +26,7 @@ Export Directory 默认为工程下的 `BuildPacks/`。相对路径以工程目�
 
 | 产物 | 位置 | 内容 |
 |---|---|---|
-| Init 包 | 各平台目录下的 `Init.bytes` | 必选。保存 Variable 定义、Label 映射、Layer 和 Bus 上的变量绑定，以及本平台的 Global Max Voice Instances |
+| Init 包 | 各平台目录下的 `Init.bytes` | 必选。保存 Variable 定义（默认允许游戏和 Action 写入）、Label 映射、Layer 和 Bus 上的变量绑定，以及本平台的 Global Max Voice Instances |
 | Action 包 | 各平台目录下的 Action `.bytes` | 引用所属 Layer。按 ID 引用变量，保存包内对象的直接绑定、Match 匹配值、SetVariable 写入值，以及包内每个 Sound 在本平台受到的 Voice Limit。同一包内相同媒体 ID 只存一份 |
 | 包伴随文件 | 每个 `.bytes` 同目录、同名 `.json` | PackMetadata 版本与名称映射。Init 提供 Variable 和 Label，Action 包提供 Action 名称与 GUID |
 | 外置媒体 | 平台目录的 `Media/<媒体ID>.smf`，本地化媒体增加实际源语言子目录 | 多包可共用同一路径。PCM 和 Vorbis 均支持包内、包外及常驻、流式组合 |
@@ -48,7 +48,7 @@ Export Directory 默认为工程下的 `BuildPacks/`。相对路径以工程目�
 |---|---|
 | 判断是否重建 | 对照生效的平台配置、Action 依赖与祖先属性、源文件内容和转换规则。Init 还受总线、变量、衰减和本次包集合影响 |
 | 仅修改 Variable 默认值、写入权限或 Layer、Bus 上的变量绑定 | 增量导出只更新 Init，复用所有 Action 包 |
-| 修改包内对象引用的变量 ID、Match 匹配值、SetVariable 写入值或直接绑定的曲线 | 增量导出只重写受影响的 Action 包，变量定义有变化时同步更新 Init |
+| 修改包内对象引用的变量 ID、Match 匹配值、SetVariable 步骤或直接绑定的曲线 | 增量导出只重写受影响的 Action 包，变量定义有变化时同步更新 Init |
 | 仅修改对象的 Voice Limit | 增量导出只重写含有受影响 Sound 的 Action 包。只影响其他平台的覆盖不触发重写 |
 | 仅修改 Global Max Voice Instances | 增量导出只更新该平台的 Init |
 | 仅重命名 Variable 或 Label | 更新相关名称映射，复用二进制包 |

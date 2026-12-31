@@ -3291,7 +3291,7 @@ TEST(TimelineVoiceInstall, LiveEffectChainRejectsInvalidAndRollsBackCapacityWith
     chain.entries[0].effectType = VN_EFFECT_LIMITER;
     ASSERT_EQ(VN_OK, VnPreview_SetVoiceEffectChain(render, &chain));
     ASSERT_EQ(VN_OK, Vn_StopAll(0));
-    engine.nullBackend.Pump(2);
+    engine.nullBackend.Pump(6);
     ASSERT_EQ(VN_OK, Vn_Update());
     EXPECT_EQ(0u, engine.effectBank.InUseOf(VN_EFFECT_LIMITER));
     EXPECT_EQ(VN_STALE_HANDLE, VnPreview_SetVoiceEffectChain(render, &chain));
@@ -3447,7 +3447,7 @@ TEST(TimelineVoiceInstall, LiveEffectChainEightSlotsUseOneCommandAndPreserveBypa
     EXPECT_FLOAT_EQ(1.0f, voice->fxBypassMix[0]);
     ASSERT_EQ(VN_OK, Vn_Update());
     ASSERT_EQ(VN_OK, Vn_StopAll(0));
-    engine.nullBackend.Pump(2);
+    engine.nullBackend.Pump(6);
     ASSERT_EQ(VN_OK, Vn_Update());
     EXPECT_EQ(0u, engine.effectBank.InUseOf(VN_EFFECT_LIMITER));
     ASSERT_EQ(VN_OK, PostSourceAction());

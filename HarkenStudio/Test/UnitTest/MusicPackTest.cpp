@@ -5,6 +5,7 @@
 #include "AssetPipeline/AssetImporter.h"
 #include "AssetPipeline/AssetRegistry.h"
 #include "AssetPipeline/PathUtils.h"
+#include "ActionStepEditing.h"
 #include "AudioEngine.h"
 #include "AuditionManager.h"
 #include "Components/VAction.h"
@@ -625,6 +626,47 @@ TEST_F(MusicPackTest, AnActionMayOnlyReset)
     const auto result = exportPacks();
     ASSERT_TRUE(result.success) << result.error.toStdString();
     expectPlays(action, {}, {{first, 0, 0, 0.2}, {first, 1, 0, 1.2}}, 2);
+}
+
+// No setting has to be changed for this, and Init does not depend on it. The game can still set the Variable as well.
+TEST_F(MusicPackTest, AnActionSetsAVariableInTheGameAsInAnAudition)
+{
+    auto* mood = create(nullptr, "Mood", Type::Variable);
+    auto* music = create(nullptr, "Music", Type::Container);
+    auto* calm = queue(music, "Calm", 0);
+    auto* rest = phrase(calm, "Rest", 0, 4, 0);
+    auto* tense = queue(music, "Tense", 0);
+    auto* chase = phrase(tense, "Chase", 0, 4, 0);
+    match(music, mood, {calm, tense}, true);
+    rules(music, {rule(TransitionEndpoint::any(), TransitionEndpoint::any(), TransitionExitAt::NextBar)});
+    auto* action = play(music);
+    const auto init = [&] {
+        const auto result = exportPacks();
+        EXPECT_TRUE(result.success) << result.error.toStdString();
+        QFile file(QDir(output_.path()).filePath(QStringLiteral("Init.bytes")));
+        EXPECT_TRUE(file.open(QIODevice::ReadOnly));
+        return file.readAll();
+    };
+    const auto definitions = init();
+    const auto playOnly = action->comp<VAction>()->steps;
+    const auto setFirst = [&](float delay) {
+        VActionStep change;
+        change.type = VActionStep::Type::SetVariable;
+        change.targetGuid = mood->guid();
+        change.scope = VariableScope::Global;
+        change.value = 1;
+        change.delay = delay;
+        auto steps = playOnly;
+        steps.insert(steps.begin(), change);
+        ASSERT_TRUE(set(action, "steps", ActionStepEditing::stepsToJson(steps)).success);
+        EXPECT_EQ(definitions, init());
+    };
+    ASSERT_NO_FATAL_FAILURE(setFirst(0));
+    expectPlays(action, {{0.7, mood, 0}}, {{chase, 0, 0, 2}, {rest, 2, 0, 6}}, 5);
+    ASSERT_NO_FATAL_FAILURE(setFirst(500));
+    expectPlays(action, {}, {{rest, 0, 0, 2}, {chase, 2, 0, 6}}, 5);
+    ASSERT_TRUE(set(action, "steps", ActionStepEditing::stepsToJson(playOnly)).success);
+    EXPECT_EQ(definitions, init());
 }
 
 TEST_F(MusicPackTest, APlayThatMissesItsProbabilityIsSkippedAlone)

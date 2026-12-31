@@ -4577,6 +4577,42 @@ TEST(CanonicalPackSetActivate, ResidentVorbisActionLoadsMixedPackAndRendersAgain
     }
 }
 
+TEST(CanonicalPackSetActivate, StoppingAnActionWithoutAFadeRampsBothCodecs) {
+    using namespace packstream;
+    const auto fixture = harken::test::MakeVorbisFixture(2, false, 0, 0, 4096, true, 173);
+    harken::VorbisMedia media;
+    ASSERT_TRUE(harken::ParseResidentVorbis(fixture.media.data(), fixture.media.size(), media));
+    std::vector<float> planar(fixture.reference.size());
+    for (std::size_t i = 0; i < planar.size(); ++i) planar[i % 2 * media.frames + i / 2] = fixture.reference[i];
+    for (const bool encoded : {false, true}) {
+        SCOPED_TRACE(encoded);
+        std::array<harkentest::Capture, 2> heard;
+        for (const bool stopped : {false, true}) {
+            EngineSession session(StreamConfig());
+            ASSERT_EQ(VN_OK, session.InitResult());
+            PathSet set("pack-stop-ramp");
+            ASSERT_TRUE(harkentest::WriteBytes(set.content, BuildSoundContent(PathSet::ContentId(), 1,
+                false, planar, 0, true, encoded ? media.revision : 0, encoded ? &fixture.media : nullptr)));
+            VnCanonicalPackSetActivationReportV1 report{};
+            ASSERT_EQ(VN_OK, Activate(set.members, report));
+            VnPostActionDesc post{sizeof(post)};
+            post.actionId = action;
+            VnActionFiringHandle firing{};
+            ASSERT_EQ(VN_OK, Vn_PostAction(&post, &firing));
+            PumpFiring(session.Engine(), 8, heard[stopped]);
+            if (stopped) ASSERT_EQ(VN_OK, Vn_StopActionFiring(firing, 0));
+            PumpFiring(session.Engine(), 4, heard[stopped]);
+        }
+        const auto stop = 8 * 256u, ramp = 240u;
+        ASSERT_LT(12 * 256u, Audible(heard[0]) + media.frames);
+        for (auto i = 0u; i < 4 * 256; ++i) {
+            const auto gain = i < ramp ? 1.f - static_cast<float>(i + 1) / ramp : 0.f;
+            ASSERT_NEAR(gain * heard[0].left[stop + i], heard[1].left[stop + i], 1e-6f) << i;
+            ASSERT_NEAR(gain * heard[0].right[stop + i], heard[1].right[stop + i], 1e-6f) << i;
+        }
+    }
+}
+
 TEST(CanonicalPackSetActivate, ResidentVorbisDirectVoiceCanFadeOutForAnAction) {
     using namespace packstream;
     const auto fixture = harken::test::MakeVorbisFixture(2, false, 0, 0, 4096, true, 173);
