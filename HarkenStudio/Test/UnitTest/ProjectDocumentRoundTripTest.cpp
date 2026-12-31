@@ -746,6 +746,7 @@ TEST_F(ProjectDocumentRoundTripTest, OrdinaryEditsAndUndoPreserveTheSameDocument
             ASSERT_NE(target, nullptr);
             VActionStep step;
             step.targetGuid = target->guid();
+            step.probability = 35;
             properties.append({QStringLiteral("steps"), ActionStepEditing::stepsToJson({step})});
         }
         for (const auto& [property, value] : properties) {

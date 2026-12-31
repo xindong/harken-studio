@@ -16,6 +16,7 @@ struct ActionStepCatalogEntry
     QString name;
     std::vector<harken::studio::ProjectItem::Type> targetTypes;
     bool supportsQuantize = false;
+    bool hasProbability = false;
     bool hasFade = false;
     bool hasValue = false;
     bool hasResetScope = false;

@@ -17,16 +17,16 @@ const std::vector<ActionStepCatalogEntry>& actionStepCatalog()
     static const std::vector<ActionStepCatalogEntry> catalog = {
         {ET::Play, QStringLiteral("Play"),
          {PT::Sound, PT::Container, PT::Track, PT::Segment},
-         true, false, false, false},
+         true, true, false, false, false},
         {ET::Stop, QStringLiteral("Stop"),
          {PT::Sound, PT::Container, PT::Track, PT::Segment},
-         true, true, false, false},
+         true, false, true, false, false},
         {ET::SetVariable, QStringLiteral("Set Variable"),
-         {PT::Variable}, false, false, true, false},
+         {PT::Variable}, false, false, false, true, false},
         {ET::PostAction, QStringLiteral("Post Action"),
-         {PT::Action}, true, false, false, false},
+         {PT::Action}, true, false, false, false, false},
         {ET::Reset, QStringLiteral("Reset"),
-         {PT::Container}, false, false, false, true},
+         {PT::Container}, false, false, false, false, true},
     };
     return catalog;
 }
@@ -255,6 +255,8 @@ void applyActionStepTypeChange(VActionStep& step,
     if (!newQuantized || !oldQuantized)
         step.quantize = {};
 
+    if (newType != VActionStep::Type::Play)
+        step.probability = VActionStep{}.probability;
     if (newType != VActionStep::Type::Stop)
         step.fadeTime = 0.0f;
     if (newType != VActionStep::Type::SetVariable)

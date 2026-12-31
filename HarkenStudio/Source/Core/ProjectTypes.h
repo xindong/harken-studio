@@ -458,6 +458,7 @@ struct VActionStep
     Type type = Type::Play;
     QUuid targetGuid;
     float delay = 0.0f;
+    int probability = 100;
     float fadeTime = 0.0f;
     ActionQuantizeDef quantize;
     float value = 0.0f;
