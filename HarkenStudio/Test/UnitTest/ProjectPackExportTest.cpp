@@ -2666,7 +2666,8 @@ void verifyPartialPublication(const QString& directory, void (*verifyActivation)
         EXPECT_TRUE(initial.warnings.contains(warning)) << warning.toStdString();
     EXPECT_EQ(sharedChange.builtPackCount, 2);
     EXPECT_EQ(sharedChange.removedPackCount, 0);
-    EXPECT_NE(readFileBytes(live.filePath("One.bytes")), one);
+    EXPECT_EQ(readFileBytes(live.filePath("One.bytes")), one);
+    ASSERT_NO_FATAL_FAILURE(verifyActivation(live.path()));
     EXPECT_EQ(readFileBytes(live.filePath("Two.bytes")), oldTwo);
     EXPECT_EQ(readFileBytes(live.filePath("Two.json")), oldTwoPackMetadata);
     EXPECT_EQ(QFileInfo(live.filePath("Two.json")).lastModified(), oldTwoPackMetadataTime);
@@ -2823,8 +2824,24 @@ TEST(ProjectPackExport, PartialPublicationUpdatesSharedSoundRoutesIndependently)
     options.onlyPackPaths = {QStringLiteral("Two")};
     const auto updatedTwo = exportPacks();
     ASSERT_TRUE(updatedTwo.success) << updatedTwo.error.toStdString();
-    EXPECT_NE(readFileBytes(live.filePath("Two.bytes")), previous.value("Two.bytes"));
+    const auto two = readFileBytes(live.filePath("Two.bytes"));
+    EXPECT_NE(two, previous.value("Two.bytes"));
     EXPECT_EQ(readFileBytes(live.filePath("One.bytes")), one);
+    bus->comp<VMixNode>()->volume = -3.0f;
+    bus->playablePropertyPresence.Set(harkenplayableproperties::PlayablePropertyIdV1::Volume);
+    const auto quieterBus = exportPacks();
+    ASSERT_TRUE(quieterBus.success) << quieterBus.error.toStdString();
+    EXPECT_NE(readFileBytes(live.filePath("Init.bytes")), previous.value("Init.bytes"));
+    EXPECT_EQ(readFileBytes(live.filePath("One.bytes")), one);
+    EXPECT_EQ(readFileBytes(live.filePath("Two.bytes")), two);
+    sidechains.localHistory->sidechains.clear();
+    ASSERT_NE(project.registry().detach(bus->guid()), nullptr);
+    const auto keptDucking = exportPacks();
+    EXPECT_FALSE(keptDucking.success);
+    EXPECT_TRUE(keptDucking.error.contains(QStringLiteral("One.bytes"))) << keptDucking.error.toStdString();
+    options.updateSelectedOnly = false;
+    const auto all = exportPacks();
+    EXPECT_TRUE(all.success) << all.error.toStdString();
 }
 
 

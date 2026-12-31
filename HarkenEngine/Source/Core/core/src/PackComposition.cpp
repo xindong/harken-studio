@@ -3734,8 +3734,7 @@ VnResult PackComposition::PrepareCommit(
                 if (edge->expectedPrerequisiteContentRevision != 0 &&
                     edge->expectedPrerequisiteContentRevision != initOwner->contentRevision)
                     return VN_PACK_STALE_REVISION;
-                if (shared && !CanonicalBusTripleEqual(DependencyBusTriple(*edge),
-                                                    SnapshotBusTriple(initOwner->busDefinitionSnapshotHeader)))
+                if (shared && !MeetsBusExpectation(*edge, initOwner->busDefinitionSnapshotHeader))
                     return VN_PACK_STALE_REVISION;
             }
             if (sharedLayers != shared && (owner.body || (owner.voiceBindings && !owner.voiceBindings->empty())))

@@ -704,40 +704,45 @@ TEST_F(ProjectPlatformBuild, AGrowingActionLeavesOtherPacksAlone)
     }
 }
 
-TEST_F(ProjectPlatformBuild, BusVolumeChangePreflightsAndUpdatesContentPacks)
+TEST_F(ProjectPlatformBuild, BusChangesOnlyUpdateInit)
 {
     const QDir root(directory.filePath("Delivery"));
     ProjectPackBuildService::Request request;
     request.outputRoot = root.path();
     request.platforms = {Platforms::idString(low)};
-    request.options.snapshot = ProjectBuildSnapshot::capture(project());
-    ASSERT_TRUE(ProjectPackBuildService::run(request).allPlatformsSucceeded);
-
-    auto* master = project().busses().front().rootItem.get();
-    ASSERT_NE(master, nullptr);
-    master->comp<VMixNode>()->volume = -6.0f;
-    master->playablePropertyPresence.Set(harkenplayableproperties::PlayablePropertyIdV1::Volume);
-    request.options.snapshot = ProjectBuildSnapshot::capture(project());
-
+    const auto exportPacks = [&] {
+        request.options.snapshot = ProjectBuildSnapshot::capture(project());
+        const auto built = ProjectPackBuildService::run(request);
+        EXPECT_TRUE(built.allPlatformsSucceeded)
+            << built.preflightError.toStdString()
+            << (built.platforms.empty() ? "" : built.platforms.front().result.error.toStdString());
+    };
+    exportPacks();
     const QString contentPack = root.filePath("Android_Low/PlayTone.bytes");
-    const auto before = directoryContents(root.path());
-    const auto perms = QFile::permissions(contentPack);
-    const auto restore = qScopeGuard([&] { QFile::setPermissions(contentPack, perms); });
+    const auto content = directoryContents(root.path(), {"PlayTone.*"});
+    ASSERT_FALSE(content.isEmpty());
+    const auto permissions = QFile::permissions(contentPack);
+    const auto restore = qScopeGuard([&] { QFile::setPermissions(contentPack, permissions); });
     ASSERT_TRUE(QFile::setPermissions(contentPack, QFileDevice::ReadOwner | QFileDevice::ReadUser));
 
-    const auto blocked = ProjectPackBuildService::run(request);
-    EXPECT_FALSE(blocked.allPlatformsSucceeded);
-    QSet<QString> blockedSet;
-    for (const auto& item : blocked.blockedPaths)
-        blockedSet.insert(QDir::cleanPath(item.toObject().value("path").toString()));
-    EXPECT_TRUE(blockedSet.contains(QDir::cleanPath(contentPack))) << blocked.preflightError.toStdString();
-    EXPECT_EQ(directoryContents(root.path()), before);
-
-    ASSERT_TRUE(QFile::setPermissions(contentPack, perms));
-    const auto rebuilt = ProjectPackBuildService::run(request);
-    ASSERT_TRUE(rebuilt.allPlatformsSucceeded)
-        << rebuilt.preflightError.toStdString()
-        << (rebuilt.platforms.empty() ? "" : rebuilt.platforms.front().result.error.toStdString());
+    QByteArray init = bytes(root.filePath("Android_Low/Init.bytes"));
+    const auto expectNewInit = [&](const char* change) {
+        SCOPED_TRACE(change);
+        exportPacks();
+        EXPECT_EQ(directoryContents(root.path(), {"PlayTone.*"}), content);
+        const QByteArray updated = bytes(root.filePath("Android_Low/Init.bytes"));
+        EXPECT_NE(updated, init);
+        init = updated;
+    };
+    auto* master = project().busses().front().rootItem.get();
+    master->comp<VMixNode>()->volume = -6.0f;
+    master->playablePropertyPresence.Set(harkenplayableproperties::PlayablePropertyIdV1::Volume);
+    expectNewInit("volume");
+    auto* bus = manager().createItem(master, QStringLiteral("Music"), ProjectItem::Type::Bus);
+    ASSERT_NE(bus, nullptr);
+    expectNewInit("another Bus");
+    ASSERT_TRUE(manager().deleteItem(bus));
+    expectNewInit("one Bus less");
 }
 
 TEST_F(ProjectPlatformBuild, ProtectedWaveformDirBlocksBeforeAnyPlatformWrites)

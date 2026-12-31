@@ -9,6 +9,7 @@
 #include "AudioEngine.h"
 #include "AuditionManager.h"
 #include "Components/VAction.h"
+#include "Components/VMixNode.h"
 #include "Components/VSelection.h"
 #include "Components/VSound.h"
 #include "RuntimeSyncCoordinator.h"
@@ -693,6 +694,29 @@ TEST_F(MusicPackTest, AnActionThatPostsManyOthersPlaysNextToASmallOne)
     ASSERT_TRUE(result.success) << result.error.toStdString();
     expectPlays(crowd, {}, ticks, 1.4);
     expectPlays(small, {}, {{tune, 0, 0, 0.5}}, 0.6);
+}
+
+TEST_F(MusicPackTest, AnActionPackPlaysAtTheVolumeItsBusHasInInit)
+{
+    auto* tune = phrase(nullptr, "Tune", 0, 0.5, 0);
+    auto* action = play(tune);
+    const auto pack = [&] {
+        const auto result = exportPacks();
+        EXPECT_TRUE(result.success) << result.error.toStdString();
+        QFile file(QDir(output_.path()).filePath(action->name() + QStringLiteral(".bytes")));
+        EXPECT_TRUE(file.open(QIODevice::ReadOnly));
+        return file.readAll();
+    };
+    const auto exported = pack();
+    auto expected = mix({{tune, 0, 0, 0.5}}, 0.6);
+    expectGamePlays(action, {}, expected);
+    auto* master = manager().currentProject()->busses().front().rootItem.get();
+    master->comp<VMixNode>()->volume = -6;
+    master->playablePropertyPresence.Set(harkenplayableproperties::PlayablePropertyIdV1::Volume);
+    EXPECT_EQ(pack(), exported);
+    for (double& sample : expected) sample *= std::pow(10.0, -6 / 20.0);
+    expectGamePlays(action, {}, expected);
+    expectAuditionPlays(*action, {}, expected);
 }
 
 TEST_F(MusicPackTest, WhatTheEngineCannotPlayFailsAloneAndIsNamed)

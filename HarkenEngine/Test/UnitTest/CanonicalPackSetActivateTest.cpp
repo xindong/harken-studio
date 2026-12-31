@@ -3913,6 +3913,7 @@ struct InitOptions {
     std::uint32_t vintage = kCurrentWorldBodyVintageV21;
     bool withBus = false;
     bool omitPolicy = false;
+    harkentest::packfoundation::RuntimeBusFixture buses = harkentest::packfoundation::DefaultRuntimeBusFixture();
 };
 
 Provider Init(InitOptions options = {}) {
@@ -3945,9 +3946,8 @@ Provider Init(InitOptions options = {}) {
         world.signalReceiverCount = 1;
         world.identity.capabilityMask |= kWorldCapabilitySignalRelations;
     }
-    AddWorld(image, world, PackId("Init"), options.revision);
-    image.AddEntry(HK_PACK_ENTRY_KIND_BUS_DEFINITION_SNAPSHOT, 1,
-                   harkentest::packfoundation::DefaultRuntimeBusFixture().snapshot);
+    AddWorld(image, world, PackId("Init"), options.revision, options.buses.triple);
+    harkentest::packfoundation::AppendRuntimeBusFixture(&image, options.buses);
     return {image.Build()};
 }
 
@@ -3958,7 +3958,7 @@ std::uint64_t Id(Path path) { return PackId("action_" + ObjectIdString(Root(path
 Provider Content(Path path = Path::Structural, bool copyLayer = false,
                  std::uint32_t vintage = kCurrentWorldBodyVintageV21, std::uint64_t expectedInit = 0,
                  CanonicalBusTriple triple = harkentest::packfoundation::DefaultRuntimeBusFixture().triple,
-                 std::uint64_t initId = PackId("Init")) {
+                 std::uint64_t initId = PackId("Init"), VnBusId bus = VN_BUS_MASTER) {
     using namespace harkentest::packfoundation;
     ImageBuilder image(HK_PACK_KIND_CANONICAL_CONTENT);
     std::vector<float> samples(1024, 0.5f);
@@ -3971,6 +3971,7 @@ Provider Content(Path path = Path::Structural, bool copyLayer = false,
     sound.stableId = harkentest::ObjectId(kSoundBase + static_cast<unsigned>(path));
     sound.contentRevision = revision;
     sound.routeStableId = VN_BUS_MASTER;
+    sound.payload.values[6].objectId = bus;
     sound.compatibilityFingerprint = 1;
     std::array<LayerAncestorRefV1, 2> organization{};
     std::array<StructuralAncestorRefV1, 2> structural{};
@@ -4367,6 +4368,7 @@ TEST(CanonicalPackSetActivate, V21ContentRequiresOneCompleteInitDependencyAndCan
     };
     auto triple = DefaultRuntimeBusFixture().triple;
     ASSERT_EQ(VN_OK, parse(triple, 1));
+    EXPECT_EQ(VN_OK, parse({0, 0, triple.compileTargetProfileFingerprint}, 1));
     EXPECT_EQ(VN_BAD_PACK, parse(triple, 0));
     EXPECT_EQ(VN_BAD_PACK, parse(triple, 2));
     EXPECT_EQ(VN_BAD_PACK, parse(triple, 1, true));
@@ -4434,6 +4436,74 @@ TEST(CanonicalPackSetActivate, V21SingleMemberReplaceChecksLayoutAndPlatformAgai
                   Vn_ReplacePack(results[1].handle, reinterpret_cast<const VnPackDesc*>(&load)));
         EXPECT_FLOAT_EQ(before, Peak(session.Engine()));
     }
+}
+
+TEST(CanonicalPackSetActivate, LoadedContentFollowsTheBusesOfANewInit) {
+    using namespace layerpack;
+    using namespace harkentest::packfoundation;
+    EngineSession session(CanonicalActivationConfig());
+    ASSERT_EQ(VN_OK, session.InitResult());
+    auto* engine = session.Engine();
+    const auto master = [](float volumeDb) {
+        auto image = NeutralMasterSnapshotImage();
+        image.busDefinitionBusesV2.front().faderDb = volumeDb;
+        auto& header = image.busDefinitionSnapshotHeader;
+        header.contentGeneration = header.publishedBusFingerprint = CanonicalVolumeBusFingerprint(image);
+        return RuntimeBusFixture{SnapshotBusTriple(header), EncodeBusDefinitionSnapshotPayload(image)};
+    };
+    auto init = Init();
+    auto content = Content(Path::Outside, false, kCurrentWorldBodyVintageV21, 0,
+                           {0, 0, DefaultRuntimeBusFixture().triple.compileTargetProfileFingerprint});
+    std::vector members{Member(PackId("Init"), true, &init), Member(Id(Path::Outside), false, &content)};
+    VnCanonicalPackSetActivationReportV1 report{};
+    ASSERT_EQ(VN_OK, Activate(members, report));
+    const float before = Peak(engine, Path::Outside);
+    ASSERT_GT(before, 0.01f);
+    members[1] = Member(Id(Path::Outside), false, nullptr, members[1].source.expectedHandle, VN_PACK_MEMBER_KEEP);
+    init = Init({.revision = 2, .buses = master(-6)});
+    ASSERT_EQ(VN_OK, Activate(members, report, 1));
+    EXPECT_NEAR(Peak(engine, Path::Outside) / before, 0.501187f, 0.002f);
+    init = Init({.revision = 3, .buses = Bus2RuntimeBusFixture()});
+    ASSERT_EQ(VN_OK, Activate(members, report, 2));
+    EXPECT_NEAR(Peak(engine, Path::Outside) / before, 1, 0.002f);
+    EXPECT_EQ(1u, content.reads);
+}
+
+TEST(CanonicalPackSetActivate, ContentIsRefusedWithoutTheBusItUses) {
+    using namespace layerpack;
+    using namespace harkentest::packfoundation;
+    const CanonicalBusTriple format{0, 0, DefaultRuntimeBusFixture().triple.compileTargetProfileFingerprint};
+    const auto id = Id(Path::Outside);
+    auto routed = Content(Path::Outside, false, kCurrentWorldBodyVintageV21, 0, format, PackId("Init"), VN_OBJECT_ID(0, 2));
+    {
+        EngineSession session(CanonicalActivationConfig());
+        ASSERT_EQ(VN_OK, session.InitResult());
+        auto init = Init({.buses = Bus2RuntimeBusFixture()});
+        std::vector members{Member(PackId("Init"), true, &init), Member(id, false, &routed)};
+        VnCanonicalPackSetActivationReportV1 report{};
+        ASSERT_EQ(VN_OK, Activate(members, report));
+        const float before = Peak(session.Engine(), Path::Outside);
+        ASSERT_GT(before, 0.01f);
+        members[1] = Member(id, false, nullptr, members[1].source.expectedHandle, VN_PACK_MEMBER_KEEP);
+        init = Init({.revision = 2});
+        EXPECT_EQ(VN_BAD_PACK, Activate(members, report, 1));
+        EXPECT_FLOAT_EQ(before, Peak(session.Engine(), Path::Outside));
+    }
+    EngineSession session(CanonicalActivationConfig());
+    ASSERT_EQ(VN_OK, session.InitResult());
+    auto init = Init();
+    auto content = Content(Path::Outside, false, kCurrentWorldBodyVintageV21, 0, format);
+    VnCanonicalPackSetMemberV1 members[]{Member(PackId("Init"), true, &init).source, Member(id, false, &content).source};
+    VnCanonicalPackSetMemberResultV1 results[2]{};
+    for (auto& row : results) row.structSize = sizeof(row);
+    VnCanonicalPackSetActivationReportV1 report{};
+    ASSERT_EQ(VN_OK, harkentest::ActivateCanonicalMembersV1(members, 2, results, report));
+    const auto path = (std::filesystem::path(HARKEN_TEMP_DIR) / "bus-replacement.pack").string();
+    ASSERT_TRUE(harkentest::WriteBytes(path, routed.bytes));
+    VnPackLoadDesc load{sizeof(load)};
+    load.utf8Path = path.c_str();
+    EXPECT_EQ(VN_BAD_PACK, Vn_ReplacePack(results[1].handle, reinterpret_cast<const VnPackDesc*>(&load)));
+    EXPECT_GT(Peak(session.Engine(), Path::Outside), 0.01f);
 }
 
 TEST(CanonicalPackSetActivate, V21InitDependencyCannotNameAnotherLoadedAction) {

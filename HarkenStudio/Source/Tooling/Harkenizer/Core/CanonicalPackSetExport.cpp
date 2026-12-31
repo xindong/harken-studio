@@ -1624,13 +1624,12 @@ std::set<harken::studio::types::ObjectId> sharedEffectReferences(
 
 // Checks that Init provides what the Packs refer to, and gives it the Ducking receivers they need.
 bool resolveSharedDefinitions(std::vector<PackMeta>* packs, PackBuildState* buildState,
-                              std::map<harken::studio::types::ObjectId, harken::studio::build::SignalReceiverV1> receivers,
-                              QString* error)
+                              const std::vector<harken::studio::bus_compiler::CompiledBusV1>& buses, QString* error)
 {
     std::unique_ptr<harken::studio::build::CurrentWorldBodyImage> initBody;
     harken::studio::build::PackCanonicalPartitionHeader initHeader;
     std::set<harken::studio::types::ObjectId> sharedEffects;
-    std::set<harken::studio::types::ObjectId> receiverTargets;
+    std::map<harken::studio::types::ObjectId, harken::studio::build::SignalReceiverV1> receivers;
     for (const auto& entry : packs->front().resourceEntries)
         if (entry.kind == HK_PACK_ENTRY_KIND_EFFECT_PRESET)
             sharedEffects.insert(entry.id);
@@ -1685,32 +1684,22 @@ bool resolveSharedDefinitions(std::vector<PackMeta>* packs, PackBuildState* buil
                 return false;
             }
         }
-        if (view.signalRelationCount && initBody
-            && !harken::studio::build::CanonicalBusTripleEqual(
-                harken::studio::build::PartitionBusTriple(header),
-                harken::studio::build::PartitionBusTriple(initHeader))) {
-            *error = QStringLiteral("Ducking in Pack '%1' requires an updated Bus snapshot. Re-export Init with its Actions.")
-                .arg(pack.fileName);
-            return false;
+        for (std::uint32_t i = 0; i < view.signalRelationCount; ++i) {
+            const auto& target = view.signalRelations[i].target;
+            if (std::none_of(buses.begin(), buses.end(), [&](const auto& bus) { return bus.busId == target.stableId; })) {
+                *error = QStringLiteral("Ducking in Pack '%1' names a Bus that no longer exists. Export its Action again.")
+                    .arg(pack.fileName);
+                return false;
+            }
+            receivers.try_emplace(target.stableId, harken::studio::build::SignalReceiverV1{target});
         }
-        for (std::uint32_t i = 0; i < view.signalRelationCount; ++i)
-            receiverTargets.insert(view.signalRelations[i].target.stableId);
-        for (std::uint32_t i = 0; i < view.signalReceiverCount; ++i)
-            receivers.try_emplace(view.signalReceivers[i].target.stableId, view.signalReceivers[i]);
         if (!initBody) {
             initHeader = header;
             initBody = std::move(body);
         }
     }
     std::vector<harken::studio::build::SignalReceiverV1> initReceivers;
-    for (const auto& target : receiverTargets) {
-        const auto receiver = receivers.find(target);
-        if (receiver == receivers.end()) {
-            *error = QStringLiteral("Missing Ducking receiver for Bus %1").arg(objectIdString(target));
-            return false;
-        }
-        initReceivers.push_back(receiver->second);
-    }
+    for (const auto& [target, receiver] : receivers) initReceivers.push_back(receiver);
     auto& init = packs->front();
     auto world = *initBody->ProductionView();
     const auto previousFingerprint = world.identity.runtimeSemanticFingerprint;
@@ -2269,6 +2258,11 @@ ProjectPackExporter::ExportResult ExportCanonicalPackSet(
         return result;
     }
     const auto busTriple = harken::studio::build::SnapshotBusTriple(busSnapshotHeader);
+    // Init defines the Buses. An Action Pack only names the ones it uses, so changing a Bus leaves it as it is.
+    const auto packBusTriple = [&](const PackMeta& pack) {
+        return pack.packKind == HK_PACK_KIND_INIT ? busTriple
+            : harken::studio::build::CanonicalBusTriple{0, 0, busTriple.compileTargetProfileFingerprint};
+    };
     QDir liveDir(request.outputDir);
     if (!liveDir.exists())
         liveDir.mkpath(".");
@@ -2752,7 +2746,6 @@ ProjectPackExporter::ExportResult ExportCanonicalPackSet(
     std::set<std::uint32_t> reservedPropertyOrders;
     std::vector<PublicationAuthoredOrders> publicationOrders;
     std::set<harken::studio::types::ObjectId> neutralDefinitionIds = sharedLayerIds;
-    std::map<harken::studio::types::ObjectId, harken::studio::build::SignalReceiverV1> receivers;
     if (request.options.updateSelectedOnly) {
         for (const auto& variant : request.plan->variants) {
             if (!variant.variant.language.isEmpty()) continue;
@@ -2907,8 +2900,6 @@ ProjectPackExporter::ExportResult ExportCanonicalPackSet(
             else
                 soundRelations[relation.source.stableId].push_back(relation);
         }
-        for (std::uint32_t i = 0; i < world.signalReceiverCount; ++i)
-            receivers.try_emplace(world.signalReceivers[i].target.stableId, world.signalReceivers[i]);
         if (request.options.updateSelectedOnly) {
             for (std::uint32_t i = 0; i < world.playablePropertyCount; ++i) {
                 const auto& property = world.playableProperties[i];
@@ -3097,7 +3088,7 @@ ProjectPackExporter::ExportResult ExportCanonicalPackSet(
                 return fail(QStringLiteral("Pack '%1' exceeds World content capacity").arg(pack.name));
             setPartitionSignals(slice, relations, {});
             if (!encodePartition(pack.packStableId, slice, pack.ownedDefinitions,
-                                 &pack.partitionPayload, &compileError, busTriple))
+                                 &pack.partitionPayload, &compileError, packBusTriple(pack)))
                 return fail(compileError);
             pack.semanticFingerprint = harken::studio::build::Fnv1a64(
                 pack.partitionPayload.data() + harken::studio::build::kPackBytes<HkPackCanonicalPartitionHeader>,
@@ -3140,7 +3131,7 @@ ProjectPackExporter::ExportResult ExportCanonicalPackSet(
             packs.push_back(std::move(retained));
         }
     }
-    if (!resolveSharedDefinitions(&packs, request.options.packBuildState.get(), std::move(receivers), &compileError))
+    if (!resolveSharedDefinitions(&packs, request.options.packBuildState.get(), busProjection.buses, &compileError))
         return fail(compileError);
     applyVoiceLimits(project, QUuid(request.options.platform), &packs);
     std::set<harken::studio::types::ObjectId> bindingIds;
@@ -3289,7 +3280,7 @@ ProjectPackExporter::ExportResult ExportCanonicalPackSet(
                 dependency,
                 dependency == initId ? HK_PACK_DEPENDENCY_EDGE_KIND_INIT
                     : HK_PACK_DEPENDENCY_EDGE_KIND_CONTENT,
-                busTriple);
+                packBusTriple(meta));
             entries.push_back(std::move(edge));
         }
         bridge::PackBuildSession::CanonicalPackEntry requirement;
@@ -3299,7 +3290,7 @@ ProjectPackExporter::ExportResult ExportCanonicalPackSet(
         requirement.payload = requirementPayload(
             meta.packStableId, meta.ownedResources, meta.ownedDefinitions, 1,
             meta.semanticFingerprint, meta.lineageFingerprint, meta.contentRevision,
-            busTriple);
+            packBusTriple(meta));
         entries.push_back(std::move(requirement));
 
         if (meta.packKind == HK_PACK_KIND_INIT) {
@@ -3982,9 +3973,7 @@ struct PublishedVoiceLimits
     std::vector<std::uint8_t> payload;
 };
 
-bool readExistingPackPartition(const QString& fullPath, const QString& projectId,
-                               harken::studio::build::CanonicalBusTriple* outBusTriple,
-                               PublishedVoiceLimits* outVoiceLimits)
+bool readPublishedVoiceLimits(const QString& fullPath, const QString& projectId, PublishedVoiceLimits* outVoiceLimits)
 {
     QFile file(fullPath);
     if (!file.open(QIODevice::ReadOnly)) return false;
@@ -4035,7 +4024,6 @@ bool readExistingPackPartition(const QString& fullPath, const QString& projectId
                 static_cast<std::size_t>(partHeader.bodyBytes), partHeader.bodyVintage)
             || body.ProductionView()->identity.projectId != runtimeObjectId(QUuid(projectId)))
             return false;
-        *outBusTriple = harken::studio::build::PartitionBusTriple(partHeader);
         found = true;
     }
     return found;
@@ -4325,15 +4313,6 @@ PackOutputPreflightResult PreflightPackOutputs(
             || ((!platformOptions.forceReexport || platformOptions.updateSelectedOnly)
                 && state && state->isPackBinaryCurrent(initRelative));
         planPackFiles(initRelative, initCurrent, initBinaryCurrent);
-        struct ExistingPack {
-            QString fullPath;
-            bool retained = false;
-        };
-        std::vector<ExistingPack> existingPacks;
-        const QString initFullPath = liveDir.filePath(initRelative);
-        if (initBinaryCurrent && QFileInfo::exists(initFullPath))
-            existingPacks.push_back({initFullPath, false});
-
         QJsonArray platformOutputs;
         platformOutputs.append(QJsonObject{{QStringLiteral("path"), initRelative}});
 
@@ -4364,8 +4343,6 @@ PackOutputPreflightResult PreflightPackOutputs(
                 || (!platformOptions.forceReexport && state && state->isPackBinaryCurrent(relativePack));
             planPackFiles(relativePack, packCurrent, packBinaryCurrent);
             const QString binaryPath = liveDir.filePath(relativePack);
-            if (packBinaryCurrent && QFileInfo::exists(binaryPath))
-                existingPacks.push_back({binaryPath, false});
 
             QJsonArray unitExternalMedia;
             QJsonArray unitWaveforms;
@@ -4460,7 +4437,11 @@ PackOutputPreflightResult PreflightPackOutputs(
                         || !QFileInfo::exists(packSidecarPath(liveDir.filePath(rel))))
                         continue;
                     const QString fullPath = liveDir.filePath(rel);
-                    existingPacks.push_back({fullPath, true});
+                    PublishedVoiceLimits limits;
+                    if (readPublishedVoiceLimits(fullPath, project.projectId, &limits)
+                        && limits.payload != voiceLimitPayload(project, QUuid(platform),
+                                                               HK_PACK_KIND_CANONICAL_CONTENT, limits.sounds))
+                        addWrite(fullPath);
 #ifdef Q_OS_WIN
                     const QString sidecarPath = packSidecarPath(fullPath);
                     const QString existingSidecar = existingOutputName(sidecarPath);
@@ -4471,54 +4452,6 @@ PackOutputPreflightResult PreflightPackOutputs(
                         addWrite(fullPath);
 #endif
                 }
-            }
-        }
-
-        if (!existingPacks.empty()) {
-            harken::studio::build::CanonicalBusTriple currentBusTriple{};
-            bool hasCurrentBusTriple = false;
-            {
-                std::vector<bridge::ProjectInputDiagnostic> busDiagnostics;
-                const auto busProjection = [&] {
-                    if (!platformOptions.buildContext)
-                        return bridge::compileStudioBusProjectionForPlatform(
-                            const_cast<ProjectData&>(project), QUuid::fromString(platform), &busDiagnostics);
-                    const auto context = platformOptions.buildContext->capabilities->canonicalContext(QUuid(platform));
-                    busDiagnostics = context->diagnostics;
-                    if (!context->ok()) return harken::studio::bus_compiler::PublishedBusProjectionV1{};
-                    return harken::studio::bus_compiler::BuildPublishedBusProjectionV1(
-                        *context->busResult,
-                        harken::studio::bus_compiler::BusPublicationCapabilityVintageV1::
-                            TopologyVolumeSendAndEffectsNeutralOtherProperties);
-                }();
-                if (busDiagnostics.empty() && busProjection.fingerprint != 0) {
-                    const auto busSnapshotPayload = harken::studio::build::VolumeBusSnapshotPayload(busProjection);
-                    harken::studio::build::PackBusDefinitionSnapshotHeader busSnapshotHeader;
-                    if (!busSnapshotPayload.empty()
-                        && harken::studio::build::ReadPackBusDefinitionSnapshotHeader(
-                            busSnapshotPayload.data(), busSnapshotPayload.size(), &busSnapshotHeader)) {
-                        currentBusTriple = harken::studio::build::SnapshotBusTriple(busSnapshotHeader);
-                        hasCurrentBusTriple = true;
-                    }
-                }
-            }
-
-            for (const auto& existing : existingPacks) {
-                if (isCanceled()) {
-                    preflight.canceled = true;
-                    return preflight;
-                }
-                harken::studio::build::CanonicalBusTriple busTriple{};
-                PublishedVoiceLimits voiceLimits;
-                if (!readExistingPackPartition(existing.fullPath, project.projectId, &busTriple, &voiceLimits)) {
-                    if (!existing.retained) addWrite(existing.fullPath);
-                    continue;
-                }
-                const bool changed = existing.retained
-                    ? voiceLimits.payload != voiceLimitPayload(project, QUuid(platform), HK_PACK_KIND_CANONICAL_CONTENT,
-                                                               voiceLimits.sounds)
-                    : hasCurrentBusTriple && !harken::studio::build::CanonicalBusTripleEqual(busTriple, currentBusTriple);
-                if (changed) addWrite(existing.fullPath);
             }
         }
 

@@ -1961,7 +1961,7 @@ VnResult ParsePackCanonicalCore(Source& source, PackCanonicalImage* out,
         return VN_BAD_PACK;
     }
     const CanonicalBusTriple requirementT = RequirementBusTriple(image.requirement);
-    if (v21 && !CanonicalBusTripleFullyNonzero(requirementT)) return VN_BAD_PACK;
+    if (v21 && requirementT.compileTargetProfileFingerprint == 0) return VN_BAD_PACK;
     if (image.hasBusDefinitionSnapshot) {
         const CanonicalBusTriple snapshotT =
             SnapshotBusTriple(image.busDefinitionSnapshotHeader);
