@@ -61,6 +61,7 @@ struct Session {
         post.structSize = sizeof(post);
         post.actionId = host.pack.actionId;
         ASSERT_EQ(VN_OK, Vn_PostAction(&post, &host.firing));
+        ASSERT_EQ(VN_OK, Vn_Update());
     }
 };
 

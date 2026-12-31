@@ -515,6 +515,15 @@ VnResult ResolveConfigForInitialDevice(const VnConfig* config,
             virtualVoiceCapacity = config->maxLogicalVoices - renderVoiceCapacity;
             if (!resolved.maxStreams)
                 resolved.maxStreams = std::min(renderVoiceCapacity, kMaxStreamsCeiling);
+        } else if (resolved.automaticRenderVoices && !config->maxParkedVoices &&
+                   !config->voiceStealPolicy && !config->audibilityParkEnabled &&
+                   !config->elapsedVoiceParkEnabled && !config->streamReturnWindowFrames) {
+            // A current host with no voice policy uses the engine scheduler.
+            // Keep automatic render and stream growth independent of Pack limits.
+            resolved.audibilityParkEnabled = 1;
+            resolved.elapsedVoiceParkEnabled = true;
+            resolved.dynamicVoiceScheduling = true;
+            resolved.streamReturnWindowFrames = 8192;
         }
     }
     if (hasSchedulingFields) {
@@ -876,7 +885,9 @@ VnResult ResolveConfigForInitialDevice(const VnConfig* config,
         return VN_INVALID_CONFIG;
     }
 
-    if (resolved.dynamicVoiceScheduling && resolved.maxStreams)
+    // Automatic scheduling retains the host's ring budget. Only an explicit
+    // logical pool opts into using spare stream memory for larger pitch windows.
+    if (resolved.dynamicVoiceScheduling && !resolved.automaticRenderVoices && resolved.maxStreams)
         resolved.streamWindowSpareBytes = (kMaxStreamMemoryBytes - streamingAggregateBytes) / resolved.maxStreams;
 
     *out = resolved;

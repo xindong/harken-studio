@@ -186,6 +186,7 @@ bool PrepareImmediateActionMultiVcSelection(ImmediateActionPlan& plan) noexcept;
 VnResult SubmitImmediateAction(harken::Engine* engine, const VnPostActionDesc* desc,
                                VnActionFiringHandle* outFiring, harken::detail::ActionAdmissionValidator validator,
                                const void* context, const harken::MonitorRequestContext& request,
-                               std::uint64_t ownerPackStableId, harken::TraceCallScribe& trace, const std::int64_t* position);
+                               std::uint64_t ownerPackStableId, harken::TraceCallScribe& trace, const std::int64_t* position,
+                               harken::monitor::RequestObservation* observation);
 
 } // namespace harken_api

@@ -2097,10 +2097,14 @@ static void ScheduleDynamicVoices(harken::Engine& engine) {
         // Only first starts on vacant seats can prepare up to the physical
         // capacity. A source that ran virtually already owns a moving clock,
         // even if it never produced a sample. It keeps the return budget.
+        // In automatic mode the selection already accounts for available
+        // stream feeds. Deferring a fresh start can consume a whole short clip.
+        const bool initialAutoStream = vacant && row.preparing && facts.isStream &&
+                                       engine.config.automaticRenderVoices;
         if (vacant && row.preparing && !facts.isStream && facts.view.encoded) {
             if (engine.initialResidentPreparations >= capacity) continue;
             ++engine.initialResidentPreparations;
-        } else if (facts.isStream || facts.view.encoded) {
+        } else if (!initialAutoStream && (facts.isStream || facts.view.encoded)) {
             if (engine.dynamicPreparations == kPreparationBudget) continue;
             ++engine.dynamicPreparations;
         }

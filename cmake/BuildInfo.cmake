@@ -10,19 +10,26 @@
 # after target creation so the same identity is visible in file properties.
 
 function(harken_read_version FILE OUT_VAR)
+    cmake_parse_arguments(PARSE_ARGV 2 _arg "ALLOW_PRERELEASE" "" "")
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${FILE}")
     if(NOT EXISTS "${FILE}")
         message(FATAL_ERROR "[BuildInfo] VERSION file missing at ${FILE}")
     endif()
     file(READ "${FILE}" _version)
     string(STRIP "${_version}" _version)
-    if(NOT _version MATCHES "^[0-9]+\\.[0-9]+\\.[0-9]+$")
-        message(FATAL_ERROR "[BuildInfo] ${FILE} must contain MAJOR.MINOR.PATCH without a channel suffix")
+    set(_pattern "[0-9]+\\.[0-9]+\\.[0-9]+")
+    set(_format "MAJOR.MINOR.PATCH")
+    if(_arg_ALLOW_PRERELEASE)
+        string(APPEND _pattern "(-[0-9A-Za-z-]+(\\.[0-9A-Za-z-]+)*)?")
+        string(APPEND _format "[-PRERELEASE]")
+    endif()
+    if(NOT _version MATCHES "^${_pattern}$")
+        message(FATAL_ERROR "[BuildInfo] ${FILE} must contain ${_format}, got '${_version}'")
     endif()
     set(${OUT_VAR} "${_version}" PARENT_SCOPE)
 endfunction()
 
-harken_read_version("${CMAKE_CURRENT_SOURCE_DIR}/VERSION" HARKEN_VERSION)
+harken_read_version("${CMAKE_CURRENT_SOURCE_DIR}/VERSION" HARKEN_VERSION ALLOW_PRERELEASE)
 
 # --- git source identity ---
 set(HARKEN_BI_GIT_COMMIT "unknown")
@@ -178,7 +185,7 @@ endif()
 set(HARKEN_BI_LABEL "${HARKEN_BI_BUILD_ID}")
 
 # --- 4-part semver for PE VERSIONINFO (major.minor.patch.build) ---
-string(REGEX MATCH "^([0-9]+)\\.([0-9]+)\\.([0-9]+)$" _match "${HARKEN_VERSION}")
+string(REGEX MATCH "^([0-9]+)\\.([0-9]+)\\.([0-9]+)" _match "${HARKEN_VERSION}")
 set(HARKEN_BI_VERSION_MAJOR "${CMAKE_MATCH_1}")
 set(HARKEN_BI_VERSION_MINOR "${CMAKE_MATCH_2}")
 set(HARKEN_BI_VERSION_PATCH "${CMAKE_MATCH_3}")

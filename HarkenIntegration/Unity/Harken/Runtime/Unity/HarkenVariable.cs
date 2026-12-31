@@ -132,8 +132,8 @@ namespace Harken.Unity
         {
             LastResult = result;
             return runtime != null
-                ? runtime.ObserveResult(
-                    "HarkenVariable.SetValue(" + VariableName + ")", result)
+                ? runtime.PublishResult("HarkenVariable.SetValue(" + VariableName + ")", result,
+                    logFailure: result != VnResult.VN_UNKNOWN_ID)
                 : result;
         }
 

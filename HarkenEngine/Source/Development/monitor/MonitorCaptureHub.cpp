@@ -6145,7 +6145,9 @@ void ObserveMonitorVariableResult(const MonitorVariableResultFacts& facts) noexc
         body.relations.action = facts.actionFiring;
         monitor::SetSourceField(fact, VN_MONITOR_FACT_FIELD_RELATED_ACTION);
     }
-    const auto origin = facts.emitterOrigin.kind != MonitorEmitterKind::Unknown
+    // A retired emitter still identifies the failed request, but has no live binding.
+    const auto origin = facts.emitterOrigin.kind != MonitorEmitterKind::Unknown ||
+        monitor::ValidSubjectHandle(VN_MONITOR_SUBJECT_EMITTER, facts.emitterOrigin.emitter)
         ? facts.emitterOrigin : MonitorEmitterOrigin{};
     const auto context = engine.emitters.Context(origin.emitter);
     monitor::CaptureFactEmitters(fact, origin,

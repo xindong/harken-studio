@@ -30,8 +30,6 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          fetch-depth: 0
 
       - name: Set up Python
         uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
@@ -40,22 +38,11 @@ jobs:
 
       - name: Validate development Schema inputs
         if: inputs.build-channel != 'stable' && inputs.build-channel != 'beta'
-        run: python .scripts/CD/schema_release_audit.py --head HEAD
+        run: python .scripts/CD/schema_release_audit.py
 
       - name: Verify formal Studio Schema inputs
         if: inputs.build-channel == 'stable' || inputs.build-channel == 'beta'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: >-
-          python .scripts/CD/schema_release_audit.py
-          --verify-current
-          --head HEAD
-          --json-out .temp/studio-schema-release/audit.json
-          --markdown-out .temp/studio-schema-release/audit.md
-
-      - name: Publish Schema release summary
-        if: always() && hashFiles('.temp/studio-schema-release/audit.md') != ''
-        run: cat .temp/studio-schema-release/audit.md >> "$GITHUB_STEP_SUMMARY"
+        run: python .scripts/CD/schema_release_audit.py --verify-current
 
   integration:
     name: harken-integration-bundle

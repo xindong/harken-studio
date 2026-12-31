@@ -729,12 +729,16 @@ TimelineVoiceInstallResult InstallTimelineVoiceStart(
     harken::VoicePlayFacts policy{};
     const bool ordinaryCandidate = engine.config.dynamicVoiceScheduling && !inQueue && !variableWeight &&
         !variableWeightService && install.authoredDurationFrames == UINT64_MAX;
-    const bool canSchedule = ordinaryCandidate && !capturedVariables;
+    // A positioned start must render its authored first sample, including
+    // a one-frame outro. Keep its initial reservation across the first update.
+    const bool positioned = cropped || install.sourceStartFrame != 0;
+    // Gain and pan reads keep their timeline ownership without reserving a
+    // physical seat. A pending pitch read can still change the source clock.
+    const bool pitchBound = ordinaryCandidate && std::any_of(input.bindings.begin(), input.bindings.end(),
+        [](const auto& binding) { return binding.targetId == harken::kTargetVoicePitch; });
+    const bool canSchedule = ordinaryCandidate && !positioned && !(capturedVariables && pitchBound);
     if (managed && install.streamed) {
-        // A captured variable read keeps its original start and seat proof.
-        // Its pitch may still change while the elapsed stream is detached.
-        if (canSchedule || (ordinaryCandidate && std::any_of(input.bindings.begin(), input.bindings.end(),
-                [](const auto& binding) { return binding.targetId == harken::kTargetVoicePitch; })))
+        if (canSchedule || pitchBound)
             policy.dynamicFrameLimit = streamFacts.dynamicFrameLimit;
         policy.streamFileIndex = install.streamFileIndex;
         policy.sourceSampleRate = streamFacts.sampleRate;

@@ -37,10 +37,12 @@ struct PathSet {
     std::string init;
     std::string content;
 
-    bool pitchBinding = false;
+    enum class Binding { None, Pitch, Gain };
+    Binding binding;
 
-    explicit PathSet(const char* name, bool variable = false)
-        : directory(std::filesystem::path(HARKEN_TEMP_DIR) / name), pitchBinding(variable) {
+    explicit PathSet(const char* name, Binding target = Binding::None)
+        : directory(std::filesystem::path(HARKEN_TEMP_DIR) / name), binding(target) {
+        const bool variable = target != Binding::None;
         using namespace harkentest::packfoundation;
         std::filesystem::create_directories(directory);
         init = (directory / "Init.pack").string();
@@ -72,6 +74,10 @@ struct PathSet {
             image.AddEntry(HK_PACK_ENTRY_KIND_VARIABLE_POLICY_OVERLAY, 0, std::move(policy));
         }
         AppendRuntimeBusFixture(&image, bus);
+        if (binding == Binding::Gain) {
+            image.AddEntry(HK_PACK_ENTRY_KIND_VOICE_LIMITS, VnObjectId{},
+                harkentest::limits::Image(1), HK_PACK_VOICE_LIMITS_VINTAGE);
+        }
         EXPECT_TRUE(harkentest::WriteBytes(init, image.Build()));
     }
 
@@ -156,13 +162,15 @@ struct ElapsedFixture {
             const auto filename = harken::ObjectIdString(ref.mediaId) + ".smf";
             ASSERT_TRUE(harkentest::WriteBytes(dir / filename, bytes));
         }
+        const bool gain = set.binding == PathSet::Binding::Gain;
         auto content = harkentest::packsound::BuildSoundContent(project, action, kSound, PackId("Init"),
-            PathSet::ContentId(), 1, streamed, planar, 0, false, 0, nullptr, 0, 0.f, &ref);
-        if (set.pitchBinding) {
+            PathSet::ContentId(), 1, streamed, planar, 0, false, 0, nullptr, 0, 0.f, &ref, 0,
+            gain ? harkentest::limits::Image(HK_PACK_VOICE_LIMIT_DEFAULT, {{kSound, {}}}) : harkentest::limits::Bytes{});
+        if (set.binding != PathSet::Binding::None) {
             auto desc = harkentest::MakeCanonicalVoiceVolumeBindingDesc(harkentest::packfoundation::kVariableId);
-            desc.targetId = harken::kTargetVoicePitch;
+            if (!gain) desc.targetId = harken::kTargetVoicePitch;
             desc.curve.points[0].y = 0.f;
-            desc.curve.points[1].y = 2400.f;
+            desc.curve.points[1].y = gain ? -90.f : 2400.f;
             desc.curve.handles[0] = harkentest::EndpointHandles(desc.curve.points[0], desc.curve.points[1]);
             harken::PackBindingAttachmentEntry attach{};
             attach.bindingId = harkentest::ObjectId(9183);
@@ -285,17 +293,43 @@ TEST(DynamicVoice, LogicalCapacityDoesNotReserveDecodersRingsOrReturnSeats) {
     }
 }
 
+TEST(DynamicVoice, OlderLayoutsAndManualBudgetsKeepTheirReservationPolicy) {
+    auto config = harkentest::MakeNullConfig();
+    config.structSize = offsetof(VnConfig, maxLogicalVoices);
+    harken::EngineConfig resolved;
+    ASSERT_EQ(VN_OK, harken::ResolveConfig(&config, &resolved));
+    EXPECT_FALSE(resolved.dynamicVoiceScheduling);
+    EXPECT_FALSE(resolved.audibilityParkEnabled);
+    EXPECT_FALSE(resolved.elapsedVoiceParkEnabled);
+    EXPECT_EQ(0u, resolved.streamReturnWindowFrames);
+
+    config = harkentest::MakeNullConfig(32);
+    ASSERT_EQ(VN_OK, harken::ResolveConfig(&config, &resolved));
+    EXPECT_FALSE(resolved.dynamicVoiceScheduling);
+    EXPECT_FALSE(resolved.audibilityParkEnabled);
+
+    config = harkentest::MakeNullConfig();
+    config.maxLogicalVoices = 128;
+    EXPECT_EQ(VN_INVALID_CONFIG, harken::ResolveConfig(&config, &resolved));
+}
+
 TEST(DynamicVoice, RealAndVirtualLoopsHaveTheSameSourcePhaseAndDecodedOutputAfterReturn) {
     for (bool encoded : {false, true}) {
         const ElapsedFixture signal(encoded, 48000, 48037, 777, 9795);
-        for (bool stream : {false, true}) {
-            SCOPED_TRACE(::testing::Message() << encoded << "/" << stream);
+        for (bool stream : {false, true}) for (bool automatic : {false, true}) {
+            SCOPED_TRACE(::testing::Message() << encoded << "/" << stream << "/" << automatic);
             harkentest::Capture reference;
             PathSet set("dynamic-loop-reference");
             for (bool leave : {false, true}) {
-                EngineSession session(LogicalConfig(2));
+                EngineSession session(automatic ? harkentest::MakeNullConfig(0, 256, 48000) : LogicalConfig(2));
                 ASSERT_EQ(VN_OK, session.InitResult());
                 auto* engine = session.Engine();
+                ASSERT_TRUE(engine->config.dynamicVoiceScheduling);
+                if (automatic) {
+                    EXPECT_TRUE(engine->config.automaticRenderVoices);
+                    EXPECT_EQ(0u, engine->config.maxStreams);
+                    EXPECT_EQ(8192u, engine->config.streamReturnWindowFrames);
+                }
                 ASSERT_NO_FATAL_FAILURE(signal.Load(set, stream, stream, 0.f, 0));
                 RunningSound a;
                 harkentest::Capture out;
@@ -309,7 +343,7 @@ TEST(DynamicVoice, RealAndVirtualLoopsHaveTheSameSourcePhaseAndDecodedOutputAfte
                 if (leave) {
                     EXPECT_EQ(nullptr, voice->mediaDecoder);
                     EXPECT_EQ(nullptr, voice->streamRing);
-                    EXPECT_EQ(1u, engine->streams.FreeSlotCount());
+                    if (!automatic) EXPECT_EQ(1u, engine->streams.FreeSlotCount());
                     engine->params.ClearAttenuationSlot(a.source, harken::kTargetVoiceVolume);
                 }
                 PumpFiring(engine, 14, out);
@@ -407,6 +441,75 @@ TEST(DynamicVoice, VacantSeatsStartEveryResidentTransientAtItsAuthoredFrame) {
         }
         EXPECT_EQ(count, engine->voices.HighWaterVoices());
     }
+}
+
+TEST(DynamicVoice, QuietBoundStartsLeaveTheSeatAndFirstAudibleLimitAvailable) {
+    const ElapsedFixture signal(false);
+    for (bool stream : {false, true}) for (bool sameFrame : {false, true}) {
+        SCOPED_TRACE(::testing::Message() << stream << "/" << sameFrame);
+        EngineSession session(sameFrame ? harkentest::MakeNullConfig(0, 256, 48000) : LogicalConfig(4));
+        ASSERT_EQ(VN_OK, session.InitResult());
+        auto* engine = session.Engine();
+        PathSet set("quiet-gain-binding", PathSet::Binding::Gain);
+        ASSERT_NO_FATAL_FAILURE(signal.Load(set, stream, true, 0.f, 0));
+        VnEmitterHandle distant{};
+        ASSERT_EQ(VN_OK, Vn_CreateEmitter(&distant));
+        ASSERT_EQ(VN_OK, Vn_SetEmitterValue(distant, harkentest::packfoundation::kVariableId, 1.f));
+        harkentest::Capture quiet;
+        if (!sameFrame) PumpFiring(engine, 12, quiet);
+        VnPostActionDesc post{sizeof(post)};
+        post.actionId = action;
+        post.emitter = distant;
+        std::array<VnActionFiringHandle, 3> handles{};
+        ASSERT_EQ(VN_OK, Vn_PostAction(&post, &handles[0]));
+        ASSERT_EQ(VN_OK, Vn_PostAction(&post, &handles[1]));
+        ASSERT_EQ(VN_OK, Vn_Update());
+        PumpFiring(engine, 20, quiet);
+        EXPECT_EQ(quiet.left.size(), Audible(quiet));
+        EXPECT_EQ(0u, engine->voices.ActiveCount());
+        post.emitter = 0;
+        ASSERT_EQ(VN_OK, Vn_PostAction(&post, &handles[2]));
+        harkentest::Capture near;
+        PumpFiring(engine, 16, near);
+        EXPECT_LT(Audible(near), near.left.size());
+        EXPECT_EQ(1u, engine->voices.ActiveCount());
+        for (auto handle : handles) {
+            VnActionFiringInfo info{sizeof(info)};
+            ASSERT_EQ(VN_OK, Vn_QueryActionFiring(handle, &info));
+            EXPECT_EQ(VN_ACTION_FIRING_ACTIVE, info.state);
+        }
+        VnVoiceLimitEventV1 events[4]{};
+        std::uint32_t count{};
+        std::uint64_t dropped{};
+        ASSERT_EQ(VN_OK, Vn_DrainVoiceLimitEvents(events, 4, &count, &dropped));
+        EXPECT_EQ(0u, count);
+        EXPECT_EQ(0u, dropped);
+        ASSERT_EQ(VN_OK, Vn_StopAll(0));
+        PumpFiring(engine, 12, near);
+        for (auto handle : handles) EXPECT_EQ(VN_OK, Vn_ReleaseActionFiring(handle));
+        EXPECT_EQ(VN_OK, Vn_DestroyEmitter(distant));
+    }
+}
+
+TEST(DynamicVoice, AutomaticStreamStartsDoNotSpendTheColdReturnBudget) {
+    const ElapsedFixture signal(false);
+    EngineSession session(harkentest::MakeNullConfig(0, 256, 48000));
+    ASSERT_EQ(VN_OK, session.InitResult());
+    auto* engine = session.Engine();
+    PathSet set("automatic-stream-burst");
+    ASSERT_NO_FATAL_FAILURE(signal.Load(set, true, true, 0.f, 0));
+    std::array<RunningSound, 12> clips{};
+    for (auto& clip : clips) ASSERT_EQ(VN_OK, clip.Start(false));
+    ASSERT_EQ(VN_OK, Vn_Update());
+    // Wait for the file workers without running another control update.
+    ASSERT_EQ(VN_OK, engine->streams.SyncServe());
+    EXPECT_EQ(clips.size(), engine->streams.StreamHighWater());
+    harkentest::Capture audio;
+    PumpFiring(engine, 12, audio);
+    EXPECT_LT(Audible(audio), audio.left.size());
+    ASSERT_EQ(VN_OK, Vn_StopAll(0));
+    PumpFiring(engine, 10, audio);
+    for (auto& clip : clips) EXPECT_EQ(VN_OK, Vn_ReleaseActionFiring(clip.firing));
 }
 
 TEST(DynamicVoice, ACompressedBurstPreparesAtMostFourNewDecodersPerCompletedBlock) {
@@ -527,7 +630,7 @@ TEST(DynamicVoice, FastStreamsKeepTheSourceClockAcrossAColdReturn) {
             if (change != Change::Live && (frames != 1024 || speed != 4)) continue;
             SCOPED_TRACE(static_cast<int>(change));
             SCOPED_TRACE(::testing::Message() << "Vorbis=" << encoded << " frames=" << frames << " speed=" << speed);
-            PathSet set("dynamic-fast-stream", true);
+            PathSet set("dynamic-fast-stream", PathSet::Binding::Pitch);
             harkentest::Capture reference;
             const auto play = [&](bool leave, unsigned delay, harkentest::Capture& audio) {
                 auto cfg = LogicalConfig(2);
@@ -601,7 +704,7 @@ TEST(DynamicVoice, FastStreamsKeepTheSourceClockAcrossAColdReturn) {
 
 TEST(DynamicVoice, APartialPacketRefillCannotStrandAnAcceleratingStream) {
     const ElapsedFixture signal(true, 48000, 324137);
-    PathSet set("dynamic-asynchronous-refill", true);
+    PathSet set("dynamic-asynchronous-refill", PathSet::Binding::Pitch);
     auto config = LogicalConfig(2);
     config.deviceMode = VN_DEVICE_HOST;
     config.mixChannelLayout = config.deviceChannelLayout = VN_CHANNEL_LAYOUT_STEREO;
@@ -797,7 +900,7 @@ TEST(DynamicVoice, LiveSeekPreservesTheReadWindowAfterABoundPitchChange) {
     for (bool encoded : {false, true}) {
         SCOPED_TRACE(encoded);
         const ElapsedFixture signal(encoded, 48000, 412137);
-        PathSet set("dynamic-active-seek", true);
+        PathSet set("dynamic-active-seek", PathSet::Binding::Pitch);
         auto cfg = LogicalConfig(2);
         cfg.maxStreams = 2;
         cfg.blockFrames = 1024;
