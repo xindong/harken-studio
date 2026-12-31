@@ -599,6 +599,40 @@ TEST(MusicLocate, EmptyQueueSuffixNeedsOnlyLinearForecastWork) {
     }
 }
 
+TEST(MusicLocate, LookingForABodyAfterAnEmptyDrawYieldsWithinTheWorkBudget) {
+    for (const bool repeat : {false, true}) {
+        SCOPED_TRACE(repeat);
+        Score s;
+        auto deep = s.Sound(1);
+        for (int i = 0; i < 64; ++i) deep = s.Group(Mode::Queue, {deep});
+        const auto single = s.Group(Mode::Single, {s.Section(0, {}), deep});
+        const auto root = s.Group(Mode::Queue, {single});
+        if (repeat) s.rows.back().repeat.total = 2;
+        else s.containers.back().queueLoop.total = 2;
+        auto request = s.Start(root);
+        TreePlan whole, sliced;
+        ASSERT_EQ(VN_OK, LocateAt(s.Read(), request, {}, whole));
+        ASSERT_EQ(1u, whole.leaves.size());
+
+        request.service.work = 1;
+        auto before = s.nodeReads;
+        ASSERT_EQ(VN_OK, LocateAt(s.Read(), request, {}, sliced));
+        for (int i = 0; i < 1000 && sliced.moreWork; ++i) {
+            // Mounting the finished tree reads all of it.
+            if (sliced.instances.empty()) EXPECT_LE(s.nodeReads - before, 2u);
+            before = s.nodeReads;
+            ASSERT_EQ(VN_OK, Advance(s.Read(), sliced, request.service, {}, sliced));
+        }
+        ASSERT_FALSE(sliced.moreWork);
+        ASSERT_EQ(1u, sliced.leaves.size());
+        EXPECT_EQ(whole.leaves.front().need.leaf.sound, sliced.leaves.front().need.leaf.sound);
+        EXPECT_EQ(whole.leaves.front().need.required.first, sliced.leaves.front().need.required.first);
+        ASSERT_EQ(whole.selections.size(), sliced.selections.size());
+        for (std::size_t i = 0; i < whole.selections.size(); ++i)
+            EXPECT_EQ(whole.selections[i].row, sliced.selections[i].row);
+    }
+}
+
 TEST(MusicLocate, RandomExitRespectsResetsBetweenTheDrawAndTheHandoff) {
     for (auto discipline : {harken::RandomDisciplineV1::Draw, harken::RandomDisciplineV1::Rotation}) {
         Score s;

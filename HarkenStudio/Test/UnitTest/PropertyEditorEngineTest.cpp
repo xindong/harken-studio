@@ -1,4 +1,6 @@
 #include "Core/ActionManager.h"
+#include "Core/ActionStepEditing.h"
+#include "Core/Components/VAction.h"
 #include "Core/ConversionEditing.h"
 #include "Core/FieldGroupProjectAdapter.h"
 #include "Widgets/Inspector/InspectorCustomizationBootstrap.h"
@@ -8,6 +10,7 @@
 #include "Widgets/Inspector/PropertyEditorEngine.h"
 #include "Widgets/Inspector/ProjectItemInspectorRows.h"
 #include "Widgets/Common/ParameterBinding.h"
+#include "Widgets/Common/ParameterControlHost.h"
 #include "Widgets/Common/ParameterPresenter.h"
 #include "Widgets/Common/ParameterSlider.h"
 #include "Widgets/Common/TableWidget.h"
@@ -34,8 +37,10 @@
 #include <QLayout>
 #include <QLineEdit>
 #include <QMenu>
+#include <QMouseEvent>
 #include <QPlainTextEdit>
 #include <QScopeGuard>
+#include <QSlider>
 #include <QDoubleSpinBox>
 #include <QTemporaryDir>
 #include <QToolButton>
@@ -519,4 +524,75 @@ TEST_F(VoiceLimitInspector, SelectionEditsOneMemberAtomically)
     EXPECT_FALSE(ignoreParentHidden(*panel));
     EXPECT_FALSE(ignoreParent->isEnabled());
     EXPECT_TRUE(own->isEnabled());
+}
+
+namespace {
+
+class ActionStepsInspector : public VoiceLimitInspector
+{
+protected:
+    void SetUp() override
+    {
+        VoiceLimitInspector::SetUp();
+        if (HasFatalFailure()) return;
+        using namespace harken::studio;
+        for (auto** action : {&first, &second}) {
+            *action = manager.createItem(nullptr, "Action", ProjectItem::Type::Action);
+            ASSERT_NE(*action, nullptr);
+            (*action)->comp<VAction>()->steps.resize(1);
+        }
+        panel->setAttribute(Qt::WA_DontShowOnScreen);
+        panel->resize(480, 640);
+        panel->show();
+    }
+
+    void show(harken::studio::ProjectItem* action)
+    {
+        panel->showItemInspector(action);
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        panel->findChild<QToolButton*>(QStringLiteral("stepExpander"))->click();
+        QCoreApplication::processEvents();
+    }
+
+    void dragProbabilityToZero()
+    {
+        auto* host = panel->findChild<harken::studio::ParameterControlHost*>(QStringLiteral("stepProbabilityHost_0"));
+        ASSERT_NE(host, nullptr);
+        auto* slider = host->presenter()->slider();
+        ASSERT_NE(slider, nullptr);
+        const QPointF left(1, slider->height() / 2.0);
+        QMouseEvent press(QEvent::MouseButtonPress, left, slider->mapToGlobal(left),
+                          Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+        QCoreApplication::sendEvent(slider, &press);
+        ASSERT_TRUE(host->binding()->isEditing());
+        ASSERT_EQ(host->binding()->value(), 0.0);
+    }
+
+    bool writeProbability(const harken::studio::ProjectItem* action, int probability)
+    {
+        auto steps = action->comp<harken::studio::VAction>()->steps;
+        steps.front().probability = probability;
+        return set(action, "steps", harken::studio::ActionStepEditing::stepsToJson(steps));
+    }
+
+    static int probability(const harken::studio::ProjectItem* action)
+    {
+        return action->comp<harken::studio::VAction>()->steps.front().probability;
+    }
+};
+
+}
+
+TEST_F(ActionStepsInspector, ReplacingTheStepsDropsAnUnfinishedDrag)
+{
+    show(first);
+    dragProbabilityToZero();
+    ASSERT_TRUE(writeProbability(first, 60));
+    EXPECT_EQ(probability(first), 60);
+
+    show(first);
+    dragProbabilityToZero();
+    panel->showItemInspector(second);
+    EXPECT_EQ(probability(first), 60);
+    EXPECT_EQ(probability(second), 100);
 }

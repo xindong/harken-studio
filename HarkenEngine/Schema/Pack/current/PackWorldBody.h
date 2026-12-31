@@ -175,8 +175,9 @@ HK_PACK_OFFSET(HkPackBodyWorldActionRef, reserved, 4);
 HK_PACK_OFFSET(HkPackBodyWorldActionRef, stableId, 8);
 HK_PACK_OFFSET(HkPackBodyWorldActionRef, expectedProgramSemanticFingerprint, 24);
 
-// Play only: store (100% - play probability) in basis points. Zero always
-// plays, 10000 never plays. All other opcodes must write zero.
+// Play only: (100 - whole play percent) * HK_PACK_PLAY_PERCENT_UNIT.
+// Zero always plays, 10000 never plays. Other opcodes must write zero.
+#define HK_PACK_PLAY_PERCENT_UNIT 100u
 #define HK_PACK_PLAY_PROBABILITY_SCALE 10000u
 
 typedef struct HkPackBodyWorldActionStep {

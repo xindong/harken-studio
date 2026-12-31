@@ -148,6 +148,17 @@ bool validateCheckedStep(const QJsonValue& entry, qsizetype index, QString* erro
         if (error) *error = checkedStepError(index, QStringLiteral("has an invalid delay"));
         return false;
     }
+    if (type == VActionStep::Type::Play
+        && obj.contains(QStringLiteral("probability"))) {
+        const QJsonValue probability = obj.value(QStringLiteral("probability"));
+        if (!validFiniteNumber(probability)
+            || probability.toDouble() != std::floor(probability.toDouble())
+            || probability.toDouble() < 0.0
+            || probability.toDouble() > kMaxProbabilityPercent) {
+            if (error) *error = checkedStepError(index, QStringLiteral("has an invalid probability"));
+            return false;
+        }
+    }
     if (type == VActionStep::Type::Stop
         && obj.contains(QStringLiteral("fadeTime"))
         && !validFiniteNumber(obj.value(QStringLiteral("fadeTime")))) {
@@ -259,6 +270,11 @@ std::vector<VActionStep> stepsFromJson(const QJsonArray& value)
         step.delay = clampToDomain(obj.value(QStringLiteral("delay")).toDouble(0.0),
                                    kMaxDelayMs);
 
+        if (type == VActionStep::Type::Play)
+            step.probability = std::clamp(
+                obj.value(QStringLiteral("probability")).toInt(kMaxProbabilityPercent),
+                0, kMaxProbabilityPercent);
+
         if (type == VActionStep::Type::Stop)
             step.fadeTime = clampToDomain(
                 obj.value(QStringLiteral("fadeTime")).toDouble(0.0), kMaxFadeTimeMs);
@@ -315,6 +331,11 @@ QJsonArray stepsToJson(const std::vector<VActionStep>& steps)
         if (!step.targetGuid.isNull())
             obj[QStringLiteral("target_id")] = step.targetGuid.toString(QUuid::WithoutBraces);
         obj[QStringLiteral("delay")] = clampToDomain(step.delay, kMaxDelayMs);
+
+        if (step.type == VActionStep::Type::Play
+            && step.probability != kMaxProbabilityPercent)
+            obj[QStringLiteral("probability")] = std::clamp(
+                step.probability, 0, kMaxProbabilityPercent);
 
         if (step.type == VActionStep::Type::Stop)
             obj[QStringLiteral("fadeTime")] = clampToDomain(

@@ -431,7 +431,7 @@ inline void ToWire(const ActionStepProgramViewV1& row, HkPackBodyWorldActionStep
     wire.scope = static_cast<std::uint32_t>(row.scope);
     ToWire(row.cooldown, wire.cooldown);
     wire.valueBits = static_cast<std::uint32_t>(row.valueBits);
-    wire.playSkipBasisPoints = row.playSkipBasisPoints;
+    wire.playSkipBasisPoints = row.PlaySkipBasisPoints();
 }
 
 [[nodiscard]] inline bool FromWire(const HkPackBodyWorldActionStep& wire, ActionStepProgramViewV1& out) noexcept {
@@ -447,7 +447,9 @@ inline void ToWire(const ActionStepProgramViewV1& row, HkPackBodyWorldActionStep
     AssignPack(out.scope, wire.scope);
     if (!FromWire(wire.cooldown, out.cooldown)) return false;
     AssignPack(out.valueBits, wire.valueBits);
-    AssignPack(out.playSkipBasisPoints, wire.playSkipBasisPoints);
+    if (wire.playSkipBasisPoints > HK_PACK_PLAY_PROBABILITY_SCALE ||
+        wire.playSkipBasisPoints % HK_PACK_PLAY_PERCENT_UNIT != 0) return false;
+    out.playSkipPercent = wire.playSkipBasisPoints / HK_PACK_PLAY_PERCENT_UNIT;
     return true;
 }
 

@@ -352,7 +352,7 @@ struct ActionStepProgramViewV1 {
     ActionScopeV1 scope = ActionScopeV1::Global;
     AuthoredTimeRationalV1 cooldown{};
     std::uint32_t valueBits = 0;
-    std::uint32_t reserved0 = 0;
+    std::uint32_t playSkipBasisPoints = 0;
 };
 
 struct ActionProgramViewV1 {

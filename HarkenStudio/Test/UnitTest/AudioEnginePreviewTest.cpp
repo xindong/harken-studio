@@ -1056,6 +1056,39 @@ TEST_F(AuditionLifecycleTest, PlaybackMediaClosureExcludesControlAndQuantization
     EXPECT_EQ(media, QSet<harken::studio::types::ObjectId>{sounds[0]->runtimeId()});
 }
 
+TEST_F(AuditionLifecycleTest, PlayProbabilityIsDrawnPerAuditionAndAMissEndsNormally)
+{
+    makeLooping();
+    int failures = 0;
+    QObject::connect(&audition, &harken::studio::AuditionManager::auditionStartFailed, &audition,
+                     [&] { ++failures; });
+    const auto setProbability = [&](int probability) {
+        action->comp<harken::studio::VAction>()->steps.front().probability = probability;
+        harken::studio::ProjectManager::syncProjectToRuntime(projects.currentProject());
+        EXPECT_TRUE(serviceUntilCurrentWorldReady(engine));
+    };
+    const auto plays = [&] {
+        EXPECT_NE(audition.playItem(*action), 0u);
+        const bool heard = pump(16) > 0.0f;
+        EXPECT_EQ(audition.activeAuditionCount(), heard ? 1 : 0);
+        audition.stopAll();
+        pump(64);
+        return heard;
+    };
+    setProbability(0);
+    for (int i = 0; i < 16; ++i) EXPECT_FALSE(plays());
+    setProbability(100);
+    for (int i = 0; i < 16; ++i) EXPECT_TRUE(plays());
+    // 64 equal draws in a row are a 1 in 2^63 event.
+    setProbability(50);
+    bool hit = false;
+    bool missed = false;
+    for (int i = 0; i < 64 && !(hit && missed); ++i) (plays() ? hit : missed) = true;
+    EXPECT_TRUE(hit);
+    EXPECT_TRUE(missed);
+    EXPECT_EQ(failures, 0);
+}
+
 TEST_F(AuditionLifecycleTest, SilentScheduledTreesRemainControllableUntilTheyReallyEnd)
 {
     makeLooping();

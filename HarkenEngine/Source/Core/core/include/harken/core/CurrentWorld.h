@@ -412,7 +412,12 @@ struct ActionStepProgramViewV1 {
     ActionScopeV1 scope = ActionScopeV1::Global;
     AuthoredTimeRationalV1 cooldown{};
     std::uint32_t valueBits = 0;
-    std::uint32_t playSkipBasisPoints = 0;
+    std::uint32_t playSkipPercent = 0;
+
+    // Pack bytes and semantic fingerprints keep their original scale.
+    constexpr std::uint32_t PlaySkipBasisPoints() const noexcept {
+        return playSkipPercent <= 100u ? playSkipPercent * HK_PACK_PLAY_PERCENT_UNIT : UINT32_MAX;
+    }
 };
 
 struct ActionProgramViewV1 {

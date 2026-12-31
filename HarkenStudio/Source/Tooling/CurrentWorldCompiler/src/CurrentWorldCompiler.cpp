@@ -1329,7 +1329,8 @@ CompileResultV1 CompileCurrentWorldV1(
                 step.target.expectedProgramSemanticFingerprint =
                     target->programSemanticFingerprint;
                 if (source.opcode == harken::studio::build::ActionOpcodeV1::Play) {
-                    if (!CanonicalActionTime(source.delayMilliseconds, 60000.0f,
+                    if (source.playProbabilityPercent > 100 ||
+                        !CanonicalActionTime(source.delayMilliseconds, 60000.0f,
                                              1000000.0, &step.delay) ||
                         !CanonicalActionTime(source.cooldownSeconds, 60.0f,
                                              1000000000.0, &step.cooldown) ||
@@ -1339,6 +1340,8 @@ CompileResultV1 CompileCurrentWorldV1(
                         result.relatedStableId = authored.actionStableId;
                         return result;
                     }
+                    step.playSkipBasisPoints = (100 - source.playProbabilityPercent) *
+                        (HK_PACK_PLAY_PROBABILITY_SCALE / 100);
                     step.quantizeTiming = source.quantizeTiming;
                     if (source.quantizeTiming !=
                         harken::studio::build::ActionQuantizeTimingV1::Immediate) {
