@@ -82,7 +82,7 @@ void ExpectPublicationRecord(const harken::ActionDeferredRecord& expected,
     EXPECT_EQ(expected.step.ifSilent, actual.step.ifSilent);
     EXPECT_EQ(expected.step.scope, actual.step.scope);
     EXPECT_EQ(expected.step.valueBits, actual.step.valueBits);
-    EXPECT_EQ(expected.step.reserved0, actual.step.reserved0);
+    EXPECT_EQ(expected.step.playSkipBasisPoints, actual.step.playSkipBasisPoints);
     EXPECT_EQ(expected.targetPackLease.handle, actual.targetPackLease.handle);
     EXPECT_EQ(expected.targetPackLease.packStableId, actual.targetPackLease.packStableId);
     EXPECT_EQ(expected.targetPackLease.contentRevision, actual.targetPackLease.contentRevision);

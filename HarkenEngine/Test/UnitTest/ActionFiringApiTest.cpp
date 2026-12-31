@@ -18873,6 +18873,114 @@ TEST(ActionFiringApi,
     EXPECT_LT(engine->timelinePool.WindowEndFrame(), secondRow->startFrame);
 }
 
+TEST(ActionFiringApi, PlayProbabilityIsIndependentPerStepAndRepeatablePerSeed) {
+    std::array<std::uint32_t, 16> outcomes{};
+    for (int pass = 0; pass != 2; ++pass) {
+        (void)Vn_Term();
+        auto config = harkentest::MakeNullConfig(4, 256, 48000);
+        config.randomSeed = 731;
+        harkentest::EngineSession session(config);
+        ASSERT_EQ(VN_OK, session.InitResult());
+        auto& engine = *session.Engine();
+        std::vector<float> samples(256, 0.25f);
+        const auto pcm = harkentest::MonoDesc(samples, 48000);
+        ASSERT_EQ(VN_OK, Vn_RegisterPCM(CanonicalActionWorld::kFirstSound, &pcm));
+        CanonicalActionWorld image(engine.registry.Lookup(CanonicalActionWorld::kFirstSound).contentRevision);
+        image.MakeImmediateSoundPlayAction();
+        auto& action = image.actions[9];
+        auto* steps = &image.steps[11];
+        for (std::uint32_t i = 1; i < 4; ++i) {
+            steps[i] = steps[0];
+            steps[i].authoredEventIndex = i;
+        }
+        steps[0].playSkipBasisPoints = 10000;
+        steps[1].playSkipBasisPoints = steps[2].playSkipBasisPoints = 5000;
+        action.stepCount = action.expandedStepOccurrenceCount = 4;
+        image.world.capacity.maxActionStepsPerDefinition = 4;
+        image.world.capacity.maxActionExpandedWork = 4;
+        image.world.capacity.maxActionStepsTotal += 3;
+        action.programSemanticFingerprint = harken::ComputeActionProgramFingerprintV1(action);
+        image.world.identity.runtimeSemanticFingerprint = harken::ComputeCurrentWorldFingerprintV4(image.world);
+        ASSERT_EQ(harken::WorldInstallStatus::Ok, harken::InstallContainerWorldV1(engine, image.world).status);
+
+        auto desc = ValidPostDesc();
+        desc.actionId = action.actionStableId;
+        for (auto& expected : outcomes) {
+            VnActionFiringHandle firing = 0;
+            ASSERT_EQ(VN_OK, Vn_PostAction(&desc, &firing));
+            std::uint32_t mask = 0;
+            for (std::uint32_t i = 0; i < 4; ++i) {
+                VnActionStepResult step{};
+                step.structSize = sizeof(step);
+                ASSERT_EQ(VN_OK, Vn_QueryActionStep(firing, i, &step));
+                ASSERT_EQ(VN_OK, step.result);
+                if (step.state == VN_ACTION_STEP_ACTIVE) {
+                    EXPECT_NE(0u, step.producedPlayableInstance);
+                    mask |= 1u << i;
+                } else {
+                    EXPECT_EQ(VN_ACTION_STEP_SUPPRESSED, step.state);
+                    EXPECT_EQ(0u, step.producedPlayableInstance);
+                }
+            }
+            EXPECT_EQ(8u, mask & 9u);
+            if (!pass) expected = mask;
+            else EXPECT_EQ(expected, mask);
+            for (int block = 0; block < 16; ++block) {
+                engine.nullBackend.Pump(1);
+                ASSERT_EQ(VN_OK, Vn_Update());
+            }
+            ASSERT_EQ(VN_OK, Vn_ReleaseActionFiring(firing));
+        }
+    }
+    EXPECT_NE(outcomes.end(), std::find(outcomes.begin(), outcomes.end(), 10u));
+    EXPECT_NE(outcomes.end(), std::find(outcomes.begin(), outcomes.end(), 12u));
+}
+
+TEST(ActionFiringApi, DelayedPlayProbabilityMissSettlesOnlyWhenMaterialized) {
+    (void)Vn_Term();
+    harkentest::EngineSession session(harkentest::MakeNullConfig(2, 256, 48000));
+    ASSERT_EQ(VN_OK, session.InitResult());
+    auto& engine = *session.Engine();
+    std::vector<float> samples(1024, 0.25f);
+    const auto pcm = harkentest::MonoDesc(samples, 48000);
+    ASSERT_EQ(VN_OK, Vn_RegisterPCM(CanonicalActionWorld::kFirstSound, &pcm));
+    CanonicalActionWorld image(engine.registry.Lookup(CanonicalActionWorld::kFirstSound).contentRevision);
+    image.MakeDelayedSoundPlayAction(DelayNanosecondsForTargetFrame(engine, engine.timelinePool.WindowEndFrame()));
+    auto& action = image.actions[9];
+    auto& step = image.steps[13];
+    const auto original = action.programSemanticFingerprint;
+    const auto install = [&] {
+        action.programSemanticFingerprint = harken::ComputeActionProgramFingerprintV1(action);
+        image.world.identity.runtimeSemanticFingerprint = harken::ComputeCurrentWorldFingerprintV4(image.world);
+        return harken::InstallContainerWorldV1(engine, image.world).status;
+    };
+    step.playSkipBasisPoints = 10001;
+    EXPECT_EQ(harken::WorldInstallStatus::InvalidWorld, install());
+    step.playSkipBasisPoints = 10000;
+    ASSERT_EQ(harken::WorldInstallStatus::Ok, install());
+    EXPECT_NE(original, action.programSemanticFingerprint);
+
+    auto desc = ValidPostDesc();
+    desc.actionId = action.actionStableId;
+    VnActionFiringHandle firing = 0;
+    ASSERT_EQ(VN_OK, Vn_PostAction(&desc, &firing));
+    VnActionStepResult result{};
+    result.structSize = sizeof(result);
+    ASSERT_EQ(VN_OK, Vn_QueryActionStep(firing, 0, &result));
+    EXPECT_EQ(VN_ACTION_STEP_AWAITING_MATERIALIZATION, result.state);
+    DrainActionDeferred(&engine);
+    ASSERT_EQ(VN_OK, Vn_QueryActionStep(firing, 0, &result));
+    EXPECT_EQ(VN_ACTION_STEP_SUPPRESSED, result.state);
+    EXPECT_EQ(VN_OK, result.result);
+    EXPECT_EQ(0u, result.producedPlayableInstance);
+    EXPECT_EQ(0u, engine.playableInstances.LiveCount());
+    VnActionFiringInfo info{};
+    info.structSize = sizeof(info);
+    ASSERT_EQ(VN_OK, Vn_QueryActionFiring(firing, &info));
+    EXPECT_EQ(VN_ACTION_OUTCOME_SUCCEEDED, info.outcome);
+    EXPECT_EQ(VN_OK, Vn_ReleaseActionFiring(firing));
+}
+
 TEST(ActionFiringApi, GlobalCooldownSuppressesUntilItsExclusiveEndFrame) {
     (void)Vn_Term();
     harkentest::EngineSession session(
