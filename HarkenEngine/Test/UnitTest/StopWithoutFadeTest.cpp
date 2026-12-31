@@ -73,7 +73,8 @@ TEST_P(StopWithoutFade, EndsSoonAndWithoutAClick) {
     const auto end = static_cast<std::size_t>(std::find_if(host.pcm.begin() + start, host.pcm.end(), silent) - host.pcm.begin());
     ASSERT_GT(end, start + ramp);
     ASSERT_LT(end, host.pcm.size());
-    if (way == Way::LaterStep) EXPECT_NEAR(start + frame(1.5) + ramp, end, block + 1);
+    // The step counts from the planned start, four blocks after the post. A stream may begin later than that.
+    if (way == Way::LaterStep) EXPECT_NEAR(4 * block + frame(1.5) + ramp, end, block);
     else if (way == Way::StepAtBeat) EXPECT_NEAR(start + frame(1) + ramp, end, 1);
     else EXPECT_LE(end, before + ramp + 4 * block);
     EXPECT_TRUE(std::all_of(host.pcm.begin() + end, host.pcm.end(), silent));
