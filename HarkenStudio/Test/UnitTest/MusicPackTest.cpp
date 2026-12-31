@@ -5,6 +5,7 @@
 #include "AssetPipeline/AssetImporter.h"
 #include "AssetPipeline/AssetRegistry.h"
 #include "AssetPipeline/PathUtils.h"
+#include "ActionStepEditing.h"
 #include "AudioEngine.h"
 #include "AuditionManager.h"
 #include "Components/VAction.h"
@@ -625,6 +626,32 @@ TEST_F(MusicPackTest, AnActionMayOnlyReset)
     const auto result = exportPacks();
     ASSERT_TRUE(result.success) << result.error.toStdString();
     expectPlays(action, {}, {{first, 0, 0, 0.2}, {first, 1, 0, 1.2}}, 2);
+}
+
+// No setting has to be changed for this. The game can still set the Variable as well.
+TEST_F(MusicPackTest, AnActionSetsAVariableInTheGameAsInAnAudition)
+{
+    auto* mood = create(nullptr, "Mood", Type::Variable);
+    auto* music = create(nullptr, "Music", Type::Container);
+    auto* calm = queue(music, "Calm", 0);
+    auto* rest = phrase(calm, "Rest", 0, 4, 0);
+    auto* tense = queue(music, "Tense", 0);
+    auto* chase = phrase(tense, "Chase", 0, 4, 0);
+    match(music, mood, {calm, tense}, true);
+    rules(music, {rule(TransitionEndpoint::any(), TransitionEndpoint::any(), TransitionExitAt::NextBar)});
+    auto* action = play(music);
+    ASSERT_TRUE(exportPacks().success);
+    VActionStep change;
+    change.type = VActionStep::Type::SetVariable;
+    change.targetGuid = mood->guid();
+    change.scope = VariableScope::Global;
+    change.value = 1;
+    auto steps = action->comp<VAction>()->steps;
+    steps.insert(steps.begin(), change);
+    ASSERT_TRUE(set(action, "steps", ActionStepEditing::stepsToJson(steps)).success);
+    const auto result = exportPacks();
+    ASSERT_TRUE(result.success) << result.error.toStdString();
+    expectPlays(action, {{0.7, mood, 0}}, {{chase, 0, 0, 2}, {rest, 2, 0, 6}}, 5);
 }
 
 TEST_F(MusicPackTest, WhatTheEngineCannotPlayFailsAloneAndIsNamed)

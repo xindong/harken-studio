@@ -26,6 +26,7 @@
 #include "RuntimeCapabilityMatrix.h"
 #include "SoundSourceEditing.h"
 #include "SoundSourceSemantics.h"
+#include "VariableConsumerSemantics.h"
 #include "AssetPipeline/PathUtils.h"
 #include "AssetPipeline/WaveformCache.h"
 
@@ -34,6 +35,7 @@
 #include "Core/Build/PackagingBridge.h"
 
 #include <harken_pack/RuntimeMediaImage.h>
+#include <harken_project_schema/VariableContract.h>
 #include <harken_studio_build/MusicProgram.h>
 #include <harken_studio_build/WorldCodec.h>
 #include <harken_studio_build/MediaContentRevision.h>
@@ -635,8 +637,9 @@ bool validateVariableDeclarationForExport(const ProjectItem* item,
     return true;
 }
 
-bool overlayWritersFor(const ProjectItem* item, std::uint8_t* writers,
-                       QString* error)
+// An Action that sets the Variable is allowed to do so, as in an audition.
+bool overlayWritersFor(const ProjectData& project, const ProjectItem* item,
+                       std::uint8_t* writers, QString* error)
 {
     if (!validateVariableDeclarationForExport(item, error))
         return false;
@@ -646,6 +649,11 @@ bool overlayWritersFor(const ProjectItem* item, std::uint8_t* writers,
         return false;
     }
     *writers = item->comp<VVariable>()->writers;
+    const auto consumers = VariableConsumerSemantics::consumersOf(&project, item->guid());
+    if (std::any_of(consumers.begin(), consumers.end(), [](const auto& consumer) {
+            return consumer.kind == VariableConsumerKind::ActionSetVariable;
+        }))
+        *writers |= project_schema::VariableWriterAction;
     return true;
 }
 
@@ -774,7 +782,7 @@ bool encodeVariablePolicyOverlay(
             return false;
         }
         std::uint8_t writers = 1;
-        if (!overlayWritersFor(item, &writers, error))
+        if (!overlayWritersFor(project, item, &writers, error))
             return false;
         auto anchors = discreteAnchorsFor(item);
         const std::int32_t* pointer =
