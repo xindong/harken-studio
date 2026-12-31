@@ -1552,6 +1552,8 @@ CompileResultV1 CompileCurrentWorldV1(
                     !std::isfinite(source.value) ||
                     source.value < variable->rangeMin ||
                     source.value > variable->rangeMax ||
+                    !CanonicalActionTime(source.delayMilliseconds, 60000.0f,
+                                         1000000.0, &step.delay) ||
                     (variable->kind == harken::studio::build::VariableKindV1::Step &&
                      (source.value < -16777216.0f ||
                       source.value > 16777216.0f ||

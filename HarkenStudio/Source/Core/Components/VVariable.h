@@ -32,7 +32,7 @@ public:
     float rangeMin = 0.0f;
     float rangeMax = 100.0f;
     float defaultValue = 0.0f;
-    std::uint8_t writers = 1;
+    std::uint8_t writers = 3; // the game and Actions
     QString unit;
     std::int32_t precision = 0;
     std::uint8_t displayScale = 0;
@@ -70,7 +70,7 @@ public:
         rangeMax = n.rangeMax;
         defaultValue = n.defaultValue;
         if (writers < 1 || writers > 3)
-            writers = 1;
+            writers = 3;
     }
 
     bool setKindAndRange(VariableKind newKind, float minimum, float maximum)
@@ -110,7 +110,7 @@ inline const PropertySchema& VVariable::schema()
               return var->setKindAndRange(static_cast<VariableKind>(raw), var->rangeMin, var->rangeMax);
           } },
         { .field="writers", .type=PropType::Int, .label="Writers", .section=PropertySection::Status,
-          .min=1, .max=3, .def=1, .flags={ .advanced=true },
+          .min=1, .max=3, .def=3, .flags={ .advanced=true },
           .get=[](const harken::studio::IComponent* c){
               return QVariant(static_cast<int>(static_cast<const VVariable*>(c)->writers));
           },
@@ -121,7 +121,7 @@ inline const PropertySchema& VVariable::schema()
               return true;
           },
           .serializeWhen=[](const harken::studio::IComponent* c){
-              return static_cast<const VVariable*>(c)->writers != 1;
+              return static_cast<const VVariable*>(c)->writers != 3;
           } },
         { .field="unit", .type=PropType::String, .label="Unit", .section=PropertySection::Status,
           .flags={ .advanced=true },
