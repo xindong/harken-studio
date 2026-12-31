@@ -3291,7 +3291,7 @@ WorldInstallStatus ValidateCurrentWorldImpl(
                 world, playableproperties::ContentPropertyKindV1::Layer,
                 ancestor.layerStableId);
             if (layer == nullptr) {
-                if (IsPartitionLocal(scope)) continue;
+                if (IsPartitionLocal(scope) || CarriesLayerSettings(row, replayVintage)) continue;
                 return WorldInstallStatus::InvalidWorld;
             }
             if (layer->programSemanticFingerprint !=

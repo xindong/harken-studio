@@ -267,17 +267,10 @@ static VnResult BindingFacts(const VnPackInspectDescV1 &request,
         edge.prerequisitePackStableId != init.packStableId)
       return VN_CONTENT_NOT_LOADED;
     linked = true;
-    const auto &bus = init.busDefinitionSnapshotHeader;
     if ((edge.expectedPrerequisiteContentRevision &&
          edge.expectedPrerequisiteContentRevision !=
              init.requirement.packContentRevision) ||
-        (edge.expectedBusContentGeneration &&
-         edge.expectedBusContentGeneration != bus.contentGeneration) ||
-        (edge.expectedPublishedBusFingerprint &&
-         edge.expectedPublishedBusFingerprint != bus.publishedBusFingerprint) ||
-        (edge.expectedCompileTargetProfileFingerprint &&
-         edge.expectedCompileTargetProfileFingerprint !=
-             bus.compileTargetProfileFingerprint))
+        !harken::MeetsBusExpectation(edge, init.busDefinitionSnapshotHeader))
       return VN_PACK_STALE_REVISION;
   }
   if (!linked)

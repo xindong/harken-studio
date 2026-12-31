@@ -276,6 +276,11 @@ void PackBuildState::deriveInputs(const QSet<QString>* successfulPaths)
             globals.insert(objectIdString(item->runtimeId()), fingerprint);
             objects.insert(item->runtimeId());
         }
+        const auto* mix = item->type == ProjectItem::Type::Layer ? item->comp<VMixNode>() : nullptr;
+        if (mix && !mix->bindings.isEmpty()) {
+            globals.insert(objectIdString(item->runtimeId()), mix->bindings.toJson());
+            objects.insert(item->runtimeId());
+        }
         for (const auto& child : item->children()) self(self, child.get());
     };
     if (!successfulPaths) {

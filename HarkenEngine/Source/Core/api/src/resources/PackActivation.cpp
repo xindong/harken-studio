@@ -446,6 +446,9 @@ void ReportCanonicalMediaConflict(Engine& engine, const PackCanonicalImage& cand
     }
 }
 
+VnResult ValidateCanonicalSetReferences(const PackComposition::PublishedView& next,
+    const PackComposition::PublishedView* previous) noexcept;
+
 VnResult PrepareCanonicalOwners(
     Engine& engine, std::vector<PackComposition::CandidateOwner> owners,
     const PackCanonicalImage* catalog, VnPackHandle initHandle,
@@ -499,6 +502,10 @@ VnResult PrepareCanonicalOwners(
         const auto* next = prepared.composition.Published();
         if (next == nullptr) {
             return VN_OK;
+        }
+        if (next->initHandle != 0) {
+            const auto references = ValidateCanonicalSetReferences(*next, engine.packComposition.Published());
+            if (references != VN_OK) return references;
         }
         const auto timing = music::ValidateMusicTiming(*next, engine.config.mixRate.SampleRate());
         if (timing != VN_OK) return timing;
@@ -912,17 +919,9 @@ VnResult ValidateCanonicalSetClosure(
                 return VN_PACK_STALE_REVISION;
             }
             if (provider->image.packKind == HK_PACK_KIND_INIT &&
-                provider->image.hasBusDefinitionSnapshot) {
-                const auto& header = provider->image.busDefinitionSnapshotHeader;
-                if ((edge.expectedBusContentGeneration != 0 &&
-                     edge.expectedBusContentGeneration != header.contentGeneration) ||
-                    (edge.expectedPublishedBusFingerprint != 0 &&
-                     edge.expectedPublishedBusFingerprint != header.publishedBusFingerprint) ||
-                    (edge.expectedCompileTargetProfileFingerprint != 0 &&
-                     edge.expectedCompileTargetProfileFingerprint !=
-                         header.compileTargetProfileFingerprint)) {
-                    return VN_PACK_STALE_REVISION;
-                }
+                provider->image.hasBusDefinitionSnapshot &&
+                !MeetsBusExpectation(edge, provider->image.busDefinitionSnapshotHeader)) {
+                return VN_PACK_STALE_REVISION;
             }
             ++pending[i];
         }
@@ -3197,9 +3196,6 @@ VnResult PrepareCanonicalSetActivation(Engine& engine,
         out->preserveInit ? PackVariablePublicationReason::ContentMutation : PackVariablePublicationReason::InitPublication,
         &out->publication, &bindings, &ledger, budget);
     if (published != VN_OK) { return published; }
-    const auto* next = out->publication.composition.Published();
-    const auto references = ValidateCanonicalSetReferences(*next, previous);
-    if (references != VN_OK) { return references; }
     if (out->preserveInit) {
         out->ownerSlot = UINT32_MAX;
         std::vector<VnPackHandle> nextHandles;
