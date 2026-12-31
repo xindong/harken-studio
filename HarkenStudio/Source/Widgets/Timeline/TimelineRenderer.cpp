@@ -118,20 +118,18 @@ void drawWaveform(QPainter& painter,
                   const TimelineClipItem& item,
                   const TimelineStyleView& style)
 {
-    if (!item.waveform || !item.waveform->isValid() || item.rect.width() < 8
+    if (!item.waveform || item.rect.width() < 8
         || item.waveformRect.isEmpty())
         return;
     painter.save();
     painter.setClipRect(item.waveformViewport.intersected(item.rect), Qt::IntersectClip);
     WaveformRenderOptions options;
     options.sourceView = item.waveformView;
-    options.startFrame = item.waveformStartFrame;
-    options.frameCount = item.waveformFrameCount;
-    options.sampleCurve = true;
     options.amplitudeExponent = style.waveformExponent;
     if (item.objectColor.isValid())
         options.accentColor = item.objectColor;
-    WaveformRenderer::render(painter, item.waveformRect, *item.waveform, style.waveform, options);
+    WaveformRenderer::render(painter, item.waveformRect, *item.waveform,
+                             item.waveformStartFrame, item.waveformFrameCount, style.waveform, options);
     painter.restore();
 }
 

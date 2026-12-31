@@ -6,6 +6,7 @@
 #include "AssetPipeline/SourceFileSystem.h"
 #include "AssetPipeline/SourceFileState.h"
 #include "AssetPipeline/WaveformCache.h"
+#include "ProjectManager.h"
 
 #include <gtest/gtest.h>
 
@@ -78,16 +79,12 @@ TEST(MediaPoolRefreshTest, SharedWaveformsRefreshAfterSourceAndCacheChanges)
     ASSERT_TRUE(dir.isValid());
     const QString path = dir.filePath(QStringLiteral("shared.wav"));
     writeWav(path, 480, 0.2f);
-    ASSERT_TRUE(WaveformCache::generate(path, 128));
+    ASSERT_TRUE(WaveformCache::generate(path));
     const auto original = WaveformCache::loadShared(path);
     ASSERT_NE(original, nullptr);
     ASSERT_TRUE(original->isValid());
-    EXPECT_FLOAT_EQ(original->peaks[1], 0.2f);
-    ASSERT_TRUE(WaveformCache::generate(path, 64));
-    const auto rebuilt = WaveformCache::loadShared(path);
-    ASSERT_NE(rebuilt, nullptr);
-    EXPECT_EQ(rebuilt->numPeaks, 64u);
-    EXPECT_EQ(original->numPeaks, 128u);
+    EXPECT_FLOAT_EQ(original->levels.front().peaks[0].high, 0.2f);
+    EXPECT_EQ(WaveformCache::loadShared(path), original);
 
     const QDateTime changedTime = QFileInfo(path).lastModified().addSecs(1);
     writeWav(path, 480, 0.6f);
@@ -95,11 +92,11 @@ TEST(MediaPoolRefreshTest, SharedWaveformsRefreshAfterSourceAndCacheChanges)
     ASSERT_TRUE(audio.open(QIODevice::ReadWrite));
     ASSERT_TRUE(audio.setFileTime(changedTime, QFileDevice::FileModificationTime));
     audio.close();
-    ASSERT_TRUE(WaveformCache::generate(path, 128));
+    ASSERT_TRUE(WaveformCache::generate(path));
     const auto updated = WaveformCache::loadShared(path);
     ASSERT_NE(updated, nullptr);
-    EXPECT_FLOAT_EQ(updated->peaks[1], 0.6f);
-    EXPECT_FLOAT_EQ(original->peaks[1], 0.2f);
+    EXPECT_FLOAT_EQ(updated->levels.front().peaks[0].high, 0.6f);
+    EXPECT_FLOAT_EQ(original->levels.front().peaks[0].high, 0.2f);
 }
 
 TEST(MediaPoolRefreshTest, CapturedWaveformsShareCacheAndRejectStaleContentWithUnchangedMetadata)
@@ -122,12 +119,14 @@ TEST(MediaPoolRefreshTest, CapturedWaveformsShareCacheAndRejectStaleContentWithU
             && file.setFileTime(sourceTime, QFileDevice::FileModificationTime);
     };
     ASSERT_TRUE(capture());
-    ASSERT_TRUE(WaveformCache::generate(path, 128));
-    WaveformPeakData midSide;
-    ASSERT_TRUE(WaveformCache::generateMidSide(path, midSide));
+    ASSERT_TRUE(WaveformCache::generate(path));
     const auto original = WaveformCache::loadShared(path);
     ASSERT_NE(original, nullptr);
     const auto cacheTime = QFileInfo(WaveformCache::cachePath(path)).lastModified();
+    QFile originalCacheFile(WaveformCache::cachePath(path));
+    ASSERT_TRUE(originalCacheFile.open(QIODevice::ReadOnly));
+    const QByteArray originalCache = originalCacheFile.readAll();
+    originalCacheFile.close();
     QByteArray bytes;
     QByteArray waveformState = packFileState(WaveformCache::cachePath(path));
     ASSERT_TRUE(WaveformCache::readForBuild(captured, path,
@@ -151,15 +150,13 @@ TEST(MediaPoolRefreshTest, CapturedWaveformsShareCacheAndRejectStaleContentWithU
     EXPECT_NE(bytes, originalBytes);
     const auto updated = WaveformCache::loadShared(path);
     ASSERT_NE(updated, nullptr);
-    EXPECT_EQ(updated->numPeaks, original->numPeaks);
-    EXPECT_TRUE(updated->hasMidSideData());
-    EXPECT_FLOAT_EQ(updated->peaks[1], 0.6f);
-    EXPECT_FLOAT_EQ(original->peaks[1], 0.2f);
+    EXPECT_FLOAT_EQ(updated->levels.front().peaks[0].high, 0.6f);
+    EXPECT_FLOAT_EQ(original->levels.front().peaks[0].high, 0.2f);
 
     QFile cache(WaveformCache::cachePath(path));
     const auto changedCacheTime = QFileInfo(cache).lastModified().addSecs(1);
     ASSERT_TRUE(cache.open(QIODevice::WriteOnly));
-    ASSERT_EQ(cache.write(originalBytes), originalBytes.size());
+    ASSERT_EQ(cache.write(originalCache), originalCache.size());
     ASSERT_TRUE(cache.flush());
     ASSERT_TRUE(cache.setFileTime(changedCacheTime, QFileDevice::FileModificationTime));
     cache.close();
@@ -167,7 +164,7 @@ TEST(MediaPoolRefreshTest, CapturedWaveformsShareCacheAndRejectStaleContentWithU
     ASSERT_TRUE(WaveformCache::readForBuild(captured, path, updatedHash, bytes, waveformState));
     EXPECT_EQ(bytes, updatedBytes);
     ASSERT_TRUE(cache.open(QIODevice::ReadOnly));
-    EXPECT_EQ(cache.readAll(), bytes);
+    EXPECT_NE(cache.readAll(), originalCache);
 }
 
 TEST(MediaPoolRefreshTest, CacheRemovalInvalidatesPendingWaveformPublication)
@@ -246,7 +243,7 @@ TEST(MediaPoolRefreshTest, SourceChangesInvalidateQueuedReadsAndResumeDeferredWa
         pool->setMaxThreadCount(threadCount);
     });
     started.acquire();
-    auto queued = WaveformCache::generateAsync(path, 64);
+    auto queued = WaveformCache::generateAsync(path);
     {
         media.beginSourceFileChange();
         const auto finishChange = qScopeGuard([&] { media.endSourceFileChange(); });
@@ -258,6 +255,54 @@ TEST(MediaPoolRefreshTest, SourceChangesInvalidateQueuedReadsAndResumeDeferredWa
     pool->waitForDone();
     const auto resumed = WaveformCache::loadShared(path);
     ASSERT_NE(resumed, nullptr);
-    EXPECT_FLOAT_EQ(resumed->peaks[1], 0.7f);
+    EXPECT_FLOAT_EQ(resumed->levels.front().peaks[0].high, 0.7f);
     EXPECT_EQ(AssetImporter::computeContentHash(path), AssetImporter::computeContentHash(replacement));
+}
+
+TEST(MediaPoolRefreshTest, TouchingAFileIsNotReportedAsAChange)
+{
+    using namespace harken::studio;
+    QTemporaryDir dir;
+    ASSERT_TRUE(dir.isValid());
+    auto& registry = AssetRegistry::instance();
+    MediaPool::instance();
+    registry.clear();
+    registry.setProjectRoot(dir.path());
+    const auto clearRegistry = qScopeGuard([&] {
+        QThreadPool::globalInstance()->waitForDone();
+        registry.clear();
+    });
+    const QString path = QDir(PathUtils::getAudioSourcesDir(dir.path())).filePath(QStringLiteral("touched.wav"));
+    writeWav(path, 480, 0.1f);
+    AssetInfo asset;
+    asset.sourceID = 8701;
+    asset.relativePath = QStringLiteral("touched.wav");
+    asset.absolutePath = path;
+    asset.metadata = AssetImporter().analyzeFile(path);
+    asset.contentHash = AssetImporter::computeContentHash(path);
+    ASSERT_TRUE(registry.registerAsset(asset, false));
+
+    int changes = 0;
+    const auto connection = QObject::connect(&registry, &AssetRegistry::assetModified,
+        [&](uint32_t sourceID) { changes += sourceID == asset.sourceID; });
+    const auto disconnect = qScopeGuard([&] { QObject::disconnect(connection); });
+    auto& manager = ProjectManager::instance();
+    {
+        QFile file(path);
+        ASSERT_TRUE(file.open(QIODevice::ReadWrite));
+        ASSERT_TRUE(file.setFileTime(QDateTime::currentDateTime().addSecs(5), QFileDevice::FileModificationTime));
+    }
+    emit manager.externalFilesModified({path});
+    EXPECT_EQ(changes, 0);
+
+    writeWav(path, 480, 0.6f);
+    emit manager.externalFilesModified({path});
+    EXPECT_EQ(changes, 1);
+
+    ASSERT_TRUE(QFile::rename(path, path + QStringLiteral(".away")));
+    emit manager.externalFilesRemoved({path});
+    EXPECT_EQ(changes, 2);
+    ASSERT_TRUE(QFile::rename(path + QStringLiteral(".away"), path));
+    emit manager.externalFilesAdded({path});
+    EXPECT_EQ(changes, 3);
 }

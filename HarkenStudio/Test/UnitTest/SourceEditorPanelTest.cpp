@@ -87,29 +87,22 @@ TEST(SourceEditorPanelTest, WaveformDetailReadsOnlyRequestedFramesAndPreservesCh
         samples.push_back(0.125f);
     }
     writeWavF32(path, samples, 3, 48000);
-    auto detail = harken::studio::WaveformCache::readRange(path, 7, 9, 3);
-    ASSERT_TRUE(detail.isValid());
-    EXPECT_EQ(detail.numChannels, 3u);
-    EXPECT_EQ(detail.numPeaks, 3u);
-    EXPECT_EQ(detail.samplesPerPeak, 3u);
-    EXPECT_FLOAT_EQ(detail.peaks[0], 7.0f / 20);
-    EXPECT_FLOAT_EQ(detail.peaks[1], 9.0f / 20);
-    EXPECT_FLOAT_EQ(detail.peaks[6], -9.0f / 20);
-    EXPECT_FLOAT_EQ(detail.peaks[7], -7.0f / 20);
-    EXPECT_FLOAT_EQ(detail.peaks[12], 0.125f);
-    detail = harken::studio::WaveformCache::readRange(path, 17, 20, 10);
-    ASSERT_TRUE(detail.isValid());
-    EXPECT_EQ(detail.numPeaks, 3u);
-    EXPECT_EQ(detail.samplesPerPeak, 1u);
-    EXPECT_FLOAT_EQ(detail.peaks[4], 19.0f / 20);
-    EXPECT_FLOAT_EQ(detail.peaks[5], 19.0f / 20);
-    detail = harken::studio::WaveformCache::readRange(path, 0, 20, 6);
-    ASSERT_TRUE(detail.isValid());
-    EXPECT_LE(detail.numPeaks, 6u);
-    EXPECT_FLOAT_EQ(detail.peaks[(detail.numPeaks - 1) * 2 + 1], 19.0f / 20);
-    EXPECT_FALSE(harken::studio::WaveformCache::readRange(path, 20, 1, 1).isValid());
-    EXPECT_FALSE(harken::studio::WaveformCache::readRange(path, 0, 0, 1).isValid());
-    EXPECT_FALSE(harken::studio::WaveformCache::readRange(path, 0, 1, 0).isValid());
+    auto detail = harken::studio::WaveformCache::readRange(path, 7, 9, 3).level;
+    ASSERT_EQ(detail.numPeaks, 3u);
+    EXPECT_EQ(detail.framesPerPeak, 3u);
+    EXPECT_FLOAT_EQ(detail.lane(0)[0].low, 7.0f / 20);
+    EXPECT_FLOAT_EQ(detail.lane(0)[0].high, 9.0f / 20);
+    EXPECT_FLOAT_EQ(detail.lane(1)[0].low, -9.0f / 20);
+    EXPECT_FLOAT_EQ(detail.lane(1)[0].high, -7.0f / 20);
+    EXPECT_FLOAT_EQ(detail.lane(2)[0].low, 0.125f);
+    EXPECT_NEAR(detail.lane(3)[0].high, 0.125f / 3, 1e-6f);
+    detail = harken::studio::WaveformCache::readRange(path, 17, 20, 1).level;
+    ASSERT_EQ(detail.numPeaks, 3u);
+    EXPECT_FLOAT_EQ(detail.lane(0)[2].low, 19.0f / 20);
+    EXPECT_FLOAT_EQ(detail.lane(0)[2].high, 19.0f / 20);
+    EXPECT_EQ(harken::studio::WaveformCache::readRange(path, 20, 1, 1).level.numPeaks, 0u);
+    EXPECT_EQ(harken::studio::WaveformCache::readRange(path, 0, 0, 1).level.numPeaks, 0u);
+    EXPECT_EQ(harken::studio::WaveformCache::readRange(path, 0, 1, 0).level.numPeaks, 0u);
 }
 
 class SourceTrimEditorTest : public ::testing::Test

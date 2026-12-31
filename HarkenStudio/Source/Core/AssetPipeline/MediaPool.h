@@ -93,7 +93,8 @@ private:
     MediaPool(const MediaPool&) = delete;
     MediaPool& operator=(const MediaPool&) = delete;
 
-    void synchronizeSourceFiles(const QStringList& paths);
+    enum class SourceFileChange { Availability, Contents };
+    void synchronizeSourceFiles(const QStringList& paths, SourceFileChange change);
     void synchronizeSourceFilesAsync(const QStringList& paths);
     void trackSourceFileTask(const QFuture<void>& future);
     void commitSourceFile(uint32_t sourceID, const QString& absolutePath,

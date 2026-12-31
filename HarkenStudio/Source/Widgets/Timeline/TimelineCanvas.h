@@ -52,10 +52,6 @@ public:
     std::optional<TimelineSpan> previewSpan(const QUuid& clipGuid) const;
     bool snapGuideVisible() const { return snapGuideVisible_; }
     int hoveredClipIndex() const { return hoveredClip_; }
-    const WaveformPeakData* cachedWaveform(const QString& absolutePath) const
-    {
-        return waveformForPath(absolutePath);
-    }
     QMenu* createClipMenu(int laneIndex, const QUuid& guid);
     QMenu* createLaneBlankMenu(int laneIndex, int64_t position);
 
@@ -104,7 +100,7 @@ private:
     QUuid markerAt(const QPoint& point) const;
     int laneAtY(int y) const;
     const ThemeMetrics::Timeline& timelineMetrics() const;
-    const WaveformPeakData* waveformForPath(const QString& absolutePath) const;
+    std::shared_ptr<const WaveformPeakData> waveformForPath(const QString& absolutePath) const;
     QString clipTooltip(int laneIndex, int clipIndex) const;
     void selectSingle(const QUuid& guid);
     void toggleSelected(const QUuid& guid);
@@ -130,7 +126,7 @@ private:
                          bool legal);
     TimelineEditorPanel* panel_ = nullptr;
     TimelineRenderData lastRenderData_;
-    mutable QHash<QString, WaveformPeakData> waveformCache_;
+    mutable QHash<QString, std::shared_ptr<const WaveformPeakData>> waveformCache_;
     int hoveredLane_ = -1;
     int hoveredClip_ = -1;
     QString hoverTipTarget_;

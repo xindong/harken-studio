@@ -15,6 +15,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <optional>
 
 class QDialog;
@@ -50,8 +51,7 @@ public:
     int handlePosition(int handle) const;
     QPoint handleHitPoint(int handle) const;
     int playheadPosition() const;
-    bool hasWaveform() const { return peaks_.isValid(); }
-    bool hasBandData() const { return peaks_.hasBandData(); }
+    bool hasWaveform() const { return peaks_ != nullptr; }
     bool isGenerating() const { return state_ == State::Generating; }
     QSize sizeHint() const override;
     QRect waveformRect() const;
@@ -119,7 +119,6 @@ private:
     QRect channelViewportRect() const;
     QRect channelWaveformRect() const;
     void paintTimeline(QPainter& painter);
-    void requestDetail();
     void showHandleValue();
     void editHandleValue(Handle handle, int fadeIndex = -1);
     void cancelGesture();
@@ -151,7 +150,7 @@ private:
     void showFadeMenu(FadeHit target, const QPoint& position);
 
     QString path_;
-    WaveformPeakData peaks_;
+    std::shared_ptr<const WaveformPeakData> peaks_;
     std::optional<AssetInfo> asset_;
     SoundSourceDef originalSource_;
     SoundSourceDef previewSource_;
@@ -190,11 +189,6 @@ private:
     QToolButton* zoomIn_ = nullptr;
     QLabel* handleValue_ = nullptr;
     QPointer<QDialog> valueEditor_;
-    WaveformPeakData detail_;
-    uint64_t detailStart_ = 0;
-    uint64_t detailCount_ = 0;
-    QTimer detailTimer_;
-    bool detailLoading_ = false;
 };
 
 }

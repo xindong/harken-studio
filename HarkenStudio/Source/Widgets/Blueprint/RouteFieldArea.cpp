@@ -4,6 +4,7 @@
 #include "NodeContentEditor.h"
 #include "NodeContentSource.h"
 #include "Core/AssetPipeline/WaveformCache.h"
+#include "Core/AssetPipeline/WaveformDetail.h"
 #include "Core/PlatformContextService.h"
 #include "Core/ProjectManager.h"
 #include "Core/PropertyEditSession.h"
@@ -68,6 +69,10 @@ RouteFieldArea::RouteFieldArea(const QUuid& object, Place place, NodeContentFiel
     createEditor();
     refreshMetrics();
     refresh();
+    connect(&WaveformDetail::instance(), &WaveformDetail::ready, this, [this](const QString& path) {
+        if (peaks_ && peaks_->path == path)
+            update();
+    });
 }
 
 RouteFieldArea::~RouteFieldArea() = default;

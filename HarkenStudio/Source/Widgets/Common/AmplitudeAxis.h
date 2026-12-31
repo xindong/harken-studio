@@ -22,6 +22,20 @@ struct AmplitudeScale
     double positionToAmplitude(double position) const;
 };
 
+// An AmplitudeScale prepared for many samples.
+class AmplitudePositions
+{
+public:
+    explicit AmplitudePositions(const AmplitudeScale& scale);
+
+    double operator()(double amplitude) const;
+
+private:
+    double exponent_;
+    double floor_ = 0.0;
+    double perUnit_ = 0.0;
+};
+
 struct AmplitudeAxisTick
 {
     int y = 0;
