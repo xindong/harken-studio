@@ -398,8 +398,8 @@ TimelineDeferredMaterializeStatus MaterializeActionDeferredPlayOrStop(
             }
         }
         // An in-window Play waiting only for media already passed its draw.
-        if (!record.pendingMediaEntry && step.playSkipBasisPoints != 0 &&
-            SkipActionPlay(plan, ordinal, step.playSkipBasisPoints)) {
+        if (!record.pendingMediaEntry && step.playSkipPercent != 0 &&
+            SkipActionPlay(plan, ordinal, step.playSkipPercent)) {
             auto member = record;
             member.step = step;
             member.stepIndex = step.authoredEventIndex;

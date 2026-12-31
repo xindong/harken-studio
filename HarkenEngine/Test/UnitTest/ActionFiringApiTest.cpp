@@ -18893,8 +18893,8 @@ TEST(ActionFiringApi, PlayProbabilityIsIndependentPerStepAndRepeatablePerSeed) {
             steps[i] = steps[0];
             steps[i].authoredEventIndex = i;
         }
-        steps[0].playSkipBasisPoints = 10000;
-        steps[1].playSkipBasisPoints = steps[2].playSkipBasisPoints = 5000;
+        steps[0].playSkipPercent = 100;
+        steps[1].playSkipPercent = steps[2].playSkipPercent = 50;
         action.stepCount = action.expandedStepOccurrenceCount = 4;
         image.world.capacity.maxActionStepsPerDefinition = 4;
         image.world.capacity.maxActionExpandedWork = 4;
@@ -18954,9 +18954,9 @@ TEST(ActionFiringApi, DelayedPlayProbabilityMissSettlesOnlyWhenMaterialized) {
         image.world.identity.runtimeSemanticFingerprint = harken::ComputeCurrentWorldFingerprintV4(image.world);
         return harken::InstallContainerWorldV1(engine, image.world).status;
     };
-    step.playSkipBasisPoints = 10001;
+    step.playSkipPercent = 101;
     EXPECT_EQ(harken::WorldInstallStatus::InvalidWorld, install());
-    step.playSkipBasisPoints = 10000;
+    step.playSkipPercent = 100;
     ASSERT_EQ(harken::WorldInstallStatus::Ok, install());
     EXPECT_NE(original, action.programSemanticFingerprint);
 

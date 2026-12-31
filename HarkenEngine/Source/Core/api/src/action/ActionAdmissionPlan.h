@@ -104,7 +104,7 @@ bool ActionQuantizeClockFromSegment(
 bool AbandonPreparedActionCooldowns(ImmediateActionPlan& plan) noexcept;
 
 bool SkipActionPlay(const ImmediateActionPlan& plan, std::uint32_t executionOrdinal,
-                    std::uint32_t skipBasisPoints) noexcept;
+                    std::uint32_t skipPercent) noexcept;
 
 std::uint64_t DeriveImmediateActionPlayCallerSeed(
     const ImmediateActionPlan& plan,
