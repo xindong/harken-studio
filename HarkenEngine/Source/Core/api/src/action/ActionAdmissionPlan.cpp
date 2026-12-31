@@ -705,7 +705,7 @@ static VnResult PrepareExpandedActionMedia(ImmediateActionPlan& plan) noexcept t
             const auto minimum = std::count_if(members.begin(), members.end(), [&](auto i) {
                 const auto& row = steps[i];
                 return row.step->target.kind == harken::ActionTargetKindV1::Sound &&
-                    (!row.deferred || row.step->playSkipBasisPoints == 0);
+                    (!row.deferred || row.step->playSkipPercent == 0);
             });
             if (static_cast<std::size_t>(minimum) > engine.voices.Capacity()) return VN_NO_VOICE;
             group = std::make_shared<harken::DeferredSoundGroup>();
@@ -1789,9 +1789,9 @@ harken::LogicCommitSequence ActionPlanCommitSequence(
 }
 
 bool SkipActionPlay(const ImmediateActionPlan& plan, std::uint32_t executionOrdinal,
-                    std::uint32_t skipBasisPoints) noexcept {
-    if (skipBasisPoints == 0) return false;
-    if (skipBasisPoints == HK_PACK_PLAY_PROBABILITY_SCALE) return true;
+                    std::uint32_t skipPercent) noexcept {
+    if (skipPercent == 0) return false;
+    if (skipPercent == 100u) return true;
 
     // Address a single draw by occurrence. Retrying a reservation cannot
     // reroll it or consume a choice from the target container.
@@ -1803,7 +1803,7 @@ bool SkipActionPlay(const ImmediateActionPlan& plan, std::uint32_t executionOrdi
     hash.AddU64(plan.materializingDeferred ? plan.materializationSequence : plan.postDrawSequence);
     hash.AddU32(executionOrdinal);
     harken::SplitMix64 stream(hash.Finish());
-    return stream.Bounded(HK_PACK_PLAY_PROBABILITY_SCALE) < skipBasisPoints;
+    return stream.Bounded(100u) < skipPercent;
 }
 
 harken::LogicCommitSequence ResolveInitialActionPreparationSequence(ImmediateActionPlan& plan,
@@ -2122,7 +2122,7 @@ bool ExpandImmediateAction(ImmediateActionPlan* plan,
                 continue;
             }
             bool defer = ActionDelayedFrameIsFar(*plan->engine, step.deferredFrame);
-            if (!defer && SkipActionPlay(*plan, step.executionOrdinal, step.step->playSkipBasisPoints)) {
+            if (!defer && SkipActionPlay(*plan, step.executionOrdinal, step.step->playSkipPercent)) {
                 step.suppressed = true;
                 continue;
             }

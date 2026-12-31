@@ -365,6 +365,33 @@ TEST(DynamicVoice, RealAndVirtualLoopsHaveTheSameSourcePhaseAndDecodedOutputAfte
     }
 }
 
+TEST(DynamicVoice, OrdinarySoundKeepsItsAttackWhenRenderPrecedesTheFirstUpdate) {
+    for (bool encoded : {false, true}) for (bool automatic : {true, false}) {
+        SCOPED_TRACE(::testing::Message() << encoded << "/" << automatic);
+        const ElapsedFixture signal(encoded, 48000, 4096);
+        auto config = automatic ? harkentest::MakeNullConfig(0, 1024, 48000) : LogicalConfig(4);
+        config.blockFrames = 1024;
+        EngineSession session(config);
+        ASSERT_EQ(VN_OK, session.InitResult());
+        auto* engine = session.Engine();
+        PathSet set("ordinary-sound-attack");
+        ASSERT_NO_FATAL_FAILURE(signal.Load(set, false));
+        auto capture = [&](bool updateFirst, harkentest::Capture& audio) {
+            RunningSound sound;
+            ASSERT_EQ(VN_OK, sound.Start(false));
+            if (updateFirst) ASSERT_EQ(VN_OK, Vn_Update());
+            PumpFiring(engine, 8, audio);
+            ASSERT_EQ(VN_OK, Vn_ReleaseActionFiring(sound.firing));
+        };
+        harkentest::Capture expected, actual;
+        ASSERT_NO_FATAL_FAILURE(capture(false, actual));
+        ASSERT_NO_FATAL_FAILURE(capture(true, expected));
+        ASSERT_LT(Audible(expected), 1024u);
+        EXPECT_EQ(expected.left, actual.left);
+        EXPECT_EQ(expected.right, actual.right);
+    }
+}
+
 TEST(DynamicVoice, VacantSeatsStartEveryResidentTransientAtItsAuthoredFrame) {
     namespace clips = harkentest::limits;
     constexpr unsigned count = 16;

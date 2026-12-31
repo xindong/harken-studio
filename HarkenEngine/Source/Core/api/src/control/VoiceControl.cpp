@@ -15,6 +15,7 @@
 #include "../playback/ChildHandoff.h"
 #include "../playback/PlaybackCancellation.h"
 #include "../playback/VoiceInstallPlan.h"
+#include "Audibility.h"
 #include "CommandBatch.h"
 #include "InitialProperties.h"
 
@@ -884,6 +885,7 @@ void PublishVoiceCommandBatch(harken::Engine& engine,
     for (auto& token : engine.preparedVoiceEffectSeeds)
         engine.effectParamTargets.CommitPreparedInstalledEffectSeed(&token);
     engine.preparedVoiceEffectSeeds.clear();
+    engine.dynamicCandidates.clear();
     for (std::uint32_t offset = 0; offset < commands.size();) {
         harken::CommandRecord command{};
         const bool read = engine.commands.ReadPreparedAt(proof, offset, &command);
@@ -891,6 +893,7 @@ void PublishVoiceCommandBatch(harken::Engine& engine,
         (void)read;
         if (command.opcode == harken::kOpcodePlay &&
             command.payload.play.batch.batchKind == harken::PlayLedBatchKind::TimelineArm) {
+            CollectInitialDynamicVoice(engine, command.payload.play.handle);
             engine.originalSourceSubmissions.PublishPreparedChild(command);
             PublishTimelineEffectMirror(engine, proof, offset, command);
             offset += command.payload.play.batch.batchCommandCount;
@@ -916,6 +919,8 @@ void PublishVoiceCommandBatch(harken::Engine& engine,
         }
         engine.effectBank.PublishInstalled(ref);
     }
+    // Audio may consume this batch before the next control update.
+    ScheduleDynamicVoices(engine);
     if (engine.voiceCommandBatchPublishHookForTest != nullptr)
         engine.voiceCommandBatchPublishHookForTest(engine,
             engine.voiceCommandBatchPublishHookContextForTest);
