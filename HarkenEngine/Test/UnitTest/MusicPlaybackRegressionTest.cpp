@@ -9,6 +9,7 @@
 #include <atomic>
 #include <chrono>
 #include <thread>
+#include <tuple>
 
 #if defined(HARKEN_TEST_PACK_RESOURCE_OBSERVATION)
 namespace harken::detail {
@@ -487,4 +488,87 @@ TEST(MusicPlaybackRegression, UnlistedStemAndSegmentRemainIndependentlyPlayableI
     ASSERT_TRUE(song.Build());
     EXPECT_EQ(VN_BAD_PACK, Activate(song, report));
 }
+
+// While a start is still being prepared, audio can already reach its frame.
+// It is taken back then. Whatever shares its block must not get stuck with
+// it, and if the cleanup takes a while, nobody else may notice.
+enum class Then { Nothing, StopIt, StopTheOther, PlayAgain };
+enum class InTheBlock { Nothing, Write, UnfinishedGroup };
+
+class MissedMusicStart : public ::testing::TestWithParam<std::tuple<Then, InTheBlock>> {};
+
+TEST_P(MissedMusicStart, DisturbsNothingElse) {
+    const auto [then, neighbor] = GetParam();
+    Host host;
+    ScoreBuilder score(host.pack);
+    const auto music = score.Loop(score.Part(.125f, .25f, 1));
+    host.pack.rootId = music.stableId;
+    host.pack.steps = {Fixture::Play(music)};
+    // The second pass is installed in the last whole block before it starts.
+    if (neighbor == InTheBlock::Write) host.pack.steps.push_back(Fixture::Set(score.inner, 1, 993500000));
+    harkentest::EngineSession session(HostConfig());
+    ASSERT_EQ(VN_OK, session.InitResult());
+    auto& engine = *session.Engine();
+    ASSERT_NO_FATAL_FAILURE(host.ActivateAndPlay());
+    ASSERT_NO_FATAL_FAILURE(host.RenderTo(frame(.4)));
+    const auto post = [&] {
+        VnPostActionDesc desc{sizeof(desc), 0, host.pack.actionId};
+        VnActionFiringHandle firing = 0;
+        EXPECT_EQ(VN_OK, Vn_PostAction(&desc, &firing));
+        return firing;
+    };
+    const auto pass = [&](unsigned blocks) {
+        for (unsigned i = 0; i < blocks; ++i) {
+            ASSERT_NO_FATAL_FAILURE(host.Render(1));
+            ASSERT_TRUE(engine.commands.HasInitialSourceRoom()) << "block " << host.pcm.size() / block;
+            ASSERT_FALSE(engine.runtimeRecreateRequired) << engine.runtimeFault.function << ":" << engine.runtimeFault.line;
+        }
+    };
+    const auto cleaning = [&] {
+        return std::any_of(engine.actionPlayScratch.begin(), engine.actionPlayScratch.end(), [](const auto& attempt) {
+            return attempt.storage.phase == EngineFrontierAttemptPhase::CancelPending; });
+    };
+    const auto other = post();
+    ASSERT_NO_FATAL_FAILURE(host.RenderTo(host.Onset() + frame(.95)));
+    PreparedScheduleGroupSlice group;
+    if (neighbor == InTheBlock::UnfinishedGroup) {
+        const auto at = ((host.Onset() + rate) / block - 1) * block;
+        ASSERT_EQ(ScheduleGroupReserveStatus::Committed,
+                  engine.timelinePool.PrepareScheduleGroupSlice({.executeFrame = at, .decision = {1u << 20, 1}}, engine.timelineArms, &group));
+    }
+    engine.forceMissedMusicStartForTest = true;
+    while (engine.forceMissedMusicStartForTest) {
+        ASSERT_LT(host.pcm.size(), host.Onset() + rate);
+        ASSERT_NO_FATAL_FAILURE(pass(1));
+    }
+    EXPECT_EQ(neighbor == InTheBlock::UnfinishedGroup, cleaning());
+    VnActionFiringHandle again = 0;
+    switch (then) {
+    case Then::Nothing: break;
+    case Then::StopIt: EXPECT_EQ(VN_OK, Vn_StopActionFiring(host.firing, 0)); break;
+    case Then::StopTheOther: EXPECT_EQ(VN_OK, Vn_StopActionFiring(other, 0)); break;
+    case Then::PlayAgain: again = post(); break;
+    }
+    ASSERT_NO_FATAL_FAILURE(pass(1));
+    if (group.Valid()) ASSERT_TRUE(engine.timelinePool.CancelPreparedScheduleGroupSlice(&group));
+    ASSERT_NO_FATAL_FAILURE(pass(300));
+    EXPECT_FALSE(cleaning());
+    EXPECT_EQ(then == Then::StopTheOther ? 0 : then == Then::PlayAgain ? .25f : .125f, host.pcm.back());
+    for (const auto firing : {host.firing, other, again}) if (firing) {
+        const auto result = Vn_StopActionFiring(firing, 0);
+        EXPECT_TRUE(result == VN_OK || result == VN_STALE_HANDLE) << result;
+    }
+    ASSERT_NO_FATAL_FAILURE(pass(40));
+    EXPECT_EQ(0u, engine.playableInstances.LiveCount());
+    EXPECT_EQ(0u, engine.voices.ActiveCount());
+}
+
+std::string MissedName(const ::testing::TestParamInfo<MissedMusicStart::ParamType>& info) {
+    constexpr const char* thens[] = {"Nothing", "StopIt", "StopTheOther", "PlayAgain"};
+    constexpr const char* neighbors[] = {"Alone", "WithAWrite", "WithAGroup"};
+    return std::string(thens[static_cast<int>(std::get<0>(info.param))]) + "_" + neighbors[static_cast<int>(std::get<1>(info.param))];
+}
+INSTANTIATE_TEST_SUITE_P(Music, MissedMusicStart, ::testing::Combine(
+    ::testing::Values(Then::Nothing, Then::StopIt, Then::StopTheOther, Then::PlayAgain),
+    ::testing::Values(InTheBlock::Nothing, InTheBlock::Write, InTheBlock::UnfinishedGroup)), MissedName);
 } // namespace

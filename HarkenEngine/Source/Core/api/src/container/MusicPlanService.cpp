@@ -9,6 +9,7 @@
 #include "../TimelineControl.h"
 #include "../schedule/TimelineWorker.h"
 #include "../playback/StreamPreparation.h"
+#include "harken/abi/TimelineStopContract.h"
 #include "harken/media/PackMediaRange.h"
 #include "harken/core/detail/MusicPath.h"
 #include "harken/core/MusicTime.h"
@@ -1403,6 +1404,16 @@ bool ElasticPickup(const mu::Change& change, U64 earliest) noexcept {
         change.lock < change.sync && earliest <= change.sync;
 }
 
+// A write can select another row or clip which has not been read yet. The
+// score that plays keeps what it had prepared there until this one is ready.
+bool Reselects(const mu::TreePlan& current, const mu::TreePlan& next) noexcept {
+    return std::any_of(current.instances.begin(), current.instances.end(), [&](const auto& i) {
+        return i.actualStart == mu::forever && i.window.first >= next.origin.service.now &&
+            i.window.first < i.window.last && std::none_of(next.instances.begin(), next.instances.end(),
+                [&](const auto& other) { return other.id == i.id; });
+    });
+}
+
 VnResult ProveWindow(harken::Engine& engine, Tree& tree, Proposal& proposed, U64 now,
     U64 earliest, bool& waiting, bool* reapplyWrite, Listeners* blocked) {
     const auto& pitch = proposed.pitchBoundaries;
@@ -1625,6 +1636,16 @@ VnResult ProveWindow(harken::Engine& engine, Tree& tree, Proposal& proposed, U64
                 if (earliest > std::max(deadline.sourceLimit, lastRead)) {
                     if (deadline.liveTarget)
                         return RejectMedia(engine, tree, proposed, need, deadline, now, VN_DEVICE_ERROR);
+                    if (proposed.write && &proposed == tree.proposal.get() && Reselects(tree.plan, proposed.plan)) {
+                        // It is too late for this seam. Apply the write
+                        // once the prepared row has started.
+                        if (reapplyWrite && need.required.first <= now) *reapplyWrite = true;
+                        else {
+                            if (blocked) Remember(*blocked, 0);
+                            waiting = true;
+                        }
+                        continue;
+                    }
                     // The fixed prefix is allowed to finish. Report the resource
                     // still blocking this entry at its last possible admission.
                     const auto failure = opening && available && newVoices > *available ? VN_NO_VOICE :
@@ -1762,7 +1783,7 @@ bool ReplacesFade(const mu::TreePlan& next, const harken::EngineMusicOperation& 
         for (const auto& gain : leaf.gains) {
             if (!gain.transition || gain.kind != mu::GainKind::FadeOut ||
                 gain.owner.root != old.attempt.op.root || gain.owner.owner != old.attempt.op.owner ||
-                gain.first > static_cast<mu::I64>(now) || gain.last <= static_cast<mu::I64>(now)) continue;
+                gain.first > static_cast<mu::I64>(now) || gain.last < static_cast<mu::I64>(now)) continue;
             // Reselecting inside an unheard target retains the transition
             // identity but prepares a different attempt on the same source.
             for (const auto& change : next.changes)
@@ -1853,10 +1874,14 @@ VnResult WithdrawSuperseded(Tree& tree, const mu::TreePlan& next, U64 now, const
         // its decoder in time for the restored source's next fixed entry.
         if (op->purpose == harken::EngineMusicPurpose::Transition &&
             at <= op->desc.sourceFrame && at <= op->desc.targetFrame) at = now;
-        const auto status = ReplacesFade(next, *op, at)
-            ? op->audio.CancelAndReplace(op->desc.key, at) : op->audio.Cancel(op->desc.key, at);
+        // The next attempt can only take over a running fade once all of its
+        // voices are there. Up to then this one goes on without its target.
+        const bool replaced = ReplacesFade(next, *op, at);
+        const auto status = replaced ? op->audio.DisarmTarget(op->desc.key)
+                                     : op->audio.Cancel(op->desc.key, at);
         if (status != VN_OK) return status;
-        op->cancelled = true;
+        op->yielding = replaced;
+        op->cancelled = !replaced;
         // A frozen logical clock cannot retire a cancelled voice. A
         // nested Queue can own the target through a transition instead
         // of an entry. Only stop wholly displaced, unheard targets.
@@ -2094,7 +2119,7 @@ VnResult AdoptProposal(harken::Engine& engine, harken::EnginePlayableServiceRow&
                 !deadline.liveTarget) {
                 const auto decision = tree.transport.ToMixFrame(deadline.decisionBy);
                 child.musicLeaf->pendingVoice = decision > install;
-                install = decision;
+                install = std::max(install, decision);
             }
         }
         child.startOffsetFrames = std::clamp(install, row.startFrame, mix) - row.startFrame;
@@ -3138,11 +3163,20 @@ VnResult RefreshReadyTarget(harken::Engine& engine, harken::EnginePlayableServic
     }
     auto& refreshed = *tree.proposal;
     refreshed.refused = std::move(prior->refused);
+    refreshed.split = prior->split;
     for (auto& change : refreshed.plan.changes) {
         if (change.stage != mu::ChangeStage::Prepared || change.received != write.logicalReceived) continue;
         if (change.timingReason == mu::Reason::None) change.timingReason = mu::Reason::LateMedia;
     }
     return ReuseStreams(engine, tree, refreshed, *prior, now);
+}
+
+// Listeners which move on their own leave the rows and clips of the same
+// write behind. Apply it once more when the last of them is done.
+void ReapplySplitWrite(Tree& tree, const harken::EngineMusicWrite& write) noexcept {
+    if (tree.refresh) return;
+    tree.refresh = write;
+    tree.refresh->variable = {};
 }
 
 // A transition is atomic at its owning listener. A new Segment with four
@@ -3224,6 +3258,7 @@ VnResult PublishIndependent(harken::Engine& engine, harken::EnginePlayableServic
         if (pending.rejected && blocked.empty()) {
             // A failed decoder must not discard its sibling's first read.
             candidate->listeners = std::move(ready);
+            candidate->split = true;
             pending = std::move(*candidate);
             waiting = true;
             return VN_OK;
@@ -3256,18 +3291,16 @@ VnResult PublishIndependent(harken::Engine& engine, harken::EnginePlayableServic
     pending.sourceAdvanced = true;
     pending.rejected = blocked.empty();
     pending.rejectedOwner = 0;
+    pending.split = true;
     waiting = !blocked.empty();
     return VN_OK;
 }
 
-void StopTreeAudio(Tree& tree, U64 frame, bool fade) noexcept {
+void StopTreeAudio(Tree& tree, U64 frame, U64 fadeLimit) noexcept {
     if (tree.audioStopIssued || !tree.activated) return;
     tree.audioStopIssued = true;
-    // Only the mixer knows when it consumed Stop. Do not race its fade
-    // with a second deadline based on the last control-side block count.
     // A paused transport has no more samples to advance a voice ramp.
-    const auto fadeLimit = !fade ? frame :
-        tree.plan.paused ? std::max(frame, tree.pausedMixFrame) : mu::forever;
+    if (tree.plan.paused) fadeLimit = std::min(fadeLimit, std::max(frame, tree.pausedMixFrame));
     for (const auto& op : tree.operations)
         if (op->published && !op->retired) StopMusicOperation(*op, frame, fadeLimit);
 }
@@ -3285,7 +3318,9 @@ void CancelTree(harken::Engine& engine, Tree& tree, U64 frame) noexcept {
     tree.pendingRevision.reset();
     tree.sourceWork.reset();
     tree.proposal.reset();
-    StopTreeAudio(tree, frame, false);
+    // A Stop scheduled on the timeline has just been applied. Leave its voices the short fade it gave them.
+    const auto fade = (U64{engine.config.mixRate.SampleRate()} * harken::kTimelineStopDeclickMs + 999) / 1000;
+    StopTreeAudio(tree, frame, SaturatingAdd(frame, fade));
     for (auto& leaf : tree.leaves)
         if (!leaf->installed && leaf->media) leaf->media->Cancel();
     ReleaseMusicHistory(tree, engine.musicSession->history);
@@ -3295,8 +3330,10 @@ void CancelTree(harken::Engine& engine, Tree& tree, U64 frame) noexcept {
 
 void StopMusicTree(harken::Engine& engine, harken::EnginePlayableServiceRow& row, bool fade) noexcept {
     if (!row.scheduleAggregate || !row.scheduleAggregate->musicTree) return;
-    if (auto& tree = row.scheduleAggregate->musicTree->tree)
-        StopTreeAudio(*tree, engine.mixer.BlocksRendered() * engine.config.blockFrames, fade);
+    const auto frame = engine.mixer.BlocksRendered() * engine.config.blockFrames;
+    // Only the mixer knows when it consumed Stop. Do not race its fade
+    // with a second deadline based on the last control-side block count.
+    if (auto& tree = row.scheduleAggregate->musicTree->tree) StopTreeAudio(*tree, frame, fade ? mu::forever : frame);
 }
 
 VnResult AdvanceMusicTree(harken::Engine& engine, harken::EnginePlayableServiceRow& row,
@@ -3435,7 +3472,7 @@ VnResult AdvanceMusicTree(harken::Engine& engine, harken::EnginePlayableServiceR
     if (status != VN_OK) return status;
     // A no-op write or pure reversal can leave just a fixed Queue read.
     // Keep one owner and allow earlier, covered rows to publish immediately.
-    if (waiting && pending.write && !pending.rejected &&
+    if (waiting && pending.write && !pending.rejected && !Reselects(tree.plan, pending.plan) &&
         tree.locating.empty() && tree.waiting.empty() && !HasPendingSwitch(pending.plan) &&
         blocked.size() == 1 && blocked.front() == 0 &&
         std::none_of(pending.plan.leaves.begin(), pending.plan.leaves.end(),
@@ -3472,6 +3509,7 @@ VnResult AdvanceMusicTree(harken::Engine& engine, harken::EnginePlayableServiceR
     }
     if (proposal.rejected) {
         if (tree.failureAt != mu::forever) return FinishFixedPrefix(engine, row, tree, observed, earliest);
+        if (proposal.write && proposal.split) ReapplySplitWrite(tree, *proposal.write);
         tree.proposal.reset();
         if (tree.locating.empty()) {
             tree.retryWrite.reset();
@@ -3486,6 +3524,7 @@ VnResult AdvanceMusicTree(harken::Engine& engine, harken::EnginePlayableServiceR
     if (status == VN_IN_USE || status == VN_STALE_HANDLE) return retryClaim(status);
     if (status == VN_BACKPRESSURE) return VN_OK;
     if (status == VN_OK) {
+        if (proposal.write && proposal.split) ReapplySplitWrite(tree, *proposal.write);
         tree.proposal.reset();
         tree.sourceWork.reset();
         if (tree.locating.empty()) {
@@ -3597,6 +3636,12 @@ bool MusicTreeFinished(harken::EnginePlayableServiceRow& row, std::uint64_t fram
     if (tree.plan.instances.empty()) return true;
     const auto& root = tree.plan.instances.front();
     const auto now = tree.transport.ToLogicalFrame(frame);
+    // The last draws can have nothing to play. They still count once the
+    // mixer has passed them.
+    if (std::any_of(tree.plan.selections.begin(), tree.plan.selections.end(), [&](const auto& t) {
+            return t.start <= now && std::any_of(tree.plan.instances.begin(), tree.plan.instances.end(),
+                [&](const auto& i) { return i.id == t.instance && i.silent && i.actualStart == mu::forever; });
+        })) return false;
     // A rolling queue has an unknown end, and a denied or replaced leaf can retire
     // before the next item enters the publication window. Such a gap cannot finish
     // the tree while the planner still has a boundary to service.

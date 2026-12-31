@@ -12,8 +12,9 @@
 namespace harken::music {
 namespace {
 
+// One start can settle the draws of several selectors.
 bool SameTicket(const SelectionTicket& a, const SelectionTicket& b) noexcept {
-    return a.instance == b.instance && a.attempt == b.attempt;
+    return a.instance == b.instance && a.attempt == b.attempt && a.proposed.key == b.proposed.key;
 }
 
 bool SameEvent(const Event& a, const Event& b) noexcept {
@@ -37,6 +38,10 @@ auto AppliedAt(const SelectionRevision& stamp) noexcept {
     return std::tuple{stamp.appliedFrame, stamp.appliedSequence, stamp.appliedOrdinal};
 }
 
+bool Continues(const SelectionTicket& t, const SelectionState* prior) noexcept {
+    return t.expectedVersion == (prior ? prior->version : 0) && t.expectedTrail == (prior ? prior->trail : 0);
+}
+
 const SelectionHistory::PendingReset* PreviousReset(const SelectionHistory& h, const SelectionKey& key,
                                                     const SelectionTicket& t) noexcept {
     const auto prior = std::find_if(h.pendingResets.rbegin(), h.pendingResets.rend(), [&](const auto& r) {
@@ -53,6 +58,12 @@ void InvalidateAfter(const SelectionReset& reset, SelectionHistory& h) noexcept 
         return t.proposed.key == reset.key && OrderAt(t) > OrderAt(reset) &&
             (next == h.pendingResets.end() || OrderAt(t) < OrderAt(*next));
     });
+}
+
+const Instance* InstanceAt(const TreePlan& plan, InstanceId id) noexcept {
+    const auto i = std::lower_bound(plan.instances.begin(), plan.instances.end(), id,
+        [](const auto& item, InstanceId key) { return item.id < key; });
+    return i != plan.instances.end() && i->id == id ? &*i : nullptr;
 }
 
 U64 DrawSeed(const Identity& id, const SelectionState& state, RowsView<MusicPathStep> path) noexcept {
@@ -169,7 +180,19 @@ VnResult ReadGrid(const ReadContext& read, const ResolvedNode& node, std::vector
     return VN_OK;
 }
 
-SelectionTicket Ticket(const Identity& id, U64 start, InstanceId instance) noexcept {
+U32 Depth(const TreePlan& plan, InstanceId id) noexcept {
+    U32 depth = 0;
+    for (const auto* i = InstanceAt(plan, id); i; i = InstanceAt(plan, i->parent)) ++depth;
+    return depth;
+}
+
+Place PlaceIn(const TreePlan& plan, InstanceId id, U64 first) noexcept {
+    const auto* i = InstanceAt(plan, id);
+    while (i && i->window.first >= first) i = InstanceAt(plan, i->parent);
+    return i ? Place{Depth(plan, i->id), i->id} : Place{};
+}
+
+SelectionTicket Ticket(const Identity& id, U64 start, InstanceId instance, Place place) noexcept {
     SelectionTicket ticket;
     ticket.sequence = id.commitSequence;
     ticket.ordinal = id.executionOrdinal;
@@ -178,12 +201,15 @@ SelectionTicket Ticket(const Identity& id, U64 start, InstanceId instance) noexc
     ticket.attempt.transport = id.transport;
     ticket.start = start;
     ticket.mixFrame = start + std::min(forever - start, id.mixOffset);
+    ticket.depth = place.depth;
+    ticket.within = place.within;
     return ticket;
 }
 
 bool Earlier(const SelectionTicket& a, const SelectionTicket& b) noexcept {
     if (OrderAt(a) != OrderAt(b)) return OrderAt(a) < OrderAt(b);
-    return std::tie(a.attempt.op.root, a.instance) < std::tie(b.attempt.op.root, b.instance);
+    return std::tie(a.attempt.op.root, b.depth, a.within, a.instance) <
+           std::tie(b.attempt.op.root, a.depth, b.within, b.instance);
 }
 
 bool SameSelectionInterval(const SelectionHistory& history, const SelectionTicket& a,
@@ -239,10 +265,8 @@ static const SelectionTicket* Predecessor(const SelectionHistory& history, const
     const SelectionTicket* local = nullptr;
     for (const auto& draw : plan->selections) {
         if (!precedes(draw) || (local && !Earlier(*local, draw))) continue;
-        const auto instance = std::lower_bound(plan->instances.begin(), plan->instances.end(), draw.instance,
-            [](const auto& i, InstanceId id) { return i.id < id; });
-        if (instance == plan->instances.end() || instance->id != draw.instance || instance->actualStart != forever)
-            continue;
+        const auto* instance = InstanceAt(*plan, draw.instance);
+        if (!instance || instance->actualStart != forever) continue;
         // Rebuilding assigns a new instance ID. Within a tie, only a current
         // stamp or an actual reservation can establish the preceding order.
         if (draw.revision != revision && (OrderAt(draw) == OrderAt(at) ||
@@ -341,48 +365,43 @@ VnResult PickRandom(const Identity& id, const ResolvedNode& node, RowsView<Music
     return VN_INVALID_ARG;
 }
 
-void Record(const Container& config, U32 row, SelectionState& state) {
+void Record(const Container& config, U32 row, SelectionState& state, bool heard) {
     ++state.draws;
     ++state.version;
-    state.lastRow = row;
+    // A list resumes at the row it last played.
+    if (heard) state.lastRow = row;
     std::erase(state.remaining, row);
     std::erase(state.recent, row);
     if (config.avoidLastN) state.recent.push_back(row);
     if (state.recent.size() > config.avoidLastN) state.recent.erase(state.recent.begin());
+    constexpr char domain[] = "Harken.Music.Trail.1";
+    MediaContentRevisionHasherV1 hash(domain, sizeof domain);
+    hash.AddU64(state.trail);
+    for (const auto value : {row, state.lastRow, state.cursor}) hash.AddU32(value);
+    for (const auto next : state.remaining) hash.AddU32(next);
+    state.trail = hash.Finish();
 }
 
 } // namespace detail
 
 bool detail::StaleChoice(const TreePlan& plan, const SelectionHistory& history,
                          const SelectionTicket& t) noexcept {
-    const auto instance = std::lower_bound(plan.instances.begin(), plan.instances.end(), t.instance,
-        [](const auto& i, InstanceId id) { return i.id < id; });
-    if (instance == plan.instances.end() || instance->id != t.instance || instance->attempt != t.attempt)
-        return true;
+    const auto* instance = InstanceAt(plan, t.instance);
+    if (!instance || instance->attempt != t.attempt) return true;
     if (instance->actualStart != forever) return false;
     const auto& key = t.proposed.key;
     bool reserved = false;
     for (const auto& other : history.pending) {
         if (SameTicket(other, t)) {
-            if (other.revision != t.revision || other.row != t.row || other.proposed.key != key ||
-                other.start != t.start || OrderAt(other) != OrderAt(t) || other.expectedVersion != t.expectedVersion)
+            if (other.revision != t.revision || other.row != t.row || other.start != t.start ||
+                OrderAt(other) != OrderAt(t) || other.expectedVersion != t.expectedVersion)
                 return true;
             // A later request can insert an earlier draw in this same root.
             reserved = true;
         }
     }
     if (!reserved && RevisionFor(history, key) != t.revision) return true;
-    const auto committed = StateFor(history.committed, key);
-    auto version = committed == history.committed.end() || PreviousReset(history, key, t) ? 0 : committed->version;
-    if (const auto* previous = Predecessor(history, key, t, &plan)) {
-        // Equal draw counts can still carry different random avoidance histories.
-        if (reserved) {
-            const auto* original = Predecessor(history, key, t, nullptr);
-            if (!original || original->proposed != previous->proposed) return true;
-        }
-        version = previous->proposed.version;
-    }
-    return t.expectedVersion != version;
+    return !Continues(t, PriorSelection(history, key, t, &plan));
 }
 
 bool SelectionNeedsRefresh(const TreePlan& plan, const SelectionHistory& history, U64 through) noexcept {
@@ -471,8 +490,7 @@ VnResult ReserveSelections(const TreePlan& plan, SelectionHistory& published) no
             pending.push_back(ticket);
         } else if (found->revision != ticket.revision ||
                  found->expectedVersion != ticket.expectedVersion || found->row != ticket.row ||
-                 found->proposed.key != ticket.proposed.key || found->start != ticket.start ||
-                 OrderAt(*found) != OrderAt(ticket))
+                 found->start != ticket.start || OrderAt(*found) != OrderAt(ticket))
             return VN_STALE_HANDLE;
     }
     std::sort(pending.begin(), pending.end(), detail::Earlier);
@@ -483,15 +501,14 @@ VnResult ReserveSelections(const TreePlan& plan, SelectionHistory& published) no
         if (stamp != history.revisions.end() && stamp->appliedFrame != forever &&
             OrderAt(*it) < AppliedAt(*stamp)) return VN_STALE_HANDLE;
         const auto committed = StateFor(history.committed, key);
-        auto version = committed == history.committed.end() || PreviousReset(history, key, *it) ? 0 : committed->version;
+        const auto* prior = committed == history.committed.end() || PreviousReset(history, key, *it) ? nullptr : &*committed;
         for (auto prev = it; prev != pending.begin();) {
             if ((--prev)->proposed.key == key) {
-                if (detail::SameSelectionInterval(history, *prev, *it)) version = prev->proposed.version;
+                if (detail::SameSelectionInterval(history, *prev, *it)) prior = &prev->proposed;
                 break;
             }
         }
-        if (it->expectedVersion != version || version == forever || it->proposed.version != version + 1)
-            return VN_STALE_HANDLE;
+        if (!Continues(*it, prior) || it->proposed.version <= it->expectedVersion) return VN_STALE_HANDLE;
     }
     published.pending.swap(pending);
     published.revisions.swap(revisions);
@@ -588,10 +605,8 @@ VnResult RebaseSelectionClock(TreePlan& plan, U64 mixOffset) noexcept {
     const bool moved = plan.origin.identity.mixOffset != mixOffset;
     plan.origin.identity.mixOffset = mixOffset;
     for (auto& t : plan.selections) {
-        const auto instance = std::lower_bound(plan.instances.begin(), plan.instances.end(), t.instance,
-            [](const auto& i, InstanceId id) { return i.id < id; });
-        if (instance != plan.instances.end() && instance->id == t.instance && instance->actualStart != forever)
-            continue;
+        const auto* instance = InstanceAt(plan, t.instance);
+        if (instance && instance->actualStart != forever) continue;
         t.mixFrame = t.start + mixOffset;
         if (moved) t.revision = forever;
     }
@@ -611,29 +626,44 @@ static VnResult RecordReceipt(TreePlan& plan, const Receipt& receipt, SelectionH
         if (instance == plan.instances.end()) return VN_STALE_HANDLE;
         if (instance->actualStart != forever)
             return instance->actualStart == receipt.actualFrame ? VN_OK : VN_STALE_HANDLE;
-        const auto proposal = std::find_if(plan.selections.begin(), plan.selections.end(), [&](const auto& t) {
-            return t.attempt == event.attempt && t.instance == event.instance && t.start == event.frame;
-        });
-        if (commit && proposal != plan.selections.end()) {
+        if (commit) {
             auto& history = *commit;
-            const auto& key = proposal->proposed.key;
-            if (PreviousReset(history, key, *proposal)) return VN_BACKPRESSURE;
-            auto it = std::find_if(history.pending.begin(), history.pending.end(), [&](const auto& t) {
-                return t.proposed.key == key;
-            });
-            if (it == history.pending.end() || !SameTicket(*proposal, *it) || it->row != proposal->row ||
-                it->start != proposal->start || it->expectedVersion != proposal->expectedVersion ||
-                it->revision != proposal->revision || OrderAt(*it) != OrderAt(*proposal))
-                return VN_STALE_HANDLE;
-            auto state = StateFor(history.committed, key);
-            if (it->expectedVersion != (state == history.committed.end() ? 0 : state->version))
-                return VN_STALE_HANDLE;
-            if (state == history.committed.end()) history.committed.push_back(std::move(it->proposed));
-            else *state = std::move(it->proposed);
-            const auto stamp = StateFor(history.revisions, key);
-            if (stamp != history.revisions.end())
-                std::tie(stamp->appliedFrame, stamp->appliedSequence, stamp->appliedOrdinal) = OrderAt(*it);
-            history.pending.erase(it);
+            const auto settled = [&](const SelectionTicket& t) {
+                return t.attempt == event.attempt && t.instance == event.instance && t.start == event.frame;
+            };
+            const auto next = [&](const SelectionTicket& t) {
+                return std::find_if(history.pending.begin(), history.pending.end(), [&](const auto& other) {
+                    return other.proposed.key == t.proposed.key;
+                });
+            };
+            // Either all draws settled by this start are committed, or none.
+            std::size_t count = 0;
+            for (const auto& t : plan.selections) {
+                if (!settled(t)) continue;
+                const auto& key = t.proposed.key;
+                if (PreviousReset(history, key, t)) return VN_BACKPRESSURE;
+                const auto it = next(t);
+                if (it == history.pending.end() || !SameTicket(t, *it) || it->row != t.row ||
+                    it->start != t.start || it->expectedVersion != t.expectedVersion ||
+                    it->revision != t.revision || OrderAt(*it) != OrderAt(t))
+                    return VN_STALE_HANDLE;
+                const auto state = StateFor(history.committed, key);
+                if (it->expectedVersion != (state == history.committed.end() ? 0 : state->version))
+                    return VN_STALE_HANDLE;
+                ++count;
+            }
+            history.committed.reserve(history.committed.size() + count);
+            for (const auto& t : plan.selections) {
+                if (!settled(t)) continue;
+                const auto it = next(t);
+                const auto stamp = StateFor(history.revisions, t.proposed.key);
+                if (stamp != history.revisions.end())
+                    std::tie(stamp->appliedFrame, stamp->appliedSequence, stamp->appliedOrdinal) = OrderAt(*it);
+                const auto state = StateFor(history.committed, t.proposed.key);
+                if (state == history.committed.end()) history.committed.push_back(std::move(it->proposed));
+                else *state = std::move(it->proposed);
+                history.pending.erase(it);
+            }
         }
         instance->actualStart = receipt.actualFrame;
     }

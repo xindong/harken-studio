@@ -4641,6 +4641,7 @@ public:
     std::int32_t nativeBackingAllocationFailureCountdownForTest = -1;
     std::uint64_t nativeBackingAllocationCountForTest = 0;
     bool forceContainerLoopPostFailureForTest = false;
+    bool forceMissedMusicStartForTest = false;
     void (*queueArrivalCancelObservationHookForTest)(Engine&, TimelineArmToken) = nullptr;
     void (*armGroupTombstoneObservationHookForTest)(
         Engine&, DecisionToken, ArmGroupToken, TimelineArmToken,

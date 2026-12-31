@@ -14,8 +14,15 @@ SelectionState Project(const Identity&, const ResolvedNode&, const SelectionHist
                        const TreePlan* plan = nullptr);
 VnResult PickRandom(const Identity&, const ResolvedNode&, RowsView<MusicPathStep>,
                     RowsView<U32> sortedExcluded, SelectionState&, U32& row);
-void Record(const Container&, U32 row, SelectionState&);
-SelectionTicket Ticket(const Identity&, U64 start, InstanceId instance) noexcept;
+void Record(const Container&, U32 row, SelectionState&, bool heard = true);
+struct Place {
+    U32 depth = 0;
+    InstanceId within = 0;
+};
+U32 Depth(const TreePlan&, InstanceId) noexcept;
+// Where something starts that begins with this instance or inside of it.
+Place PlaceIn(const TreePlan&, InstanceId, U64 first) noexcept;
+SelectionTicket Ticket(const Identity&, U64 start, InstanceId instance, Place = {}) noexcept;
 bool Earlier(const SelectionTicket&, const SelectionTicket&) noexcept;
 bool SameSelectionInterval(const SelectionHistory&, const SelectionTicket&, const SelectionTicket&) noexcept;
 U64 SelectionWindowStart(const TreePlan&, const SelectionHistory&, const SelectionKey&, U64 onset) noexcept;

@@ -5214,8 +5214,7 @@ ScheduledTransactionPool::CancelUnpublishedOrdinaryStartExact(
             kUnpublishedQuantumStamp ||
         (consumerFrontierEnabled_ &&
          consumedFrontierQuantum_->load(std::memory_order_acquire) > ref.absoluteQuantum) ||
-        pagePreparedScheduleGroupCount_[ring] != 0 ||
-        pageCurrentSliceCount_[ring] != 0)
+        pagePreparedScheduleGroupCount_[ring] != 0)
         return OrdinaryStartCancelResult::NotEligible;
     if (expected.program.program->generation != expected.program.programGeneration ||
         expected.program.program->role != TimelineProgramRole::Voice ||

@@ -146,6 +146,8 @@ VnResult TargetLayout(const ReadContext& read, const SelectionHistory& history, 
     layout.first = first;
     layout.seeking = first > 0;
     layout.now = start == forever ? service.now : start;
+    layout.depth = Depth(p, owner.id) + 1;
+    layout.outside = PlaceIn(p, owner.id, layout.now);
     const auto horizon = Limit(service.through - service.now);
     if (position > INT64_MAX - horizon) return VN_INVALID_ARG;
     layout.through = std::max<I64>(0, position) + horizon;
@@ -426,13 +428,15 @@ struct TargetWindow {
     bool NeedsNewChoice(const SourceGrid& grid, U64 start) const {
         const auto before = onset == forever ? tree.now : onset;
         if (before == start) return false;
-        for (const auto& d : tree.nodes) {
-            if (!d.proposal || tree.nodes[d.parent].entry.frame != 0) continue;
-            const auto& key = d.proposal->key;
-            if (SelectionWindowStart(grid.plan, grid.history, key, start) !=
-                SelectionWindowStart(grid.plan, grid.history, key, before)) return true;
-        }
-        return false;
+        const auto moved = [&](const Draw& draw) {
+            const auto& key = draw.proposed.key;
+            return SelectionWindowStart(grid.plan, grid.history, key, start) !=
+                   SelectionWindowStart(grid.plan, grid.history, key, before);
+        };
+        return std::any_of(tree.nodes.begin(), tree.nodes.end(), [&](const auto& d) {
+            return (d.entry.frame == 0 && std::any_of(d.silent.begin(), d.silent.end(), moved)) ||
+                   (d.proposal && tree.nodes[d.parent].entry.frame == 0 && moved(*d.proposal));
+        });
     }
 
     VnResult Refresh(const SourceGrid& grid, const Section& section, Change& change) {
@@ -623,7 +627,9 @@ auto Branch(const TreePlan& plan, InstanceId root) {
 }
 
 void RemoveTarget(TreePlan& plan, Continuation& c, const Change& change) {
-    const auto ids = Branch(plan, change.target);
+    auto ids = Branch(plan, change.target);
+    // A target without a body has left only the moment of its draws.
+    for (const auto& i : plan.instances) if (i.silent && i.attempt == change.attempt) ids.insert(i.id);
     const auto withdrawn = [&](const auto& e) {
         return e.attempt == change.attempt || ids.contains(e.instance) || ids.contains(e.attempt.op.owner);
     };
@@ -644,15 +650,24 @@ void RemoveTarget(TreePlan& plan, Continuation& c, const Change& change) {
         std::erase_if(held.events, withdrawn);
         std::erase_if(held.leaves, [&](const auto& leaf) { return ids.contains(leaf.need.instance); });
         std::erase_if(held.selections, [&](const auto& t) { return ids.contains(t.instance); });
-        std::erase_if(held.prior, [&](const auto& prior) { return ids.contains(prior.id); });
+        std::erase_if(held.cuts, [&](const auto& cut) { return ids.contains(cut.id); });
     }
+}
+
+void ForEachLeaf(TreePlan& plan, Continuation& c, const auto& visit) {
+    for (auto& leaf : plan.leaves) visit(leaf);
+    for (auto& held : c.held) for (auto& leaf : held.leaves) visit(leaf);
 }
 
 void Cut(TreePlan& p, Continuation& c, Change& change, std::optional<GainWindow> fade,
          const Section& section, bool wholeRow = false) {
     const auto ids = Branch(p, change.source);
-    auto& held = c.held.emplace_back();
-    held.by = change.attempt;
+    // Another change can still be withdrawn. Do not rely on where it ends
+    // a part, but on the part itself.
+    const auto finalEnd = [&](const Instance& i) {
+        const auto* anchor = GetAnchor(c, i.id);
+        return anchor ? FinalEnd(c, *anchor) : i.window.last;
+    };
     // An old tail can outlive the outgoing body. A forecast whose body
     // would start on the cutoff must not acquire a new pickup.
     const bool post = change.rule.rule->postExit != 0;
@@ -663,7 +678,7 @@ void Cut(TreePlan& p, Continuation& c, Change& change, std::optional<GainWindow>
     // A tail already playing at the motive may continue to Sync. A newly
     // crossed Exit must not introduce a tail, even through a finite Queue.
     auto withoutTail = [&](const Instance& i) {
-        if (post || i.window.last <= i.exit) return change.sourceEnd;
+        if (post || finalEnd(i) <= i.exit) return change.sourceEnd;
         const auto limit = i.exit < change.due ? change.sync :
             std::max({i.exit, change.decided, change.immutableThroughExclusive});
         return std::min(change.sourceEnd, limit);
@@ -683,58 +698,32 @@ void Cut(TreePlan& p, Continuation& c, Change& change, std::optional<GainWindow>
             auto end = withoutTail(i);
             if (i.id != section.id && i.entry >= Limit(bodyLimit)) {
                 end = i.actualStart == forever ? std::min(i.window.first, bodyLimit) : bodyLimit;
-            } else if (i.exit <= change.sync && i.window.last > change.sync && post && !fade) {
-                end = i.window.last;
+            } else if (i.exit <= change.sync && finalEnd(i) > change.sync && post && !fade) {
+                end = finalEnd(i);
             }
             ends.emplace(i.id, end);
-            last = std::max(last, std::min(end, i.window.last));
+            last = std::max(last, std::min(end, finalEnd(i)));
         }
     }
-    auto cutoff = [&](InstanceId id) {
-        const auto found = ends.find(id);
-        return found == ends.end() ? last : found->second;
-    };
     change.sourceEnd = last;
-    for (auto& anchor : c.anchors) {
-        if (!ids.contains(anchor.id)) continue;
-        const auto instance = Find(p, anchor.id);
-        if (instance != p.instances.end() &&
-            (instance->window.last < anchor.naturalEnd || anchor.advanceUntil != forever))
-            held.prior.push_back({anchor.id, instance->window.last, anchor.advanceUntil});
-        if (anchor.source) continue;
-        if (fade) anchor.inherited.push_back(*fade);
-        if (stopAtExit && Under(p, section.id, anchor.id))
-            anchor.advanceUntil = std::min(anchor.advanceUntil, section.exit);
+    Continuation::Held held{change.attempt};
+    for (const auto& i : p.instances) {
+        if (!ids.contains(i.id)) continue;
+        const auto found = ends.find(i.id);
+        const auto* anchor = GetAnchor(c, i.id);
+        const bool path = stopAtExit && anchor && !anchor->source && Under(p, section.id, i.id);
+        held.cuts.push_back({i.id, found == ends.end() ? last : found->second, path ? section.exit : forever});
     }
+    c.held.push_back(std::move(held));
     if (fade) {
-        for (auto& leaf : p.leaves)
-            if (ids.contains(leaf.need.instance) && Nonnegative(fade->first) < leaf.need.required.last)
+        for (auto& anchor : c.anchors)
+            if (ids.contains(anchor.id) && !anchor.source) anchor.inherited.push_back(*fade);
+        ForEachLeaf(p, c, [&](auto& leaf) {
+            if (ids.contains(leaf.need.instance) && Nonnegative(fade->first) < leaf.originalLast)
                 leaf.gains.push_back(*fade);
+        });
     }
-    for (auto& i : p.instances) {
-        if (ids.contains(i.id))
-            i.window.last = std::max(i.window.first, std::min(i.window.last, cutoff(i.id)));
-    }
-    std::erase_if(p.events, [&](const auto& e) {
-        if ((!ids.contains(e.instance) && !ids.contains(e.attempt.op.owner)) || e.frame < cutoff(e.instance))
-            return false;
-        held.events.push_back(e);
-        return true;
-    });
-    c.checkDraws |= std::erase_if(p.selections, [&](const auto& t) {
-        if (!ids.contains(t.instance) || t.start < cutoff(t.instance)) return false;
-        held.selections.push_back(t);
-        return true;
-    }) != 0;
-    std::erase_if(p.leaves, [&](const auto& leaf) {
-        if (!ids.contains(leaf.need.instance) || leaf.need.required.first < cutoff(leaf.need.instance)) return false;
-        held.leaves.push_back(leaf);
-        return true;
-    });
-    for (auto& leaf : p.leaves) {
-        if (!ids.contains(leaf.need.instance)) continue;
-        leaf.need.required.last = std::min(leaf.need.required.last, cutoff(leaf.need.instance));
-    }
+    Withhold(p, c);
     if (fade) p.events.push_back({EventKind::Fade, change.attempt, change.source, 0, Nonnegative(fade->first)});
     p.events.push_back({EventKind::End, change.attempt, change.source, 0, change.sourceEnd});
 }
@@ -747,8 +736,13 @@ VnResult RejoinHeld(TreePlan& p, const Continuation& c, Continuation::Held& held
         return event.kind == EventKind::Start && event.frame <= now;
     })) return VN_OK;
     std::unordered_map<InstanceId, U64> audible;
+    const auto silent = [&](InstanceId id) {
+        const auto i = Find(p, id);
+        return i != p.instances.end() && i->silent;
+    };
     for (const auto& event : held.events)
-        if (event.kind == EventKind::Start && !event.leaf) audible.emplace(event.instance, forever);
+        if (event.kind == EventKind::Start && !event.leaf && !silent(event.instance))
+            audible.emplace(event.instance, forever);
     for (const auto& leaf : held.leaves) {
         const auto i = Find(p, leaf.need.instance);
         if (i == p.instances.end()) return VN_STALE_HANDLE;
@@ -785,13 +779,14 @@ VnResult RejoinHeld(TreePlan& p, const Continuation& c, Continuation::Held& held
         i.window.first = std::min(i.window.last, std::max(first, i.window.first));
     }
     for (auto& event : held.events) {
-        if (event.kind != EventKind::Start) continue;
+        if (event.kind != EventKind::Start || silent(event.instance)) continue;
         const auto i = Find(p, event.instance);
         if (i == p.instances.end()) return VN_STALE_HANDLE;
         event.frame = i->window.first < i->window.last ? i->window.first : forever;
     }
     std::erase_if(held.events, [](const auto& event) { return event.frame == forever; });
     for (auto& ticket : held.selections) {
+        if (silent(ticket.instance)) continue;
         const auto i = Find(p, ticket.instance);
         if (i == p.instances.end()) return VN_STALE_HANDLE;
         ticket.start = i->window.first < i->window.last ? i->window.first : forever;
@@ -827,25 +822,28 @@ VnResult Cancel(TreePlan& p, Continuation& c, const Change& change, U64 now) {
     RemoveTarget(p, c, change);
     // A Queue may replace its forecast without ever cutting the current
     // row. Such a withdrawal must not reopen a stem retired by a Live edit.
-    const bool cut = std::any_of(c.held.begin(), c.held.end(),
-        [&](const auto& held) { return held.by == change.attempt; });
     const auto ids = Branch(p, change.source);
-    for (auto& i : p.instances) {
+    for (auto& i : p.instances)
         if (i.id == change.attempt.op.owner && !i.schedulesRows) i.selected = change.from;
-        if (cut && ids.contains(i.id)) {
-            if (const auto* a = GetAnchor(c, i.id)) i.window.last = a->naturalEnd;
-        }
-    }
     for (auto& existing : p.changes) if (existing.attempt == change.attempt) {
         existing.stage = ChangeStage::Cancelled;
         existing.timingReason = Reason::Cancelled;
         existing.locked.clear();
     }
-    for (auto& held : c.held) if (held.by == change.attempt) {
-        for (const auto& prior : held.prior) {
-            const auto i = Find(p, prior.id);
-            if (i != p.instances.end()) i->window.last = std::min(i->window.last, prior.last);
+    const auto hold = std::find_if(c.held.begin(), c.held.end(), [&](const auto& item) {
+        return item.by == change.attempt;
+    });
+    if (hold != c.held.end()) {
+        auto held = std::move(*hold);
+        c.held.erase(hold);
+        // Each part plays on up to the next change that still cuts it.
+        for (const auto& cut : held.cuts) {
+            const auto i = Find(p, cut.id);
+            const auto* anchor = GetAnchor(c, cut.id);
+            if (i != p.instances.end() && anchor)
+                i->window.last = std::max(i->window.first, std::min(anchor->naturalEnd, CutEnd(c, i->id)));
         }
+        Withhold(p, c, held.events, held.selections, held.leaves);
         if (const auto rc = RejoinHeld(p, c, held, now); rc != VN_OK) return rc;
         for (auto& leaf : held.leaves) p.leaves.push_back(std::move(leaf));
         for (auto& event : held.events) p.events.push_back(event);
@@ -872,26 +870,14 @@ VnResult Cancel(TreePlan& p, Continuation& c, const Change& change, U64 now) {
             return g.transition && g.owner == change.attempt.op && g.kind == GainKind::FadeOut;
         });
     };
-    for (auto& anchor : c.anchors) {
-        if (!ids.contains(anchor.id)) continue;
-        if (cut) anchor.advanceUntil = forever;
-        restore(anchor.inherited);
-    }
-    for (const auto& held : c.held) if (held.by == change.attempt) {
-        for (const auto& prior : held.prior) {
-            const auto anchor = std::lower_bound(c.anchors.begin(), c.anchors.end(), prior.id,
-                [](const auto& a, InstanceId id) { return a.id < id; });
-            if (anchor != c.anchors.end() && anchor->id == prior.id) anchor->advanceUntil = prior.advanceUntil;
-        }
-    }
-    std::erase_if(c.held, [&](const auto& held) { return held.by == change.attempt; });
+    for (auto& anchor : c.anchors) if (ids.contains(anchor.id)) restore(anchor.inherited);
     for (auto& leaf : p.leaves) {
         if (!ids.contains(leaf.need.instance)) continue;
         const auto instance = Find(p, leaf.need.instance);
         if (instance != p.instances.end())
             leaf.need.required.last = std::min(leaf.originalLast, instance->window.last);
-        restore(leaf.gains);
     }
+    ForEachLeaf(p, c, [&](auto& leaf) { if (ids.contains(leaf.need.instance)) restore(leaf.gains); });
     p.events.push_back({EventKind::Withdraw, change.attempt, change.attempt.op.owner, 0, now});
     if (restoring) p.events.push_back({EventKind::Restore, change.attempt, change.source, 0, now});
     return VN_OK;
@@ -1005,9 +991,26 @@ VnResult TargetChanged(const ReadContext& read, const TreePlan& p, const Continu
     if (!target) return VN_OK;
     const auto ids = Branch(p, target);
     for (const auto& i : p.instances) {
-        if (!ids.contains(i.id) || i.actualStart != forever) continue;
+        if (!ids.contains(i.id) || i.silent || i.actualStart != forever) continue;
         const auto rc = PendingChoiceChanged(read, p, c, i, changed);
         if (rc != VN_OK || changed) return rc;
+    }
+    return VN_OK;
+}
+
+// The choices on the way to the section that plays first. What changes inside
+// of it neither moves the hand-over nor asks for another entrance.
+VnResult PathChanged(const ReadContext& read, const TreePlan& p, const Continuation& c, InstanceId id, bool& changed) {
+    while (!changed) {
+        const auto i = Find(p, id);
+        const auto* config = i == p.instances.end() ? nullptr : Config(i->node);
+        if (!config || config->mode == Mode::Blend || i->role == Role::Stem) break;
+        if (const auto rc = PendingChoiceChanged(read, p, c, *i, changed); rc != VN_OK) return rc;
+        const auto child = std::find_if(p.instances.begin(), p.instances.end(), [&](const auto& item) {
+            return item.parent == i->id && !item.silent;
+        });
+        if (child == p.instances.end()) break;
+        id = child->id;
     }
     return VN_OK;
 }
@@ -1062,7 +1065,11 @@ VnResult Prepare(const ReadContext& read, const SelectionHistory& history, TreeP
         change.physical.decided = motive.physical.decided;
         change.physical.immutable = motive.physical.immutable;
     }
-    change.hardEnd = std::min(owner.window.last, owner.hardEnd);
+    // The target also has to go on if a change around it is withdrawn.
+    const auto stop = std::min(owner.window.last, owner.hardEnd);
+    const auto* carrier = GetAnchor(c, owner.id);
+    if (!carrier) return VN_STALE_HANDLE;
+    change.hardEnd = std::min(FinalEnd(c, *carrier), owner.hardEnd);
     change.to = target;
     change.source = replacing ? replacing->source : CurrentChild(p, owner.id, earliest, false);
     auto source = Find(p, change.source);
@@ -1075,12 +1082,16 @@ VnResult Prepare(const ReadContext& read, const SelectionHistory& history, TreeP
                     prior.to == target && ((prior.sync == earliest && prior.lock == earliest) ||
                         (prior.sync < earliest && prior.CanSlideToSourceEnd()));
             });
-    if (source == p.instances.end() || (!stem && source->window.last <= earliest && !atExit)) {
+    // A part stays selected after its own end, but not after it was left.
+    const bool over = source != p.instances.end() && source->window.last <= earliest &&
+        (stem ? Find(p, owner.id)->selected != ChildEnd(source->childOrdinal) : !atExit);
+    if (source == p.instances.end() || over) {
         change.source = 0;
         change.from = none;
     } else {
         change.from = ChildEnd(source->childOrdinal);
-        change.sourceEnd = source->window.last;
+        const auto* anchor = GetAnchor(c, source->id);
+        change.sourceEnd = anchor ? FinalEnd(c, *anchor) : source->window.last;
     }
     if (change.from == target && !replacing) {
         Find(p, owner.id)->selected = target;
@@ -1180,17 +1191,13 @@ VnResult Prepare(const ReadContext& read, const SelectionHistory& history, TreeP
     }
     if (replacing && !readyAt && (change.due != replacing->due || change.received != replacing->received))
         change.physical = motive.physical;
-    if (readyAt) {
-        if (change.lock >= change.hardEnd || (change.source && change.sourceEnd < change.lock))
-            return VN_CAPABILITY_UNAVAILABLE;
-        if (change.timingReason != Reason::Elastic) change.timingReason = Reason::LateMedia;
-    }
-    if (change.lock >= change.hardEnd && !stem) return VN_OK;
+    if (change.lock >= stop && !stem) return VN_OK;
+    if (readyAt && change.timingReason != Reason::Elastic) change.timingReason = Reason::LateMedia;
     const bool suppress = stem && change.lock >= section.exit;
     if (suppress) change.enterReason = Reason::SegmentEnded;
     if (const auto rc = LockSource(p, c, change, earliest); rc != VN_OK) return rc;
     if (change.source) Cut(p, c, change, out, section);
-    if (!suppress && !targetTree.nodes.empty() && change.lock < change.hardEnd) {
+    if (!suppress && !targetTree.nodes.empty() && change.lock < stop) {
         MountOptions options;
         options.parent = owner.id;
         options.segment = owner.segment;
@@ -1199,16 +1206,18 @@ VnResult Prepare(const ReadContext& read, const SelectionHistory& history, TreeP
         auto first = change.lock;
         if (!change.rule.rule->preEntry) first = std::max(first, Nonnegative(options.anchor.frame));
         options.window = {first, change.hardEnd};
-        if (const auto* carrier = GetAnchor(c, owner.id)) options.gains = carrier->inherited;
+        if (const auto* parent = GetAnchor(c, owner.id)) options.gains = parent->inherited;
         if (in) options.gains.push_back(*in);
         options.lockPath = preview.locks;
         options.locks = &change.locked;
+        const auto firstNew = p.nextInstance;
         const auto rc = Mount(read, active, targetTree, options, p, c, change.target);
         if (rc != VN_OK) {
             change.target = 0;
             if (read.unavailableTarget) *read.unavailableTarget = change;
             return rc;
         }
+        InheritCuts(p, c, owner.id, firstNew);
     }
     Find(p, owner.id)->selected = target;
     // The older source still leaves on its own schedule. Reaching the older
@@ -1223,6 +1232,7 @@ VnResult Prepare(const ReadContext& read, const SelectionHistory& history, TreeP
     if (change.sync <= change.hardEnd)
         p.events.push_back({EventKind::Sync, change.attempt, owner.id, 0, change.sync});
     p.changes.push_back(std::move(change));
+    Withhold(p, c);
     return VN_OK;
 }
 
@@ -1253,6 +1263,7 @@ VnResult Blend(const ReadContext& read, const SelectionHistory& history, TreePla
     if (!carrier) return VN_STALE_HANDLE;
     const auto previous = carrier->regions;
     const auto inherited = carrier->inherited;
+    const auto natural = FinalEnd(c, *carrier);
     const auto live = Live(&config) && owner.role == Role::Paragraph;
     std::vector<ContinuousGridWeight> grid;
     if (const auto rc = ReadGrid(read, owner.node, grid); rc != VN_OK) return rc;
@@ -1273,32 +1284,32 @@ VnResult Blend(const ReadContext& read, const SelectionHistory& history, TreePla
         });
         return member == grid.end() ? 0.0f : member->weight;
     };
+    std::vector<InstanceId> left;
     for (const auto& i : p.instances) {
-        if (i.parent != owner.id || i.window.last <= now) continue;
+        if (i.parent != owner.id || (i.silent ? i.actualStart != forever || i.window.first < now : i.window.last <= now))
+            continue;
         const float level = levelFor(i.childOrdinal);
         const auto ids = Branch(p, i.id);
         if (live && level == 0.0f) {
-            for (auto& child : p.instances)
-                if (ids.contains(child.id)) child.window.last = std::max(child.window.first,
-                    std::min(child.window.last, now));
-            for (auto& leaf : p.leaves) if (ids.contains(leaf.need.instance))
-                leaf.need.required.last = std::min(now, leaf.need.required.last);
-            std::erase_if(p.leaves, [&](const auto& leaf) {
-                return ids.contains(leaf.need.instance) && leaf.need.required.first >= now;
-            });
-            std::erase_if(p.events, [&](const auto& event) {
-                return ids.contains(event.instance) && event.frame >= now;
-            });
-            c.checkDraws |= std::erase_if(p.selections, [&](const auto& t) {
-                return ids.contains(t.instance) && t.start >= now;
-            }) != 0;
+            // A member that left stays out, whatever is withdrawn later.
+            auto& held = c.held.emplace_back();
+            held.applied = true;
+            for (const auto& child : p.instances)
+                if (ids.contains(child.id)) held.cuts.push_back({child.id, now});
+            left.push_back(i.id);
             std::erase_if(c.queues, [&](const auto& q) { return ids.contains(q.owner); });
             std::erase_if(c.emptyFixed, [&](const auto& slot) { return ids.contains(slot.parent); });
-            p.events.push_back({EventKind::HardStop, i.attempt, i.id, 0, now});
         } else {
-            for (auto& leaf : p.leaves) if (ids.contains(leaf.need.instance)) adjust(leaf.gains, i.id, level);
+            ForEachLeaf(p, c, [&](auto& leaf) {
+                if (ids.contains(leaf.need.instance)) adjust(leaf.gains, i.id, level);
+            });
             for (auto& a : c.anchors) if (ids.contains(a.id)) adjust(a.inherited, i.id, level);
         }
+    }
+    Withhold(p, c);
+    for (const auto id : left) {
+        const auto i = Find(p, id);
+        if (!i->silent) p.events.push_back({EventKind::HardStop, i->attempt, id, 0, now});
     }
     if (!live) return VN_OK;
     std::erase_if(c.emptyFixed, [&](const auto& clip) {
@@ -1325,15 +1336,18 @@ VnResult Blend(const ReadContext& read, const SelectionHistory& history, TreePla
         if (const auto result = BindRevisions(read, {}, layout.nodes.front().resourceClosureToken, options.attempt);
             result != VN_OK) return result;
         options.anchor = {Limit(now)};
-        options.window = {now, std::min(owner.window.last, owner.hardEnd)};
+        options.window = {now, std::min(natural, owner.hardEnd)};
         options.gains = inherited;
         auto& region = layout.nodes.front().gains.emplace_back();
         region.kind = GainKind::Region;
         region.from = region.to = weight.weight;
         InstanceId added;
+        const auto firstNew = p.nextInstance;
         const auto result = Mount(read, remaining, layout, options, p, c, added);
         if (result != VN_OK) return result;
+        InheritCuts(p, c, owner.id, firstNew);
     }
+    Withhold(p, c);
     for (auto& a : c.anchors) if (a.id == owner.id) a.regions = std::move(active);
     return VN_OK;
 }
@@ -1346,6 +1360,7 @@ VnResult RemountFixed(const ReadContext& read, const SelectionHistory& history, 
             return old.parent == clip.parent && (clip.edge.ownerKind == Kind::Track
                 ? old.edge.clipId == clip.edge.clipId : old.edge.childOrdinal == clip.edge.childOrdinal);
         });
+        previous = clip.silence;
     }
     const auto parent = Find(p, clip.parent);
     if (parent == p.instances.end()) return VN_OK;
@@ -1356,10 +1371,8 @@ VnResult RemountFixed(const ReadContext& read, const SelectionHistory& history, 
     MountOptions placement;
     placement.parent = clip.parent;
     placement.segment = parent->segment;
-    const auto stop = parent->window.last;
-    const auto hold = stop < carrier->naturalEnd ? PendingCut(p, c, clip.parent) : std::nullopt;
     placement.window = {std::max({parent->window.first, service.now, Nonnegative(clip.entry.frame)}),
-                        std::min(hold ? carrier->naturalEnd : stop, clip.hardEnd)};
+                        std::min(Reversible(c, clip.parent) ? FinalEnd(c, *carrier) : parent->window.last, clip.hardEnd)};
     if (placement.window.first >= placement.window.last) return VN_OK;
     placement.gains = carrier->inherited;
     const bool retained = carrier->retained || (previous && Retained(c, previous)) ||
@@ -1379,6 +1392,8 @@ VnResult RemountFixed(const ReadContext& read, const SelectionHistory& history, 
         layout.path = Path(p, c, clip.parent);
         layout.path.push_back(clip.edge);
         layout.prefix = layout.path.size();
+        layout.depth = Depth(p, clip.parent) + 1;
+        layout.outside = PlaceIn(p, clip.parent, placement.window.first);
         // Same Position can trim a clip to a later parent start. Project
         // choices there while keeping the authored entry for source phase.
         layout.now = placement.window.first;
@@ -1411,7 +1426,9 @@ VnResult RemountFixed(const ReadContext& read, const SelectionHistory& history, 
     const auto firstNew = p.nextInstance;
     InstanceId target;
     if (const auto rc = Mount(read, active, layout, placement, p, c, target); rc != VN_OK) return rc;
-    return hold && target ? HoldBeyondCut(p, c, *hold, target, firstNew, stop) : VN_OK;
+    InheritCuts(p, c, clip.parent, firstNew);
+    Withhold(p, c);
+    return VN_OK;
 }
 
 VnResult ReplaceFixed(const ReadContext& read, const SelectionHistory& history, TreePlan& p, Continuation& c,
@@ -1441,7 +1458,7 @@ VnResult ReconsiderFixed(const ReadContext& read, const SelectionHistory& histor
     std::vector<Candidate> targets;
     std::unordered_map<InstanceId, std::size_t> branch;
     for (const auto& i : p.instances) {
-        if (!i.parent || i.actualStart != forever || i.window.last <= service.now) continue;
+        if (!i.parent || i.silent || i.actualStart != forever || i.window.last <= service.now) continue;
         const auto origin = branch.find(i.parent);
         std::size_t index;
         if (origin != branch.end()) index = origin->second;
@@ -1481,12 +1498,21 @@ VnResult ReconsiderRow(const ReadContext& read, const SelectionHistory& history,
     const auto source = std::find_if(p.instances.rbegin(), p.instances.rend(), [&](const auto& i) {
         if (rewind) return i.id == rewind;
         // The initial row can own the cursor before its first render receipt.
-        return i.parent == owner && (i.actualStart != forever ||
+        return i.parent == owner && !i.silent && (i.actualStart != forever ||
             (motive.fixedWritableFrom != forever && i.window.Contains(motive.service.now)));
     });
-    if (source == p.instances.rend() || source->exit < now) return VN_OK;
+    if (source == p.instances.rend()) return VN_OK;
     const auto sourceId = source->id;
     if (moved && sourceId != moved) return VN_OK;
+    // What begins before the first writable frame is as good as started.
+    bool started = false;
+    if (!force && !moved) for (auto& change : p.changes) {
+        if (change.attempt.op.owner != owner || change.lock >= now || Started(change) || Cancelled(change)) continue;
+        change.missed = std::max(change.missed, motive.due);
+        started |= change.source == sourceId;
+    }
+    if (started) return VN_OK;
+    if (source->exit < now) return VN_OK;
     const auto* anchor = GetAnchor(c, sourceId);
     if (!anchor || !anchor->after || (anchor->after->terminal && !moved)) return VN_OK;
     const auto& cursor = *anchor->after;
@@ -1509,7 +1535,7 @@ VnResult ReconsiderRow(const ReadContext& read, const SelectionHistory& history,
     // A new natural seam supersedes a predicted sync. Keep the rule and
     // operation identity, then let Join evaluate the available lead again.
     if (moved && !future.empty() && future.front().source == sourceId) {
-        future.front().sync = source->exit;
+        future.front().seam = future.front().sync = source->exit;
         future.front().timingReason = Reason::None;
     }
     for (const auto& item : future) {
@@ -1522,6 +1548,14 @@ VnResult ReconsiderRow(const ReadContext& read, const SelectionHistory& history,
         }
         std::erase_if(p.changes, [&](const auto& ch) { return ch.attempt == item.attempt; });
     }
+    const auto end = std::find_if(p.instances.begin(), p.instances.end(), [&](const auto& i) {
+        return i.silent && i.parent == owner && i.id > sourceId && i.actualStart == forever;
+    });
+    if (end != p.instances.end()) {
+        Change silent;
+        silent.target = end->id;
+        RemoveTarget(p, c, silent);
+    }
     auto service = motive.service;
     service.now = now;
     std::optional<SelectionHistory> trial;
@@ -1530,7 +1564,7 @@ VnResult ReconsiderRow(const ReadContext& read, const SelectionHistory& history,
 
 VnResult ReconsiderQueue(const ReadContext& read, const SelectionHistory& history, TreePlan& p,
                          Continuation& c, const Instance& owner, const Motive& motive, U64 now,
-                         bool force = false, InstanceId row = 0) {
+                         bool force = false, InstanceId row = 0, InstanceId rewind = 0) {
     InstanceId queue = owner.id;
     while (queue) {
         // BoundOwner carries a changed end through transparent selectors.
@@ -1555,13 +1589,18 @@ VnResult ReconsiderQueue(const ReadContext& read, const SelectionHistory& histor
         const auto end = current->end;
         const auto exit = before->exactExit;
         const auto tail = before->naturalEnd;
-        const auto rc = ReconsiderRow(read, history, p, c, queue, motive, now, force, row);
+        const auto rc = ReconsiderRow(read, history, p, c, queue, motive, now, force, row, rewind);
         if (rc != VN_OK || !ancestor) return rc;
         const auto* after = GetAnchor(c, child);
         const auto updated = Find(p, child);
         if (!after || updated == p.instances.end() ||
             (end == updated->end && exit == after->exactExit && tail == after->naturalEnd)) break;
+        // The next row can already be playing its pickup.
+        if (rewind && std::any_of(p.changes.begin(), p.changes.end(), [&](const auto& change) {
+                return change.source == child && Started(change) && !Cancelled(change);
+            })) break;
         row = child;
+        if (rewind) rewind = child;
         queue = ancestor;
     }
     return VN_OK;
@@ -1693,6 +1732,17 @@ VnResult Respond(const ReadContext& read, const SelectionHistory& history, TreeP
                 }
             }
             if (!changed && !pending.targetReleased && previous.attempt == pending.attempt) return VN_OK;
+            // The hand-over stays where it is. If it begins before the first
+            // writable frame, the change inside of it follows right after.
+            if (pending.lock < now && pending.target && !pending.targetReleased && !motive.mediaReadyAt &&
+                previous.attempt == pending.attempt && previous.sync == pending.sync) {
+                bool moved = false;
+                if (const auto rc = PathChanged(read, p, c, pending.target, moved); rc != VN_OK) return rc;
+                if (!moved) {
+                    prior->missed = std::max(prior->missed, motive.due);
+                    return VN_OK;
+                }
+            }
             if (const auto rc = Cancel(p, c, pending, now); rc != VN_OK) return rc;
             return Prepare(read, history, p, c, owner, endpoint, row, motive, &previous, motive.mediaReadyAt);
         }
@@ -1729,9 +1779,17 @@ std::optional<detail::DrawTarget> detail::TargetForDraw(const TreePlan& p, Insta
         if (FixedParent(*parent)) return &*child;
         const auto* config = Config(parent->node);
         if (!parent->schedulesRows && !(Live(config) && config->mode == Mode::Match)) continue;
+        if (child->silent && parent->schedulesRows) {
+            // The list ends here. Choose again after its last row with a body.
+            const auto last = std::find_if(p.instances.rbegin(), p.instances.rend(), [&](const auto& i) {
+                return i.parent == parent->id && !i.silent;
+            });
+            if (last == p.instances.rend()) break;
+            return QueueDraw{parent->id, last->id};
+        }
         const auto seam = std::find_if(p.changes.begin(), p.changes.end(), [&](const auto& change) {
-            return change.target == child->id && change.attempt.op.owner == parent->id &&
-                   !Started(change) && !Cancelled(change);
+            return (child->silent ? change.attempt == child->attempt : change.target == child->id) &&
+                   change.attempt.op.owner == parent->id && !Started(change) && !Cancelled(change);
         });
         if (seam == p.changes.end()) continue;
         if (!parent->schedulesRows) return LiveDraw{&*seam, child->row};
@@ -1746,17 +1804,26 @@ VnResult detail::RewindDraw(const ReadContext& read, const SelectionHistory& his
         const auto clip = **silent;
         return RemountFixed(read, history, p, c, service, clip, 0, incremental);
     }
-    if (const auto* fixed = std::get_if<const Instance*>(&draw))
-        return ReplaceFixed(read, history, p, c, service, **fixed, incremental);
+    if (const auto* fixed = std::get_if<const Instance*>(&draw)) {
+        if (!(*fixed)->silent) return ReplaceFixed(read, history, p, c, service, **fixed, incremental);
+        const auto clip = std::find_if(c.emptyFixed.begin(), c.emptyFixed.end(), [&](const auto& item) {
+            return item.silence == (*fixed)->id;
+        });
+        if (clip == c.emptyFixed.end()) return VN_STALE_HANDLE;
+        const auto copy = *clip;
+        return RemountFixed(read, history, p, c, service, copy, 0, incremental);
+    }
     if (const auto* live = std::get_if<LiveDraw>(&draw)) {
         const auto owner = Find(p, live->change->attempt.op.owner);
         if (owner == p.instances.end()) return VN_STALE_HANDLE;
         return ReplaceLive(read, history, p, c, service, *owner, *live->change, live->row, incremental);
     }
     const auto queue = std::get<QueueDraw>(draw);
+    const auto owner = Find(p, queue.owner);
+    if (owner == p.instances.end()) return VN_STALE_HANDLE;
     Motive motive;
     motive.service = service;
-    return ReconsiderRow(read, history, p, c, queue.owner, motive, service.now, true, 0, queue.source);
+    return ReconsiderQueue(read, history, p, c, *owner, motive, service.now, true, 0, queue.source);
 }
 
 VnResult detail::ResolveBlendExits(const ReadContext& read, const SelectionHistory& history, TreePlan& p,
@@ -1815,6 +1882,17 @@ VnResult WithdrawUnstarted(const ReadContext& read, const TreePlan& plan, const 
     if (status == VN_OK) out = std::move(next);
     return status;
 } catch (...) { return VN_OUT_OF_MEMORY; }
+
+U64 MissedWrite(const TreePlan& plan, const Event& event) noexcept {
+    for (const auto& change : plan.changes) {
+        if (change.attempt != event.attempt || event.leaf) continue;
+        // A target without a body only reaches the sync.
+        const bool started = change.target ? event.kind == EventKind::Start && event.instance == change.target
+                                           : event.kind == EventKind::Sync;
+        if (started) return change.missed;
+    }
+    return 0;
+}
 
 bool NeedsUnlockRefresh(const TreePlan& plan, const Event& event) noexcept {
     if (event.kind != EventKind::Sync || plan.paused || plan.moreWork) return false;
@@ -1946,8 +2024,9 @@ VnResult MediaBoundary(const TreePlan& plan, const Attempt& attempt, U64 leafId,
             deadline.rejoinThrough = std::min(it->sync, chosen->required.last);
             return VN_OK;
         }
-        deadline.decisionBy = std::min({deadline.decisionBy, it->lock, it->firstExecution,
-                                       it->source ? it->sourceEnd : forever});
+        // A fade that has already begun does not wait for another target.
+        const auto fade = it->firstExecution < plan.origin.service.now ? it->lock : it->firstExecution;
+        deadline.decisionBy = std::min({deadline.decisionBy, it->lock, fade, it->source ? it->sourceEnd : forever});
         const auto owner = Find(plan, it->attempt.op.owner);
         if (movable || owner == plan.instances.end() || !Live(Config(owner->node))) continue;
         movable = &*it;
@@ -1957,11 +2036,8 @@ VnResult MediaBoundary(const TreePlan& plan, const Attempt& attempt, U64 leafId,
         if (it->source) {
             const auto* source = GetAnchor(c, it->source);
             if (!source) return VN_STALE_HANDLE;
-            deadline.sourceLimit = std::min(deadline.sourceLimit, source->naturalEnd);
-            for (const auto& hold : c.held) if (hold.by == it->attempt) {
-                for (const auto& prior : hold.prior)
-                    if (prior.id == it->source) deadline.sourceLimit = std::min(deadline.sourceLimit, prior.last);
-            }
+            deadline.sourceLimit = std::min({deadline.sourceLimit, source->naturalEnd,
+                                             CutEnd(c, it->source, &it->attempt)});
         }
     }
     if (!movable) {
@@ -2062,9 +2138,10 @@ VnResult DeferUntil(const ReadContext& read, const TreePlan& plan, const Attempt
         const auto status = Prepare(read, history, next, *c, *owner, transition->to, target->row,
                                     motive, transition, readyAt);
         if (status != VN_OK) return status;
-        if (next.changes.empty() || next.changes.back().attempt.op != transition->attempt.op ||
-            Cancelled(next.changes.back()) || next.changes.back().lock > deadline.sourceLimit)
-            return VN_CAPABILITY_UNAVAILABLE;
+        if (next.changes.empty()) return VN_CAPABILITY_UNAVAILABLE;
+        const auto& moved = next.changes.back();
+        if (moved.attempt.op != transition->attempt.op || Cancelled(moved) || moved.lock > deadline.sourceLimit ||
+            (moved.source && moved.sourceEnd < moved.lock)) return VN_CAPABILITY_UNAVAILABLE;
     }
     const auto result = FinishPlanning(read, history, next, service, std::move(c));
     if (result == VN_OK) out = std::move(next);
@@ -2140,6 +2217,7 @@ static VnResult RebuildPending(const ReadContext& read, const TreePlan& plan, Se
             replaced.insert(i.id);
             continue;
         }
+        if (i.parent && i.silent) continue;
         // An owner missing from the new pack keeps its complete reader. Its
         // descendant IDs can still exist in unrelated branches of that pack.
         if (i.parent && read.forClosure && (retained.contains(i.parent) || Retained(*plan.continuation, i.id))) {
@@ -2256,7 +2334,7 @@ static VnResult RebuildPending(const ReadContext& read, const TreePlan& plan, Se
     // Rebuild only that occurrence, keeping its crop and inherited curves.
     for (std::size_t j = 0; j < plan.instances.size(); ++j) {
         const auto& i = plan.instances[j];
-        if (!i.parent || i.actualStart != forever || Find(next, i.id) == next.instances.end()) continue;
+        if (!i.parent || i.silent || i.actualStart != forever || Find(next, i.id) == next.instances.end()) continue;
         const auto parent = Find(plan, i.parent);
         if (parent == plan.instances.end() || !FixedParent(*parent)) continue;
         if (std::none_of(changed.begin(), changed.end(), [&](InstanceId id) { return Under(plan, id, i.id); }))
