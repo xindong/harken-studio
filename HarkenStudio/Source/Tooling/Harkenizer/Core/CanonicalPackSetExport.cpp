@@ -3467,6 +3467,16 @@ ProjectPackExporter::ExportResult ExportCanonicalPackSet(
                             }
                             ids.insert(binding.variableId);
                         }
+                        if (entry.kind == HK_PACK_ENTRY_KIND_BINDING_ATTACHMENT) {
+                            harken::studio::build::PackBindingAttachmentEntry attachment;
+                            if (!harken::studio::build::ParsePackRow<HkPackBindingAttachment>(
+                                    entry.payload.data(), entry.payload.size(), &attachment)) {
+                                unit.success = false;
+                                unit.error = QStringLiteral("Cannot read binding metadata for '%1'").arg(pack.name);
+                                break;
+                            }
+                            ids.insert(attachment.objectId);
+                        }
                     }
                     if (pack.packKind == HK_PACK_KIND_INIT)
                         for (const auto& bus : busProjection.buses) ids.insert(bus.busId);

@@ -831,6 +831,7 @@ TEST(ProjectPackExport, OptionalPackMetadataDataFollowsPublicationLifecycle)
             if (row.value(QStringLiteral("name")) != QStringLiteral("Init"))
                 EXPECT_NE(object.value(QStringLiteral("type")).toString(), QStringLiteral("Bus"));
         }
+        EXPECT_TRUE(guids.contains(harken::studio::objectIdString(project.layers().front().rootItem->runtimeId())));
         EXPECT_TRUE(guids.contains(harken::studio::objectIdString(variable->runtimeId())));
         EXPECT_EQ(guids.contains(harken::studio::objectIdString(bindingVariable->runtimeId())),
                   row.value(QStringLiteral("name")) == QStringLiteral("Init"));
