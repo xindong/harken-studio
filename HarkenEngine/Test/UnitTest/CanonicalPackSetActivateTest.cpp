@@ -4468,12 +4468,17 @@ TEST(CanonicalPackSetActivate, LoadedContentFollowsTheBusesOfANewInit) {
     const float before = Peak(engine, Path::Outside);
     ASSERT_GT(before, 0.01f);
     members[1] = Member(Id(Path::Outside), false, nullptr, members[1].source.expectedHandle, VN_PACK_MEMBER_KEEP);
+    const auto settled = [&] {
+        harkentest::Capture ramp;
+        packstream::PumpFiring(engine, 20, ramp);
+        return Peak(engine, Path::Outside);
+    };
     init = Init({.revision = 2, .buses = master(-6)});
     ASSERT_EQ(VN_OK, Activate(members, report, 1));
-    EXPECT_NEAR(Peak(engine, Path::Outside) / before, 0.501187f, 0.002f);
+    EXPECT_NEAR(settled() / before, 0.501187f, 0.002f);
     init = Init({.revision = 3, .buses = Bus2RuntimeBusFixture()});
     ASSERT_EQ(VN_OK, Activate(members, report, 2));
-    EXPECT_NEAR(Peak(engine, Path::Outside) / before, 1, 0.002f);
+    EXPECT_NEAR(settled() / before, 1, 0.002f);
     EXPECT_EQ(1u, content.reads);
 }
 
