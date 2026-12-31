@@ -935,10 +935,10 @@ bool DecodeCandidateWithCapacityLimitForTest(
 
 std::vector<std::uint8_t> LegalContainerPartitionPayload(
     std::uint64_t packStableId, std::uint64_t revision,
-    VnObjectId containerId) {
-    PlayablePropertyProgramViewV1 property = MakeContainerProperty(containerId);
+    VnObjectId containerId, std::uint32_t authoredStableOrder = 0) {
+    PlayablePropertyProgramViewV1 property = MakeContainerProperty(containerId, authoredStableOrder);
     ContainerProgramViewV3 program = MakeContainerProgram(
-        containerId, property.programSemanticFingerprint);
+        containerId, property.programSemanticFingerprint, authoredStableOrder);
     ContainerWorldInstallViewV1 world{};
     world.playableProperties = &property;
     world.playablePropertyCount = 1;
@@ -1136,12 +1136,12 @@ std::vector<std::uint8_t> ProviderContainerWithSoundsPartitionPayload(
 
 std::vector<std::uint8_t> TrackOnlyPartitionPayload(
     std::uint64_t packStableId, std::uint64_t revision,
-    VnObjectId trackId) {
+    VnObjectId trackId, std::uint32_t authoredStableOrder = 1) {
     PlayablePropertyProgramViewV1 trackProperty{};
     trackProperty.contentPropertyKind =
         playableproperties::ContentPropertyKindV1::Track;
     trackProperty.stableId = harkentest::ObjectId(trackId);
-    trackProperty.authoredStableOrder = 1;
+    trackProperty.authoredStableOrder = authoredStableOrder;
     trackProperty.contentRevision = 1;
     trackProperty.routeStableId = VN_BUS_MASTER;
     trackProperty.compatibilityFingerprint = 1;
@@ -1201,11 +1201,12 @@ std::vector<std::uint8_t> SegmentWithTrackReferencePartitionPayload(
 
 std::vector<std::uint8_t> SegmentOnlyPartitionPayload(
     std::uint64_t packStableId, std::uint64_t revision,
-    VnObjectId segmentId) {
+    VnObjectId segmentId, std::uint32_t authoredStableOrder) {
     PlayablePropertyProgramViewV1 property{};
     property.contentPropertyKind =
         playableproperties::ContentPropertyKindV1::Segment;
     property.stableId = harkentest::ObjectId(segmentId);
+    property.authoredStableOrder = authoredStableOrder;
     property.contentRevision = 1;
     property.routeStableId = VN_BUS_MASTER;
     property.compatibilityFingerprint = 1;
@@ -1227,16 +1228,16 @@ std::vector<std::uint8_t> SegmentOnlyPartitionPayload(
 
 std::vector<std::uint8_t> LocalContainerOccurrencePartitionPayload(
     std::uint64_t packStableId, std::uint64_t revision,
-    VnObjectId soundId, VnObjectId containerId) {
-    const PlayablePropertyProgramViewV1 sound = MakeSoundProperty(soundId, 0);
+    VnObjectId soundId, VnObjectId containerId, std::uint32_t authoredStableOrder = 0) {
+    const PlayablePropertyProgramViewV1 sound = MakeSoundProperty(soundId, authoredStableOrder);
     const PlayablePropertyProgramViewV1 containerProperty =
-        MakeContainerProperty(containerId, 1);
+        MakeContainerProperty(containerId, authoredStableOrder + 1);
     const PlayableRefV1 soundRef = PlayableRefFromProperty(sound);
     ContainerChildProgramViewV2 child{};
     child.playable = soundRef;
     child.frequencyWeight = 1;
     ContainerProgramViewV3 container = MakeContainerProgram(
-        containerId, containerProperty.programSemanticFingerprint);
+        containerId, containerProperty.programSemanticFingerprint, authoredStableOrder);
     container.childCount = 1;
     container.children = &child;
     PlayableOccurrencePropertyViewV1 occurrence{};
@@ -1274,7 +1275,7 @@ enum class CompositeAggregateRow : std::uint8_t {
 
 std::vector<std::uint8_t> AggregateRowPartitionPayload(
     CompositeAggregateRow row, std::uint64_t packStableId,
-    std::uint64_t partitionRevision, VnObjectId stableId) {
+    std::uint64_t partitionRevision, VnObjectId stableId, std::uint32_t authoredStableOrder) {
     switch (row) {
     case CompositeAggregateRow::Variable:
     case CompositeAggregateRow::Action:
@@ -1282,22 +1283,23 @@ std::vector<std::uint8_t> AggregateRowPartitionPayload(
                                       harkentest::OffsetObjectId(stableId, 1), stableId);
     case CompositeAggregateRow::Property: {
         const PlayablePropertyProgramViewV1 sound =
-            MakeSoundProperty(stableId);
+            MakeSoundProperty(stableId, authoredStableOrder);
         return SharedSoundPartitionPayload(packStableId, partitionRevision,
                                            sound);
     }
     case CompositeAggregateRow::Occurrence:
         return LocalContainerOccurrencePartitionPayload(
-            packStableId, partitionRevision, stableId, harkentest::OffsetObjectId(stableId, 1));
+            packStableId, partitionRevision, stableId, harkentest::OffsetObjectId(stableId, 1),
+            authoredStableOrder);
     case CompositeAggregateRow::Track:
         return TrackOnlyPartitionPayload(packStableId, partitionRevision,
-                                         stableId);
+                                         stableId, authoredStableOrder);
     case CompositeAggregateRow::Segment:
         return SegmentOnlyPartitionPayload(packStableId, partitionRevision,
-                                         stableId);
+                                         stableId, authoredStableOrder);
     case CompositeAggregateRow::Container:
         return LegalContainerPartitionPayload(packStableId, partitionRevision,
-                                              stableId);
+                                              stableId, authoredStableOrder);
     }
     ADD_FAILURE() << "unknown aggregate row";
     return {};
@@ -6689,9 +6691,9 @@ TEST(PackComposition, PacksWithDifferentNeedsPlayTogether) {
     constexpr VnObjectId kFirstSound = harkentest::ObjectId(8101);
     constexpr VnObjectId kSecondSound = harkentest::ObjectId(8201);
     const PlayablePropertyProgramViewV1 firstSound =
-        MakeSoundProperty(kFirstSound);
+        MakeSoundProperty(kFirstSound, 0);
     const PlayablePropertyProgramViewV1 secondSound =
-        MakeSoundProperty(kSecondSound);
+        MakeSoundProperty(kSecondSound, 1);
     for (const auto& [firstNeed, secondNeed] : {std::pair{16u, 15u}, std::pair{15u, 16u}}) {
         SCOPED_TRACE(firstNeed);
         const std::vector<std::uint8_t> firstBytes = BuildCanonicalPartitionPack(
@@ -6766,10 +6768,10 @@ TEST(PackComposition, PacksThatOnlyDeclareTheirOwnRowsAreCombined) {
         const VnObjectId secondStableId = harkentest::OffsetObjectId(firstStableId, 10);
         const std::vector<std::uint8_t> firstPartition =
             AggregateRowPartitionPayload(item.row, kFirstPack, 7,
-                                         firstStableId);
+                                         firstStableId, 0);
         const std::vector<std::uint8_t> secondPartition =
             AggregateRowPartitionPayload(item.row, kSecondPack, 9,
-                                         secondStableId);
+                                         secondStableId, 2);
         const std::vector<std::uint8_t> firstBytes =
             BuildCanonicalPartitionPack(kFirstPack, 1, 7, firstPartition);
         const std::vector<std::uint8_t> secondBytes =
