@@ -807,7 +807,8 @@ void ActionDeferredRecordTable::BindPendingStops(ActionFiringHandle firing, std:
 
 bool ActionDeferredRecordTable::RebaseHeldPendingStop(
     ActionDeferredRecordToken token, DeferredIntentPool* pool,
-    std::uint64_t firstRowFrame, std::uint64_t lastRowFrame) noexcept {
+    std::uint64_t firstRowFrame, std::uint64_t lastRowFrame,
+    std::uint64_t leadFrames) noexcept {
     Row* row = Resolve(token);
     if (row == nullptr || pool == nullptr ||
         row->state != ActionDeferredRecordState::Held ||
@@ -831,6 +832,7 @@ bool ActionDeferredRecordTable::RebaseHeldPendingStop(
     row->record.deadlineFrame = lastRowFrame;
     row->record.waitingForImmediateEntry = false;
     entry->intent.dueFrame = lastRowFrame;
+    entry->intent.leadFrames = leadFrames;
     return true;
 }
 

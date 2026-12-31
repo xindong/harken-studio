@@ -287,7 +287,8 @@ public:
     bool RebaseHeldPendingStop(ActionDeferredRecordToken token,
                                DeferredIntentPool* pool,
                                std::uint64_t firstRowFrame,
-                               std::uint64_t lastRowFrame) noexcept;
+                               std::uint64_t lastRowFrame,
+                               std::uint64_t leadFrames) noexcept;
     ActionDeferredCancelOwnership RequestCancel(
         ActionDeferredRecordToken token) noexcept;
     bool FinalizeHeld(ActionDeferredRecordToken token) noexcept;

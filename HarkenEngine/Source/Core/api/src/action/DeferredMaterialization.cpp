@@ -625,16 +625,20 @@ engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
         engine.actionFirings.ObserveStepExecution(record.firing, record.stepIndex);
         return finalize();
     }
-    if (record.intendedBoundaryFrame != 0 &&
+    if (record.step.opcode == ActionOpcodeV1::Stop) {
+        const auto begin = (record.firstRowFrame + engine.config.blockFrames - 1u) / engine.config.blockFrames;
+        if (claim.intent.leadFrames != 0 && begin > rendered) {
+            return RetryActionDeferredClaim(engine, claim.token, recordToken, begin)
+                       ? TimelineDeferredMaterializeStatus::Retry
+                       : TimelineDeferredMaterializeStatus::NotOwned;
+        }
+        // Playback which outlives a late Stop would never end.
+        planned.deferredFrame = std::max(planned.deferredFrame, engine.timelinePool.PublishCutoffFrame());
+    } else if (record.intendedBoundaryFrame != 0 &&
         (engine.timelinePool.PublishCutoffFrame() >
              record.intendedBoundaryFrame || delayedPlayExpired())) {
         if (awaitingStop) return retainMissedMembers();
-        if (record.step.opcode == ActionOpcodeV1::Stop) {
-            settleStopLeaf(false, VN_BACKPRESSURE,
-                           ActionTerminalReason::Deadline);
-        } else {
-            failPlay(VN_BACKPRESSURE, ActionTerminalReason::Deadline);
-        }
+        failPlay(VN_BACKPRESSURE, ActionTerminalReason::Deadline);
         return finalize();
     }
     if (record.step.opcode == ActionOpcodeV1::Stop &&
@@ -733,6 +737,7 @@ engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
     const bool ownsContainer = container && container->storage.deferredContainerOwner.active;
     if (!reserved) {
         if (record.step.opcode == ActionOpcodeV1::Stop) {
+            if (DeferredCapacityRefused(plan.result)) return retry();
             settleStopLeaf(false, plan.result,
                            ActionDeferredTerminalReason(plan.result));
             return finalize();
