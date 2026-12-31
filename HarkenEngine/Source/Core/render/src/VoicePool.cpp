@@ -285,6 +285,7 @@ VoicePool::VoicePool(const EngineConfig& config, const ResampleTables* tables,
       m_timelineArms(timelineArms) {
     m_renderCapacity = config.voiceCapacity.Render();
     m_dynamicScheduling = config.dynamicVoiceScheduling;
+    m_parkThresholdGain = DbToLinear(config.parkThresholdDb);
     if (config.VoiceSourceCapacity() > m_renderCapacity &&
         !m_renderSeats.Reserve(config.voiceCapacity.Logical())) throw harken::detail::LogicPreparationFailure{};
     if (!m_limits.Reserve(config.voiceCapacity.Logical()) ||
@@ -1578,6 +1579,12 @@ void VoicePool::PlanRenderGrants(std::uint32_t blockFrames, bool collective) noe
             if (next->dynamicVoice) {
                 offset = FirstRenderableOffset(*next, blockFrames);
                 if (offset >= blockFrames) continue;
+                // A same-frame variable write may have resolved after selection.
+                // Recheck the first gain before the voice can claim a hard limit.
+                if (!next->authoredVoice.order && next->gain.target < m_parkThresholdGain) {
+                    CancelDynamicRequest(seat, request, current);
+                    continue;
+                }
             }
             if (next->streamPressureWait) {
                 if (!PlanStreamResume(request, m_slots[static_cast<std::uint32_t>(request)], cursor)) continue;

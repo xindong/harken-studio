@@ -11,6 +11,7 @@
 #include "../Engine.h"
 #include "../EngineNativeBackingEnvelope.h"
 #include "../HarkenApiInternal.h"
+#include "../MonitorRequestObservation.h"
 #include "../PlayableRuntime.h"
 #include "../PrivateVcPageCohortFaultForTest.h"
 #include "../container/ContainerEntry.h"
@@ -3542,7 +3543,8 @@ bool RelativeActionNeedsFreshWindow(const ImmediateActionPlan& plan, bool reserv
 VnResult SubmitImmediateAction(harken::Engine* engine, const VnPostActionDesc* desc,
                                VnActionFiringHandle* outFiring, harken::detail::ActionAdmissionValidator validator,
                                const void* context, const harken::MonitorRequestContext& request,
-                               std::uint64_t ownerPackStableId, harken::TraceCallScribe& trace, const std::int64_t* position) {
+                               std::uint64_t ownerPackStableId, harken::TraceCallScribe& trace, const std::int64_t* position,
+                               harken::monitor::RequestObservation* observation) {
     bool refresh = false;
     bool deferSelectedMedia = false;
     harken::StreamManager::ReplacementRequest initialRead{};
@@ -3619,6 +3621,27 @@ VnResult SubmitImmediateAction(harken::Engine* engine, const VnPostActionDesc* d
                 if (action == nullptr) {
                     return VN_UNKNOWN_ID;
                 }
+                const harken::ActionFiringOwnerStamp owner =
+                    packLeaseHeld
+                        ? harken::ActionFiringOwnerStamp::Pack(packLease,
+                              engine->packComposition.ProjectIdAtLease(packLease))
+                        : harken::ActionFiringOwnerStamp::DirectWorld(
+                              engine->variables.CurrentWorldGeneration(),
+                              engine->variables.CurrentPlayableWorld().identity.projectId);
+#if HARKEN_ENGINE_DEV
+                // Retain the resolved identity even when admission fails before a firing exists.
+                if (observation && observation->Active()) {
+                    observation->Content(owner.projectId, desc->actionId, harken::monitor::kContentAction,
+                                         owner.worldGeneration, action->programSemanticFingerprint);
+                    if (harken::monitor::ValidSubjectHandle(VN_MONITOR_SUBJECT_EMITTER, plan.emitter)) {
+                        const auto binding = engine->emitters.Context(plan.emitter);
+                        observation->Emitters(plan.emitterOrigin, engine->monitorEmitters.CaptureBinding(
+                            plan.emitterOrigin, binding.stateEmitter, binding.spatialEmitter));
+                    }
+                }
+#else
+                (void)observation;
+#endif
                 if (position) {
                     if (action->stepCount != 1) return VN_CAPABILITY_UNAVAILABLE;
                     const auto& step = action->steps[0];
@@ -3648,13 +3671,6 @@ VnResult SubmitImmediateAction(harken::Engine* engine, const VnPostActionDesc* d
                 }
                 plan.pinnedPublished = pinnedPublished.get();
                 plan.postedActionLease = packLeaseHeld ? &packLease : nullptr;
-                const harken::ActionFiringOwnerStamp owner =
-                    packLeaseHeld
-                        ? harken::ActionFiringOwnerStamp::Pack(packLease,
-                              engine->packComposition.ProjectIdAtLease(packLease))
-                        : harken::ActionFiringOwnerStamp::DirectWorld(
-                              engine->variables.CurrentWorldGeneration(),
-                              engine->variables.CurrentPlayableWorld().identity.projectId);
                 std::uint32_t rootIndex = UINT32_MAX;
                 if (!engine->PrepareActionPlanWorkspace(action->expandedStepOccurrenceCount, action->expandedFiringCount))
                     return VN_BACKPRESSURE;

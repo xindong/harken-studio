@@ -714,7 +714,12 @@ TEST(PropertyPressureGolden, ConfigCapacityEstimateIsInformationalAndNotRuntimeP
         std::uint32_t queueDepth;
         std::uint64_t estimate;
         std::uint32_t resolvedQueueDepth;
-    } cases[] = {{0, 0, 98306, 256}, {8, 4, 50, 4}, {1024, 256, 6146, 256}};
+    } cases[] = {
+        // The automatic pool keeps spatial properties for virtual sources too.
+        {0, 0, (16384u + 256u) * 6u + 2u, 256},
+        {8, 4, 50, 4},
+        {1024, 256, 6146, 256},
+    };
     for (const auto& test : cases) {
         SCOPED_TRACE(test.voices);
         LogCodeSink sink;

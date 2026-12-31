@@ -427,7 +427,8 @@ namespace Harken.Unity
                 firing = default;
                 return VnResult.VN_NOT_INITIALIZED;
             }
-            if (SpatialPostIsCurrent(in publication)) ObserveResult(operation, result);
+            if (SpatialPostIsCurrent(in publication))
+                PublishResult(operation, result, logFailure: true, actionName: actionName);
             if (!SpatialSessionIsCurrent(owner))
             {
                 firing = default;
@@ -1173,6 +1174,9 @@ namespace Harken.Unity
         }
 
         public VnResult ObserveResult(string operation, VnResult result)
+            => PublishResult(operation, result, logFailure: true);
+
+        internal VnResult PublishResult(string operation, VnResult result, bool logFailure, string actionName = null)
         {
             string observedOperation = operation ?? string.Empty;
             LastOperation = observedOperation;
@@ -1190,9 +1194,10 @@ namespace Harken.Unity
             else message = observedOperation + ": " + result;
             resultObserved.Invoke(message);
             OperationCompleted?.Invoke(this, observedOperation, result);
-            if (result != VnResult.VN_OK && result != VnResult.VN_RUNTIME_RECREATE_REQUIRED)
+            if (logFailure && result != VnResult.VN_OK && result != VnResult.VN_RUNTIME_RECREATE_REQUIRED)
             {
-                Debug.LogError("Harken operation failed: " + message, this);
+                string detail = actionName == null ? message : Actions.Describe(result, actionName);
+                Debug.LogError("Harken operation failed: " + detail, this);
             }
             return result;
         }

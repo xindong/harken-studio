@@ -428,7 +428,7 @@ TEST(MonitorExecutionRequest, RefusalsAndEmptyStopAllKeepOneRequestAndLegacyProj
     EXPECT_EQ(VN_OK, Vn_MonitorCloseSession(session));
 }
 
-TEST(MonitorExecutionRequest, AcceptedControlActionReturnsItsOwnGenerationAndDefaultEmitter) {
+TEST(MonitorExecutionRequest, ResolvedActionKeepsItsIdentityOnSuccessAndStaleEmitterFailure) {
     harkentest::EngineSession engine(harkentest::MakeNullConfig());
     ASSERT_EQ(VN_OK, engine.InitResult());
     auto variable = harkentest::MakeVariableDefinition(harkentest::ObjectId(89004),
@@ -478,7 +478,38 @@ TEST(MonitorExecutionRequest, AcceptedControlActionReturnsItsOwnGenerationAndDef
     ActionFiringSnapshot snapshot{};
     ASSERT_TRUE(engine.Engine()->actionFirings.Capture(firing, &snapshot));
     EXPECT_EQ(snapshot.playbackRequest.key.sequence, returned.fact.request.sequence);
-    EXPECT_EQ(VN_OK, Vn_MonitorCloseSession(session));
+
+    ASSERT_EQ(VN_OK, Vn_CreateEmitter(&desc.emitter));
+    ASSERT_EQ(VN_OK, Vn_DestroyEmitter(desc.emitter));
+    VnEmitterHandle replacement{};
+    ASSERT_EQ(VN_OK, Vn_CreateEmitter(&replacement));
+    ASSERT_NE(replacement, desc.emitter);
+    VnActionFiringHandle rejected{};
+    ASSERT_EQ(VN_STALE_HANDLE, Vn_PostAction(&desc, &rejected));
+    EXPECT_EQ(0u, rejected);
+    const auto failed = ReadRequestEvents(session);
+    ASSERT_EQ(2u, failed.size());
+    const auto& failure = failed.back().fact;
+    EXPECT_EQ(VN_STALE_HANDLE, failure.result);
+    EXPECT_EQ(world.identity.projectId, failure.target.projectId);
+    EXPECT_EQ(action.actionStableId, failure.target.objectId);
+    EXPECT_EQ(desc.emitter, failure.originEmitter);
+    EXPECT_FALSE(FactHas(failure, VN_MONITOR_FACT_FIELD_SUBJECT));
+    EXPECT_FALSE(FactHas(failure, VN_MONITOR_FACT_FIELD_TARGET_VALIDATED));
+
+    ASSERT_EQ(VN_OK, Vn_MonitorCloseSession(session));
+
+    const auto activity = OpenActivityEvents();
+    EXPECT_EQ(VN_STALE_HANDLE, Vn_SetEmitterValue(desc.emitter, variable.variableId, 0.5f));
+    const auto writes = ReadActivityEvents(activity);
+    ASSERT_EQ(1u, writes.size());
+    const auto& write = writes.front().fact.fact;
+    EXPECT_EQ(VN_MONITOR_FACT_VARIABLE_RESULT, write.factKind);
+    EXPECT_EQ(desc.emitter, write.originEmitter);
+    EXPECT_FALSE(FactHas(write, VN_MONITOR_FACT_FIELD_CURRENT_STATE_EMITTER));
+    EXPECT_FALSE(FactHas(write, VN_MONITOR_FACT_FIELD_CURRENT_SPATIAL_EMITTER));
+    EXPECT_EQ(VN_OK, Vn_MonitorCloseSession(activity));
+    EXPECT_EQ(VN_OK, Vn_DestroyEmitter(replacement));
 }
 
 TEST(MonitorExecutionLifecycle, PreparedCandidatesUseLastObservedContentAfterMetadataPrefill) {
