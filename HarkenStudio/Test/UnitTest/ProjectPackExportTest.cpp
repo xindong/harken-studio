@@ -7,6 +7,7 @@
 #include "AssetPipeline/CacheArtifactWriter.h"
 #include "AssetPipeline/SourceFileState.h"
 #include "AssetPipeline/PathUtils.h"
+#include "AssetPipeline/AssetImporter.h"
 #include "AssetPipeline/WaveformCache.h"
 #include "Components/VAction.h"
 #include "Components/VAudio.h"
@@ -878,8 +879,8 @@ TEST(ProjectPackExport, OptionalPackMetadataDataFollowsPublicationLifecycle)
     ASSERT_EQ(files.size(), 1);
     const QString waveformPath = QDir::cleanPath(QDir(output).absoluteFilePath(*files.cbegin()));
     EXPECT_EQ(QFileInfo(waveformPath).absolutePath(), waveformRoot);
-    EXPECT_EQ(readFileBytes(waveformPath), readFileBytes(harken::studio::WaveformCache::cachePath(
-        harken::studio::AssetRegistry::instance().getAsset(sourceId)->absolutePath)));
+    EXPECT_EQ(QFileInfo(waveformPath).completeBaseName(),
+        QString::fromLatin1(QCryptographicHash::hash(readFileBytes(waveformPath), QCryptographicHash::Sha256).toHex()));
     auto absoluteChild = child;
     auto absoluteWaveform = childWaves.first().toObject();
     absoluteWaveform.insert(QStringLiteral("file"), waveformPath);
@@ -2092,8 +2093,11 @@ TEST(ProjectPackExport, RuntimeBundlePreservesLanguagePathsThroughDeploy)
             EXPECT_EQ(QFileInfo(waveformPath).absolutePath(),
                 QDir(platformRoot).absoluteFilePath(QStringLiteral("Waveforms")));
             const auto sourceId = language == QStringLiteral("English") ? englishSourceId : japaneseSourceId;
-            EXPECT_EQ(readFileBytes(waveformPath), readFileBytes(harken::studio::WaveformCache::cachePath(
-                harken::studio::AssetRegistry::instance().getAsset(sourceId)->absolutePath)));
+            const QString sourcePath = harken::studio::AssetRegistry::instance().getAsset(sourceId)->absolutePath;
+            QByteArray published;
+            ASSERT_TRUE(harken::studio::WaveformCache::readForBuild(sourcePath, sourcePath,
+                harken::studio::AssetImporter::computeContentHash(sourcePath), published));
+            EXPECT_EQ(readFileBytes(waveformPath), published);
             const auto selectedInit = findByName(selected, QStringLiteral("Init"));
             expectCanonicalPackParsesWithPartition(QDir(platformRoot).filePath(
                 selectedInit.value(QStringLiteral("path")).toString()));

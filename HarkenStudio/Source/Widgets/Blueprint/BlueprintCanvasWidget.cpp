@@ -21,6 +21,7 @@
 #include "Core/AssetPipeline/AudioImportGate.h"
 #include "Core/AssetPipeline/AssetRegistry.h"
 #include "Core/AssetPipeline/MediaPool.h"
+#include "Core/AssetPipeline/WaveformDetail.h"
 #include "Core/Components/VMixNode.h"
 #include "Core/Components/VSelection.h"
 #include "Core/FontManager.h"
@@ -482,6 +483,10 @@ BlueprintCanvasWidget::BlueprintCanvasWidget(QWidget* parent)
             this, &BlueprintCanvasWidget::refreshNodeWaveforms_);
     connect(&MediaPool::instance(), &MediaPool::waveformReady,
             this, &BlueprintCanvasWidget::refreshNodeWaveforms_);
+    connect(&WaveformDetail::instance(), &WaveformDetail::ready, this, [this](const QString& path) {
+        for (const auto& node : waveformNodes_.value(path))
+            node.item->update();
+    });
     connect(&pm, &ProjectManager::projectPlatformEdited,
             this, &BlueprintCanvasWidget::schedulePathRefresh_);
     if (ProjectManager::instance().currentProject() != nullptr) {
