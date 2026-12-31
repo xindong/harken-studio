@@ -1011,12 +1011,6 @@ bool Passing(const Layout& layout) noexcept {
     return false;
 }
 
-struct Candidate {
-    PlayableRefV1 ref{};
-    MusicPathStep edge{};
-    bool retained = false;
-};
-
 void OpenRow(const ResolvedNode& node, const SelectionRow& row, U64 token, bool retained,
              std::vector<Candidate>& open) {
     const auto& config = *Config(node);
@@ -1028,134 +1022,152 @@ void OpenRow(const ResolvedNode& node, const SelectionRow& row, U64 token, bool 
 }
 
 // An empty draw says nothing about the next one. Look for any body a later
-// draw can still reach, reading every grid as it is now.
+// draw can still reach, reading every grid as it is now. Each call takes
+// one candidate, so that LayoutTree can charge it and stop in between.
 VnResult FindBody(const ReadContext& latest, const Identity& id, const SelectionHistory& history, Layout& layout,
-                  Service& service, const TreePlan* plan, const SelectionTicket& at, std::vector<Candidate> open,
-                  std::vector<GridPreview>& checks, bool& found) {
-    found = false;
-    std::unordered_set<const Node*> visited;
-    while (!found && !open.empty()) {
-        auto next = std::move(open.back());
-        open.pop_back();
-        if (next.ref.kind == Kind::Sound) {
-            found = true;
-            break;
-        }
-        ReadContext read;
-        if (const auto rc = SelectTargetReader(latest, next.edge.ownerClosureToken, next.ref, read, next.retained);
-            rc != VN_OK) return rc;
-        const auto token = read.resourceClosureToken;
-        next.retained |= token != latest.resourceClosureToken;
-        ResolvedNode node;
-        if (!read.resolve) return VN_INVALID_ARG;
-        if (const auto rc = read.resolve(read.context, next.ref, node); rc != VN_OK) return rc;
-        if (!node) return VN_BAD_PACK;
-        if (!visited.insert(node.handle.programView).second) continue;
-        if (service.work && service.work != forever) --service.work;
-        const auto* config = Config(node);
-        if (!config || node.segmentContext) {
-            Draft timed;
-            timed.ref = next.ref;
-            timed.node = node;
-            timed.isolated = node.segmentContext;
-            const auto rc = config ? SetBounds(timed, timed.isolated->ticks, read.mixRate)
-                                   : SetTimelineBounds(timed, read.mixRate);
-            if (rc != VN_OK) return rc;
-            found = timed.end == EndKind::Finite;
-            continue;
-        }
-        const auto rows = node.program->Rows(*config);
-        if (config->mode == Mode::Match || config->mode == Mode::Blend) {
-            if (Live(config)) {
-                found = true;
-                break;
-            }
-            std::vector<ContinuousGridWeight> members;
-            read.choiceInputs = latest.choiceInputs;
-            if (const auto rc = ReadGrid(read, node, members); rc != VN_OK) return rc;
-            const bool match = config->mode == Mode::Match, all = StartsAllBlendChildren(*config, Role::Paragraph);
-            Preview(checks, {next.ref, token, next.retained,
-                             match && !members.empty() ? ChildEnd(members.front().childStableOrdinal) : none,
-                             match ? std::vector<ContinuousGridWeight>{} : members});
-            for (const auto& child : node.program->Children(*node.handle)) {
-                if (all || std::any_of(members.begin(), members.end(), [&](const auto& member) {
-                        return member.childStableOrdinal == child.ordinal && member.weight > 0;
-                    })) open.push_back({child.target, {Kind::Container, next.ref.stableId, child.ordinal, absent, {}, token},
-                                       next.retained});
-            }
-            continue;
-        }
-        U32 first = 0;
-        Work order;
-        RowOrder(node, order);
-        if (config->order == Order::Sequence) {
-            // A sequence may be over, and a single pass skips what comes
-            // before the row it starts with.
-            const auto state = ProjectChoice(id, node, history, at, layout, plan);
-            if (UsesHistory(*config)) Observe(layout.inputs, history, state.key);
-            if (config->mode == Mode::Single) {
-                if (config->sequenceEnd != SequenceEndPolicyV1::Wrap)
-                    first = state.stopped ? config->rows.count : state.cursor;
-            } else {
-                auto loops = config->queueLoop;
-                if (read.queueLoop) {
-                    const auto rc = read.queueLoop(read.context, next.ref, {&next.edge, 1}, loops);
-                    if (rc != VN_OK) return rc;
-                }
-                if (!loops.infinite && loops.total == 1) {
-                    first = ResumedRow(*config, rows, order.order, state);
-                    if (first == absent) first = config->initialCursor;
-                }
-            }
-        }
-        for (; first < order.order.size(); ++first)
-            OpenRow(node, rows[order.order[first]], token, next.retained, open);
+                  const TreePlan* plan, BodySearch& search, std::vector<GridPreview>& checks) {
+    auto& open = search.open;
+    auto next = open.back();
+    open.pop_back();
+    if (next.ref.kind == Kind::Sound) {
+        search.found = true;
+        return VN_OK;
     }
+    ReadContext read;
+    if (const auto rc = SelectTargetReader(latest, next.edge.ownerClosureToken, next.ref, read, next.retained);
+        rc != VN_OK) return rc;
+    const auto token = read.resourceClosureToken;
+    const bool retained = next.retained || token != latest.resourceClosureToken;
+    ResolvedNode node;
+    if (!read.resolve) return VN_INVALID_ARG;
+    if (const auto rc = read.resolve(read.context, next.ref, node); rc != VN_OK) return rc;
+    if (!node) return VN_BAD_PACK;
+    if (!search.visited.insert(node.handle.programView).second) return VN_OK;
+    const auto* config = Config(node);
+    if (!config || node.segmentContext) {
+        Draft timed;
+        timed.ref = next.ref;
+        timed.node = node;
+        timed.isolated = node.segmentContext;
+        const auto rc = config ? SetBounds(timed, timed.isolated->ticks, read.mixRate)
+                               : SetTimelineBounds(timed, read.mixRate);
+        if (rc != VN_OK) return rc;
+        search.found = timed.end == EndKind::Finite;
+        return VN_OK;
+    }
+    const auto rows = node.program->Rows(*config);
+    if (config->mode == Mode::Match || config->mode == Mode::Blend) {
+        if (Live(config)) {
+            search.found = true;
+            return VN_OK;
+        }
+        std::vector<ContinuousGridWeight> members;
+        read.choiceInputs = latest.choiceInputs;
+        if (const auto rc = ReadGrid(read, node, members); rc != VN_OK) return rc;
+        const bool match = config->mode == Mode::Match, all = StartsAllBlendChildren(*config, Role::Paragraph);
+        Preview(checks, {next.ref, token, retained,
+                         match && !members.empty() ? ChildEnd(members.front().childStableOrdinal) : none,
+                         match ? std::vector<ContinuousGridWeight>{} : members});
+        for (const auto& child : node.program->Children(*node.handle)) {
+            if (all || std::any_of(members.begin(), members.end(), [&](const auto& member) {
+                    return member.childStableOrdinal == child.ordinal && member.weight > 0;
+                })) open.push_back({child.target, {Kind::Container, next.ref.stableId, child.ordinal, absent, {}, token},
+                                   retained});
+        }
+        return VN_OK;
+    }
+    U32 first = 0;
+    Work order;
+    RowOrder(node, order);
+    if (config->order == Order::Sequence) {
+        // A sequence may be over, and a single pass skips what comes
+        // before the row it starts with.
+        const auto state = ProjectChoice(id, node, history, search.at, layout, plan);
+        if (UsesHistory(*config)) Observe(layout.inputs, history, state.key);
+        if (config->mode == Mode::Single) {
+            if (config->sequenceEnd != SequenceEndPolicyV1::Wrap)
+                first = state.stopped ? config->rows.count : state.cursor;
+        } else {
+            auto loops = config->queueLoop;
+            if (read.queueLoop) {
+                const auto rc = read.queueLoop(read.context, next.ref, {&next.edge, 1}, loops);
+                if (rc != VN_OK) return rc;
+            }
+            if (!loops.infinite && loops.total == 1) {
+                first = ResumedRow(*config, rows, order.order, state);
+                if (first == absent) first = config->initialCursor;
+            }
+        }
+    }
+    for (; first < order.order.size(); ++first)
+        OpenRow(node, rows[order.order[first]], token, retained, open);
     return VN_OK;
 }
 
-// An empty row takes no time, yet it was drawn like any other. Its next
-// repeat draws again, unless nothing it could draw has a body either.
-VnResult SkipRow(const ReadContext& read, const Identity& id, const SelectionHistory& history, Layout& layout,
-                 Service& service, const TreePlan* plan) {
+// The row leaves nothing to hear. A pass without any body ends the list,
+// unless the next one can still draw something else.
+void LeaveRow(Layout& layout, const SelectionTicket& at) {
     auto& w = layout.stack.back();
-    auto& d = layout.nodes[w.index];
+    const auto& d = layout.nodes[w.index];
     auto& q = *w.queue;
     const auto& config = *Config(d.node);
-    const auto& row = *Row(d, q.row);
-    auto& child = layout.nodes[w.child];
-    const auto at = Ticket(id, ChoiceFrame(layout, w.next.frame), (plan ? plan->nextInstance : 1) + w.child,
-                           PlaceAt(layout, plan, w.index, w.next.frame));
-    const bool again = !child.silent.empty() && (row.repeat.infinite || q.repeat + 1 < row.repeat.total);
-    std::vector<Candidate> open{{child.ref, child.edge, child.retained}};
-    Collect(w.silent, child.silent);
-    DiscardEmptyChild(layout);
-    bool found = false;
-    if (again) {
-        const auto rc = FindBody(read, id, history, layout, service, plan, at, std::move(open), SkippedGrids(layout), found);
-        if (rc != VN_OK) return rc;
-    }
-    if (found) {
-        ++q.repeat;
-        return VN_OK;
-    }
     if (!q.recorded && (config.mode == Mode::Single || config.order == Order::Random)) {
         q.scan.reset();
         auto draw = Settle(config, q.row, std::move(q.lottery), at.start, false);
         q.lottery = draw.proposed;
         Collect(w.silent, std::move(draw));
     }
-    // A pass without any body ends the list, unless the next one can still
-    // draw something else.
     if (config.mode == Mode::Queue && !q.occupied && q.index + 1 == config.rows.count &&
         (q.loops.infinite || q.loop + 1 < q.loops.total)) {
-        open.clear();
+        auto& search = layout.search.emplace();
+        search.scope = BodySearch::NextPass;
+        search.at = at;
         for (const auto& other : d.node.program->Rows(config))
-            OpenRow(d.node, other, d.resourceClosureToken, d.retained, open);
-        const auto rc = FindBody(read, id, history, layout, service, plan, at, std::move(open), SkippedGrids(layout), q.occupied);
-        if (rc != VN_OK) return rc;
+            OpenRow(d.node, other, d.resourceClosureToken, d.retained, search.open);
+        return;
     }
     NextRow(q, config);
+}
+
+// An empty row takes no time, yet it was drawn like any other. Its next
+// repeat draws again, unless nothing it could draw has a body either.
+void SkipRow(const Identity& id, Layout& layout, const TreePlan* plan) {
+    auto& w = layout.stack.back();
+    const auto& d = layout.nodes[w.index];
+    const auto& q = *w.queue;
+    const auto& row = *Row(d, q.row);
+    auto& child = layout.nodes[w.child];
+    const auto at = Ticket(id, ChoiceFrame(layout, w.next.frame), (plan ? plan->nextInstance : 1) + w.child,
+                           PlaceAt(layout, plan, w.index, w.next.frame));
+    const bool again = !child.silent.empty() && (row.repeat.infinite || q.repeat + 1 < row.repeat.total);
+    const Candidate same{child.ref, child.edge, child.retained};
+    Collect(w.silent, child.silent);
+    DiscardEmptyChild(layout);
+    if (!again) return LeaveRow(layout, at);
+    auto& search = layout.search.emplace();
+    search.at = at;
+    search.open.push_back(same);
+}
+
+VnResult ContinueSearch(const ReadContext& read, const Identity& id, const SelectionHistory& history,
+                        Layout& layout, const TreePlan* plan) {
+    if (!layout.search->Done()) {
+        const auto rc = FindBody(read, id, history, layout, plan, *layout.search, SkippedGrids(layout));
+        if (rc != VN_OK) return rc;
+    }
+    if (!layout.search->Done()) return VN_OK;
+    const auto search = std::move(*layout.search);
+    layout.search.reset();
+    auto& w = layout.stack.back();
+    auto& q = *w.queue;
+    if (search.scope == BodySearch::NextPass) {
+        q.occupied = search.found;
+        NextRow(q, *Config(layout.nodes[w.index].node));
+    } else if (search.found) {
+        ++q.repeat;
+    } else {
+        LeaveRow(layout, search.at);
+    }
     return VN_OK;
 }
 
@@ -1167,8 +1179,7 @@ void IncludeBlendMember(EndKind& end, Instant& tail, EndKind member, Instant mem
         (member == EndKind::Unknown && end != EndKind::Continuous)) end = member;
 }
 
-VnResult Returned(const ReadContext& read, const Identity& id, const SelectionHistory& history, Layout& layout,
-                  Service& service, const TreePlan* plan) {
+VnResult Returned(const ReadContext& read, const Identity& id, Layout& layout, const TreePlan* plan) {
     auto& w = layout.stack.back();
     auto& d = layout.nodes[w.index];
     auto& child = layout.nodes[w.child];
@@ -1256,7 +1267,10 @@ VnResult Returned(const ReadContext& read, const Identity& id, const SelectionHi
         child.start < child.entry)
         w.passStart.reset();
     if (empty) {
-        if (!Passing(layout)) return SkipRow(read, id, history, layout, service, plan);
+        if (!Passing(layout)) {
+            SkipRow(id, layout, plan);
+            return VN_OK;
+        }
         DiscardEmptyChild(layout);
         if (config->mode == Mode::Queue && config->order == Order::Random &&
             config->discipline == RandomDisciplineV1::Draw && !q.repeat) {
@@ -1714,6 +1728,13 @@ VnResult LayoutTree(const ReadContext& read, const Identity& id, const Selection
                 PlanInputs::Merge(*read.choiceInputs, RowsView<ChoiceInput>{variables}.subspan(first));
             return status;
         };
+        if (layout.search) {
+            const auto status = tracked([&](const ReadContext& reader) {
+                return ContinueSearch(reader, id, history, layout, plan);
+            });
+            if (status != VN_OK) return status;
+            continue;
+        }
         if (!layout.stack.back().initialized) {
             const auto& node = layout.nodes[layout.stack.back().index];
             if (!layout.probing && node.ref.kind == Kind::Sound && layout.leaves >= service.leaves)
@@ -1752,7 +1773,7 @@ VnResult LayoutTree(const ReadContext& read, const Identity& id, const Selection
                 if (layout.probe) continue;
             }
             const auto status = tracked([&](const ReadContext& reader) {
-                return Returned(reader, id, history, layout, service, plan);
+                return Returned(reader, id, layout, plan);
             });
             if (status != VN_OK) return status;
             if (index < layout.nodes.size()) {
@@ -1767,6 +1788,7 @@ VnResult LayoutTree(const ReadContext& read, const Identity& id, const Selection
                 }
             }
             layout.stack.back().child = SIZE_MAX;
+            if (layout.search) continue;
         }
         Draft child;
         const auto* owner = layout.probing && layout.stack.size() == 1 ? &active.stack[active.probeParent] : nullptr;
@@ -3258,15 +3280,15 @@ static bool HasInfiniteRepeat(const ReadContext& read, const SelectionHistory& h
         if (!row.repeat.infinite || (config->mode == Mode::Single && row.stableRowOrdinal != cursor.row))
             continue;
         // A row without any body is skipped, even with an infinite repeat.
-        std::vector<Candidate> open;
-        OpenRow(node, row, owner->resourceClosureToken, Retained(c, owner->id), open);
+        BodySearch search;
+        search.at = Ticket(plan.origin.identity, service.now, plan.nextInstance);
+        OpenRow(node, row, owner->resourceClosureToken, Retained(c, owner->id), search.open);
         Layout layout;
         layout.now = service.now;
         std::vector<GridPreview> checks;
-        bool found = false;
-        const auto at = Ticket(plan.origin.identity, service.now, plan.nextInstance);
-        if (FindBody(read, plan.origin.identity, history, layout, service, &plan, at, std::move(open),
-                     checks, found) == VN_OK && found) return true;
+        while (!search.Done() &&
+               FindBody(read, plan.origin.identity, history, layout, &plan, search, checks) == VN_OK) {}
+        if (search.found) return true;
     }
     return false;
 }

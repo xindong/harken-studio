@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <array>
 #include <optional>
+#include <unordered_set>
 #include <variant>
 
 namespace harken::music {
@@ -249,9 +250,24 @@ struct PickupScan {
     std::vector<std::shared_ptr<Block>> blocks;
     Reach& At(std::size_t index);
 };
+struct Candidate {
+    PlayableRefV1 ref{};
+    MusicPathStep edge{};
+    bool retained = false;
+};
+// Whether a later draw of the list on top of the stack can reach a body.
+struct BodySearch {
+    enum Scope { SameRow, NextPass } scope = SameRow;
+    SelectionTicket at{};
+    std::vector<Candidate> open;
+    std::unordered_set<const Node*> visited;
+    bool found = false;
+    bool Done() const noexcept { return found || open.empty(); }
+};
 struct Layout {
     PlanInputs inputs;
     std::optional<PickupScan> scan;
+    std::optional<BodySearch> search;
     bool checkingExit = false;
     // A private first-body pass uses the same cursor and work budget.
     std::shared_ptr<Layout> probe;
