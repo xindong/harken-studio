@@ -48,6 +48,11 @@
         "fadeTime": {
           "type": "number"
         },
+        "probability": {
+          "maximum": 100,
+          "minimum": 0,
+          "type": "integer"
+        },
         "quantize": {
           "$ref": "#/$defs/actionQuantize"
         },

@@ -627,6 +627,21 @@ TEST_F(MusicPackTest, AnActionMayOnlyReset)
     expectPlays(action, {}, {{first, 0, 0, 0.2}, {first, 1, 0, 1.2}}, 2);
 }
 
+TEST_F(MusicPackTest, APlayThatMissesItsProbabilityIsSkippedAlone)
+{
+    auto* skipped = sound(nullptr, "Skipped", 0.2);
+    auto* heard = sound(nullptr, "Heard", 0.2);
+    auto* action = play(skipped);
+    auto& steps = action->comp<VAction>()->steps;
+    steps.front().probability = 0;
+    VActionStep always;
+    always.targetGuid = heard->guid();
+    steps.push_back(always);
+    const auto result = exportPacks();
+    ASSERT_TRUE(result.success) << result.error.toStdString();
+    expectPlays(action, {}, {{heard, 0, 0, 0.2}}, 1);
+}
+
 TEST_F(MusicPackTest, WhatTheEngineCannotPlayFailsAloneAndIsNamed)
 {
     play(sound(nullptr, "Hit", 0.1));

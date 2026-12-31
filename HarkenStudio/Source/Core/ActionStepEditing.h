@@ -16,6 +16,7 @@ namespace ActionStepEditing {
 
 constexpr float kMaxDelayMs = 60000.0f;
 constexpr float kMaxFadeTimeMs = 60000.0f;
+constexpr int kMaxProbabilityPercent = 100;
 
 std::vector<VActionStep> stepsFromJson(const QJsonArray& value);
 

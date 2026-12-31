@@ -126,6 +126,7 @@ struct ActionStepAuthoringV1 {
     std::uint32_t authoredEventIndex = 0;
     ActionObjectRefAuthoringV1 target{};
     float delayMilliseconds = 0.0f;
+    std::uint32_t playProbabilityPercent = 100;
     float fadeMilliseconds = 0.0f;
     ActionObjectRefAuthoringV1 quantizeReference{};
     harken::studio::build::ActionQuantizeTimingV1 quantizeTiming =
