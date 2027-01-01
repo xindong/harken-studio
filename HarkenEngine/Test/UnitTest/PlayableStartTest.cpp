@@ -18358,11 +18358,13 @@ TEST(PlayableStart, TrackRepeatPublishesAcknowledgedStartBeforeHostUpdateStall) 
 }
 
 TEST(PlayableStart, TrackRepeatWaitsForActualCompletionAfterLivePitchChange) {
+    for (const bool direct : {true, false})
     for (const bool bound : {false, true})
     for (const unsigned length : {93u, 512u})
     for (const unsigned count : {3u})
     for (const unsigned leafCount : {1u})
     for (const unsigned workers : {0u, 2u}) {
+        SCOPED_TRACE(direct);
         SCOPED_TRACE(bound);
         SCOPED_TRACE(length);
         SCOPED_TRACE(count);
@@ -18372,7 +18374,9 @@ TEST(PlayableStart, TrackRepeatWaitsForActualCompletionAfterLivePitchChange) {
         config.renderWorkerCount = workers;
         harkentest::EngineSession session(config);
         ASSERT_EQ(VN_OK, session.InitResult());
-        auto& engine = *session.Engine();
+        harken::detail::TimelineControlScope control;
+        auto& engine = direct ? *session.Engine() : *harken::detail::EngineForCurrentOperation();
+        if (!direct && !bound) engine.lastPairedProjectGenerationToken = {1, 1, 1, 1};
         std::vector<float> samples(length, 0.2f);
 
         const auto pcm = harkentest::MonoDesc(samples, 48000);
