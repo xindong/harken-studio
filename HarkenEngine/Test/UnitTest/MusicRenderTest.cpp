@@ -1,6 +1,7 @@
 #include "AllocationProbe.h"
 #include "Common/TestUtil.h"
 #include "Engine.h"
+#include "VoicePoolReleaseTestAccess.h"
 #include "harken/core/MusicAudio.h"
 #include "harken/render/VoicePool.h"
 
@@ -202,6 +203,8 @@ void RenderCurvedFade(unsigned workers) {
     ASSERT_EQ(VN_OK, session.InitResult());
     auto& engine = *session.Engine();
     auto& queue = engine.voices.MusicAudio();
+    // Check the offline curve against every sample, independent of device jitter.
+    if (workers) harken::detail::VoicePoolReleaseTestAccess::SetWorkerDeadline(engine.voices, engine.cpuTicksPerSecond);
     std::array<float, length + quantum> samples{};
     samples.fill(.25f);
     RenderVoice voice;
