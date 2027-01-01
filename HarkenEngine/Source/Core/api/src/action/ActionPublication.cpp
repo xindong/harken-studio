@@ -3694,7 +3694,7 @@ void CommitImmediateActionPlays(
         row.controlLifecycle = harken::PlayableControlLifecycle::Cancelling;
         row.phase = harken::EnginePlayableStartPhase::Cancelling;
         row.pendingFutureCount = 0;
-        StopMusicTree(engine, row, scratch.silenceFrame > scratch.fadeStartFrame);
+        StopMusicTree(engine, row, true);
         if (scratch.commandCount == 0) (void)AbortTimelineArm(engine, row.arm);
         for (std::uint32_t commandIndex = 0;
              commandIndex < scratch.commandCount; ++commandIndex) {
@@ -3719,8 +3719,7 @@ void CommitImmediateActionPlays(
                 engine.actionStepPlanScratch[stepIndex];
             if (planned.firingIndex == firingIndex &&
                 planned.step->opcode == harken::ActionOpcodeV1::Play &&
-                !planned.cooldownSuppressed &&
-                !planned.quantizeSuppressed &&
+                !planned.suppressed &&
                 !planned.deferred) {
                 ++livePlayableCount;
             }

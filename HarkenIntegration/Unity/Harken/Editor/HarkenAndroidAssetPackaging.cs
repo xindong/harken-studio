@@ -29,7 +29,7 @@ namespace Harken.Unity.Editor
             if (!Directory.Exists(directory)) return;
             void AddAsset(string path)
             {
-                string relative = Path.GetRelativePath(directory, path).Replace('\\', '/');
+                string relative = HarkenEditorCompatibility.RelativePath(directory, path).Replace('\\', '/');
                 if (PackPaths.IsSafeRelativePath(relative)) seekable.Add("assets/" + relative);
             }
             foreach (string init in Directory.EnumerateFiles(directory, "Init.bytes", SearchOption.AllDirectories))

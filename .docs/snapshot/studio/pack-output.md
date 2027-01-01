@@ -26,8 +26,8 @@ Export Directory 默认为工程下的 `BuildPacks/`。相对路径以工程目�
 
 | 产物 | 位置 | 内容 |
 |---|---|---|
-| Init 包 | 各平台目录下的 `Init.bytes` | 必选。保存 Variable 定义、Label 映射、Layer 和 Bus 上的变量绑定，以及本平台的 Global Max Voice Instances |
-| Action 包 | 各平台目录下的 Action `.bytes` | 引用所属 Layer。按 ID 引用变量，保存包内对象的直接绑定、Match 匹配值、SetVariable 写入值，以及包内每个 Sound 在本平台受到的 Voice Limit。同一包内相同媒体 ID 只存一份 |
+| Init 包 | 各平台目录下的 `Init.bytes` | 必选。保存 Variable 定义（默认允许游戏和 Action 写入）、Label 映射、Layer 和 Bus 上的变量绑定，以及本平台的 Global Max Voice Instances |
+| Action 包 | 各平台目录下的 Action `.bytes` | 自带上级 Layer 的设置，以及包内对象的 Ducking。按 ID 引用变量和 Bus，保存包内对象的直接绑定、Match 匹配值、SetVariable 写入值，以及包内每个 Sound 在本平台受到的 Voice Limit。同一包内相同媒体 ID 只存一份 |
 | 包伴随文件 | 每个 `.bytes` 同目录、同名 `.json` | PackMetadata 版本与名称映射。Init 提供 Variable 和 Label，Action 包提供 Action 名称与 GUID |
 | 外置媒体 | 平台目录的 `Media/<媒体ID>.smf`，本地化媒体增加实际源语言子目录 | 多包可共用同一路径。PCM 和 Vorbis 均支持包内、包外及常驻、流式组合 |
 | 工程信息 | 导出根目录的 `Project.json` | 按需输出工程身份、版本、全部平台与语言配置，部分导出也列出完整配置 |
@@ -46,9 +46,12 @@ Export Directory 默认为工程下的 `BuildPacks/`。相对路径以工程目�
 
 | 情况 | 处理 |
 |---|---|
-| 判断是否重建 | 对照生效的平台配置、Action 依赖与祖先属性、源文件内容和转换规则。Init 还受总线、变量、衰减和本次包集合影响 |
+| 判断是否重建 | 对照生效的平台配置、Action 依赖与祖先属性、源文件内容和转换规则。Init 还受总线、变量、衰减、Layer 上的变量绑定和本次包集合影响 |
+| 增删 Action，或增删包内的对象 | 增量导出只重写受影响的 Action 包，与工程规模无关 |
+| 修改 Layer 的音量、输出等设置，或在其上增减 Layer | 增量导出只重写其下内容所在的 Action 包 |
 | 仅修改 Variable 默认值、写入权限或 Layer、Bus 上的变量绑定 | 增量导出只更新 Init，复用所有 Action 包 |
-| 修改包内对象引用的变量 ID、Match 匹配值、SetVariable 写入值或直接绑定的曲线 | 增量导出只重写受影响的 Action 包，变量定义有变化时同步更新 Init |
+| 修改 Bus 的音量、效果、发送或 Ducking，新建或删除 Bus | 增量导出只更新 Init，复用所有 Action 包。改用其他 Bus 的对象所在的包随之重写 |
+| 修改包内对象引用的变量 ID、Match 匹配值、SetVariable 步骤或直接绑定的曲线 | 增量导出只重写受影响的 Action 包，变量定义有变化时同步更新 Init |
 | 仅修改对象的 Voice Limit | 增量导出只重写含有受影响 Sound 的 Action 包。只影响其他平台的覆盖不触发重写 |
 | 仅修改 Global Max Voice Instances | 增量导出只更新该平台的 Init |
 | 仅重命名 Variable 或 Label | 更新相关名称映射，复用二进制包 |
@@ -84,7 +87,8 @@ Export Directory 默认为工程下的 `BuildPacks/`。相对路径以工程目�
 |---|---|
 | 单包更新共享资源 | 其他包仍使用的外置媒体保留原路径。同一 Sound 跨包共享时，路由或增益不一致会导致组合激活失败 |
 | 空 Action 或全空包组 | 跳过并警告，不生成包。无效依赖仍报错 |
-| 只更新单个包，目录中保留的包来自旧版 Studio | 音乐内容的格式不同，不能一起加载。导出报错并指出该包，需重新导出全部包 |
+| 只更新单个包，目录中保留的包以已删除的 Bus 为 Ducking 目标 | 导出报错并指出该包，需重新导出它 |
+| 只更新单个包，目录中保留的包来自旧版 Studio | 包的格式不同，不能一起加载。导出报错并指出该包，需重新导出全部包 |
 | 写盘前输出受阻 | 拿锁后、写盘前统一检查全部待写与待删路径。任一受阻即返回 `OUTPUT_NOT_WRITABLE` 和受阻清单，所有平台均不写入或清理 |
 | 源缺失或转换失败 | 相关包及依赖者失败，独立包继续。未引用的缺失源不阻止构建 |
 | 平台公共配置或共享路由错误 | 停止该平台，继续后续平台 |

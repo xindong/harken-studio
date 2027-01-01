@@ -31,16 +31,28 @@ double AmplitudeScale::positionToDb(double position) const
     return minimumDb + std::log1p(position * std::expm1(power * (maximumDb - minimumDb))) / power;
 }
 
+AmplitudePositions::AmplitudePositions(const AmplitudeScale& scale)
+    : exponent_(scale.exponent)
+{
+    if (scale.maximumDb <= scale.minimumDb)
+        return;
+    const auto shaped = [&](double db) { return exponent_ == 0.0 ? db : std::pow(10.0, exponent_ * db / 20.0); };
+    floor_ = shaped(scale.minimumDb);
+    perUnit_ = 1.0 / (shaped(scale.maximumDb) - floor_);
+}
+
+double AmplitudePositions::operator()(double amplitude) const
+{
+    if (amplitude <= 0.0)
+        return 0.0;
+    const double shaped = exponent_ == 1.0 ? amplitude
+        : exponent_ == 0.0 ? 20.0 * std::log10(amplitude) : std::pow(amplitude, exponent_);
+    return std::clamp((shaped - floor_) * perUnit_, 0.0, 1.0);
+}
+
 double AmplitudeScale::amplitudeToPosition(double amplitude) const
 {
-    if (maximumDb <= minimumDb)
-        return 0.0;
-    if (exponent == 1.0) {
-        const double minimum = std::pow(10.0, minimumDb / 20.0);
-        const double maximum = std::pow(10.0, maximumDb / 20.0);
-        return std::clamp((amplitude - minimum) / (maximum - minimum), 0.0, 1.0);
-    }
-    return amplitude > 0.0 ? dbToPosition(20.0 * std::log10(amplitude)) : 0.0;
+    return AmplitudePositions(*this)(amplitude);
 }
 
 double AmplitudeScale::positionToAmplitude(double position) const

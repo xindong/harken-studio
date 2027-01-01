@@ -234,6 +234,12 @@ struct PlayablePropertyProgramViewV1 {
     PlayablePropertyPayloadViewV1 payload{};
 };
 
+// Such a row brings the settings of the Layers above it, so it plays without those Layers being loaded.
+inline bool CarriesLayerSettings(const PlayablePropertyProgramViewV1& row,
+                                 std::uint32_t bodyVintage) noexcept {
+    return UsesSharedInit(bodyVintage) && row.structuralAncestorCount != 0;
+}
+
 struct PlayableOccurrencePropertyViewV1 {
     playableproperties::ContentPropertyKindV1 parentKind =
         playableproperties::ContentPropertyKindV1::Track;
@@ -406,7 +412,12 @@ struct ActionStepProgramViewV1 {
     ActionScopeV1 scope = ActionScopeV1::Global;
     AuthoredTimeRationalV1 cooldown{};
     std::uint32_t valueBits = 0;
-    std::uint32_t reserved0 = 0;
+    std::uint32_t playSkipPercent = 0;
+
+    // Pack bytes and semantic fingerprints keep their original scale.
+    constexpr std::uint32_t PlaySkipBasisPoints() const noexcept {
+        return playSkipPercent <= 100u ? playSkipPercent * HK_PACK_PLAY_PERCENT_UNIT : UINT32_MAX;
+    }
 };
 
 struct ActionProgramViewV1 {

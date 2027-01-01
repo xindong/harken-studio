@@ -971,7 +971,7 @@ bool CaptureDeferredActionStopRoots(
             }
             silence = ActionQuantizeBaseFrame(engine, planned.deferredFrame);
         }
-        if (!pendingEntry && !ActionDelayedFrameIsFar(engine, silence)) {
+        if (!planned.deferred && !pendingEntry && !ActionStopWaits(engine, planned, silence)) {
             continue;
         }
         std::uint64_t fadeStart = 0;
@@ -1416,7 +1416,7 @@ bool PrepareImmediateActionStop(
         if (!plan.deferredStopRootCaptured &&
             authored.quantizeTiming !=
                 harken::ActionQuantizeTimingV1::Immediate &&
-            ActionDelayedFrameIsFar(engine, silence)) {
+            ActionStopWaits(engine, planned, silence)) {
             continue;
         }
         std::uint64_t fadeStart = 0;
@@ -1497,6 +1497,12 @@ bool PrepareImmediateActionStop(
             }
             continue;
         }
+        if (plan.materializingDeferred) {
+            // The command acts on the next block, ahead of the published pages.
+            const auto next = engine.mixer.BlocksRendered() * engine.config.blockFrames;
+            effectiveFade = static_cast<std::uint32_t>(std::min<std::uint64_t>(
+                planned.fadeFrames, silence - std::min(silence, next)));
+        }
         const std::uint32_t commandBase = plan.playCommandCount;
         const bool captured = VisitAuthoredStopInstallations(
             plan, row, plannedStepIndex, [&](const auto& installation) {
@@ -1504,8 +1510,8 @@ bool PrepareImmediateActionStop(
                 harken::CommandRecord stop{};
                 stop.opcode = harken::kOpcodeStop;
                 stop.payload.stop.handle = installation.renderHandle;
-                stop.payload.stop.fadeMs = 0;
                 stop.payload.stop.fadeFrames = effectiveFade;
+                stop.payload.stop.fadeMs = harken::PlayableStopFadeMs(0); // if there is no other
                 engine.actionPlayCommandScratch[plan.playCommandCount++] = stop;
                 return true;
             });

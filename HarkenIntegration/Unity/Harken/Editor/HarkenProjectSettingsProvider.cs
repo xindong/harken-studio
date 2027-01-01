@@ -74,7 +74,7 @@ namespace Harken.Unity.Editor
                     EditorGUILayout.PropertyField(serialized.FindProperty("remoteDiscoveryPort"), new GUIContent("Discovery Port"));
                     EditorGUILayout.PropertyField(serialized.FindProperty("remoteApplicationName"), new GUIContent("Application Name"));
                     if (serialized.ApplyModifiedProperties())
-                        AssetDatabase.SaveAssetIfDirty(serialized.targetObject);
+                        HarkenEditorCompatibility.SaveAsset(serialized.targetObject);
                 }
             };
         }
@@ -102,8 +102,8 @@ namespace Harken.Unity.Editor
             bool projectChanged = project.ApplyModifiedProperties();
             if (editorChanged || projectChanged)
             {
-                AssetDatabase.SaveAssetIfDirty(editorProject.targetObject);
-                AssetDatabase.SaveAssetIfDirty(project.targetObject);
+                HarkenEditorCompatibility.SaveAsset(editorProject.targetObject);
+                HarkenEditorCompatibility.SaveAsset(project.targetObject);
             }
             if (nativeLibraryChanged)
             {
@@ -125,7 +125,7 @@ namespace Harken.Unity.Editor
             EditorGUILayout.PropertyField(project.FindProperty("suppressUnityAudio"), new GUIContent("Suppress Unity Audio"));
             EditorGUILayout.HelpBox("Suppress Unity Audio stays off unless this page is enabled. A startup call can still override it.", MessageType.None);
             if (project.ApplyModifiedProperties())
-                AssetDatabase.SaveAssetIfDirty(project.targetObject);
+                HarkenEditorCompatibility.SaveAsset(project.targetObject);
         }
 
         private static void DrawFolder(SerializedProperty property, string label)
@@ -148,7 +148,7 @@ namespace Harken.Unity.Editor
                 return absolute.Replace('\\', '/');
             if (!HarkenProjectSettings.IsInside(projectRoot, full))
                 return full.Replace('\\', '/');
-            return Path.GetRelativePath(projectRoot, full).Replace('\\', '/');
+            return HarkenEditorCompatibility.RelativePath(projectRoot, full).Replace('\\', '/');
         }
 
         private static void DrawPlayerExports(SerializedObject project, string packRoot)
@@ -177,7 +177,7 @@ namespace Harken.Unity.Editor
             for (int i = 0; i < values.Length; ++i)
                 exports.GetArrayElementAtIndex(i).stringValue = values[i];
             if (project.ApplyModifiedProperties())
-                AssetDatabase.SaveAssetIfDirty(project.targetObject);
+                HarkenEditorCompatibility.SaveAsset(project.targetObject);
         }
 
         public static HarkenProjectSettings GetOrCreateSettings()
@@ -191,7 +191,7 @@ namespace Harken.Unity.Editor
                 AssetDatabase.CreateFolder("Assets", "Resources");
             settings = ScriptableObject.CreateInstance<HarkenProjectSettings>();
             AssetDatabase.CreateAsset(settings, AssetPath);
-            AssetDatabase.SaveAssetIfDirty(settings);
+            HarkenEditorCompatibility.SaveAsset(settings);
             return settings;
         }
 

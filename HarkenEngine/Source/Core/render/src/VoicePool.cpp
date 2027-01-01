@@ -287,6 +287,7 @@ VoicePool::VoicePool(const EngineConfig& config, const ResampleTables* tables,
       m_effectBank(effectBank),
       m_dynamicRoutes(dynamicRoutes),
       m_timelineArms(timelineArms) {
+    assert(config.voiceCapacity.Logical() <= RenderSeat::kOffer);
     m_renderCapacity = config.voiceCapacity.Render();
     m_dynamicScheduling = config.dynamicVoiceScheduling;
     m_parkThresholdGain = DbToLinear(config.parkThresholdDb);
@@ -821,7 +822,7 @@ bool VoicePool::ReleaseObserved(const VoiceReleaseObserver& observer) const noex
 // held request after an exact-generation pressure transfer wins admission.
 // A cancelled reservation cannot turn an incumbent into a completed source.
 VnVoiceHandle VoicePool::SeatOwner(const RenderSeat& seat) const noexcept {
-    const auto requested = seat.requested.load(std::memory_order_acquire);
+    const auto requested = seat.Requested();
     const auto owns = [this](VnVoiceHandle handle) {
         return IsAlive(handle) &&
             !m_slots[static_cast<std::uint32_t>(handle)].clockOnly.load(std::memory_order_acquire);
@@ -972,15 +973,23 @@ bool VoicePool::IsVirtual(VnVoiceHandle source) const noexcept {
         (slot.elapsed.load(std::memory_order_acquire) != Elapsed::Live || SeatOwner(seat) != source);
 }
 
-void VoicePool::ReserveRender(std::uint32_t index, VnVoiceHandle source) noexcept {
+bool VoicePool::ReserveRender(std::uint32_t index, VnVoiceHandle source,
+                              bool offer, VnVoiceHandle replace) noexcept {
     auto& slot = m_slots[static_cast<std::uint32_t>(source)];
     slot.elapsed.store(Elapsed::Live, std::memory_order_relaxed);
     slot.renderSeat.store(index, std::memory_order_relaxed);
     slot.pressurePermit.store(0, std::memory_order_release);
     if (index != UINT32_MAX) {
-        m_renderSeats[index].heldFor.store(0, std::memory_order_release);
-        m_renderSeats[index].requested.store(source, std::memory_order_release);
+        auto& seat = m_renderSeats[index];
+        const auto request = offer ? source | RenderSeat::kOffer : source;
+        if (replace) {
+            auto expected = replace | RenderSeat::kOffer;
+            return seat.requested.compare_exchange_strong(expected, request, std::memory_order_acq_rel);
+        }
+        seat.heldFor.store(0, std::memory_order_release);
+        seat.requested.store(request, std::memory_order_release);
     }
+    return true;
 }
 
 void VoicePool::WithdrawRender(Slot& slot, VnVoiceHandle source) noexcept {
@@ -994,7 +1003,7 @@ void VoicePool::WithdrawRender(Slot& slot, VnVoiceHandle source) noexcept {
     const auto index = slot.renderSeat.load(std::memory_order_relaxed);
     if (index == UINT32_MAX) return;
     auto& seat = m_renderSeats[index];
-    if (seat.requested.load(std::memory_order_relaxed) == source)
+    if (seat.Requested() == source)
         seat.requested.store(seat.current.load(std::memory_order_acquire), std::memory_order_release);
     slot.renderSeat.store(UINT32_MAX, std::memory_order_relaxed);
 }
@@ -1005,7 +1014,7 @@ bool VoicePool::ParkElapsed(VnVoiceHandle source, bool atStart) noexcept {
     const auto index = slot.renderSeat.load(std::memory_order_acquire);
     if (index == UINT32_MAX) return false;
     const auto& seat = m_renderSeats[index];
-    if (seat.requested.load(std::memory_order_acquire) != source) return false;
+    if (seat.Requested() != source) return false;
     if (atStart) {
         if (slot.render.mayUseYield) return false;
         // An installed, gated source can already own the seat. Never
@@ -1064,10 +1073,19 @@ void VoicePool::SetDynamicWanted(VnVoiceHandle source, bool wanted) noexcept {
         m_slots[static_cast<std::uint32_t>(source)].wanted.store(wanted, std::memory_order_release);
 }
 
+bool VoicePool::HasDynamicOffer(VnVoiceHandle source) const noexcept {
+    if (!HasRender(source)) return false;
+    const auto index = m_slots[static_cast<std::uint32_t>(source)].renderSeat.load(std::memory_order_acquire);
+    return index < m_renderSeats.size() && m_renderSeats[index].requested.load(std::memory_order_acquire) ==
+        (source | RenderSeat::kOffer);
+}
+
 bool VoicePool::QueueDynamic(VnVoiceHandle source, VnVoiceHandle incumbent, const PCMView& view,
                              StreamManager& streams, std::uint32_t pendingStreams, std::uint32_t windowFrames) {
     if (DynamicStatus(source) != DynamicState::Virtual) return false;
-    auto index = incumbent ? ClaimIncumbent(incumbent) : FindVacantSeat();
+    const bool replace = incumbent && HasDynamicOffer(incumbent);
+    auto index = replace ? m_slots[static_cast<std::uint32_t>(incumbent)].renderSeat.load(std::memory_order_acquire)
+                         : incumbent ? ClaimIncumbent(incumbent) : FindVacantSeat();
     if (index == UINT32_MAX && !incumbent && m_renderSeats.size() < m_renderCapacity) {
         index = m_renderSeats.ConstructedCount();
         if (!m_renderSeats.ConstructThrough(index + 1u)) return false;
@@ -1086,8 +1104,22 @@ bool VoicePool::QueueDynamic(VnVoiceHandle source, VnVoiceHandle incumbent, cons
         slot.preparedDecoder = nullptr;
         return false;
     }
-    ReserveRender(index, source);
-    return true;
+    // Prepare the winner before exchanging requests. If audio already
+    // claimed the offer, keep its original owner and unwind only our work.
+    const bool published = ReserveRender(index, source, !incumbent || replace, replace ? incumbent : 0);
+    if (replace) {
+        auto& unused = m_slots[static_cast<std::uint32_t>(published ? incumbent : source)];
+        auto queued = DynamicState::Queued;
+        if (unused.dynamic.compare_exchange_strong(queued, DynamicState::Virtual, std::memory_order_acq_rel)) {
+            unused.renderSeat.store(UINT32_MAX, std::memory_order_release);
+            if (unused.preparedDecoder) {
+                unused.preparedDecoder->Retire();
+                unused.preparedDecoder = nullptr;
+            }
+            // ServiceStreamWaits retires any unattached feed on a virtual source.
+        }
+    }
+    return published;
 }
 
 void VoicePool::RetireDynamic(Slot& slot) noexcept {
@@ -1498,8 +1530,11 @@ void VoicePool::PlanRenderGrants(std::uint32_t blockFrames, bool collective) noe
     for (auto& seat : m_renderSeats) {
         seat.plan = {};
         const auto current = seat.current.load(std::memory_order_relaxed);
-        auto request = seat.requested.load(std::memory_order_acquire);
+        auto request = seat.Requested();
         if (m_dynamicScheduling && request) {
+            // The reservation can precede the Play command. Leave it open
+            // for ranking until audio has installed the source.
+            if (request != current && audioSource(request)) request = seat.ClaimRequest();
             auto* next = audioSource(request);
             auto* old = audioSource(current);
             if (!next && !IsAlive(request) && old && old->dynamicVoice) {
@@ -1864,7 +1899,7 @@ void VoicePool::BudgetRenderSeats(std::uint32_t blockFrames) const noexcept {
     };
     for (const auto& seat : m_renderSeats) {
         auto* current = source(seat.current.load(std::memory_order_relaxed));
-        auto* next = source(seat.requested.load(std::memory_order_acquire));
+        auto* next = source(seat.Requested());
         const auto* owner = current ? current : next;
         if (!owner) continue;
         const auto charge = [=, this](const Slot* slot) {

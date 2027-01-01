@@ -115,7 +115,7 @@ void VoicePool::PlanVoiceLimits(std::uint32_t frames, std::uint64_t block) noexc
             vacated = !IsAlive(voice.yieldSource) || owner.clockOnly.load(std::memory_order_acquire);
             if (!vacated && seat.heldFor.load(std::memory_order_acquire) == instance &&
                 seat.current.load(std::memory_order_acquire) == voice.yieldSource &&
-                seat.requested.load(std::memory_order_acquire) == voice.yieldSource) origin = &seat;
+                seat.Requested() == voice.yieldSource) origin = &seat;
         }
         // A live incumbent already accounts for its seat. If it retires
         // early, the funded start still owns the vacancy. An unfunded
@@ -240,7 +240,7 @@ void VoicePool::PreparePressureChoices() noexcept {
         }
         const auto source = seat.current.load(std::memory_order_acquire);
         if (!source || seat.plan.offset != UINT32_MAX ||
-            seat.requested.load(std::memory_order_acquire) != source) continue;
+            seat.Requested() != source) continue;
         const auto& slot = m_slots[static_cast<std::uint32_t>(source)];
         if (slot.pressurePermit.load(std::memory_order_acquire) != source) continue;
         const auto hold = seat.heldFor.load(std::memory_order_acquire);
@@ -480,7 +480,7 @@ bool VoicePool::PlanPressureYield(const VoiceLimits::Row& row) noexcept {
             continue;
         const auto hold = seat.heldFor.load(std::memory_order_acquire);
         if ((hold && hold != seat.plan.claimant) ||
-            seat.requested.load(std::memory_order_acquire) != source) {
+            seat.Requested() != source) {
             slot.pressurePermit.store(source, std::memory_order_release);
             continue;
         }
@@ -541,7 +541,7 @@ void VoicePool::SettlePressureClaims(std::uint32_t unused) noexcept {
         const auto source = seat.current.load(std::memory_order_acquire);
         if (waiting && !seat.plan.yielding && source &&
             seat.plan.renderReturn.state != VoiceLimits::RenderReturn::Consumed &&
-            seat.requested.load(std::memory_order_acquire) == source && IsAlive(source)) {
+            seat.Requested() == source && IsAlive(source)) {
             seat.plan.pressureOrder = seat.heldOrder.load(std::memory_order_relaxed);
             m_jobSlots[count++] = static_cast<std::uint32_t>(&seat - m_renderSeats.data());
         } else {
@@ -730,7 +730,7 @@ void VoicePool::CommitVoiceLimits(NotificationQueue& notifications, std::uint64_
                 // Re-rank it after cancellation without spending its deadline.
                 auto& seat = m_renderSeats[slot.renderSeat.load(std::memory_order_acquire)];
                 if (seat.current.load(std::memory_order_relaxed) == row.instance)
-                    CancelDynamicRequest(seat, seat.requested.load(std::memory_order_acquire), row.instance);
+                    CancelDynamicRequest(seat, seat.Requested(), row.instance);
             }
             continue;
         }

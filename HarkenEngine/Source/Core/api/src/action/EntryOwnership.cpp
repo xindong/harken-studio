@@ -334,6 +334,12 @@ bool BeginCancellingFrontierAttempt(harken::Engine& engine,
     if (storage.phase == harken::EngineFrontierAttemptPhase::Published ||
         storage.phase == harken::EngineFrontierAttemptPhase::PublishedGroupReclaim) return false;
     storage.phase = harken::EngineFrontierAttemptPhase::CancelPending;
+    // The cleanup can take several passes. Its commands are never sent, and as
+    // long as they are reserved nobody else can stop or start anything.
+    if (scratch.directCommandsReserved) {
+        engine.commands.CancelReservedBatch(&scratch.directCommandReservation);
+        scratch.directCommandsReserved = false;
+    }
     const auto successor = storage.rollbackSuccessor;
     if (!successor.Valid()) return true;
     if (!engine.actionPlayStorage.IsConstructed(successor.slot)) return false;

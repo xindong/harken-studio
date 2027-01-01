@@ -9,6 +9,7 @@
 #include "../MonitorSeam.h"
 #include "../PlayableRuntime.h"
 #include "../PrivateVcPageCohortFaultForTest.h"
+#include "../TimelineControl.h"
 #include "../TopologySlotPlan.h"
 #include "../action/ActionAdmissionPlan.h"
 #include "../action/ActionPublication.h"
@@ -41,6 +42,7 @@
 #include "StopCommands.h"
 #include "VoiceInstallPlan.h"
 
+#include "harken/abi/TimelineStopContract.h"
 #include "harken/core/LogicAllocCheckpoint.h"
 #include "harken/core/MonitorLifecycleSink.h"
 #include "harken/core/PackComposition.h"
@@ -1869,7 +1871,8 @@ PlayableControlStatus QueryPlayable(
 
 PlayableStartResult StartCurrentPlayable(
     const PlayableStartRequest& request) noexcept {
-    Engine* engine = detail::ActiveEngine();
+    detail::TimelineControlScope control;
+    Engine* engine = detail::EngineForCurrentOperation();
     if (engine == nullptr) {
         PlayableStartResult result{};
         result.status = PlayableStartStatus::NotInitialized;
@@ -1890,7 +1893,8 @@ PlayableStartResult StartCurrentPlayableByIdentity(
     std::uint64_t emitter, const MonitorRequestContext& playbackRequest,
     std::uint64_t soundStartFrame) noexcept {
     PlayableStartResult result{};
-    Engine* engine = detail::ActiveEngine();
+    detail::TimelineControlScope control;
+    Engine* engine = detail::EngineForCurrentOperation();
     if (engine == nullptr) {
         result.status = PlayableStartStatus::NotInitialized;
         return result;
@@ -1984,7 +1988,8 @@ PlayableStartResult StartCurrentPlayableByIdentity(
 PlayableResetStatus ResetCurrentPlayableByIdentity(
     PlayableKindV1 kind, VnObjectId stableId,
     std::uint64_t emitter, const MonitorControlCause& cause) noexcept {
-    Engine* engine = detail::ActiveEngine();
+    detail::TimelineControlScope control;
+    Engine* engine = detail::EngineForCurrentOperation();
     if (engine == nullptr) return PlayableResetStatus::NotInitialized;
     if (engine->currentWorldReplacementAdmissionClosed ||
         engine->runtimeTransportResetActive) {
@@ -2089,10 +2094,11 @@ PlayableResetStatus ResetCurrentPlayableByIdentity(
 PlayableControlStatus StopCurrentPlayable(
     PlayableInstanceHandle instance, std::uint32_t fadeMs,
     const MonitorControlCause& cause) noexcept {
-    Engine* engine = detail::ActiveEngine();
+    detail::TimelineControlScope control;
+    Engine* engine = detail::EngineForCurrentOperation();
     return engine == nullptr
                ? PlayableControlStatus::NotInitialized
-               : StopPlayable(*engine, instance, fadeMs, cause);
+               : StopPlayable(*engine, instance, PlayableStopFadeMs(fadeMs), cause);
 }
 
 PlayableControlStatus QueryCurrentPlayable(
@@ -2134,7 +2140,8 @@ bool BuildBusEffectParameterCommandV1(Engine& engine, std::uint32_t busIndex,
 VnResult SetPreviewVoiceEffect(std::uint64_t render, VnObjectId effectId,
     std::uint32_t effectType, const float* parameters, std::uint32_t parameterCount,
     std::uint32_t bypass) noexcept {
-    Engine* engine = detail::ActiveEngine();
+    detail::TimelineControlScope control;
+    Engine* engine = detail::EngineForCurrentOperation();
     if (engine == nullptr || engine->callbackFatalSticky) return VN_NOT_INITIALIZED;
     if (IsNull(effectId) || parameters == nullptr || bypass > 1u
         || parameterCount == 0 || parameterCount > kMaxEffectParamCount
@@ -2203,7 +2210,8 @@ VnResult SetPreviewVoiceEffect(std::uint64_t render, VnObjectId effectId,
 VnResult SetPreviewBusEffect(std::uint64_t ownerId, VnBusId busId, VnObjectId effectId,
     std::uint32_t effectType, const float* parameters, std::uint32_t parameterCount,
     std::uint32_t bypass) noexcept {
-    Engine* engine = detail::ActiveEngine();
+    detail::TimelineControlScope control;
+    Engine* engine = detail::EngineForCurrentOperation();
     if (engine == nullptr || engine->callbackFatalSticky) return VN_NOT_INITIALIZED;
     if (ownerId == 0 || IsNull(effectId) || parameters == nullptr || bypass > 1u
         || parameterCount == 0 || parameterCount > kMaxEffectParamCount
@@ -2322,7 +2330,8 @@ VnResult SetPreviewBusEffect(std::uint64_t ownerId, VnBusId busId, VnObjectId ef
 }
 
 VnResult RefreshPreviewVoiceBindings(std::uint64_t render) noexcept {
-    Engine* engine = detail::ActiveEngine();
+    detail::TimelineControlScope control;
+    Engine* engine = detail::EngineForCurrentOperation();
     if (engine == nullptr || engine->callbackFatalSticky) return VN_NOT_INITIALIZED;
     const auto owner = engine->ledger.OwnerForRender(render);
     if (!owner.live || owner.visibility != VoiceLedger::PublicVisibility::PlayableOwnedInternal
@@ -2336,7 +2345,8 @@ VnResult RefreshPreviewVoiceBindings(std::uint64_t render) noexcept {
 
 VnResult SetPreviewVoiceEffectChain(std::uint64_t render,
     std::span<const PreviewEffectChainEntry> chain) noexcept {
-    auto* engine = detail::ActiveEngine();
+    detail::TimelineControlScope control;
+    auto* engine = detail::EngineForCurrentOperation();
     if (engine == nullptr || engine->callbackFatalSticky) return VN_NOT_INITIALIZED;
     const auto owner = engine->ledger.OwnerForRender(render);
     if (!owner.live || owner.visibility != VoiceLedger::PublicVisibility::PlayableOwnedInternal ||
@@ -2530,7 +2540,8 @@ TimelineArmOperationDisposition WithdrawOrdinarySelection(Engine& engine,
 VnResult SetPreviewVoiceProperty(std::uint64_t render,
     playableproperties::PlayablePropertyIdV1 property, float value,
     VnObjectId sendBusId) noexcept {
-    Engine* engine = detail::ActiveEngine();
+    detail::TimelineControlScope control;
+    Engine* engine = detail::EngineForCurrentOperation();
     if (engine == nullptr || engine->callbackFatalSticky) return VN_NOT_INITIALIZED;
     if (!std::isfinite(value)) return VN_INVALID_ARG;
     const auto owner = engine->ledger.OwnerForRender(render);
@@ -2661,7 +2672,8 @@ void RecordPreviewPlayPlayable(
     std::uint32_t reserved, std::int32_t result,
     std::uint32_t returnedKind, std::uint64_t handle,
     const std::int64_t* position, VnActionFiringHandle firing) noexcept {
-    Engine* engine = detail::ActiveEngine();
+    detail::TimelineControlScope control;
+    Engine* engine = detail::EngineForCurrentOperation();
     if (engine == nullptr) return;
     VariableOperationScope variableOperation(engine);
     monitor::ObserveOperation(harken::monitor::kOperationPlayPreview, result,
@@ -2679,7 +2691,8 @@ void RecordPreviewResetPlayable(
     bool argsReadable, std::uint32_t structSize, std::uint32_t kind,
     VnObjectId stableId, std::uint64_t emitter, std::uint32_t flags,
     std::uint32_t reserved, std::int32_t result) noexcept {
-    Engine* engine = detail::ActiveEngine();
+    detail::TimelineControlScope control;
+    Engine* engine = detail::EngineForCurrentOperation();
     if (engine == nullptr) return;
     VariableOperationScope variableOperation(engine);
     engine->statefulCallSeen = true;
@@ -2694,7 +2707,8 @@ void RecordPreviewResetPlayable(
 void RecordPreviewStopPlayable(std::uint64_t handle,
                                std::uint32_t fadeMs,
                                std::int32_t result) noexcept {
-    Engine* engine = detail::ActiveEngine();
+    detail::TimelineControlScope control;
+    Engine* engine = detail::EngineForCurrentOperation();
     if (engine == nullptr) return;
     VariableOperationScope variableOperation(engine);
     monitor::ObserveOperation(harken::monitor::kOperationStopPreview, result,

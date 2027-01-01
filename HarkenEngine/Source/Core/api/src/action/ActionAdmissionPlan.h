@@ -61,6 +61,9 @@ bool ActionDelayedFrameIsFar(const harken::Engine& engine,
 
 std::uint64_t ActionImmediateStartFrame(const harken::Engine& engine) noexcept;
 
+bool ActionStopWaits(const harken::Engine& engine, const harken::EngineActionStepPlanRow& stop,
+                     std::uint64_t silence) noexcept;
+
 bool EnsurePlayableTimelineWindowAtFrame(harken::Engine& engine,
     std::uint64_t needFrame, std::uint64_t* admittedFrame,
     bool actionRecheck, bool allowIdleReclaim = false) noexcept;
@@ -102,6 +105,9 @@ bool ActionQuantizeClockFromSegment(
     harken::MarkerIndex* outIndex) noexcept;
 
 bool AbandonPreparedActionCooldowns(ImmediateActionPlan& plan) noexcept;
+
+bool SkipActionPlay(const ImmediateActionPlan& plan, std::uint32_t executionOrdinal,
+                    std::uint32_t skipPercent) noexcept;
 
 std::uint64_t DeriveImmediateActionPlayCallerSeed(
     const ImmediateActionPlan& plan,

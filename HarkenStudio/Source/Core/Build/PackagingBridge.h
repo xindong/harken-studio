@@ -28,6 +28,7 @@
 #include <QString>
 #include <QStringList>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <vector>
 
@@ -62,6 +63,14 @@ std::shared_ptr<MediaServices> makeBuildMediaServices();
 
 /// Pack language identity (legacy language-id string mapping).
 uint32_t packLanguageIdFromName(const QString& name);
+
+/// Receives consecutive interleaved frames. Returning false ends the stream early.
+using AudioFrameSink = std::function<bool(const float* interleaved, uint64_t frames,
+                                          int channels, int sampleRate)>;
+
+/// Decode an audio file piece by piece from startFrame to its end.
+/// Returns false when the file cannot be decoded or has no frame at startFrame.
+bool streamAudioFile(const QString& filePath, uint64_t startFrame, const AudioFrameSink& sink);
 
 /// Decode an audio file to interleaved float samples via the runtime decoder.
 /// Returns false when the file cannot be decoded or decodes to zero frames.

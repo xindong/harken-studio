@@ -17,7 +17,6 @@
 #include <QDialog>
 #include "Widgets/Common/DecimalSpinBox.h"
 #include <QFrame>
-#include <QFutureWatcher>
 #include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QHideEvent>
@@ -34,7 +33,6 @@
 #include <QToolButton>
 #include "Core/ToolTip.h"
 #include <QWheelEvent>
-#include <QtConcurrent/QtConcurrentRun>
 
 #include <algorithm>
 #include <cmath>
@@ -147,9 +145,6 @@ void SourceEditorWaveformView::setupTimeline()
     ThemeLayout::margins(handleValue_, ThemeLayout::Space::Panel, ThemeLayout::Space::Control, ThemeLayout::Space::Panel, ThemeLayout::Space::Control);
     handleValue_->hide();
 
-    detailTimer_.setSingleShot(true);
-    detailTimer_.setInterval(60);
-    connect(&detailTimer_, &QTimer::timeout, this, &SourceEditorWaveformView::requestDetail);
     edgeScroll_.setInterval(16);
     connect(&edgeScroll_, &QTimer::timeout, this, [this] {
         const QRect plot = waveformRect();
@@ -216,7 +211,6 @@ void SourceEditorWaveformView::setViewRange(double startFrame, double frameCount
     viewCount_ = std::clamp(frameCount, std::min(8.0, total), total);
     viewStart_ = std::clamp(startFrame, 0.0, total - viewCount_);
     refreshTimelineControls();
-    detailTimer_.start();
     update();
 }
 
@@ -341,9 +335,6 @@ void SourceEditorWaveformView::paintTimeline(QPainter& painter)
     drawTimeAxisGrid(painter, waveStyle.dbScale.grid, plot, timeTicks);
 
     const QRect channelArea = channelViewportRect();
-    const bool detailCovers = detail_.isValid() && viewStart_ >= double(detailStart_)
-        && viewStart_ + viewFrameCount() <= double(detailStart_ + detailCount_);
-    const auto& data = detailCovers ? detail_ : peaks_;
     painter.save();
     painter.setClipRect(channelArea);
     const QRect wave = channelWaveformRect();
@@ -369,18 +360,11 @@ void SourceEditorWaveformView::paintTimeline(QPainter& painter)
             painter.drawText(bounds, Qt::AlignRight | Qt::AlignVCenter, tick.label);
         }
     }
-    if (state_ == State::Ready && data.isValid()) {
+    if (state_ == State::Ready) {
         WaveformRenderOptions options;
-        options.startFrame = viewStart_ - (detailCovers ? double(detailStart_) : 0.0);
-        options.frameCount = viewFrameCount();
-        options.sampleCurve = true;
         options.amplitudeExponent = amplitudeExponent_;
         options.sourceView = SourceWaveformView(previewSource_, totalFrames());
-        options.dataFrameOrigin = detailCovers ? double(detailStart_) : 0.0;
-        painter.save();
-        painter.setClipRect(wave, Qt::IntersectClip);
-        WaveformRenderer::render(painter, wave, data, waveStyle, options);
-        painter.restore();
+        WaveformRenderer::render(painter, wave, *peaks_, viewStart_, viewFrameCount(), waveStyle, options);
     }
     painter.restore();
 
@@ -427,51 +411,6 @@ void SourceEditorWaveformView::paintTimeline(QPainter& painter)
         painter.drawText(plot.adjusted(timeAxisMetrics().labelPadding, 0, -timeAxisMetrics().labelPadding, 0), Qt::AlignCenter,
             state_ == State::Generating ? tr("Generating waveform...") : tr("Waveform unavailable"));
     }
-}
-
-void SourceEditorWaveformView::requestDetail()
-{
-    if (detailLoading_ || state_ != State::Ready || !peaks_.isValid() || totalFrames() == 0)
-        return;
-    const double framesPerPixel = viewFrameCount() / std::max(1, waveformRect().width());
-    double overviewResolution = peaks_.samplesPerPeak;
-    const double lastPeakStart = double(peaks_.numPeaks - 1) * peaks_.samplesPerPeak;
-    if (viewStart_ + viewFrameCount() > lastPeakStart)
-        overviewResolution = std::max(overviewResolution, double(totalFrames()) - lastPeakStart);
-    if (overviewResolution <= framesPerPixel || peaks_.numPeaks == totalFrames())
-        return;
-    if (detail_.isValid() && viewStart_ >= double(detailStart_)
-        && viewStart_ + viewFrameCount() <= double(detailStart_ + detailCount_)
-        && (detail_.samplesPerPeak <= framesPerPixel || detail_.samplesPerPeak == 1))
-        return;
-    const uint64_t start = static_cast<uint64_t>(std::floor(std::max(0.0, viewStart_ - viewFrameCount() * 0.5)));
-    const uint64_t end = static_cast<uint64_t>(std::ceil(std::min(double(totalFrames()),
-        viewStart_ + viewFrameCount() * 1.5 + 1.0)));
-    const uint32_t targetPeaks = static_cast<uint32_t>(std::clamp(waveformRect().width() * 4, 256, 16384));
-    const quint64 revision = requestRevision_;
-    const double requestedStart = viewStart_;
-    const double requestedCount = viewFrameCount();
-    const int requestedWidth = waveformRect().width();
-    const QString path = path_;
-    auto* watcher = new QFutureWatcher<WaveformPeakData>(this);
-    detailLoading_ = true;
-    connect(watcher, &QFutureWatcher<WaveformPeakData>::finished, this,
-        [this, watcher, revision, start, end, requestedStart, requestedCount, requestedWidth] {
-            detailLoading_ = false;
-            if (revision == requestRevision_) {
-                detail_ = watcher->result();
-                detailStart_ = start;
-                detailCount_ = end - start;
-                update();
-            }
-            watcher->deleteLater();
-            if (revision != requestRevision_ || requestedStart != viewStart_
-                || requestedCount != viewFrameCount() || requestedWidth != waveformRect().width())
-                detailTimer_.start();
-        });
-    watcher->setFuture(QtConcurrent::run([path, start, end, targetPeaks] {
-        return WaveformCache::readRange(path, start, end - start, targetPeaks);
-    }));
 }
 
 int SourceEditorWaveformView::secondsDecimals() const
@@ -636,8 +575,6 @@ void SourceEditorWaveformView::resizeEvent(QResizeEvent* event)
 {
     QWidget::resizeEvent(event);
     layoutTimeline();
-    if (units_)
-        detailTimer_.start();
 }
 
 void SourceEditorWaveformView::wheelEvent(QWheelEvent* event)

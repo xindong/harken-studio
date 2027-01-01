@@ -268,12 +268,20 @@ TEST(AudioFormatDecodeTest, DecodesAndBuildsWaveformsForAllSupportedExtensions)
         EXPECT_EQ(metadata.sampleRate, 8000u);
         EXPECT_GT(metadata.totalSamples, 0u);
 
-        ASSERT_TRUE(harken::studio::WaveformCache::generate(path, 8));
-        harken::studio::WaveformPeakData waveform;
-        ASSERT_TRUE(harken::studio::WaveformCache::load(path, waveform));
-        EXPECT_TRUE(waveform.isValid());
-        EXPECT_EQ(waveform.numChannels, 1u);
-        EXPECT_EQ(waveform.sampleRate, 8000u);
+        ASSERT_TRUE(harken::studio::WaveformCache::generate(path));
+        const auto waveform = harken::studio::WaveformCache::loadShared(path);
+        ASSERT_NE(waveform, nullptr);
+        EXPECT_TRUE(waveform->isValid());
+        EXPECT_EQ(waveform->numChannels, 1u);
+        EXPECT_EQ(waveform->sampleRate, 8000u);
+        EXPECT_EQ(waveform->totalFrames, samples.size());
+
+        // Starting anywhere in the file finds the same samples as decoding it from the start.
+        const uint64_t start = samples.size() / 3;
+        const auto range = harken::studio::WaveformCache::readRange(path, start, samples.size() - start, 1).level;
+        ASSERT_EQ(range.numPeaks, samples.size() - start);
+        for (uint32_t i = 0; i < range.numPeaks; ++i)
+            ASSERT_NEAR(range.peaks[i].low, samples[start + i], 1e-4f) << i;
     }
 }
 
@@ -310,6 +318,6 @@ TEST(AudioFormatDecodeTest, RejectsCorruptInputs)
         EXPECT_FALSE(harken::studio::bridge::decodeAudioFileInterleaved(
             path, samples, channels, sampleRate));
         EXPECT_TRUE(samples.empty());
-        EXPECT_FALSE(harken::studio::WaveformCache::generate(path, 8));
+        EXPECT_FALSE(harken::studio::WaveformCache::generate(path));
     }
 }

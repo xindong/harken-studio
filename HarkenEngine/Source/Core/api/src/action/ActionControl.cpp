@@ -24,6 +24,7 @@
 #include "DeferredClaims.h"
 #include "StopControl.h"
 
+#include "harken/abi/TimelineStopContract.h"
 #include "harken/core/LogicAllocCheckpoint.h"
 
 #include <algorithm>
@@ -79,6 +80,7 @@ static VnResult StopActionObserved(VnActionFiringHandle firing,
         harken::TraceCallScribe trace =
             TraceStateful(engine, harken::kTraceCallStopActionFiring);
         trace.U32(1).U64(firing).U32(fadeMs);
+        fadeMs = harken::PlayableStopFadeMs(fadeMs);
 
         VnResult result = VN_DEVICE_ERROR;
         try {

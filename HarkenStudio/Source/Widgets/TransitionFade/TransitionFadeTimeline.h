@@ -7,12 +7,14 @@
 
 #include <QWidget>
 
+#include <memory>
 #include <optional>
 #include <utility>
 
 namespace harken::studio {
 
 struct ThemeSnapshot;
+struct WaveformPeakData;
 
 class TransitionFadeTimeline final : public QWidget
 {
@@ -97,6 +99,7 @@ private:
     void setView(double start, double span);
     void updateHover(const QPoint& position);
     QString toolTipAt(const QPoint& position) const;
+    void loadWaveforms();
     void paintRuler(QPainter& painter, const ThemeSnapshot& theme, TimeAxisTicks ticks) const;
     void paintLane(QPainter& painter, const ThemeSnapshot& theme, const TimeAxisTicks& ticks, Side side) const;
     void paintTitle(QPainter& painter, const ThemeSnapshot& theme, Side side) const;
@@ -107,6 +110,8 @@ private:
     void paintFade(QPainter& painter, const ThemeSnapshot& theme, Side side) const;
 
     TransitionPreview preview_;
+    std::shared_ptr<const WaveformPeakData> sourceWaveform_;
+    std::shared_ptr<const WaveformPeakData> targetWaveform_;
     double viewStart_ = -1.0;
     double viewSpan_ = 2.0;
     std::optional<Side> selected_;

@@ -164,7 +164,7 @@ namespace Harken
         {
             try
             {
-                string lang = Marshal.PtrToStringUTF8(language);
+                string lang = Utf8.Decode(language);
                 var apk = (ApkPackSource)GCHandle.FromIntPtr(context).Target;
                 var result = apk.FindMedia(id, lang, out var entry);
                 if (result != VnResult.VN_OK) return result;
@@ -234,6 +234,10 @@ namespace Harken
         [AOT.MonoPInvokeCallback(typeof(VnByteSourceReleaseFn))]
         private static void Release(IntPtr context) => ((ApkRange)GCHandle.FromIntPtr(context).Target).Close();
 
+#if UNITY_2020_3
+        [ThreadStatic] private static byte[] readBuffer;
+#endif
+
         [AOT.MonoPInvokeCallback(typeof(VnByteSourceReadAtFn))]
         private static int Read(IntPtr context, ulong offset, IntPtr destination, uint count, IntPtr written, IntPtr cancellation)
         {
@@ -254,7 +258,13 @@ namespace Harken
                     if (query(view->context) != 0) return VnConstants.VN_BYTE_READ_CANCELLED;
                     reader.Position = range.start + (long)offset;
                     int size = (int)Math.Min(65536UL, Math.Min(count, (ulong)range.length - offset));
+#if UNITY_2020_3
+                    byte[] buffer = readBuffer ??= new byte[65536];
+                    int read = reader.Read(buffer, 0, size);
+                    Marshal.Copy(buffer, 0, destination, read);
+#else
                     int read = reader.Read(new Span<byte>((void*)destination, size));
+#endif
                     if (query(view->context) != 0) return VnConstants.VN_BYTE_READ_CANCELLED;
                     *(uint*)written = (uint)read;
                     return VnConstants.VN_BYTE_READ_OK;

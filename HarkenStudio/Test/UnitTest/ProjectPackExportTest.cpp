@@ -7,6 +7,7 @@
 #include "AssetPipeline/CacheArtifactWriter.h"
 #include "AssetPipeline/SourceFileState.h"
 #include "AssetPipeline/PathUtils.h"
+#include "AssetPipeline/AssetImporter.h"
 #include "AssetPipeline/WaveformCache.h"
 #include "AudioEngine.h"
 #include "Components/VAction.h"
@@ -832,6 +833,7 @@ TEST(ProjectPackExport, OptionalPackMetadataDataFollowsPublicationLifecycle)
             if (row.value(QStringLiteral("name")) != QStringLiteral("Init"))
                 EXPECT_NE(object.value(QStringLiteral("type")).toString(), QStringLiteral("Bus"));
         }
+        EXPECT_TRUE(guids.contains(harken::studio::objectIdString(project.layers().front().rootItem->runtimeId())));
         EXPECT_TRUE(guids.contains(harken::studio::objectIdString(variable->runtimeId())));
         EXPECT_EQ(guids.contains(harken::studio::objectIdString(bindingVariable->runtimeId())),
                   row.value(QStringLiteral("name")) == QStringLiteral("Init"));
@@ -879,8 +881,8 @@ TEST(ProjectPackExport, OptionalPackMetadataDataFollowsPublicationLifecycle)
     ASSERT_EQ(files.size(), 1);
     const QString waveformPath = QDir::cleanPath(QDir(output).absoluteFilePath(*files.cbegin()));
     EXPECT_EQ(QFileInfo(waveformPath).absolutePath(), waveformRoot);
-    EXPECT_EQ(readFileBytes(waveformPath), readFileBytes(harken::studio::WaveformCache::cachePath(
-        harken::studio::AssetRegistry::instance().getAsset(sourceId)->absolutePath)));
+    EXPECT_EQ(QFileInfo(waveformPath).completeBaseName(),
+        QString::fromLatin1(QCryptographicHash::hash(readFileBytes(waveformPath), QCryptographicHash::Sha256).toHex()));
     auto absoluteChild = child;
     auto absoluteWaveform = childWaves.first().toObject();
     absoluteWaveform.insert(QStringLiteral("file"), waveformPath);
@@ -2093,8 +2095,11 @@ TEST(ProjectPackExport, RuntimeBundlePreservesLanguagePathsThroughDeploy)
             EXPECT_EQ(QFileInfo(waveformPath).absolutePath(),
                 QDir(platformRoot).absoluteFilePath(QStringLiteral("Waveforms")));
             const auto sourceId = language == QStringLiteral("English") ? englishSourceId : japaneseSourceId;
-            EXPECT_EQ(readFileBytes(waveformPath), readFileBytes(harken::studio::WaveformCache::cachePath(
-                harken::studio::AssetRegistry::instance().getAsset(sourceId)->absolutePath)));
+            const QString sourcePath = harken::studio::AssetRegistry::instance().getAsset(sourceId)->absolutePath;
+            QByteArray published;
+            ASSERT_TRUE(harken::studio::WaveformCache::readForBuild(sourcePath, sourcePath,
+                harken::studio::AssetImporter::computeContentHash(sourcePath), published));
+            EXPECT_EQ(readFileBytes(waveformPath), published);
             const auto selectedInit = findByName(selected, QStringLiteral("Init"));
             expectCanonicalPackParsesWithPartition(QDir(platformRoot).filePath(
                 selectedInit.value(QStringLiteral("path")).toString()));
@@ -2667,7 +2672,8 @@ void verifyPartialPublication(const QString& directory, void (*verifyActivation)
         EXPECT_TRUE(initial.warnings.contains(warning)) << warning.toStdString();
     EXPECT_EQ(sharedChange.builtPackCount, 2);
     EXPECT_EQ(sharedChange.removedPackCount, 0);
-    EXPECT_NE(readFileBytes(live.filePath("One.bytes")), one);
+    EXPECT_EQ(readFileBytes(live.filePath("One.bytes")), one);
+    ASSERT_NO_FATAL_FAILURE(verifyActivation(live.path()));
     EXPECT_EQ(readFileBytes(live.filePath("Two.bytes")), oldTwo);
     EXPECT_EQ(readFileBytes(live.filePath("Two.json")), oldTwoPackMetadata);
     EXPECT_EQ(QFileInfo(live.filePath("Two.json")).lastModified(), oldTwoPackMetadataTime);
@@ -2798,17 +2804,21 @@ TEST(ProjectPackExport, PartialPublicationUpdatesSharedSoundRoutesIndependently)
         {{"One", 21, kSharedSoundObjectId}, {"Two", 22, kSharedSoundObjectId}}));
     const auto bus = makeItem("Music", ProjectItem::Type::Bus, 202);
     addChild(project, project.busses().front().rootItem, bus);
-    auto& sidechains = project.layers().front().rootItem->fieldGroups.sidechain.shared;
-    sidechains = {FieldGroupMode::Local, SidechainFieldGroup{{{toFieldGroupGuid(QUuid::createUuid()),
-                                                               toFieldGroupGuid(bus->guid()), -12.0f, true}}}};
 
     ProjectPackExporter exporter;
     ProjectPackExporter::ExportOptions options;
     options.platform = HarkenTest::platformIdString("Windows");
     const QDir live(directory.filePath("exports"));
     const auto exportPacks = [&] { return exporter.ExportAllPacks(project, live.path(), options); };
+    const auto withoutDucking = exportPacks();
+    ASSERT_TRUE(withoutDucking.success) << withoutDucking.error.toStdString();
+    const auto init = readFileBytes(live.filePath("Init.bytes"));
+    auto& sidechains = project.layers().front().rootItem->fieldGroups.sidechain.shared;
+    sidechains = {FieldGroupMode::Local, SidechainFieldGroup{{{toFieldGroupGuid(QUuid::createUuid()),
+                                                               toFieldGroupGuid(bus->guid()), -12.0f, true}}}};
     const auto first = exportPacks();
     ASSERT_TRUE(first.success) << first.error.toStdString();
+    EXPECT_EQ(readFileBytes(live.filePath("Init.bytes")), init);
     QMap<QString, QByteArray> previous;
     for (const QString& name : {QStringLiteral("One.bytes"), QStringLiteral("Two.bytes"), QStringLiteral("Init.bytes")})
         previous.insert(name, readFileBytes(live.filePath(name)));
@@ -2824,8 +2834,24 @@ TEST(ProjectPackExport, PartialPublicationUpdatesSharedSoundRoutesIndependently)
     options.onlyPackPaths = {QStringLiteral("Two")};
     const auto updatedTwo = exportPacks();
     ASSERT_TRUE(updatedTwo.success) << updatedTwo.error.toStdString();
-    EXPECT_NE(readFileBytes(live.filePath("Two.bytes")), previous.value("Two.bytes"));
+    const auto two = readFileBytes(live.filePath("Two.bytes"));
+    EXPECT_NE(two, previous.value("Two.bytes"));
     EXPECT_EQ(readFileBytes(live.filePath("One.bytes")), one);
+    bus->comp<VMixNode>()->volume = -3.0f;
+    bus->playablePropertyPresence.Set(harkenplayableproperties::PlayablePropertyIdV1::Volume);
+    const auto quieterBus = exportPacks();
+    ASSERT_TRUE(quieterBus.success) << quieterBus.error.toStdString();
+    EXPECT_NE(readFileBytes(live.filePath("Init.bytes")), previous.value("Init.bytes"));
+    EXPECT_EQ(readFileBytes(live.filePath("One.bytes")), one);
+    EXPECT_EQ(readFileBytes(live.filePath("Two.bytes")), two);
+    sidechains.localHistory->sidechains.clear();
+    ASSERT_NE(project.registry().detach(bus->guid()), nullptr);
+    const auto keptDucking = exportPacks();
+    EXPECT_FALSE(keptDucking.success);
+    EXPECT_TRUE(keptDucking.error.contains(QStringLiteral("One.bytes"))) << keptDucking.error.toStdString();
+    options.updateSelectedOnly = false;
+    const auto all = exportPacks();
+    EXPECT_TRUE(all.success) << all.error.toStdString();
 }
 
 

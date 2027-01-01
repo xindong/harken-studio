@@ -138,12 +138,26 @@ struct SelectionKey {
 struct SelectionState {
     SelectionKey key{};
     U64 version = 0, draws = 0;
+    // Tells apart states with equal counts that came from different draws.
+    U64 trail = 0;
     // Stable across draws and reservation churn within one reset interval.
     U64 resetInterval = 0;
     U32 cursor = 0, lastRow = absent;
     std::vector<U32> recent, remaining;
     bool stopped = false;
     bool operator==(const SelectionState&) const = default;
+};
+// A Start can settle empty rows from selectors with no surviving instance.
+// Keep their choices, not pointers into the discarded planning layout.
+struct SelectionReplay {
+    struct EmptyRow {
+        U32 row, cursor;
+        bool operator==(const EmptyRow&) const = default;
+    };
+    std::vector<EmptyRow> prefix;
+    U32 avoidLastN = 0;
+    bool rotation = false, heard = true;
+    bool operator==(const SelectionReplay&) const = default;
 };
 struct SelectionTicket {
     Attempt attempt{};
@@ -153,6 +167,12 @@ struct SelectionTicket {
     SelectionState proposed{};
     U64 revision = 0;
     U64 mixFrame = forever;
+    U64 expectedTrail = 0;
+    // What was already running when it was made. A list ends before anything
+    // that follows it at the same frame, and the inner lists end first.
+    U32 depth = 0;
+    InstanceId within = 0;
+    SelectionReplay replay;
 };
 struct SelectionReset {
     SelectionKey key{};
@@ -218,6 +238,8 @@ struct Instance {
     Endpoint selected{EndpointKind::None};
     // Queue and a Single that picked a repeating row own their child seams.
     bool schedulesRows = false;
+    // A moment with nothing to play. It only settles the draws made there.
+    bool silent = false;
     U64 resourceClosureToken = 0;
 };
 enum class Reason : U32 {
@@ -237,6 +259,8 @@ struct Change {
     ChangeStage stage = ChangeStage::Prepared;
     U64 received = 0, due = 0, decided = 0, immutableThroughExclusive = 0;
     U64 firstExecution = forever, lock = forever, sync = forever;
+    // Where a Queue row ended when its handoff was planned.
+    U64 seam = forever;
     U64 sourceEnd = forever, hardEnd = forever, actualStart = forever, actualSync = forever;
     // An earlier gate in a partially adopted plan has already reversed.
     U64 committedWithdrawal = forever;
@@ -244,6 +268,8 @@ struct Change {
     std::vector<InstanceId> locked;
     DecisionFrames physical{};
     bool targetReleased = false;
+    // Due time of the last write that came too late to change the target.
+    U64 missed = 0;
     std::vector<ChoiceInput> inputs;
 
     // A delayed Entry with no pickup can use the source's exact end
@@ -359,6 +385,12 @@ void ReflectReceipt(TreePlan&, const Receipt&) noexcept;
 // After a successful Sync receipt, re-read the latest variable cut if this
 // event released a still-live target path. Other operations retain their locks.
 bool NeedsUnlockRefresh(const TreePlan&, const Event&) noexcept;
+// The write that the target started by this event has missed, or zero. The
+// variables have to be read again from there.
+U64 MissedWrite(const TreePlan&, const Event&) noexcept;
+// Where this change alone ends a part of its source. Other changes can end it
+// earlier, and still be withdrawn.
+U64 SourceCut(const TreePlan&, const Change&, InstanceId) noexcept;
 float EvaluateGain(const GainWindow&, U64 frame) noexcept;
 float GainPhase(const GainWindow&, U64 frame) noexcept;
 float EvaluateGain(const PlannedLeaf&, U64 frame) noexcept;

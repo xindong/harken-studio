@@ -140,7 +140,7 @@ namespace Harken
             {
                 return;
             }
-            string message = text == IntPtr.Zero ? string.Empty : Marshal.PtrToStringUTF8(text);
+            string message = text == IntPtr.Zero ? string.Empty : Utf8.Decode(text);
             sink.Handler(level, code, message, sink.State);
         }
     }

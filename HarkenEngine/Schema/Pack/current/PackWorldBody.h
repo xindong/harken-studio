@@ -175,6 +175,11 @@ HK_PACK_OFFSET(HkPackBodyWorldActionRef, reserved, 4);
 HK_PACK_OFFSET(HkPackBodyWorldActionRef, stableId, 8);
 HK_PACK_OFFSET(HkPackBodyWorldActionRef, expectedProgramSemanticFingerprint, 24);
 
+// Play only: (100 - whole play percent) * HK_PACK_PLAY_PERCENT_UNIT.
+// Zero always plays, 10000 never plays. Other opcodes must write zero.
+#define HK_PACK_PLAY_PERCENT_UNIT 100u
+#define HK_PACK_PLAY_PROBABILITY_SCALE 10000u
+
 typedef struct HkPackBodyWorldActionStep {
     uint32_t opcode;
     uint32_t authoredEventIndex;
@@ -188,7 +193,10 @@ typedef struct HkPackBodyWorldActionStep {
     uint32_t scope;
     HkPackBodyWorldTime cooldown;
     uint32_t valueBits;
-    uint32_t reserved0;
+    union {
+        uint32_t playSkipBasisPoints;
+        uint32_t reserved0; // Source alias for writers that only emit the default.
+    };
 } HkPackBodyWorldActionStep;
 HK_PACK_SIZE(HkPackBodyWorldActionStep, 144);
 HK_PACK_OFFSET(HkPackBodyWorldActionStep, opcode, 0);
@@ -203,7 +211,7 @@ HK_PACK_OFFSET(HkPackBodyWorldActionStep, ifSilent, 112);
 HK_PACK_OFFSET(HkPackBodyWorldActionStep, scope, 116);
 HK_PACK_OFFSET(HkPackBodyWorldActionStep, cooldown, 120);
 HK_PACK_OFFSET(HkPackBodyWorldActionStep, valueBits, 136);
-HK_PACK_OFFSET(HkPackBodyWorldActionStep, reserved0, 140);
+HK_PACK_OFFSET(HkPackBodyWorldActionStep, playSkipBasisPoints, 140);
 
 typedef struct HkPackBodyWorldCapacity {
     uint32_t maxVariableDefinitions;

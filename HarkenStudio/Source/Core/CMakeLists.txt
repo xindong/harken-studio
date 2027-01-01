@@ -121,7 +121,8 @@ add_library(harken_studio_core STATIC
     AssetPipeline/AudioImportGate.h
     AssetPipeline/MediaPool.cpp
     AssetPipeline/MediaPool.h
-    AssetPipeline/WaveformAnalysis.h
+    AssetPipeline/WaveformDetail.cpp
+    AssetPipeline/WaveformDetail.h
     Components/VAudio.h
     Components/VSpatial.h
     Components/VVariable.h

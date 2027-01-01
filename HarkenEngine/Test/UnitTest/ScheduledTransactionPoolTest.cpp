@@ -3564,7 +3564,9 @@ TEST(ScheduledTransactionPool, OrdinaryStartExactCancelRejectsStaleReceiptAcross
 TEST(ScheduledTransactionPool, OrdinaryStartExactCancelKeepsPackedNeighborsAndRejectsPublishedPage) {
     Harness h;
     ScheduledTransactionPool pool;
-    ASSERT_TRUE(pool.Reset(MakeConfig(), 0, kEpoch));
+    auto config = MakeConfig();
+    config.maxCurrentSlicesPerQuantum = 1;
+    ASSERT_TRUE(pool.Reset(config, 0, kEpoch));
     harken::TimelineEventPayload payload{};
     harken::TimelineProgramView targetProgram{71, &payload, 1};
     harken::TimelineProgramView neighborProgram{72, &payload, 1};
@@ -3601,6 +3603,12 @@ TEST(ScheduledTransactionPool, OrdinaryStartExactCancelKeepsPackedNeighborsAndRe
     event.armToken = neighborArm;
     ASSERT_EQ(ReserveStatus::Committed,
               pool.Reserve(request, PrePublishLatePolicy::Refuse).status);
+    harken::ScheduledCurrentSliceInput write{};
+    write.executeFrame = 10;
+    write.logicCommitSequence = 7;
+    write.slice = {3, 1};
+    ASSERT_EQ(ReserveStatus::Committed,
+              pool.ReserveCurrentSlice(write, PrePublishLatePolicy::Refuse, 0).status);
     event.executeFrame = 30;
     request.transactionId = 24;
     PreparedTransactionBatch prepared;
@@ -3622,6 +3630,9 @@ TEST(ScheduledTransactionPool, OrdinaryStartExactCancelKeepsPackedNeighborsAndRe
                                    consumed.data(), consumed.size()));
     EXPECT_EQ(21u, consumed[0].transactionId);
     EXPECT_EQ(23u, consumed[1].transactionId);
+    std::array<harken::ConsumedCurrentSlice, 1> writes{};
+    ASSERT_EQ(1u, pool.ConsumeCurrentSlicesRt(0, writes.data(), writes.size()));
+    EXPECT_EQ(3u, writes[0].slice.slot);
 
     ASSERT_TRUE(pool.Reset(MakeConfig(), 0, kEpoch));
     event.executeFrame = 10;

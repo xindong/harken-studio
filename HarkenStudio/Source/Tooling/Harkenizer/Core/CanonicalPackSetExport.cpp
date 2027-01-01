@@ -524,11 +524,9 @@ struct PackMeta
     QString resourceFingerprint;
     QString previousResourceFingerprint;
     bool previousValid = false;
-    harken::studio::build::WorldCapacitySummaryV1 previousCapacity;
     QMap<QString, PackMediaReference> externalMedia;
     PackResidentMedia residentMedia;
     bool retained = false;
-    bool metadataUpdated = false;
     bool voiceLimitsUpdated = false;
     bool skipped = false;
     bool failed = false;
@@ -696,6 +694,7 @@ bool encodeBindingDefinitionEntry(
 
 bool appendCanonicalBindingEntries(
     const BindingRuntimeLowering& lowering,
+    const std::set<harken::studio::types::ObjectId>& layers,
     const PackMeta& meta,
     std::vector<bridge::PackBuildSession::CanonicalPackEntry>* entries,
     QString* error)
@@ -711,6 +710,8 @@ bool appendCanonicalBindingEntries(
     }
     for (const auto& playable : meta.slicedPlayables)
         localObjectIds.insert(playable.stableId);
+    if (meta.packKind == HK_PACK_KIND_INIT)
+        localObjectIds.insert(layers.begin(), layers.end());
 
     std::vector<BindingRuntimeAttachment> kept;
     std::set<harken::studio::types::ObjectId> keptBindingIds;
@@ -956,6 +957,8 @@ std::set<harken::studio::types::ObjectId> packMetadataObjectIds(
         ids.insert(attenuation.id);
     for (const auto& binding : image.bindingDefinitions)
         ids.insert(binding.desc.variableId);
+    for (const auto& attachment : image.bindingAttachments)
+        ids.insert(attachment.objectId);
     for (const auto& requirement : image.variableRequirements)
         ids.insert(requirement.stableId);
     if (image.hasBusDefinitionSnapshot) {
@@ -1150,15 +1153,6 @@ bool assignOwnership(
     for (std::uint32_t i = 0; i < world.variableCount; ++i) {
         if (!claimIdentity(owners, world.variables[i].variableId, initId,
                            harken::studio::build::kInitCatalogIdentityClassVariable, error))
-            return false;
-    }
-    for (std::uint32_t i = 0; i < world.playablePropertyCount; ++i) {
-        const auto& property = world.playableProperties[i];
-        if (property.contentPropertyKind
-                != harken::studio::build::playableproperties::ContentPropertyKindV1::Layer)
-            continue;
-        if (!claimIdentity(owners, property.stableId, initId,
-                           harken::studio::build::kInitCatalogIdentityClassPlayable, error))
             return false;
     }
     return true;
@@ -1460,8 +1454,7 @@ bool encodePartition(std::uint64_t packStableId,
                      const harken::studio::build::ContainerWorldInstallViewV1& slice,
                      std::uint32_t ownedDefinitions,
                      std::vector<std::uint8_t>* payload, QString* error,
-                     harken::studio::build::CanonicalBusTriple busTriple,
-                     std::uint64_t partitionRevision = 1)
+                     harken::studio::build::CanonicalBusTriple busTriple)
 {
     std::vector<std::uint8_t> body;
     if (!harken::studio::build::EncodeCurrentWorldPartitionBody(slice, body)) {
@@ -1475,7 +1468,7 @@ bool encodePartition(std::uint64_t packStableId,
     header.bodyBytes = body.size();
     header.bodyChecksum = harken::studio::build::Fnv1a64(body.data(), body.size());
     header.packStableId = packStableId;
-    header.partitionRevision = partitionRevision;
+    header.partitionRevision = 1;
     header.ownedDefinitionCount = ownedDefinitions;
     harken::studio::build::ApplyCanonicalBusTriple(&header, busTriple);
     payload->assign(harken::studio::build::kPackBytes<HkPackCanonicalPartitionHeader> + body.size(), 0);
@@ -1604,28 +1597,6 @@ bool mergePublicationAuthoredOrders(const std::vector<PublicationAuthoredOrders>
     return true;
 }
 
-struct CapacityFields
-{
-    std::vector<std::uint32_t*> values;
-    void U32(std::uint32_t& value) { values.push_back(&value); }
-};
-
-bool mergeCapacity(harken::studio::build::WorldCapacitySummaryV1* target,
-                   harken::studio::build::WorldCapacitySummaryV1 source)
-{
-    CapacityFields destinationFields, sourceFields;
-    harken::studio::build::VisitSharedWorldCapacity(*target, destinationFields);
-    harken::studio::build::VisitSharedWorldCapacity(source, sourceFields);
-    bool changed = false;
-    for (std::size_t i = 0; i < destinationFields.values.size(); ++i) {
-        auto& value = *destinationFields.values[i];
-        const auto required = *sourceFields.values[i];
-        changed = changed || value < required;
-        value = std::max(value, required);
-    }
-    return changed;
-}
-
 std::set<harken::studio::types::ObjectId> sharedEffectReferences(
     const harken::studio::build::ContainerWorldInstallViewV1& world)
 {
@@ -1646,30 +1617,19 @@ std::set<harken::studio::types::ObjectId> sharedEffectReferences(
     return references;
 }
 
-bool harmonizePublicationCapacity(std::vector<PackMeta>* packs,
-                                  PackBuildState* buildState,
-                                   std::map<harken::studio::types::ObjectId, harken::studio::build::SignalReceiverV1> receivers,
-                                  QString* error)
+// Checks that Init provides what the Packs refer to.
+bool checkSharedDefinitions(std::vector<PackMeta>* packs, PackBuildState* buildState,
+                            const std::vector<harken::studio::bus_compiler::CompiledBusV1>& buses, QString* error)
 {
-    std::vector<std::unique_ptr<harken::studio::build::CurrentWorldBodyImage>> bodies;
-    std::vector<harken::studio::build::PackCanonicalPartitionHeader> headers;
-    harken::studio::build::WorldCapacitySummaryV1 common;
-    QStringList languages{QString()};
     std::set<harken::studio::types::ObjectId> sharedEffects;
-    std::set<harken::studio::types::ObjectId> receiverTargets;
     for (const auto& entry : packs->front().resourceEntries)
         if (entry.kind == HK_PACK_ENTRY_KIND_EFFECT_PRESET)
             sharedEffects.insert(entry.id);
     for (auto& pack : *packs) {
-        auto body = std::make_unique<harken::studio::build::CurrentWorldBodyImage>();
+        harken::studio::build::CurrentWorldBodyImage body;
         if (pack.retained) {
-            if (!decodePreviousPack(pack, body.get())) {
+            if (!decodePreviousPack(pack, &body)) {
                 *error = QStringLiteral("Cannot read retained Pack '%1'").arg(pack.fileName);
-                return false;
-            }
-            if (pack.packKind != HK_PACK_KIND_INIT && !body->ProductionView()->musicProgram) {
-                *error = QStringLiteral("Pack '%1' was built by an earlier version of Studio. Build all Packs again.")
-                    .arg(pack.fileName);
                 return false;
             }
             pack.previousValid = true;
@@ -1697,109 +1657,34 @@ bool harmonizePublicationCapacity(std::vector<PackMeta>* packs,
                 pack.partitionPayload.data(), pack.partitionPayload.size(), &header)
             || header.headerBytes > pack.partitionPayload.size()
             || header.bodyBytes != pack.partitionPayload.size() - header.headerBytes
-            || (!pack.retained && !body->Decode(
+            || (!pack.retained && !body.Decode(
                 pack.partitionPayload.data() + header.headerBytes,
                 static_cast<std::size_t>(header.bodyBytes), header.bodyVintage))) {
-            *error = QStringLiteral("Cannot decode Pack capacity for '%1'").arg(pack.fileName);
+            *error = QStringLiteral("Cannot decode the definitions of Pack '%1'").arg(pack.fileName);
             return false;
         }
-        for (const auto& sharedEffectId : sharedEffectReferences(*body->ProductionView())) {
+        const auto& view = *body.ProductionView();
+        // Earlier versions tied an Action Pack to the Buses, Layers and Ducking targets of its Init.
+        if (pack.retained && (!view.musicProgram || header.publishedBusFingerprint != 0)) {
+            *error = QStringLiteral("Pack '%1' was built by an earlier version of Studio. Build all Packs again.")
+                .arg(pack.fileName);
+            return false;
+        }
+        for (const auto& sharedEffectId : sharedEffectReferences(view)) {
             if (!sharedEffects.contains(sharedEffectId)) {
                 *error = QStringLiteral("Pack '%1' references missing shared Effect %2; re-export Init with its Actions")
                     .arg(pack.fileName, objectIdString(sharedEffectId));
                 return false;
             }
         }
-        const auto& view = *body->ProductionView();
-        if (view.signalRelationCount && pack.packKind != HK_PACK_KIND_INIT
-            && !harken::studio::build::CanonicalBusTripleEqual(
-                harken::studio::build::PartitionBusTriple(header),
-                harken::studio::build::PartitionBusTriple(headers.front()))) {
-            *error = QStringLiteral("Ducking in Pack '%1' requires an updated Bus snapshot. Re-export Init with its Actions.")
-                .arg(pack.fileName);
-            return false;
+        for (std::uint32_t i = 0; i < view.signalRelationCount; ++i) {
+            const auto& target = view.signalRelations[i].target;
+            if (std::none_of(buses.begin(), buses.end(), [&](const auto& bus) { return bus.busId == target.stableId; })) {
+                *error = QStringLiteral("Ducking in Pack '%1' names a Bus that no longer exists. Export its Action again.")
+                    .arg(pack.fileName);
+                return false;
+            }
         }
-        for (std::uint32_t i = 0; i < view.signalRelationCount; ++i)
-            receiverTargets.insert(view.signalRelations[i].target.stableId);
-        for (std::uint32_t i = 0; i < view.signalReceiverCount; ++i)
-            receivers.try_emplace(view.signalReceivers[i].target.stableId, view.signalReceivers[i]);
-        mergeCapacity(&common, view.capacity);
-        if (pack.previousValid) mergeCapacity(&common, pack.previousCapacity);
-        if (!languages.contains(pack.language)) languages.append(pack.language);
-        headers.push_back(header);
-        bodies.push_back(std::move(body));
-    }
-    for (const auto& language : languages) {
-        std::vector<harken::studio::build::PlayablePropertyProgramViewV1> properties;
-        std::vector<harken::studio::build::PlayableOccurrencePropertyViewV1> occurrences;
-        std::vector<harken::studio::build::ActionProgramViewV1> actions;
-        std::set<harken::studio::types::ObjectId> propertyIds, actionIds;
-        std::set<std::tuple<std::uint32_t, harken::studio::types::ObjectId, std::uint32_t>> occurrenceIds;
-        const auto append = [](auto& rows, auto& ids, const auto* source,
-                               std::uint32_t count, auto identity) {
-            for (std::uint32_t i = 0; i < count; ++i)
-                if (ids.insert(identity(source[i])).second) rows.push_back(source[i]);
-        };
-        for (std::size_t i = 0; i < packs->size(); ++i) {
-            const auto& pack = (*packs)[i];
-            if (!pack.language.isEmpty() && pack.language != language) continue;
-            const auto& world = *bodies[i]->ProductionView();
-            append(properties, propertyIds, world.playableProperties, world.playablePropertyCount,
-                   [](const auto& row) { return row.stableId; });
-            append(occurrences, occurrenceIds, world.playableOccurrences, world.playableOccurrenceCount,
-                   [](const auto& row) { return std::make_tuple(
-                       static_cast<std::uint32_t>(row.parentKind),
-                       row.parentStableId, row.stableOccurrenceOrdinal); });
-            append(actions, actionIds, world.actions, world.actionCount,
-                   [](const auto& row) { return row.actionStableId; });
-        }
-        if (properties.size() > harken::studio::build::kHardPlayablePropertyProgramCapacity
-            || occurrences.size() > harken::studio::build::kHardPlayableOccurrencePropertyCapacity
-            || actions.size() > harken::studio::build::kHardActionDefinitionCapacity) {
-            *error = QStringLiteral("Published Pack set exceeds World representation limits");
-            return false;
-        }
-        harken::studio::build::ContainerWorldInstallViewV1 combined;
-        combined.playableProperties = properties.empty() ? nullptr : properties.data();
-        combined.playablePropertyCount = static_cast<std::uint32_t>(properties.size());
-        combined.playableOccurrences = occurrences.empty() ? nullptr : occurrences.data();
-        combined.playableOccurrenceCount = static_cast<std::uint32_t>(occurrences.size());
-        combined.actions = actions.empty() ? nullptr : actions.data();
-        combined.actionCount = static_cast<std::uint32_t>(actions.size());
-        if (!harken::studio::build::GrowAuthoredWorldCapacityV1(combined, &common)) {
-            *error = QStringLiteral("Published Pack set exceeds World content capacity");
-            return false;
-        }
-    }
-    std::vector<harken::studio::build::SignalReceiverV1> initReceivers;
-    for (const auto& target : receiverTargets) {
-        const auto receiver = receivers.find(target);
-        if (receiver == receivers.end()) {
-            *error = QStringLiteral("Missing Ducking receiver for Bus %1").arg(objectIdString(target));
-            return false;
-        }
-        initReceivers.push_back(receiver->second);
-    }
-    for (std::size_t i = 0; i < packs->size(); ++i) {
-        auto& pack = (*packs)[i];
-        auto world = *bodies[i]->ProductionView();
-        const auto previousFingerprint = world.identity.runtimeSemanticFingerprint;
-        const bool capacityChanged = mergeCapacity(&world.capacity, common);
-        if (pack.packKind == HK_PACK_KIND_INIT) {
-            setPartitionSignals(world, {world.signalRelations, world.signalRelationCount}, initReceivers);
-        } else if (capacityChanged) {
-            world.identity.runtimeSemanticFingerprint = harken::studio::build::ComputeCurrentWorldBodyFingerprint(world);
-        }
-        if (!capacityChanged && world.identity.runtimeSemanticFingerprint == previousFingerprint) continue;
-        if (!encodePartition(pack.packStableId, world, pack.ownedDefinitions,
-                &pack.partitionPayload, error,
-                harken::studio::build::PartitionBusTriple(headers[i]),
-                headers[i].partitionRevision))
-            return false;
-        pack.semanticFingerprint = harken::studio::build::Fnv1a64(
-            pack.partitionPayload.data() + harken::studio::build::kPackBytes<HkPackCanonicalPartitionHeader>,
-            pack.partitionPayload.size() - harken::studio::build::kPackBytes<HkPackCanonicalPartitionHeader>);
-        pack.metadataUpdated = pack.retained;
     }
     return true;
 }
@@ -1845,7 +1730,7 @@ void applyVoiceLimits(const ProjectData& project, const ProjectPlatformId& platf
         if (existing != entries.end() && existing->payload == limits.payload) continue;
         if (existing != entries.end()) *existing = std::move(limits);
         else entries.push_back(std::move(limits));
-        if (pack.retained) pack.metadataUpdated = pack.voiceLimitsUpdated = true;
+        if (pack.retained) pack.voiceLimitsUpdated = true;
     }
 }
 
@@ -1907,7 +1792,6 @@ bool readExistingPack(const QDir& output, const QString& path,
         if (property.contentPropertyKind == harken::studio::build::playableproperties::ContentPropertyKindV1::Sound)
             pack->soundContentRevisions.emplace(property.stableId, property.contentRevision);
     }
-    pack->previousCapacity = body.ProductionView()->capacity;
     pack->previousValid = true;
     pack->previousRow = QJsonObject{
         {QStringLiteral("path"), path}, {QStringLiteral("name"), pack->name},
@@ -2316,6 +2200,17 @@ ProjectPackExporter::ExportResult ExportCanonicalPackSet(
         }
         bindingCapabilities.emplace(bus->runtimeId(), capability);
     }
+    // Init carries the curves of all Layers, so the Actions that use a Layer do not decide what Init holds.
+    std::set<harken::studio::types::ObjectId> layers;
+    for (const auto* item : sourceIndex->definitions) {
+        if (item->type != ProjectItem::Type::Layer) continue;
+        layers.insert(item->runtimeId());
+        const auto capability = RuntimeCapabilityMatrix::lowerBindings(
+            *item, project, RuntimeCapabilityOperation::PackBuild, &lowering);
+        // A curve that cannot be built concerns the Actions below the Layer, which report it.
+        if (capability.state == RuntimeCapabilityState::Ready)
+            bindingCapabilities.emplace(item->runtimeId(), capability);
+    }
     std::vector<bridge::ProjectInputDiagnostic> busDiagnostics;
     const auto busProjection = [&] {
         if (!request.options.buildContext)
@@ -2349,6 +2244,11 @@ ProjectPackExporter::ExportResult ExportCanonicalPackSet(
         return result;
     }
     const auto busTriple = harken::studio::build::SnapshotBusTriple(busSnapshotHeader);
+    // Init defines the Buses. An Action Pack only names the ones it uses, so changing a Bus leaves it as it is.
+    const auto packBusTriple = [&](const PackMeta& pack) {
+        return pack.packKind == HK_PACK_KIND_INIT ? busTriple
+            : harken::studio::build::CanonicalBusTriple{0, 0, busTriple.compileTargetProfileFingerprint};
+    };
     QDir liveDir(request.outputDir);
     if (!liveDir.exists())
         liveDir.mkpath(".");
@@ -2538,25 +2438,13 @@ ProjectPackExporter::ExportResult ExportCanonicalPackSet(
         }
         previousPacks.insert(path, std::move(previous));
     }
-    std::set<harken::studio::types::ObjectId> previousInitLayerIds;
     for (auto& pack : packs) {
         const auto previous = previousPacks.constFind(pack.fileName);
         if (previous == previousPacks.cend() || previous->packStableId != pack.packStableId
             || previous->packKind != pack.packKind) continue;
         pack.previousRow = previous->previousRow;
         pack.previousEntries = previous->previousEntries;
-        pack.previousCapacity = previous->previousCapacity;
         pack.previousValid = true;
-        if (request.options.updateSelectedOnly && pack.packKind == HK_PACK_KIND_INIT) {
-            harken::studio::build::CurrentWorldBodyImage body;
-            if (decodePreviousPack(pack, &body)) {
-                const auto& world = *body.ProductionView();
-                for (std::uint32_t i = 0; i < world.playablePropertyCount; ++i)
-                    if (world.playableProperties[i].contentPropertyKind
-                        == harken::studio::build::playableproperties::ContentPropertyKindV1::Layer)
-                        previousInitLayerIds.insert(world.playableProperties[i].stableId);
-            }
-        }
         if (!request.options.forceReexport && request.options.packBuildState) {
             pack.previousResourceFingerprint = request.options.packBuildState->resourceFingerprint(pack.fileName);
             pack.current = request.options.packBuildState->isCurrent(pack.fileName);
@@ -2799,27 +2687,6 @@ ProjectPackExporter::ExportResult ExportCanonicalPackSet(
     if (exportCanceled(request.options.cancelCheck, &result.error)) return fail(result.error);
     observeStage(PackBuildObservationStage::CompilingProject);
     QString compileError;
-    std::set<harken::studio::types::ObjectId> requiredDefinitions;
-    for (const auto& variant : request.plan->variants) {
-        if (std::none_of(packs.begin(), packs.end(), [&](const auto& pack) {
-                return std::find(pack.actionStableIds.begin(), pack.actionStableIds.end(), variant.actionStableId)
-                    != pack.actionStableIds.end();
-            })) continue;
-        for (const auto* members : {&variant.closure.objects, &variant.closure.controlObjects})
-            for (const auto& member : *members) requiredDefinitions.insert(member.stableId);
-    }
-    std::set<harken::studio::types::ObjectId> sharedLayerIds;
-    std::function<bool(const ProjectItem*)> collectLayers = [&](const ProjectItem* item) {
-        if (!item) return false;
-        bool required = requiredDefinitions.count(item->runtimeId()) != 0
-            || previousInitLayerIds.count(item->runtimeId()) != 0;
-        for (const auto& child : item->children())
-            required = collectLayers(child.get()) || required;
-        if (required && item->type == ProjectItem::Type::Layer)
-            sharedLayerIds.insert(item->runtimeId());
-        return required;
-    };
-    for (const auto* binding : project.allFileBindings()) collectLayers(binding->rootItem.get());
     QStringList languages;
     for (const auto& language : ProjectLanguageSemantics::buildLanguages(project))
         if (std::any_of(packs.begin(), packs.end(), [&](const auto& pack) { return pack.language == language; }))
@@ -2832,8 +2699,7 @@ ProjectPackExporter::ExportResult ExportCanonicalPackSet(
     std::map<harken::studio::types::ObjectId, std::uint32_t> newPropertyOrders;
     std::set<std::uint32_t> reservedPropertyOrders;
     std::vector<PublicationAuthoredOrders> publicationOrders;
-    std::set<harken::studio::types::ObjectId> neutralDefinitionIds = sharedLayerIds;
-    std::map<harken::studio::types::ObjectId, harken::studio::build::SignalReceiverV1> receivers;
+    std::set<harken::studio::types::ObjectId> neutralDefinitionIds;
     if (request.options.updateSelectedOnly) {
         for (const auto& variant : request.plan->variants) {
             if (!variant.variant.language.isEmpty()) continue;
@@ -2848,7 +2714,7 @@ ProjectPackExporter::ExportResult ExportCanonicalPackSet(
         std::set<harken::studio::types::ObjectId> packedDefinitionIds;
         const auto collectPackedInputs = [&]() {
             packedActionIds.clear();
-            packedDefinitionIds = sharedLayerIds;
+            packedDefinitionIds.clear();
             for (const auto& variant : request.plan->variants) {
                 if ((!variant.variant.language.isEmpty() && variant.variant.language != language)
                     || std::none_of(packs.begin(), packs.end(), [&](const auto& pack) {
@@ -2929,19 +2795,6 @@ ProjectPackExporter::ExportResult ExportCanonicalPackSet(
         }
         if (!loweringDiagnostics.empty()) {
             std::erase_if(packs, [](const auto& pack) { return pack.failed; });
-            requiredDefinitions.clear();
-            sharedLayerIds.clear();
-            for (const auto& variant : request.plan->variants) {
-                if (std::none_of(packs.begin(), packs.end(), [&](const auto& pack) {
-                        return pack.language == variant.variant.language
-                            && std::find(pack.actionStableIds.begin(), pack.actionStableIds.end(),
-                                         variant.actionStableId) != pack.actionStableIds.end();
-                    }))
-                    continue;
-                for (const auto* members : {&variant.closure.objects, &variant.closure.controlObjects})
-                    for (const auto& member : *members) requiredDefinitions.insert(member.stableId);
-            }
-            for (const auto* binding : project.allFileBindings()) collectLayers(binding->rootItem.get());
             collectPackedInputs();
             retainCurrentWorldSyncRequestInputs(*worldRequest, *buildOptions.sourceIndex,
                                                 packedActionIds, packedDefinitionIds);
@@ -2988,8 +2841,6 @@ ProjectPackExporter::ExportResult ExportCanonicalPackSet(
             else
                 soundRelations[relation.source.stableId].push_back(relation);
         }
-        for (std::uint32_t i = 0; i < world.signalReceiverCount; ++i)
-            receivers.try_emplace(world.signalReceivers[i].target.stableId, world.signalReceivers[i]);
         if (request.options.updateSelectedOnly) {
             for (std::uint32_t i = 0; i < world.playablePropertyCount; ++i) {
                 const auto& property = world.playableProperties[i];
@@ -3027,8 +2878,8 @@ ProjectPackExporter::ExportResult ExportCanonicalPackSet(
                              world, &owners, &ownershipError))
             return fail(ownershipError);
 
-        // Normalize control-only definitions through the same slice/rebind path as
-        // published providers. This temporary owner is removed before encoding.
+        // Definitions that no Pack publishes, such as Layers, take the same slice/rebind
+        // path as the published ones. This temporary owner is removed before encoding.
         auto compilationOwners = owners;
         PackMeta controlInputs;
         controlInputs.language = language;
@@ -3070,26 +2921,19 @@ ProjectPackExporter::ExportResult ExportCanonicalPackSet(
             return true;
         };
         const SlicedWorldIndex slicedIndex(packs, language);
-        const auto rebindOwnedPlayables = [&](bool initOnly, bool* changed) {
+        bool fingerprintsChanged = true;
+        for (int pass = 0; fingerprintsChanged && pass < 32; ++pass) {
+            fingerprintsChanged = false;
             for (PackMeta& pack : packs) {
                 if (!packNeedsEncode(pack))
-                    continue;
-                if (initOnly != (pack.packKind == HK_PACK_KIND_INIT))
                     continue;
                 for (auto& playable : pack.slicedPlayables) {
                     const auto before = playable.programSemanticFingerprint;
                     rebindPlayableCrossPackRefs(&playable, slicedIndex);
-                    if (changed != nullptr
-                        && playable.programSemanticFingerprint != before)
-                        *changed = true;
+                    if (playable.programSemanticFingerprint != before)
+                        fingerprintsChanged = true;
                 }
             }
-        };
-        bool fingerprintsChanged = true;
-        for (int pass = 0; fingerprintsChanged && pass < 32; ++pass) {
-            fingerprintsChanged = false;
-            rebindOwnedPlayables(true, &fingerprintsChanged);
-            rebindOwnedPlayables(false, &fingerprintsChanged);
         }
         for (PackMeta& pack : packs) {
             if (!packNeedsEncode(pack))
@@ -3172,9 +3016,21 @@ ProjectPackExporter::ExportResult ExportCanonicalPackSet(
                 std::sort(relations.begin(), relations.end(),
                           [](const auto& a, const auto& b) { return a.stableId < b.stableId; });
             }
-            setPartitionSignals(slice, relations, {});
+            // A Pack brings the receivers of its own Ducking and declares the needs of its own content only,
+            // so the rest of the project cannot change it.
+            std::vector<harken::studio::build::SignalReceiverV1> receivers;
+            std::copy_if(world.signalReceivers, world.signalReceivers + world.signalReceiverCount,
+                         std::back_inserter(receivers), [&](const auto& receiver) {
+                return std::any_of(relations.begin(), relations.end(), [&](const auto& relation) {
+                    return relation.target.stableId == receiver.target.stableId;
+                });
+            });
+            slice.capacity = {};
+            if (!harken::studio::build::GrowAuthoredWorldCapacityV1(slice, &slice.capacity))
+                return fail(QStringLiteral("Pack '%1' exceeds World content capacity").arg(pack.name));
+            setPartitionSignals(slice, relations, receivers);
             if (!encodePartition(pack.packStableId, slice, pack.ownedDefinitions,
-                                 &pack.partitionPayload, &compileError, busTriple))
+                                 &pack.partitionPayload, &compileError, packBusTriple(pack)))
                 return fail(compileError);
             pack.semanticFingerprint = harken::studio::build::Fnv1a64(
                 pack.partitionPayload.data() + harken::studio::build::kPackBytes<HkPackCanonicalPartitionHeader>,
@@ -3217,7 +3073,7 @@ ProjectPackExporter::ExportResult ExportCanonicalPackSet(
             packs.push_back(std::move(retained));
         }
     }
-    if (!harmonizePublicationCapacity(&packs, request.options.packBuildState.get(), std::move(receivers), &compileError))
+    if (!checkSharedDefinitions(&packs, request.options.packBuildState.get(), busProjection.buses, &compileError))
         return fail(compileError);
     applyVoiceLimits(project, QUuid(request.options.platform), &packs);
     std::set<harken::studio::types::ObjectId> bindingIds;
@@ -3229,7 +3085,7 @@ ProjectPackExporter::ExportResult ExportCanonicalPackSet(
         return !bindingAttachments.emplace(attachment.bindingId, attachment.objectId).second;
     });
     for (PackMeta& pack : packs) {
-        if (pack.retained && !pack.metadataUpdated) continue;
+        if (pack.retained && !pack.voiceLimitsUpdated) continue;
         std::vector<bridge::PackBuildSession::CanonicalPackEntry> retainedGlobals;
         auto& globals = pack.retained ? retainedGlobals : pack.resourceEntries;
         if (exportCanceled(request.options.cancelCheck, &result.error)) return fail(result.error);
@@ -3243,7 +3099,7 @@ ProjectPackExporter::ExportResult ExportCanonicalPackSet(
                     || entry.kind == HK_PACK_ENTRY_KIND_VARIABLE_REQUIREMENTS
                     || entry.kind == HK_PACK_ENTRY_KIND_BUS_DEFINITION_SNAPSHOT;
             });
-        } else if (!appendCanonicalBindingEntries(lowering, pack, &globals, &compileError)) {
+        } else if (!appendCanonicalBindingEntries(lowering, layers, pack, &globals, &compileError)) {
             return fail(compileError);
         }
         const auto samePayload = [&](std::uint32_t kind, const auto& payload) {
@@ -3309,7 +3165,7 @@ ProjectPackExporter::ExportResult ExportCanonicalPackSet(
             unit.fileSize = QFileInfo(path).size();
             return unit;
         };
-        if (meta.retained && !meta.metadataUpdated) return reuse();
+        if (meta.retained && !meta.voiceLimitsUpdated) return reuse();
         if (meta.retained) {
             auto entries = meta.previousEntries;
             for (auto& entry : entries) {
@@ -3366,7 +3222,7 @@ ProjectPackExporter::ExportResult ExportCanonicalPackSet(
                 dependency,
                 dependency == initId ? HK_PACK_DEPENDENCY_EDGE_KIND_INIT
                     : HK_PACK_DEPENDENCY_EDGE_KIND_CONTENT,
-                busTriple);
+                packBusTriple(meta));
             entries.push_back(std::move(edge));
         }
         bridge::PackBuildSession::CanonicalPackEntry requirement;
@@ -3376,7 +3232,7 @@ ProjectPackExporter::ExportResult ExportCanonicalPackSet(
         requirement.payload = requirementPayload(
             meta.packStableId, meta.ownedResources, meta.ownedDefinitions, 1,
             meta.semanticFingerprint, meta.lineageFingerprint, meta.contentRevision,
-            busTriple);
+            packBusTriple(meta));
         entries.push_back(std::move(requirement));
 
         if (meta.packKind == HK_PACK_KIND_INIT) {
@@ -3610,6 +3466,16 @@ ProjectPackExporter::ExportResult ExportCanonicalPackSet(
                                 break;
                             }
                             ids.insert(binding.variableId);
+                        }
+                        if (entry.kind == HK_PACK_ENTRY_KIND_BINDING_ATTACHMENT) {
+                            harken::studio::build::PackBindingAttachmentEntry attachment;
+                            if (!harken::studio::build::ParsePackRow<HkPackBindingAttachment>(
+                                    entry.payload.data(), entry.payload.size(), &attachment)) {
+                                unit.success = false;
+                                unit.error = QStringLiteral("Cannot read binding metadata for '%1'").arg(pack.name);
+                                break;
+                            }
+                            ids.insert(attachment.objectId);
                         }
                     }
                     if (pack.packKind == HK_PACK_KIND_INIT)
@@ -4059,11 +3925,7 @@ struct PublishedVoiceLimits
     std::vector<std::uint8_t> payload;
 };
 
-bool readExistingPackPartition(const QString& fullPath, const QString& projectId,
-                               harken::studio::build::CurrentWorldBodyImage* outBody,
-                               harken::studio::build::WorldCapacitySummaryV1* outCapacity,
-                               harken::studio::build::CanonicalBusTriple* outBusTriple = nullptr,
-                               PublishedVoiceLimits* outVoiceLimits = nullptr)
+bool readPublishedVoiceLimits(const QString& fullPath, const QString& projectId, PublishedVoiceLimits* outVoiceLimits)
 {
     QFile file(fullPath);
     if (!file.open(QIODevice::ReadOnly)) return false;
@@ -4091,9 +3953,9 @@ bool readExistingPackPartition(const QString& fullPath, const QString& projectId
     bool found = false;
     for (std::uint32_t i = 0; i < header.entryCount; ++i) {
         const auto entry = harken::studio::build::ReadPackDirectoryEntry(dirData + static_cast<std::size_t>(i) * entryBytes);
-        if (outVoiceLimits && isSoundMediaEntry(entry.kind)) outVoiceLimits->sounds.insert(entry.id);
+        if (isSoundMediaEntry(entry.kind)) outVoiceLimits->sounds.insert(entry.id);
         const bool isPartition = entry.kind == HK_PACK_ENTRY_KIND_CANONICAL_DEFINITION_PARTITION;
-        if (!isPartition && !(outVoiceLimits && entry.kind == HK_PACK_ENTRY_KIND_VOICE_LIMITS)) continue;
+        if (!isPartition && entry.kind != HK_PACK_ENTRY_KIND_VOICE_LIMITS) continue;
         if ((isPartition && entry.size < harken::studio::build::kPackBytes<HkPackCanonicalPartitionHeader>)
             || entry.offset > static_cast<std::uint64_t>(fileSize)
             || entry.size > static_cast<std::uint64_t>(fileSize) - entry.offset)
@@ -4109,13 +3971,11 @@ bool readExistingPackPartition(const QString& fullPath, const QString& projectId
         if (!harken::studio::build::ReadPackCanonicalPartitionHeader(
                 reinterpret_cast<const std::uint8_t*>(payload.constData()), payload.size(), &partHeader))
             return false;
-        if (!outBody->Decode(reinterpret_cast<const std::uint8_t*>(payload.constData()) + partHeader.headerBytes,
-                static_cast<std::size_t>(partHeader.bodyBytes), partHeader.bodyVintage))
+        harken::studio::build::CurrentWorldBodyImage body;
+        if (!body.Decode(reinterpret_cast<const std::uint8_t*>(payload.constData()) + partHeader.headerBytes,
+                static_cast<std::size_t>(partHeader.bodyBytes), partHeader.bodyVintage)
+            || body.ProductionView()->identity.projectId != runtimeObjectId(QUuid(projectId)))
             return false;
-        if (outBody->ProductionView()->identity.projectId != runtimeObjectId(QUuid(projectId)))
-            return false;
-        *outCapacity = outBody->ProductionView()->capacity;
-        if (outBusTriple) *outBusTriple = harken::studio::build::PartitionBusTriple(partHeader);
         found = true;
     }
     return found;
@@ -4399,32 +4259,12 @@ PackOutputPreflightResult PreflightPackOutputs(
         };
 
         const auto& state = platformOptions.packBuildState;
-        const auto loadsPreviousPack = [&](const QString& rel) {
-            return platformOptions.updateSelectedOnly
-                || (!platformOptions.forceReexport && state
-                    && (state->isCurrent(rel) || !state->resourceFingerprint(rel).isEmpty()));
-        };
         const QString initRelative = QStringLiteral("Init") + packExt;
         const bool initCurrent = !platformOptions.forceReexport && state && state->isCurrent(initRelative);
         const bool initBinaryCurrent = initCurrent
             || ((!platformOptions.forceReexport || platformOptions.updateSelectedOnly)
                 && state && state->isPackBinaryCurrent(initRelative));
         planPackFiles(initRelative, initCurrent, initBinaryCurrent);
-        struct ExistingPackCandidate {
-            QString fullPath;
-            QString language;
-            bool retained = false;
-        };
-        std::vector<ExistingPackCandidate> capacityCandidates;
-        QStringList rebuiltPreviousPaths;
-        const QString initFullPath = liveDir.filePath(initRelative);
-        if (QFileInfo::exists(initFullPath)) {
-            if (initBinaryCurrent)
-                capacityCandidates.push_back({initFullPath, QString(), false});
-            else if (loadsPreviousPack(initRelative))
-                rebuiltPreviousPaths.append(initFullPath);
-        }
-
         QJsonArray platformOutputs;
         platformOutputs.append(QJsonObject{{QStringLiteral("path"), initRelative}});
 
@@ -4432,7 +4272,6 @@ PackOutputPreflightResult PreflightPackOutputs(
         const QDir waveformDir(waveformOutputRoot);
         ExportPathSet plannedRelativePacks;
         plannedRelativePacks.insert(initRelative);
-        QStringList activeLanguages;
         for (const PackBuildUnit& unit : entry.buildPlan->units) {
             if (isCanceled()) {
                 preflight.canceled = true;
@@ -4451,19 +4290,11 @@ PackOutputPreflightResult PreflightPackOutputs(
             const QString relativePack = PackBuildPlanning::packFileName(
                 unit.variant.language, unit.name, packExt);
             plannedRelativePacks.insert(relativePack);
-            if (!unit.variant.language.isEmpty() && !activeLanguages.contains(unit.variant.language))
-                activeLanguages.append(unit.variant.language);
             const bool packCurrent = !platformOptions.forceReexport && state && state->isCurrent(relativePack);
             const bool packBinaryCurrent = packCurrent
                 || (!platformOptions.forceReexport && state && state->isPackBinaryCurrent(relativePack));
             planPackFiles(relativePack, packCurrent, packBinaryCurrent);
             const QString binaryPath = liveDir.filePath(relativePack);
-            if (QFileInfo::exists(binaryPath)) {
-                if (packBinaryCurrent)
-                    capacityCandidates.push_back({binaryPath, unit.variant.language, false});
-                else if (loadsPreviousPack(relativePack))
-                    rebuiltPreviousPaths.append(binaryPath);
-            }
 
             QJsonArray unitExternalMedia;
             QJsonArray unitWaveforms;
@@ -4557,12 +4388,12 @@ PackOutputPreflightResult PreflightPackOutputs(
                         || plannedRelativePacks.contains(rel)
                         || !QFileInfo::exists(packSidecarPath(liveDir.filePath(rel))))
                         continue;
-                    const QFileInfo fi(rel);
-                    const QString lang = fi.path() == QStringLiteral(".") ? QString() : fi.path();
-                    if (!lang.isEmpty() && !activeLanguages.contains(lang))
-                        activeLanguages.append(lang);
                     const QString fullPath = liveDir.filePath(rel);
-                    capacityCandidates.push_back({fullPath, lang, true});
+                    PublishedVoiceLimits limits;
+                    if (readPublishedVoiceLimits(fullPath, project.projectId, &limits)
+                        && limits.payload != voiceLimitPayload(project, QUuid(platform),
+                                                               HK_PACK_KIND_CANONICAL_CONTENT, limits.sounds))
+                        addWrite(fullPath);
 #ifdef Q_OS_WIN
                     const QString sidecarPath = packSidecarPath(fullPath);
                     const QString existingSidecar = existingOutputName(sidecarPath);
@@ -4573,197 +4404,6 @@ PackOutputPreflightResult PreflightPackOutputs(
                         addWrite(fullPath);
 #endif
                 }
-            }
-        }
-
-        if (!capacityCandidates.empty()) {
-            ProjectData& mutableProject = const_cast<ProjectData&>(project);
-            harken::studio::build::CanonicalBusTriple currentBusTriple{};
-            bool hasCurrentBusTriple = false;
-            {
-                std::vector<bridge::ProjectInputDiagnostic> busDiagnostics;
-                const auto busProjection = [&] {
-                    if (!platformOptions.buildContext)
-                        return bridge::compileStudioBusProjectionForPlatform(
-                            mutableProject, QUuid::fromString(platform), &busDiagnostics);
-                    const auto context = platformOptions.buildContext->capabilities->canonicalContext(QUuid(platform));
-                    busDiagnostics = context->diagnostics;
-                    if (!context->ok()) return harken::studio::bus_compiler::PublishedBusProjectionV1{};
-                    return harken::studio::bus_compiler::BuildPublishedBusProjectionV1(
-                        *context->busResult,
-                        harken::studio::bus_compiler::BusPublicationCapabilityVintageV1::
-                            TopologyVolumeSendAndEffectsNeutralOtherProperties);
-                }();
-                if (busDiagnostics.empty() && busProjection.fingerprint != 0) {
-                    const auto busSnapshotPayload = harken::studio::build::VolumeBusSnapshotPayload(busProjection);
-                    harken::studio::build::PackBusDefinitionSnapshotHeader busSnapshotHeader;
-                    if (!busSnapshotPayload.empty()
-                        && harken::studio::build::ReadPackBusDefinitionSnapshotHeader(
-                            busSnapshotPayload.data(), busSnapshotPayload.size(), &busSnapshotHeader)) {
-                        currentBusTriple = harken::studio::build::SnapshotBusTriple(busSnapshotHeader);
-                        hasCurrentBusTriple = true;
-                    }
-                }
-            }
-
-            harken::studio::build::WorldCapacitySummaryV1 common;
-            struct LoadedCandidate {
-                QString fullPath;
-                QString language;
-                bool retained = false;
-                bool readable = false;
-                std::unique_ptr<harken::studio::build::CurrentWorldBodyImage> body;
-                harken::studio::build::WorldCapacitySummaryV1 capacity;
-                harken::studio::build::CanonicalBusTriple busTriple{};
-                PublishedVoiceLimits voiceLimits;
-            };
-            std::vector<LoadedCandidate> loadedCandidates;
-            loadedCandidates.reserve(capacityCandidates.size());
-            for (const auto& cand : capacityCandidates) {
-                auto& loaded = loadedCandidates.emplace_back();
-                loaded.fullPath = cand.fullPath;
-                loaded.language = cand.language;
-                loaded.retained = cand.retained;
-                loaded.body = std::make_unique<harken::studio::build::CurrentWorldBodyImage>();
-                loaded.readable = readExistingPackPartition(
-                    cand.fullPath, project.projectId, loaded.body.get(), &loaded.capacity, &loaded.busTriple,
-                    &loaded.voiceLimits);
-                if (loaded.readable)
-                    mergeCapacity(&common, loaded.capacity);
-            }
-            for (const QString& prevPath : rebuiltPreviousPaths) {
-                harken::studio::build::CurrentWorldBodyImage prevBody;
-                harken::studio::build::WorldCapacitySummaryV1 prevCap;
-                if (readExistingPackPartition(prevPath, project.projectId, &prevBody, &prevCap))
-                    mergeCapacity(&common, prevCap);
-            }
-
-            QStringList compileLanguages;
-            for (const auto& lang : ProjectLanguageSemantics::buildLanguages(project))
-                if (activeLanguages.contains(lang)) compileLanguages.append(lang);
-            if (compileLanguages.isEmpty()) compileLanguages.append(QString());
-
-            std::set<harken::studio::types::ObjectId> requiredDefinitions;
-            std::set<harken::studio::types::ObjectId> sharedLayerIds;
-            for (const auto& variant : entry.buildPlan->variants) {
-                for (const auto* members : {&variant.closure.objects, &variant.closure.controlObjects})
-                    for (const auto& member : *members) requiredDefinitions.insert(member.stableId);
-            }
-            std::function<bool(const ProjectItem*)> collectLayers = [&](const ProjectItem* item) {
-                if (!item) return false;
-                bool required = requiredDefinitions.count(item->runtimeId()) != 0;
-                for (const auto& child : item->children())
-                    required = collectLayers(child.get()) || required;
-                if (required && item->type == ProjectItem::Type::Layer)
-                    sharedLayerIds.insert(item->runtimeId());
-                return required;
-            };
-            for (const auto* binding : project.allFileBindings()) collectLayers(binding->rootItem.get());
-
-            const auto sourceIndex = platformOptions.buildContext
-                ? platformOptions.buildContext->capabilities->sourceIndex()
-                : bridge::canonicalRuntimeProjectSourceIndex(project);
-            BindingRuntimeLowering lowering;
-            std::map<harken::studio::types::ObjectId, RuntimeCapabilityEntry> bindingCapabilities;
-            for (const auto* bus : sourceIndex->buses) {
-                const auto capability = RuntimeCapabilityMatrix::lowerBindings(
-                    *bus, project, RuntimeCapabilityOperation::PackBuild, &lowering);
-                if (capability.state != RuntimeCapabilityState::Ready) break;
-                bindingCapabilities.emplace(bus->runtimeId(), capability);
-            }
-            const auto fieldGroups = platformOptions.buildContext
-                ? platformOptions.buildContext->capabilities->fieldGroups(QUuid(platform)) : nullptr;
-
-            for (const QString& language : compileLanguages) {
-                if (isCanceled()) {
-                    preflight.canceled = true;
-                    return preflight;
-                }
-                std::set<harken::studio::types::ObjectId> packedActionIds;
-                std::set<harken::studio::types::ObjectId> packedDefinitionIds = sharedLayerIds;
-                for (const auto& variant : entry.buildPlan->variants) {
-                    if (!variant.variant.language.isEmpty() && variant.variant.language != language) continue;
-                    for (const auto& member : variant.closure.actions) packedActionIds.insert(member.stableId);
-                    for (const auto& member : variant.closure.objects) packedDefinitionIds.insert(member.stableId);
-                    for (const auto& member : variant.closure.controlObjects) packedDefinitionIds.insert(member.stableId);
-                }
-                CurrentWorldBuildOptions worldBuildOpts;
-                worldBuildOpts.sourceIndex = sourceIndex;
-                if (platformOptions.buildContext) {
-                    worldBuildOpts.actionLookup = &platformOptions.buildContext->closures->targetLookup();
-                    worldBuildOpts.canonicalContext = platformOptions.buildContext->capabilities->canonicalContext(QUuid(platform));
-                }
-                std::vector<CurrentWorldBuildDiagnostic> ignoredDiagnostics;
-                worldBuildOpts.loweringDiagnostics = &ignoredDiagnostics;
-                worldBuildOpts.fieldGroups = fieldGroups.get();
-                worldBuildOpts.includedActionIds = &packedActionIds;
-                worldBuildOpts.includedDefinitionIds = &packedDefinitionIds;
-                worldBuildOpts.validatePackResources = true;
-                worldBuildOpts.packPrograms = true;
-                worldBuildOpts.bindingLowering = &lowering;
-                worldBuildOpts.bindingCapabilities = &bindingCapabilities;
-                worldBuildOpts.language = language;
-                QString ignoredError;
-                auto worldRequest = buildCurrentWorldSyncRequestForContext(
-                    mutableProject, QUuid::fromString(platform), &ignoredError, nullptr, &worldBuildOpts, 0, QString());
-                if (!worldRequest) continue;
-                for (const auto& src : worldRequest->soundSources)
-                    worldRequest->soundContentRevisions.emplace(src.stableId, 1u);
-                const auto compiled = build::compileCurrentWorldRequest(*worldRequest);
-                if (!compiled.ok() || !compiled.world) continue;
-                const auto& view = compiled.world->View();
-                mergeCapacity(&common, view.capacity);
-
-                if (platformOptions.updateSelectedOnly) {
-                    std::vector<harken::studio::build::PlayablePropertyProgramViewV1> properties;
-                    std::vector<harken::studio::build::PlayableOccurrencePropertyViewV1> occurrences;
-                    std::vector<harken::studio::build::ActionProgramViewV1> actions;
-                    std::set<harken::studio::types::ObjectId> propertyIds, actionIds;
-                    std::set<std::tuple<std::uint32_t, harken::studio::types::ObjectId, std::uint32_t>> occurrenceIds;
-                    const auto appendView = [&](const harken::studio::build::ContainerWorldInstallViewV1& srcView) {
-                        const auto append = [](auto& rows, auto& ids, const auto* src, std::uint32_t count, auto idFn) {
-                            for (std::uint32_t i = 0; i < count; ++i)
-                                if (ids.insert(idFn(src[i])).second) rows.push_back(src[i]);
-                        };
-                        append(properties, propertyIds, srcView.playableProperties, srcView.playablePropertyCount,
-                               [](const auto& r) { return r.stableId; });
-                        append(occurrences, occurrenceIds, srcView.playableOccurrences, srcView.playableOccurrenceCount,
-                               [](const auto& r) { return std::make_tuple(
-                                   static_cast<std::uint32_t>(r.parentKind), r.parentStableId, r.stableOccurrenceOrdinal); });
-                        append(actions, actionIds, srcView.actions, srcView.actionCount,
-                               [](const auto& r) { return r.actionStableId; });
-                    };
-                    appendView(view);
-                    for (const auto& loaded : loadedCandidates) {
-                        if (!loaded.retained || !loaded.readable || !loaded.body) continue;
-                        if (!loaded.language.isEmpty() && loaded.language != language) continue;
-                        appendView(*loaded.body->ProductionView());
-                    }
-                    harken::studio::build::ContainerWorldInstallViewV1 combined;
-                    combined.playableProperties = properties.empty() ? nullptr : properties.data();
-                    combined.playablePropertyCount = static_cast<std::uint32_t>(properties.size());
-                    combined.playableOccurrences = occurrences.empty() ? nullptr : occurrences.data();
-                    combined.playableOccurrenceCount = static_cast<std::uint32_t>(occurrences.size());
-                    combined.actions = actions.empty() ? nullptr : actions.data();
-                    combined.actionCount = static_cast<std::uint32_t>(actions.size());
-                    harken::studio::build::GrowAuthoredWorldCapacityV1(combined, &common);
-                }
-            }
-
-            for (auto& loaded : loadedCandidates) {
-                if (!loaded.readable) {
-                    if (!loaded.retained) addWrite(loaded.fullPath);
-                    continue;
-                }
-                auto cap = loaded.capacity;
-                const bool capacityGrows = mergeCapacity(&cap, common);
-                const bool busTripleChanged = !loaded.retained && hasCurrentBusTriple
-                    && !harken::studio::build::CanonicalBusTripleEqual(loaded.busTriple, currentBusTriple);
-                const bool voiceLimitsChanged = loaded.retained && loaded.voiceLimits.payload
-                    != voiceLimitPayload(project, QUuid(platform), HK_PACK_KIND_CANONICAL_CONTENT,
-                                         loaded.voiceLimits.sounds);
-                if (capacityGrows || busTripleChanged || voiceLimitsChanged)
-                    addWrite(loaded.fullPath);
             }
         }
 

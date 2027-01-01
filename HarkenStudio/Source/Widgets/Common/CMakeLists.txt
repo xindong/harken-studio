@@ -104,6 +104,8 @@ add_library(harken_editor_common STATIC
     SourceRangeThumb.h
     ToastPresenter.cpp
     ToastPresenter.h
+    WaveformColumns.cpp
+    WaveformColumns.h
     WaveformRenderer.cpp
     WaveformRenderer.h
     WheelGuard.cpp

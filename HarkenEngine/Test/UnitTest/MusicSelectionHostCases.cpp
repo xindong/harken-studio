@@ -120,6 +120,50 @@ TEST(MusicSelectionHost, ReplacingTheWorldRetainsHistoryForAnUnmaterializedSucce
     ExpectHistorySize(1);
 }
 
+TEST(MusicSelectionHost, SilentStartRetriesAfterAnEarlierUnheardDrawIsWithdrawn) {
+    Choices host;
+    const auto audible = host.score.Sound(.1, .125f, 0);
+    const auto empty = host.score.Group({}, {}, {});
+    const auto root = host.score.Group({audible, empty}, {}, {});
+    auto& config = host.pack.music.containers.back();
+    config.mode = m::Mode::Single;
+    config.memoryScope = MemoryScopeV1::Global;
+    host.pack.rootId = root.stableId;
+    const auto play = host.pack.Play(root);
+    host.pack.steps = {play, play};
+    harkentest::EngineSession session(HostConfig());
+    ASSERT_EQ(VN_OK, session.InitResult());
+    ASSERT_NO_FATAL_FAILURE(host.ActivateAndPlay());
+    harken::detail::TimelineControlScope control;
+    auto& engine = *session.Engine();
+    auto& state = *engine.musicSession;
+    auto& history = state.history;
+    ASSERT_EQ(2u, history.pending.size());
+    const auto at = history.pending.front().start;
+    ASSERT_EQ(at, history.pending.back().start);
+    ASSERT_EQ(0u, history.pending.front().row);
+    ASSERT_EQ(1u, history.pending.back().row);
+    for (const auto& tree : state.trees) {
+        if (tree->plan.origin.identity.root != history.pending.front().attempt.op.root) continue;
+        for (const auto& op : tree->operations)
+            if (op->published && op->desc.targetFrame == at)
+                ASSERT_EQ(VN_OK, op->audio.Stop(op->desc.key, at));
+    }
+    auto& queue = engine.voices.MusicAudio();
+    queue.BeginQuantum(at, 1);
+    queue.EndQuantum();
+    harken_api::ObserveMusicAudio(engine);
+    EXPECT_TRUE(history.committed.empty());
+    ASSERT_EQ(1u, history.pending.size());
+    EXPECT_EQ(1u, history.pending.front().row);
+    harken_api::ObserveMusicAudio(engine);
+    ASSERT_TRUE(history.pending.empty());
+    ASSERT_EQ(1u, history.committed.size());
+    EXPECT_EQ(1u, history.committed.front().draws);
+    EXPECT_EQ(m::absent, history.committed.front().lastRow);
+    for (const auto& tree : state.trees) EXPECT_FALSE(tree->failed);
+}
+
 TEST(MusicSelectionHost, SameFrameStartsAdvanceSequenceInExecutionOrder) {
     Choices host;
     const auto play = host.pack.Play(host.Pick());

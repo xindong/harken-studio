@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <array>
 #include <optional>
+#include <unordered_set>
 #include <variant>
 
 namespace harken::music {
@@ -77,6 +78,16 @@ struct FixedPlacement {
     U32 row = absent;
     U64 first = 0;
     InstanceId order = 0;
+    // The silent instance that settles its draws, if it made any.
+    InstanceId silence = 0;
+};
+// What a selector has drawn by the time an occurrence starts. Draws that
+// reached no body are settled together with the next one that does.
+struct Draw {
+    SelectionState proposed{};
+    U64 expectedVersion = 0, expectedTrail = 0, projectedAt = forever;
+    U32 row = absent;
+    SelectionReplay replay;
 };
 struct Cursor {
     U64 loop = 0, repeat = 0;
@@ -138,13 +149,14 @@ struct ResumePoint {
     std::vector<Change> reserved;
     // Re-evaluate the natural end even if the new row is unbounded.
     // An existing outer cut is reapplied only after the new rows mount.
-    struct Reselection { U64 stop, until; bool keepLock; };
+    struct Reselection { bool keepLock; };
     std::optional<Reselection> reselect;
 };
 struct Anchor {
     InstanceId id = 0;
     Instant entry{};
     MusicPathStep edge{};
+    // Without the cuts of any change.
     U64 naturalEnd = forever;
     std::optional<SoundFacts> source;
     std::vector<GainWindow> inherited;
@@ -152,7 +164,6 @@ struct Anchor {
     std::vector<GridPreview> grids;
     std::optional<Cursor> after;
     Instant exactExit{}, exactTail{};
-    U64 advanceUntil = forever;
     bool retained = false, exitByParent = false;
     U64 nextClip = forever;
 };
@@ -160,7 +171,8 @@ struct Transition {
     RuleHandle rule{};
     U64 targetClosureToken = 0;
     Attempt replacement{};
-    I64 motive = 0, sync = 0, lock = 0, end = INT64_MAX;
+    // The seam is where the source ends, the sync can be later.
+    I64 motive = 0, seam = 0, sync = 0, lock = 0, end = INT64_MAX;
     std::optional<GainWindow> in, out;
     Reason timing = Reason::None;
 };
@@ -182,7 +194,9 @@ struct Draft {
     const SegmentContext* isolated = nullptr;
     std::optional<SoundFacts> sound;
     U64 projectedAt = forever;
-    std::optional<SelectionState> proposal;
+    std::optional<Draw> proposal;
+    // Draws without a body, before this occurrence and after the last one.
+    std::vector<Draw> silent, silentAfter;
     std::optional<Transition> join, leave;
     std::optional<Cursor> pending;
     std::optional<Cursor> after;
@@ -201,6 +215,7 @@ struct Work {
     bool initialized = false;
     std::optional<Cursor> queue;
     std::optional<SelectionState> single;
+    std::vector<Draw> silent;
     std::vector<ContinuousGridWeight> members;
     std::vector<U32> order;
     bool leadReady = false;
@@ -236,9 +251,24 @@ struct PickupScan {
     std::vector<std::shared_ptr<Block>> blocks;
     Reach& At(std::size_t index);
 };
+struct Candidate {
+    PlayableRefV1 ref{};
+    MusicPathStep edge{};
+    bool retained = false;
+};
+// Whether a later draw of the list on top of the stack can reach a body.
+struct BodySearch {
+    enum Scope { SameRow, NextPass } scope = SameRow;
+    SelectionTicket at{};
+    std::vector<Candidate> open;
+    std::unordered_set<const Node*> visited;
+    bool found = false;
+    bool Done() const noexcept { return found || open.empty(); }
+};
 struct Layout {
     PlanInputs inputs;
     std::optional<PickupScan> scan;
+    std::optional<BodySearch> search;
     bool checkingExit = false;
     // A private first-body pass uses the same cursor and work budget.
     std::shared_ptr<Layout> probe;
@@ -251,7 +281,11 @@ struct Layout {
     std::vector<SelectionTicket> projections;
     std::size_t prefix = 0;
     I64 first = 0, through = 0;
-    InstanceId trackOwner = 0;
+    // The running instance that this layout continues, if any. Otherwise the
+    // front node starts in the given place.
+    InstanceId owner = 0;
+    U32 depth = 1;
+    Place outside{};
     I64 clipFrom = INT64_MIN;
     I64 suspendAt = INT64_MAX;
     U64 now = 0;
@@ -284,6 +318,7 @@ struct MountOptions {
     std::vector<GainWindow> gains;
     InstanceId previous = 0;
     InstanceId replaceOwner = 0;
+    U64 now = 0;
     RowsView<std::size_t> lockPath{};
     std::vector<InstanceId>* locks = nullptr;
 };
@@ -298,9 +333,18 @@ VnResult MakeFade(const Fade&, const RuleHandle&, U32 rate, I64 sync, I64 firstA
                   bool input, bool elastic, std::optional<GainWindow>& out);
 I64 AudibleStart(const Layout&, std::size_t root, I64 begin, I64 end, const std::optional<GainWindow>& fade);
 void ApplyQueueExit(TreePlan&, Continuation&, Change&, std::optional<GainWindow>, U64 now);
-std::optional<Attempt> PendingCut(const TreePlan&, const Continuation&, InstanceId);
-VnResult HoldBeyondCut(TreePlan&, Continuation&, const Attempt&, InstanceId owner, InstanceId firstNew,
-                       U64 stop, bool withholdRows = false);
+// Where the changes end a part, whatever its own end is.
+U64 CutEnd(const Continuation&, InstanceId, const Attempt* except = nullptr) noexcept;
+// Its end if every change that can still be withdrawn is.
+U64 FinalEnd(const Continuation&, const Anchor&) noexcept;
+bool Reversible(const Continuation&, InstanceId) noexcept;
+// Parts added under another one are cut with it. Rows are left out
+// altogether if the list may not advance to them any more.
+void InheritCuts(const TreePlan&, Continuation&, InstanceId parent, InstanceId firstNew, U64 next = 0);
+// Moves everything behind a cut to the change that made it.
+void Withhold(TreePlan&, Continuation&);
+void Withhold(const TreePlan&, Continuation&, std::vector<Event>&, std::vector<SelectionTicket>&,
+              std::vector<PlannedLeaf>&);
 VnResult LayoutTree(const ReadContext&, const Identity&, const SelectionHistory&, Layout&, Service&,
                     const TreePlan* plan = nullptr);
 VnResult Mount(const ReadContext&, const SelectionHistory&, const Layout&, const MountOptions&,
@@ -394,16 +438,21 @@ struct Continuation {
     std::shared_ptr<const TargetResume> pendingTarget;
     std::shared_ptr<const detail::Layout> unfinished;
     U64 pausedAt = 0;
+    // What a change takes away from the parts that play before it. Several
+    // changes can cut the same part, and be withdrawn in any order.
     struct Held {
         Attempt by{};
-        struct PriorEnd {
+        struct Cut {
             InstanceId id = 0;
+            // A list may not advance to a row at or after the second frame.
             U64 last = forever, advanceUntil = forever;
         };
-        std::vector<PriorEnd> prior;
+        std::vector<Cut> cuts;
         std::vector<Event> events;
         std::vector<PlannedLeaf> leaves;
         std::vector<SelectionTicket> selections;
+        // The change has started. It keeps its cuts, but nothing comes back.
+        bool applied = false;
     };
     std::vector<Held> held;
 };

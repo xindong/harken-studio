@@ -219,7 +219,7 @@ void HashActionProgram(Fnv64& hash, const ActionProgramViewV1& program,
         hash.U32(static_cast<std::uint32_t>(step.scope));
         HashActionTime(hash, step.cooldown);
         hash.U32(step.valueBits);
-        hash.U32(step.reserved0);
+        hash.U32(step.PlaySkipBasisPoints());
     }
 }
 
@@ -3291,7 +3291,7 @@ WorldInstallStatus ValidateCurrentWorldImpl(
                 world, playableproperties::ContentPropertyKindV1::Layer,
                 ancestor.layerStableId);
             if (layer == nullptr) {
-                if (IsPartitionLocal(scope)) continue;
+                if (IsPartitionLocal(scope) || CarriesLayerSettings(row, replayVintage)) continue;
                 return WorldInstallStatus::InvalidWorld;
             }
             if (layer->programSemanticFingerprint !=
@@ -4120,7 +4120,8 @@ WorldInstallStatus ValidateCurrentWorldImpl(
             if (step.authoredEventIndex != stepIndex ||
                 step.target.reserved != 0 || step.target.stableId == VnObjectId{} ||
                 step.quantizeReference.reserved != 0 ||
-                step.reserved0 != 0) {
+                step.playSkipPercent > 100u ||
+                (step.opcode != ActionOpcodeV1::Play && step.playSkipPercent != 0)) {
                 return WorldInstallStatus::InvalidWorld;
             }
             if (step.opcode == ActionOpcodeV1::Play ||

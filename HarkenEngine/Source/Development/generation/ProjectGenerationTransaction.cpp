@@ -1578,7 +1578,7 @@ std::uint32_t LiveBusSendSlotsPerBusV1(const Engine& engine) noexcept {
 }
 
 Engine* ActiveEngineForProjectGenerationV1() noexcept {
-    return detail::ActiveEngine();
+    return detail::EngineForCurrentOperation();
 }
 
 void PumpNullMixerForProjectGenerationV1(Engine& engine,

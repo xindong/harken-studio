@@ -653,6 +653,23 @@ TEST(CurrentWorldInstall, DirectWorldEnvelopeRequiresCurrentShippingVintage) {
     }
 }
 
+TEST(CurrentWorldInstall, PlayProbabilityAcceptsOnlyWholePercentagesOnTheWire) {
+    harken::ActionStepProgramViewV1 step{};
+    HkPackBodyWorldActionStep wire{};
+    for (auto percent : {0u, 1u, 30u, 99u, 100u}) {
+        step.playSkipPercent = 100u - percent;
+        harken::ToWire(step, wire);
+        EXPECT_EQ((100u - percent) * 100u, wire.playSkipBasisPoints);
+        harken::ActionStepProgramViewV1 decoded{};
+        ASSERT_TRUE(harken::FromWire(wire, decoded));
+        EXPECT_EQ(step.playSkipPercent, decoded.playSkipPercent);
+    }
+    for (auto invalid : {1u, 2475u, 9999u, 10100u, UINT32_MAX}) {
+        wire.playSkipBasisPoints = invalid;
+        EXPECT_FALSE(harken::FromWire(wire, step));
+    }
+}
+
 TEST(CurrentWorldInstall, StopControlReferenceMayBeAbsentButMustBeWellFormed) {
     harken::ActionStepProgramViewV1 step{};
     step.opcode = harken::ActionOpcodeV1::Stop;
@@ -679,6 +696,9 @@ TEST(CurrentWorldInstall, StopControlReferenceMayBeAbsentButMustBeWellFormed) {
     };
     ASSERT_EQ(harken::WorldInstallStatus::Ok, validate());
     const auto valid = step;
+    step.playSkipPercent = 1;
+    EXPECT_EQ(harken::WorldInstallStatus::InvalidWorld, validate());
+    step = valid;
     harken::VariableDefinitionV1 variable{};
     variable.variableId = harkentest::ObjectId(98);
     variable.kind = harken::VariableKindV1::Smooth;

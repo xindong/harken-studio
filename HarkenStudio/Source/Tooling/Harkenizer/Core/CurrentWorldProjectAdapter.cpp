@@ -1297,6 +1297,8 @@ bool appendActionPrograms(
                 harkencurrentworldcompiler::ActionStepAuthoringV1 step;
                 step.opcode = *opcode;
                 step.delayMilliseconds = sourceStep.delay;
+                if (sourceStep.type == VActionStep::Type::Play)
+                    step.playProbabilityPercent = static_cast<std::uint32_t>(sourceStep.probability);
                 step.fadeMilliseconds = sourceStep.fadeTime;
                 step.value = sourceStep.value;
                 const ActionTargetResolution targetResolution = resolveActionTarget(

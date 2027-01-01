@@ -460,6 +460,7 @@ TEST(DynamicVoice, StopAllRecyclesInterleavedDeferredAndAudibleRoots) {
         ASSERT_EQ(VN_OK, Vn_StopAll(0));
         ASSERT_EQ(0u, engine.actionDeferredRecords.LiveCount());
         ASSERT_EQ(VN_OK, Vn_StopAll(0));
+        mix.Pump(4); // What was audible fades out for a few milliseconds.
         const auto silence = mix.Pump(200);
         EXPECT_TRUE(std::all_of(silence.left.begin(), silence.left.end(), [](float v) { return v == 0.f; }));
         EXPECT_TRUE(std::all_of(silence.right.begin(), silence.right.end(), [](float v) { return v == 0.f; }));
@@ -574,6 +575,41 @@ TEST(DynamicVoice, QuietOwnerReturnsTheSeatButRetainsOnlyAuthoredMembership) {
         EXPECT_EQ(.03125f, mix.Pump(12).left.back());
         mix.Stop({a});
         EXPECT_EQ(1u, engine->streams.FreeSlotCount());
+    }
+}
+
+TEST(DynamicVoice, FirstUpdateCanReassignAQueuedSeatBeforeTheFirstSample) {
+    for (bool renderDuringPublish : {false, true}) {
+        SCOPED_TRACE(renderDuringPublish);
+        Mix mix(DynamicConfig(1, 2));
+        ASSERT_EQ(VN_OK, mix.InitResult());
+        ASSERT_EQ(VN_OK, Activate(0, {{0, {}, .03125f}, {1, {}, .125f}}));
+        harkentest::Capture early;
+        auto* engine = mix.Engine();
+        if (renderDuringPublish) {
+            engine->voiceCommandBatchPublishHookContextForTest = &early;
+            engine->voiceCommandBatchPublishHookForTest = [](harken::Engine& e, void* ctx) {
+                harkentest::PumpAndCapture(&e, 1, *static_cast<harkentest::Capture*>(ctx));
+            };
+        }
+        const auto quiet = mix.Post();
+        engine->voiceCommandBatchPublishHookForTest = nullptr;
+        engine->voiceCommandBatchPublishHookContextForTest = nullptr;
+        if (renderDuringPublish) EXPECT_EQ(std::vector<float>(256, 0.f), early.left);
+        const auto first = OnlySource(mix);
+        engine->params.SetAttenuationSlot(first, harken::kTargetVoiceVolume, -12.f);
+        const auto loud = mix.Post(1);
+        ASSERT_EQ(VN_OK, Vn_Update());
+        const auto block = mix.Pump(1);
+        ASSERT_EQ(256u, block.left.size());
+        EXPECT_EQ(std::vector<float>(256, .125f), block.left);
+        EXPECT_EQ(block.left, block.right);
+        EXPECT_TRUE(engine->voices.IsVirtual(first));
+        EXPECT_EQ(1u, engine->voices.ActiveCount());
+        ASSERT_EQ(VN_OK, Vn_StopActionFiring(loud, 0));
+        engine->params.ClearAttenuationSlot(first, harken::kTargetVoiceVolume);
+        EXPECT_FLOAT_EQ(.03125f, mix.Pump(8).left.back());
+        mix.Stop({quiet, loud});
     }
 }
 

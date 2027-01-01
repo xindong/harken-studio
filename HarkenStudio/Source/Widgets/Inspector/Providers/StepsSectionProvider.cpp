@@ -350,23 +350,66 @@ private:
         updateTargetValidation(orw, step, lookup);
     }
 
-    void buildFadeDetail(QWidget* accordion, QVBoxLayout* av, int index)
+    ParameterBinding* addSliderDetail(QWidget* accordion, QVBoxLayout* av,
+                                      const QString& objectName, const QString& label,
+                                      std::function<void(double)> stage)
     {
-        auto* fadeSpin = new DecimalSpinBox(accordion);
-        fadeSpin->setObjectName(QStringLiteral("stepFadeSpin_%1").arg(index));
-        fadeSpin->setButtonSymbols(QAbstractSpinBox::NoButtons);
-        fadeSpin->setDecimals(0);
-        fadeSpin->setRange(0.0, ActionStepEditing::kMaxFadeTimeMs);
-        new NumericToolTip(fadeSpin, QStringLiteral("ms"));
-        fadeSpin->setKeyboardTracking(false);
-        fadeSpin->setValue(steps_[index].fadeTime);
-        addDetailRow(accordion, av, QObject::tr("Fade Time"), fadeSpin);
-        QObject::connect(fadeSpin, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this,
-            [this, index](double nv) {
-                if (index < 0 || index >= static_cast<int>(steps_.size())) return;
-                steps_[index].fadeTime = static_cast<float>(nv);
+        auto* host = new ParameterControlHost(
+            label, ParameterPresenterContext::InspectorFloat, accordion);
+        host->setObjectName(objectName);
+        host->setCompactValueColumn(
+            ThemeManager::instance().metrics().inspector.valueColumnWidth);
+        host->setValueColumnStretch(7, 3);
+        addDetailRow(accordion, av, label, host);
+
+        ParameterBinding* binding = host->binding();
+        QObject::connect(binding, &ParameterBinding::editPreviewed, this, stage);
+        QObject::connect(binding, &ParameterBinding::editEnded, this,
+            [this, stage](double startValue, double endValue, bool committed) {
+                if (!committed || qFuzzyCompare(startValue + 1.0, endValue + 1.0)) {
+                    stage(startValue);
+                    return;
+                }
+                stage(endValue);
                 commit();
             });
+        QObject::connect(binding, &ParameterBinding::valueCommitted, this,
+            [this, stage](double nv) {
+                stage(nv);
+                commit();
+            });
+        return binding;
+    }
+
+    void buildProbabilityDetail(QWidget* accordion, QVBoxLayout* av, int index)
+    {
+        ParameterBinding* probability = addSliderDetail(
+            accordion, av, QStringLiteral("stepProbabilityHost_%1").arg(index),
+            QObject::tr("Probability"), [this, index](double nv) {
+                if (index < 0 || index >= static_cast<int>(steps_.size())) return;
+                steps_[index].probability = static_cast<int>(nv);
+            });
+        probability->setRange(0.0, ActionStepEditing::kMaxProbabilityPercent);
+        probability->setDecimals(0);
+        probability->setQuantum(1.0);
+        probability->setUnit(QStringLiteral("%"));
+        probability->setDefaultValue(VActionStep{}.probability);
+        probability->setValue(steps_[index].probability);
+    }
+
+    void buildFadeDetail(QWidget* accordion, QVBoxLayout* av, int index)
+    {
+        ParameterBinding* fade = addSliderDetail(
+            accordion, av, QStringLiteral("stepFadeHost_%1").arg(index),
+            QObject::tr("Fade Time"), [this, index](double nv) {
+                if (index < 0 || index >= static_cast<int>(steps_.size())) return;
+                steps_[index].fadeTime = static_cast<float>(nv);
+            });
+        fade->setRange(0.0, ActionStepEditing::kMaxFadeTimeMs);
+        fade->setDecimals(0);
+        fade->setQuantum(1.0);
+        fade->setUnit(QStringLiteral("ms"));
+        fade->setValue(steps_[index].fadeTime);
     }
 
     void stageStepValue(int index, double raw)
@@ -420,34 +463,11 @@ private:
     {
         const VActionStep& step = steps_[index];
 
-        auto* valueHost = new ParameterControlHost(
-            QObject::tr("Value"), ParameterPresenterContext::InspectorFloat, accordion);
-        valueHost->setObjectName(QStringLiteral("stepValueHost_%1").arg(index));
-        valueHost->setCompactValueColumn(
-            ThemeManager::instance().metrics().inspector.valueColumnWidth);
-        valueHost->setValueColumnStretch(7, 3);
-
-        ParameterBinding* value = valueHost->binding();
+        ParameterBinding* value = addSliderDetail(
+            accordion, av, QStringLiteral("stepValueHost_%1").arg(index),
+            QObject::tr("Value"), [this, index](double nv) { stageStepValue(index, nv); });
         applyValueDomain(value, step.targetGuid);
         value->setValue(step.value);
-        addDetailRow(accordion, av, QObject::tr("Value"), valueHost);
-
-        QObject::connect(value, &ParameterBinding::editPreviewed, this,
-            [this, index](double nv) { stageStepValue(index, nv); });
-        QObject::connect(value, &ParameterBinding::editEnded, this,
-            [this, index](double startValue, double endValue, bool committed) {
-                if (!committed || qFuzzyCompare(startValue + 1.0, endValue + 1.0)) {
-                    stageStepValue(index, startValue);
-                    return;
-                }
-                stageStepValue(index, endValue);
-                commit();
-            });
-        QObject::connect(value, &ParameterBinding::valueCommitted, this,
-            [this, index](double nv) {
-                stageStepValue(index, nv);
-                commit();
-            });
 
         auto* scopeCombo = new QComboBox(accordion);
         scopeCombo->setObjectName(QStringLiteral("stepVariableScopeCombo_%1").arg(index));
@@ -493,7 +513,9 @@ private:
         const EditorUtils::ActionStepCatalogEntry* entry =
             EditorUtils::actionStepCatalogEntry(steps_[index].type);
         if (!entry) return;
-        if (entry->hasFade)
+        if (entry->hasProbability)
+            buildProbabilityDetail(accordion, av, index);
+        else if (entry->hasFade)
             buildFadeDetail(accordion, av, index);
         else if (entry->hasValue)
             buildValueDetail(accordion, av, index);
@@ -660,6 +682,8 @@ private:
         hay += resolveStep(s, lookup).displayName;
         hay += QLatin1Char(' ');
         hay += QStringLiteral("delay ");
+        if (s.type == VActionStep::Type::Play)
+            hay += QStringLiteral("probability ");
         if (s.type == VActionStep::Type::Stop)
             hay += QStringLiteral("fade time ");
         return hay.toLower().contains(lower);
@@ -710,6 +734,9 @@ private:
             if (QWidget* w = it->widget()) {
                 for (auto* reference : w->findChildren<ObjectRefWidget*>())
                     reference->cancelPendingSelection();
+                // Hiding ends a drag, which must not write into the new steps.
+                for (auto* host : w->findChildren<ParameterControlHost*>())
+                    host->binding()->disconnect(this);
                 w->hide();
                 w->deleteLater();
             }

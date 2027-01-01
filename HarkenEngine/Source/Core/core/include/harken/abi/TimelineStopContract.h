@@ -21,11 +21,11 @@ namespace harken {
 // ((ms * rate + 999) / 1000), so the value never resolves to zero frames at
 // any accepted sample rate.
 //
-// One value, three sharing paths, all of them stops of voices nothing authored
-// a fade for: the natural stop event a compiled occurrence carries, a caller's
-// requested stop that ends a preview early, and the retry of a stop the
-// command queue previously refused. Sharing the constant is what keeps the
-// three indistinguishable on the output.
+// One value for all stops of voices nothing authored a fade for: the natural
+// stop event a compiled occurrence carries, the retry of a stop the command
+// queue previously refused, a requested stop of an Action, an emitter or a
+// preview, and a Stop step. Sharing the constant is what keeps them
+// indistinguishable on the output.
 //
 // Domain boundary. This constant governs stops of committed voices only. An
 // install rollback is not in this domain: a staged install publishes nothing
@@ -51,6 +51,12 @@ namespace harken {
 // on a live voice; that is a material-duration fact, not a liveness oracle.
 // A looped occurrence is live at its stop frame by construction.
 inline constexpr std::uint32_t kTimelineStopDeclickMs = 5;
+
+// What a stop of an Action or of anything it plays really takes. Only the stop
+// of a single Voice cuts when it is asked for no fade.
+constexpr std::uint32_t PlayableStopFadeMs(std::uint32_t requestedMs) noexcept {
+    return requestedMs != 0 ? requestedMs : kTimelineStopDeclickMs;
+}
 
 }  // namespace harken
 

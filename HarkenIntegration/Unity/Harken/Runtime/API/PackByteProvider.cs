@@ -173,7 +173,7 @@ namespace Harken
 
                 string locator = relativeLocatorUtf8 == IntPtr.Zero
                     ? string.Empty
-                    : Marshal.PtrToStringUTF8(relativeLocatorUtf8);
+                    : Utf8.Decode(relativeLocatorUtf8);
                 byte[] payload = null;
                 VnResult provided = entry.Handler(
                     packStableId, locator, variantKey, expectedContentHash,

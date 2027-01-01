@@ -5,11 +5,15 @@
 #include "AssetPipeline/AssetImporter.h"
 #include "AssetPipeline/AssetRegistry.h"
 #include "AssetPipeline/PathUtils.h"
+#include "ActionStepEditing.h"
 #include "AudioEngine.h"
 #include "AuditionManager.h"
+#include "BindingEditing.h"
 #include "Components/VAction.h"
+#include "Components/VMixNode.h"
 #include "Components/VSelection.h"
 #include "Components/VSound.h"
+#include "FieldGroupProjectAdapter.h"
 #include "RuntimeSyncCoordinator.h"
 #include "Tooling/Harkenizer/Core/ProjectPackExporter.h"
 #include "VariableRehearsal.h"
@@ -174,6 +178,21 @@ protected:
         ProjectPackExporter::ExportOptions options;
         options.platform = ProjectPlatformSemantics::idString(project.platforms.front().id);
         return ProjectPackExporter().ExportAllPacks(project, output_.path(), options, records);
+    }
+
+    QByteArray exportedPack(const QString& name)
+    {
+        const auto result = exportPacks();
+        EXPECT_TRUE(result.success) << result.error.toStdString();
+        QFile file(QDir(output_.path()).filePath(name + QStringLiteral(".bytes")));
+        EXPECT_TRUE(file.open(QIODevice::ReadOnly));
+        return file.readAll();
+    }
+
+    static void setVolume(ProjectItem* item, float decibels)
+    {
+        item->comp<VMixNode>()->volume = decibels;
+        item->playablePropertyPresence.Set(harkenplayableproperties::PlayablePropertyIdV1::Volume);
     }
 
     std::vector<double> mix(const std::vector<Voice>& voices, double seconds) const
@@ -625,6 +644,146 @@ TEST_F(MusicPackTest, AnActionMayOnlyReset)
     const auto result = exportPacks();
     ASSERT_TRUE(result.success) << result.error.toStdString();
     expectPlays(action, {}, {{first, 0, 0, 0.2}, {first, 1, 0, 1.2}}, 2);
+}
+
+// No setting has to be changed for this, and Init does not depend on it. The game can still set the Variable as well.
+TEST_F(MusicPackTest, AnActionSetsAVariableInTheGameAsInAnAudition)
+{
+    auto* mood = create(nullptr, "Mood", Type::Variable);
+    auto* music = create(nullptr, "Music", Type::Container);
+    auto* calm = queue(music, "Calm", 0);
+    auto* rest = phrase(calm, "Rest", 0, 4, 0);
+    auto* tense = queue(music, "Tense", 0);
+    auto* chase = phrase(tense, "Chase", 0, 4, 0);
+    match(music, mood, {calm, tense}, true);
+    rules(music, {rule(TransitionEndpoint::any(), TransitionEndpoint::any(), TransitionExitAt::NextBar)});
+    auto* action = play(music);
+    const auto init = [&] { return exportedPack(QStringLiteral("Init")); };
+    const auto definitions = init();
+    const auto playOnly = action->comp<VAction>()->steps;
+    const auto setFirst = [&](float delay) {
+        VActionStep change;
+        change.type = VActionStep::Type::SetVariable;
+        change.targetGuid = mood->guid();
+        change.scope = VariableScope::Global;
+        change.value = 1;
+        change.delay = delay;
+        auto steps = playOnly;
+        steps.insert(steps.begin(), change);
+        ASSERT_TRUE(set(action, "steps", ActionStepEditing::stepsToJson(steps)).success);
+        EXPECT_EQ(definitions, init());
+    };
+    ASSERT_NO_FATAL_FAILURE(setFirst(0));
+    expectPlays(action, {{0.7, mood, 0}}, {{chase, 0, 0, 2}, {rest, 2, 0, 6}}, 5);
+    ASSERT_NO_FATAL_FAILURE(setFirst(500));
+    expectPlays(action, {}, {{rest, 0, 0, 2}, {chase, 2, 0, 6}}, 5);
+    ASSERT_TRUE(set(action, "steps", ActionStepEditing::stepsToJson(playOnly)).success);
+    EXPECT_EQ(definitions, init());
+}
+
+// Its Pack holds more Actions than the others, which know nothing of it.
+TEST_F(MusicPackTest, AnActionThatPostsManyOthersPlaysNextToASmallOne)
+{
+    auto* tune = phrase(nullptr, "Tune", 0, 0.5, 0);
+    auto* small = play(tune);
+    auto* tick = sound(nullptr, "Tick", 0.01);
+    auto* crowd = create(nullptr, "Crowd", Type::Action);
+    std::vector<Voice> ticks;
+    for (int index = 0; index < 64; ++index) {
+        auto* one = create(nullptr, "One", Type::Action);
+        VActionStep start;
+        start.targetGuid = tick->guid();
+        one->comp<VAction>()->steps.push_back(start);
+        VActionStep post;
+        post.type = VActionStep::Type::PostAction;
+        post.targetGuid = one->guid();
+        post.delay = 20.0f * index;
+        crowd->comp<VAction>()->steps.push_back(post);
+        ticks.push_back({tick, 0.02 * index, 0, 0.02 * index + 0.01});
+    }
+    const auto result = exportPacks();
+    ASSERT_TRUE(result.success) << result.error.toStdString();
+    expectPlays(crowd, {}, ticks, 1.4);
+    expectPlays(small, {}, {{tune, 0, 0, 0.5}}, 0.6);
+}
+
+TEST_F(MusicPackTest, AnActionPackPlaysAtTheVolumeItsBusHasInInit)
+{
+    auto* tune = phrase(nullptr, "Tune", 0, 0.5, 0);
+    auto* action = play(tune);
+    const auto exported = exportedPack(action->name());
+    auto expected = mix({{tune, 0, 0, 0.5}}, 0.6);
+    expectGamePlays(action, {}, expected);
+    setVolume(manager().currentProject()->busses().front().rootItem.get(), -6);
+    EXPECT_EQ(exportedPack(action->name()), exported);
+    for (double& sample : expected) sample *= std::pow(10.0, -6 / 20.0);
+    expectGamePlays(action, {}, expected);
+    expectAuditionPlays(*action, {}, expected);
+}
+
+TEST_F(MusicPackTest, AnActionPackBringsTheSettingsOfItsLayersAndInitTheirCurves)
+{
+    auto* drive = create(nullptr, "Drive", Type::Variable);
+    auto* outer = create(nullptr, "Outer", Type::Layer);
+    auto* inner = create(outer, "Inner", Type::Layer);
+    auto* tune = phrase(inner, "Tune", 0, 0.5, 0);
+    auto* action = play(tune);
+    const auto quieterBy = [&](double decibels) {
+        auto expected = mix({{tune, 0, 0, 0.5}}, 0.6);
+        for (double& sample : expected) sample *= std::pow(10.0, -decibels / 20.0);
+        return expected;
+    };
+    const auto init = exportedPack(QStringLiteral("Init"));
+    expectGamePlays(action, {}, quieterBy(0));
+    setVolume(outer, -6);
+    setVolume(inner, -3);
+    EXPECT_EQ(exportedPack(QStringLiteral("Init")), init);
+    expectGamePlays(action, {}, quieterBy(9));
+    expectAuditionPlays(*action, {}, quieterBy(9));
+
+    const auto exported = exportedPack(action->name());
+    ParameterBindingDef quieter;
+    quieter.guid = QUuid::createUuid();
+    quieter.variable = drive->guid();
+    quieter.address = BindingSemantics::volumeAddress(Type::Layer);
+    quieter.curve = {{0, -4}, {100, -8}};
+    quieter.handles = {{25, -5, 75, -7}};
+    quieter.outputMin = -8;
+    quieter.outputMax = -4;
+    ASSERT_TRUE(BindingEditing::upsert(outer, quieter));
+    EXPECT_EQ(exportedPack(action->name()), exported);
+    expectGamePlays(action, {}, quieterBy(13));
+}
+
+TEST_F(MusicPackTest, ActionsThatDuckTheSameBusLoadTogether)
+{
+    auto* bus = create(manager().currentProject()->busses().front().rootItem.get(), "Music", Type::Bus);
+    auto* tune = phrase(nullptr, "Tune", 0, 0.5, 0);
+    auto* action = play(tune);
+    const auto init = exportedPack(QStringLiteral("Init"));
+    for (const char* name : {"Shout", "Siren"}) {
+        auto* loud = sound(nullptr, name, 0.1);
+        loud->fieldGroups.sidechain.shared = {FieldGroupMode::Local, SidechainFieldGroup{{{
+            toFieldGroupGuid(QUuid::createUuid()), toFieldGroupGuid(bus->guid()), 0, true}}}};
+        play(loud);
+    }
+    EXPECT_EQ(exportedPack(QStringLiteral("Init")), init);
+    expectGamePlays(action, {}, mix({{tune, 0, 0, 0.5}}, 0.6));
+}
+
+TEST_F(MusicPackTest, APlayThatMissesItsProbabilityIsSkippedAlone)
+{
+    auto* skipped = sound(nullptr, "Skipped", 0.2);
+    auto* heard = sound(nullptr, "Heard", 0.2);
+    auto* action = play(skipped);
+    auto& steps = action->comp<VAction>()->steps;
+    steps.front().probability = 0;
+    VActionStep always;
+    always.targetGuid = heard->guid();
+    steps.push_back(always);
+    const auto result = exportPacks();
+    ASSERT_TRUE(result.success) << result.error.toStdString();
+    expectPlays(action, {}, {{heard, 0, 0, 0.2}}, 1);
 }
 
 TEST_F(MusicPackTest, WhatTheEngineCannotPlayFailsAloneAndIsNamed)

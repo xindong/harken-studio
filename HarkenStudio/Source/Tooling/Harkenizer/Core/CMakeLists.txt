@@ -20,6 +20,7 @@ add_library(harkenizer_core STATIC
     ${HARKENIZER_SHARED_SOURCE_DIR}/Core/AssetPipeline/MediaBuildSnapshot.cpp
     ${HARKENIZER_SHARED_SOURCE_DIR}/Core/AssetPipeline/PathUtils.cpp
     ${HARKENIZER_SHARED_SOURCE_DIR}/Core/AssetPipeline/WaveformCache.cpp
+    ${HARKENIZER_SHARED_SOURCE_DIR}/Core/AssetPipeline/WaveformPeaks.cpp
     ${HARKENIZER_SHARED_SOURCE_DIR}/Core/BindingContract.cpp
     ${HARKENIZER_SHARED_SOURCE_DIR}/Core/BindingRuntimeLowering.cpp
     ${HARKENIZER_SHARED_SOURCE_DIR}/Core/BindingSemantics.cpp
@@ -128,6 +129,7 @@ add_library(harkenizer_core STATIC
     ${HARKENIZER_SHARED_SOURCE_DIR}/Core/AssetPipeline/MediaBuildSnapshot.h
     ${HARKENIZER_SHARED_SOURCE_DIR}/Core/AssetPipeline/PathUtils.h
     ${HARKENIZER_SHARED_SOURCE_DIR}/Core/AssetPipeline/WaveformCache.h
+    ${HARKENIZER_SHARED_SOURCE_DIR}/Core/AssetPipeline/WaveformPeaks.h
     ${HARKENIZER_SHARED_SOURCE_DIR}/Core/BindingContract.h
     ${HARKENIZER_SHARED_SOURCE_DIR}/Core/BindingRuntimeLowering.h
     ${HARKENIZER_SHARED_SOURCE_DIR}/Core/BindingSemantics.h

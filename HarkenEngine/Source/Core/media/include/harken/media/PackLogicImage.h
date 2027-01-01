@@ -369,6 +369,18 @@ inline CanonicalBusTriple DependencyBusTriple(const PackDependencyEdge& edge) no
             edge.expectedCompileTargetProfileFingerprint};
 }
 
+// Zero expects nothing. A content Pack only relies on the Buses it names, so it leaves the
+// definitions of all Buses open and states the output format alone.
+inline bool MeetsBusExpectation(const PackDependencyEdge& edge,
+                                const PackBusDefinitionSnapshotHeader& bus) noexcept {
+    const auto meets = [](std::uint64_t expected, std::uint64_t actual) {
+        return expected == 0 || expected == actual;
+    };
+    return meets(edge.expectedBusContentGeneration, bus.contentGeneration) &&
+           meets(edge.expectedPublishedBusFingerprint, bus.publishedBusFingerprint) &&
+           meets(edge.expectedCompileTargetProfileFingerprint, bus.compileTargetProfileFingerprint);
+}
+
 // The v2 snapshot parent check accepts any Bus row order and bounds a full
 // 4096-row chain without recursive traversal.
 bool ValidateCanonicalBusParentForestV2(

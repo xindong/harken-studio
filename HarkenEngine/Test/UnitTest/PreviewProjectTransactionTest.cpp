@@ -449,6 +449,36 @@ TEST_F(PreviewProjectTransaction, DirectAuditionsSeekOnlyTheSelectedInstance) {
     EXPECT_EQ(0u, firing);
 }
 
+// The thread that calls the engine can be busy for a while. An audition goes on, as a game does.
+TEST_F(PreviewProjectTransaction, AnAuditionStartsAndLoopsWithoutUpdates) {
+    using namespace harkentest::musichost;
+    ASSERT_EQ(VN_OK, Vn_Term());
+    config = HostConfig();
+    ASSERT_EQ(VN_OK, Vn_Init(&config));
+    Host host;
+    ScoreBuilder score(host.pack);
+    const auto root = score.Loop(score.Part(.25f, 0, 1));
+    ASSERT_TRUE(host.pack.RefreshReferences());
+    VnPreviewProjectDescV1 music{};
+    std::vector<std::uint8_t> bytes;
+    std::uint64_t generation = 0;
+    ASSERT_NO_FATAL_FAILURE(OpenMusic(host, music, bytes, generation));
+    host.pcm.clear();
+    const VnPreviewPlayPlayableDescV2 play{sizeof(play), VN_PREVIEW_PLAYABLE_KIND_CONTAINER, root.stableId};
+    VnPreviewPlayableHandle audition = 0;
+    ASSERT_EQ(VN_PREVIEW_OK, VnPreview_PlayPlayable(&play, &audition));
+    while (host.pcm.size() < 4 * rate) {
+        ASSERT_EQ(VN_OK, Vn_RenderHostOutput(host.output.data(), block, 2));
+        for (unsigned i = 0; i < block; ++i) host.pcm.push_back(host.output[2 * i]);
+        ASSERT_NO_FATAL_FAILURE(harkentest::ElapseHostFrames(block));
+    }
+    ASSERT_LT(host.Onset(), 16 * block);
+    EXPECT_TRUE(std::all_of(host.pcm.begin() + host.Onset(), host.pcm.end(), [](float v) { return v == .25f; }));
+    EXPECT_EQ(VN_PREVIEW_OK, VnPreview_StopPlayable(audition, 0));
+    ASSERT_NO_FATAL_FAILURE(host.Render(16));
+    EXPECT_EQ(0, host.pcm.back());
+}
+
 TEST_F(PreviewProjectTransaction, MusicRootsWithoutActionsRetireBeforeReturningToLegacyPreview) {
     using namespace harkentest::musichost;
     ASSERT_EQ(VN_OK, Vn_Term());

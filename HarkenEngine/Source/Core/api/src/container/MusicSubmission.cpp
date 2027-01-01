@@ -2,6 +2,7 @@
 #include "MusicActionHistory.h"
 #include "MusicOperation.h"
 #include "MusicJournal.h"
+#include "QueueContinuation.h"
 #include "../playback/ServicePreparation.h"
 #include "../action/ActionAdmissionPlan.h"
 #include "../action/ImmediatePlan.h"
@@ -40,14 +41,24 @@ void Activated(harken::EngineMusicTree& tree) noexcept {
 
 struct ObservedEvent {
     harken::EngineMusicTree* tree{};
+    mu::Event event{};
+    mu::U64 mixFrame = 0;
+    // None for a silent moment, which never reaches the mixer.
     harken::EngineMusicOperation* operation{};
     std::size_t index = 0;
-    mu::U64 mixFrame = 0;
+    // The reservation keeps the order of draws made at the same frame.
+    const mu::SelectionTicket* Draw() const noexcept {
+        if (event.kind != mu::EventKind::Start || event.leaf) return nullptr;
+        for (const auto& ticket : tree->plan.selections)
+            if (ticket.instance == event.instance) return &ticket;
+        return nullptr;
+    }
     auto Order() const noexcept {
         const auto& id = tree->plan.origin.identity;
-        const auto& event = operation->events[index];
-        return std::tuple{mixFrame, event.kind, id.commitSequence, id.executionOrdinal,
-            id.root, event.instance, event.leaf, event.attempt.op.sequence};
+        const auto* draw = Draw();
+        return std::tuple{mixFrame, event.kind, id.commitSequence, id.executionOrdinal, id.root,
+            draw ? UINT32_MAX - draw->depth : 0u, draw ? draw->within : 0u,
+            event.instance, event.leaf, event.attempt.op.sequence};
     }
 };
 
@@ -89,13 +100,15 @@ bool WaitsForWithdrawal(const mu::Event& event, const mu::SelectionHistory& hist
     const std::vector<ObservedEvent>& unheard) noexcept {
     if (unheard.empty() || event.kind != mu::EventKind::Start || event.leaf) return false;
     const auto& pending = history.pending;
-    const auto draw = std::find_if(pending.begin(), pending.end(), [&](const auto& t) { return MatchesMusicDraw(event, t); });
-    if (draw == pending.end()) return false;
-    const auto head = std::find_if(pending.begin(), draw,
-        [&](const auto& before) { return before.proposed.key == draw->proposed.key; });
-    return head != draw && std::any_of(unheard.begin(), unheard.end(), [&](const auto& e) {
-        return MatchesMusicDraw(e.operation->events[e.index], *head);
-    });
+    for (auto draw = pending.begin(); draw != pending.end(); ++draw) {
+        if (!MatchesMusicDraw(event, *draw)) continue;
+        const auto head = std::find_if(pending.begin(), draw,
+            [&](const auto& before) { return before.proposed.key == draw->proposed.key; });
+        if (head != draw && std::any_of(unheard.begin(), unheard.end(), [&](const auto& e) {
+                return MatchesMusicDraw(e.event, *head);
+            })) return true;
+    }
+    return false;
 }
 
 bool CollectReceipts(harken::Engine& engine, mu::U64 rendered, mu::U64 completed) {
@@ -119,7 +132,7 @@ bool CollectReceipts(harken::Engine& engine, mu::U64 rendered, mu::U64 completed
                 if (op->withdrawnFromCurrentPlan) {
                     for (std::size_t i = 0; i < op->events.size(); ++i)
                         if (!op->acknowledged[i] && HasPendingMusicDraw(op->events[i], session.history))
-                            unheard.push_back({tree.get(), op.get(), i});
+                            unheard.push_back({tree.get(), op->events[i]});
                 }
                 continue;
             }
@@ -147,7 +160,7 @@ bool CollectReceipts(harken::Engine& engine, mu::U64 rendered, mu::U64 completed
                 if (start && !receipt.locked) {
                     const bool closed = op->targetDisarmed || receipt.invalidated < completed || receipt.stopped < completed;
                     if ((closed || stopped) && HasPendingMusicDraw(event, session.history)) {
-                        if (closed) unheard.push_back({tree.get(), op.get(), j});
+                        if (closed) unheard.push_back({tree.get(), event});
                         else tree->startDeferred = true;
                     }
                 }
@@ -156,8 +169,15 @@ bool CollectReceipts(harken::Engine& engine, mu::U64 rendered, mu::U64 completed
                     (at == mu::forever || !tree->replacedAt || at < tree->replacedAt))
                     tree->startDeferred = true;
                 if (tree->replacedAt && at >= tree->replacedAt) continue;
-                if (at < completed) events.push_back({tree.get(), op.get(), j, at});
+                if (at < completed) events.push_back({tree.get(), event, at, op.get(), j});
             }
+        }
+        // Nothing sounds at a silent moment. It has passed once the mixer has.
+        for (const auto& i : tree->plan.instances) {
+            if (!i.silent || i.actualStart != mu::forever || tree->plan.paused) continue;
+            const auto at = tree->transport.ToMixFrame(i.window.first);
+            if (at >= completed || (tree->replacedAt && at >= tree->replacedAt)) continue;
+            events.push_back({tree.get(), {mu::EventKind::Start, i.attempt, i.id, 0, i.window.first}, at});
         }
         if (!failed) continue;
         tree->Fail(firstFault.Result());
@@ -176,7 +196,7 @@ bool CollectReceipts(harken::Engine& engine, mu::U64 rendered, mu::U64 completed
     // for two starts sharing a sequence or random history.
     std::sort(events.begin(), events.end(), [](const auto& a, const auto& b) { return a.Order() < b.Order(); });
     for (const auto& e : events) {
-        const auto& event = e.operation->events[e.index];
+        const auto& event = e.event;
         // A later resume may already have shifted the transport. This event
         // owns its original logical coordinate and its separate mix receipt.
         const auto logical = event.frame;
@@ -189,7 +209,7 @@ bool CollectReceipts(harken::Engine& engine, mu::U64 rendered, mu::U64 completed
             mu::ApplyReceipt(e.tree->plan, {event, logical}, session.history);
         if (result == VN_OUT_OF_MEMORY) return false;
         if (result == VN_BACKPRESSURE) {
-            e.operation->claimObserved = false;
+            if (e.operation) e.operation->claimObserved = false;
             // A sibling or a different tree may still own the preceding ticket.
             e.tree->startDeferred = true;
             continue;
@@ -205,14 +225,17 @@ bool CollectReceipts(harken::Engine& engine, mu::U64 rendered, mu::U64 completed
         }
         if (result == VN_OK) {
             music_log::Applied(session, *e.tree, event, e.mixFrame);
-            if (mu::NeedsUnlockRefresh(e.tree->plan, event)) {
+            const auto missed = mu::MissedWrite(e.tree->plan, event);
+            if (missed || mu::NeedsUnlockRefresh(e.tree->plan, event)) {
                 // Writes which arrived under the parent's lock already live
                 // in variable history. Re-read the surviving path once at Sync.
                 const auto& id = e.tree->plan.origin.identity;
+                const auto at = std::max(logical, missed);
+                const auto due = std::max(e.mixFrame, e.tree->transport.ToMixFrame(at));
                 auto& refresh = e.tree->refresh;
-                if (!refresh || refresh->due > e.mixFrame)
-                    refresh = harken::EngineMusicWrite{{}, 0, e.mixFrame, e.mixFrame, id.commitSequence,
-                        id.executionOrdinal, logical, logical};
+                if (!refresh || (missed ? refresh->due < due : refresh->due > due))
+                    refresh = harken::EngineMusicWrite{{}, 0, due, due, id.commitSequence,
+                        id.executionOrdinal, at, at};
             }
             // An async continuation can outlive the start of its own source.
             // Writes are replanned, but plain extensions keep their snapshot.
@@ -225,12 +248,12 @@ bool CollectReceipts(harken::Engine& engine, mu::U64 rendered, mu::U64 completed
             if (e.tree->sourceWork)
                 mu::ReflectReceipt(e.tree->sourceWork->plan, {event, logical});
         }
-        e.operation->acknowledged[e.index] = true;
+        if (e.operation) e.operation->acknowledged[e.index] = true;
     }
     if (!unheard.empty()) {
         const auto starts = PublishedMusicStarts(session);
         for (const auto& e : unheard) {
-            const auto& event = e.operation->events[e.index];
+            const auto& event = e.event;
             const auto result = mu::detail::WithdrawSelection(event, session.history, starts);
             if (result == VN_OUT_OF_MEMORY) return false;
             if (result != VN_OK) {
@@ -458,7 +481,7 @@ VnResult ReserveInitialMusicAudio(ImmediateActionPlan& plan) noexcept try {
         auto& tree = *scratch->row->scheduleAggregate->musicTree->tree;
         tree.service = PlayableServiceReference(*scratch->row);
         batch.trees.push_back(&tree);
-        const auto result = StageMusicOperations(tree, tree.base, batch.pending);
+        const auto result = StageMusicOperations(tree, tree.base, tree.base, batch.pending);
         if (result != VN_OK) return result;
     }
     if (!plan.initialMusic) return VN_OK;
@@ -527,7 +550,8 @@ VnResult PublishMusicTree(harken::Engine& engine, harken::EnginePlayableServiceR
         if (!leaf->withdrawn && !leaf->installed && leaf->child && leaf->child->pendingEntry)
             tree.needsAudio = true;
     std::vector<mu::MusicAudioOperation*> pending;
-    const auto result = StageMusicOperations(tree, tree.transport.ToLogicalFrame(frame), pending);
+    const auto result = StageMusicOperations(tree, tree.transport.ToLogicalFrame(frame),
+        tree.transport.ToLogicalFrame(QueueEarliestContinuationFrame(engine)), pending);
     if (result != VN_OK || pending.empty()) return result;
     std::vector<mu::MusicAudioOperation*> remove;
     for (auto& op : tree.operations)

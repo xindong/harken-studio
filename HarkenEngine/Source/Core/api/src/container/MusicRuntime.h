@@ -112,6 +112,9 @@ struct EngineMusicProposal {
     // Empty means the full write. A split keeps the private decoder
     // requests of the uncommitted listeners only.
     std::vector<music::InstanceId> listeners;
+    // Some listeners moved on their own. The rows and clips which the write
+    // also selects are still to come.
+    bool split = false;
     music::InstanceId rejectedOwner = 0;
     // Rejected before Start. Keep their terminal journal entries distinct
     // from a user's reversal and never replay them when a sibling is ready.

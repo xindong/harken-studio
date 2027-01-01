@@ -437,13 +437,9 @@ static VnResult InspectCanonicalPack(const char* path, const VnPackInspectDescV1
                 if (edge.edgeKind != HK_PACK_DEPENDENCY_EDGE_KIND_INIT ||
                     edge.prerequisitePackStableId != init.packStableId) return VN_CONTENT_NOT_LOADED;
                 initEdge = true;
-                const auto& bus = init.busDefinitionSnapshotHeader;
                 if ((edge.expectedPrerequisiteContentRevision != 0 &&
                      edge.expectedPrerequisiteContentRevision != init.requirement.packContentRevision) ||
-                    (edge.expectedBusContentGeneration != 0 && edge.expectedBusContentGeneration != bus.contentGeneration) ||
-                    (edge.expectedPublishedBusFingerprint != 0 && edge.expectedPublishedBusFingerprint != bus.publishedBusFingerprint) ||
-                    (edge.expectedCompileTargetProfileFingerprint != 0 &&
-                     edge.expectedCompileTargetProfileFingerprint != bus.compileTargetProfileFingerprint)) return VN_PACK_STALE_REVISION;
+                    !MeetsBusExpectation(edge, init.busDefinitionSnapshotHeader)) return VN_PACK_STALE_REVISION;
             }
             if (!initEdge) return VN_BAD_PACK;
         }

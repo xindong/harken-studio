@@ -1747,7 +1747,8 @@ PendingScheduleEntryStatus PreparePendingScheduleVariableEntry(harken::Engine& e
         if (start < FirstWritableMusicFrame(engine)) return missed();
         std::uint64_t admitted = 0;
         const bool reachable = EnsurePlayableTimelineWindowAtFrame(engine, start, &admitted, recheck);
-        if (start < FirstWritableMusicFrame(engine)) return missed();
+        if (start < FirstWritableMusicFrame(engine) ||
+            (recheck && std::exchange(engine.forceMissedMusicStartForTest, false))) return missed();
         return reachable && admitted == start ? Status::Published : Status::Waiting;
     };
     if (start >= end || (start >= engine.timelinePool.WindowEndFrame() &&
@@ -1794,11 +1795,6 @@ PendingScheduleEntryStatus PreparePendingScheduleVariableEntry(harken::Engine& e
     scratch->continuationTransportEpoch = engine.timelinePool.Epoch();
     scratch->continuationOrder = {start, issue.Sequence(), executionOrdinal, 0, 0, 20, 0};
     scratch->pendingScheduleChild = &pending;
-    if (ordinaryEntry || (parent.scheduleAggregate != nullptr && parent.scheduleAggregate->ordinary != nullptr &&
-        parent.scheduleAggregate->ordinary->unpublished == &pending)) {
-        scratch->continuationParentSnapshot.instance = parent.ownerInstance;
-        scratch->continuationParentSnapshot.expectedScheduleEpoch = parent.ownerEpoch;
-    }
     // Applied entry retention above still gates ordinary Sound successors.
     // They publish their own Start and have no new native admission group.
     const auto authority = pack ? harken::PlayableExecutionAuthority::Pack(parent.Invocation().packPlaybackView)
@@ -2357,7 +2353,7 @@ VnResult PublishMusicReplacement(harken::Engine& engine,
                     return rollback(prepared == Status::Failed ? VN_BAD_PACK : VN_BACKPRESSURE);
                 if (!commandOwner) commandOwner = a;
             }
-            const auto result = StageMusicOperations(*tree, tree->base, incoming);
+            const auto result = StageMusicOperations(*tree, tree->base, tree->base, incoming);
             if (result != VN_OK) return rollback(result);
         }
         const auto result = audio.PreparePublish(incoming, publication, stops);
