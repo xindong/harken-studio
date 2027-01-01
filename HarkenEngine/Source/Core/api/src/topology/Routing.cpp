@@ -8,6 +8,7 @@
 #include "../HarkenApiInternal.h"
 #include "../PrivateVcPageCohortFaultForTest.h"
 #include "../TopologySlotPlan.h"
+#include "VoiceRoutingOwners.h"
 #include "../control/InitialProperties.h"
 #include "../playback/ChildHandoff.h"
 
@@ -82,7 +83,7 @@ bool Engine::StagePreparedPendingVariableGroupChildren(EngineActionPlayScratch& 
 // tracked from the logic mirror, reset when its render slot is reused (the
 // established per-slot-mirror discipline).
 void UpdateSendHighWater(harken::Engine& engine) noexcept {
-    const std::uint64_t total = engine.busSendActive + engine.voiceSendActive;
+    const std::uint64_t total = engine.busSendActive + engine.voiceMirror.ActiveSends();
     if (total > engine.sendSlotHighWater) {
         engine.sendSlotHighWater = total;
     }
@@ -92,31 +93,21 @@ void ResetBusLogicSlot(harken::Engine& engine,
                        std::uint32_t busIndex,
                        std::uint32_t retiringGeneration,
                        std::uint32_t newGeneration) noexcept {
-    if (busIndex >= engine.BusCapacity()) {
+    if (busIndex >= engine.BusCapacity() ||
+        !engine.busControl.ResetSlot(busIndex, retiringGeneration, newGeneration)) {
         return;
     }
     if (retiringGeneration != 0) {
         engine.busTargets.RetireBusGeneration(busIndex,
                                               retiringGeneration);
-        engine.effectParamTargets.ClearObject(
-            harken::EffectParamTargetStore::Scope::Bus,
-            static_cast<std::uint64_t>(busIndex), retiringGeneration);
     }
     if (newGeneration != 0) {
         engine.busTargets.InitializeBusGeneration(busIndex, newGeneration);
     }
-    engine.busEffects.ClearBus(busIndex);
-    engine.SetBusEffectRefs(busIndex, {});
-
     engine.busFilterSettings.Clear(busIndex);
     engine.busVolumePublished[busIndex] = 0;
 
-    if (busIndex < engine.busEffectSlotBypass.size()) {
-        engine.busEffectSlotBypass[busIndex] = 0;
-    }
     engine.busFaderAfterSlots[busIndex] = engine.config.fxSlotsPerBus;
-    engine.busOwnerCookies[busIndex] = 0;
-    engine.busTopologyOwnerIds[busIndex] = 0;
     engine.busMuted[busIndex] = 0;
     engine.busSoloed[busIndex] = 0;
     engine.busOutputLayout[busIndex] = engine.config.mixChannelLayout;
@@ -234,10 +225,8 @@ bool CaptureBusActivityOwners(Engine& engine, const TopologyPlanView& topology,
                 route({send.targetBusIndex, send.targetBusGeneration}, count, false);
             return true;
         };
-        const auto prepared = [&](VnVoiceHandle render) {
-            VoicePool::PreparedRoutingV1 routing;
-            std::span<const PlaybackPathRow> path;
-            if (!engine.voices.CapturePreparedRoutingV1(render, &routing, &path)) return false;
+        const auto preparedRoutes = [&](const VoicePool::PreparedRoutingV1& routing,
+                                        std::span<const PlaybackPathRow> path) {
             const auto count = member(path);
             if (count == UINT32_MAX) return false;
             route({routing.busIndex, routing.busGeneration}, count, true);
@@ -245,18 +234,12 @@ bool CaptureBusActivityOwners(Engine& engine, const TopologyPlanView& topology,
                 route({send.busIndex, send.busGeneration}, count, false);
             return true;
         };
-        for (std::size_t slot = 0; slot < engine.voicePlayFacts.size(); ++slot) {
-            const auto& facts = engine.voicePlayFacts[slot];
-            if (facts.valid && facts.renderHandle != 0 && engine.voices.IsAlive(facts.renderHandle) &&
-                !installed(facts.renderHandle, {facts.busIndex, facts.busGeneration}, engine.voiceSendConfig[slot]))
-                return false;
-        }
-        for (std::size_t slot = 0; slot < engine.timelineVoiceInstallIdentities.size(); ++slot) {
-            const auto& identity = engine.timelineVoiceInstallIdentities[slot];
-            if (identity.renderHandle != 0 && engine.voices.IsAlive(identity.renderHandle) &&
-                !installed(identity.renderHandle, {identity.busIndex, identity.busGeneration}, engine.voiceSendConfig[slot]))
-                return false;
-        }
+        if (!detail::VisitVoiceRoutingOwners(engine, installed, preparedRoutes)) return false;
+        const auto prepared = [&](VnVoiceHandle render) {
+            VoicePool::PreparedRoutingV1 routing;
+            std::span<const PlaybackPathRow> path;
+            return engine.voices.CapturePreparedRoutingV1(render, &routing, &path) && preparedRoutes(routing, path);
+        };
         bool ok = true;
         engine.ledger.ForEachPending([&](std::uint32_t slot, VnVoiceHandle handle) {
             const auto& pending = engine.pendingStarts[slot];
@@ -479,7 +462,7 @@ bool CanCommitUnpublishedTimelineRoutingV1(Engine& engine, const TopologyPlanVie
     if (prepared.owner != &engine || domain == nullptr || !domain->live || domain->liveEngine != &engine ||
         domain->epoch != prepared.domainEpoch || prepared.graphRevision != engine.acceptedBusTopologyRevision ||
         !ValidRoutingCandidate(candidate)) return false;
-    if (!CanCommitVoiceSendMirrorMigrationV1(prepared.sendMirrors)) return false;
+    if (!CanCommitVoiceSendMirrorMigrationV1(engine, prepared.sendMirrors)) return false;
     std::size_t cursor = 0;
     const bool matched = VisitPreparedRoutingOwners(engine,
         [&](RoutingStore store, std::uint32_t outer, std::uint32_t index,

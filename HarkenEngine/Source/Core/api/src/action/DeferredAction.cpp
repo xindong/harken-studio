@@ -167,7 +167,10 @@ void ServiceDeferredContainerRetryAfterRollback(
         fault();
         return;
     }
-    CommitImmediateActionPlayScratchReset(engine, &scratch, resetPlan);
+    if (!CommitImmediateActionPlayScratchReset(engine, &scratch, resetPlan)) {
+        owner.active = true;
+        fault();
+    }
 }
 
 bool FinishPublishedDeferredCancelledOwner(

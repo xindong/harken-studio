@@ -5,7 +5,7 @@
 #include "PackPlaySelection.h"
 #include "PackPlayInitFailure.h"
 #include "RealDeviceInitStage.h"
-#include "harken/core/AllocGuard.h"
+#include "AudioAllocationReport.h"
 
 #include <harken/Harken.h>
 #include <harken/HarkenDevelopment.h>
@@ -683,6 +683,9 @@ int RunPackPlay(int argc, char** argv) {
         return 3;
     }
 
+    AudioAllocationWindow allocations(engine);
+    bool guardHit = false;
+    const char* windowName = "pack-play";
     const auto activate = [&]() {
         return ActivateHostPacks(packInit, packContent);
     };
@@ -834,9 +837,6 @@ int RunPackPlay(int argc, char** argv) {
     }
 
     if (!options.nullMode && !options.skipRecovery) {
-        const std::uint64_t hits = harken::memguard::HitCount();
-        std::printf("pack-play audio-thread alloc hits=%llu\n",
-                    static_cast<unsigned long long>(hits));
         if (engine->device.RenderAdmissionCommitted()) {
             std::printf("pack-play render-admission=1\n");
         }
@@ -857,8 +857,10 @@ int RunPackPlay(int argc, char** argv) {
             }
         }
         if (deviceRestored) {
+            windowName = "pack-play-stop-restart";
             std::printf("pack-play stop-restart restored playback\n");
         } else {
+            guardHit = allocations.PrintAndCheckForHit("pack-play-before-reinit", false);
             Vn_Term();
             if (Vn_Init(&config) != VN_OK) {
                 std::fprintf(stderr, "error: pack-play restart Vn_Init failed\n");
@@ -870,6 +872,8 @@ int RunPackPlay(int argc, char** argv) {
                 Vn_Term();
                 return 3;
             }
+            windowName = "pack-play-after-reinit";
+            allocations = AudioAllocationWindow(engine);
             const VnResult reactivated = activate();
             if (reactivated != VN_OK) {
                 std::fprintf(stderr, "error: pack-play reload after restart failed\n");
@@ -904,8 +908,9 @@ int RunPackPlay(int argc, char** argv) {
 
     std::printf("pack-play peak=%.4f action=%s non-silent\n", maxPeak,
                 harken::ObjectIdString(options.actionId).c_str());
+    guardHit |= allocations.PrintAndCheckForHit(windowName, true);
     Vn_Term();
-    return 0;
+    return guardHit ? 3 : 0;
 }
 
 } // namespace harkenhost

@@ -4,6 +4,8 @@
 #include <harken/HarkenDevelopment.h>
 
 #include "MonitorCaptureHubTestHooks.h"
+#include "MonitorCaptureHub.h"
+#include "VoicePoolReleaseTestAccess.h"
 #include "Common/TestUtil.h"
 #include "harken/render/BusTree.h"
 #include "harken/render/InsertEffect.h"
@@ -12,6 +14,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -971,6 +974,204 @@ TEST(MonitorMeasure, ExactInstanceZeroOwnerIsRejected) {
                                             &accepted));
     EXPECT_EQ(VN_OK, Vn_MonitorCloseSession(handle));
 }
+
+namespace {
+void CheckStereoPreChainRetry(std::uint32_t workers, bool streamed) {
+    constexpr std::uint32_t frames = 64;
+    constexpr std::uint32_t rate = 48000;
+    using Access = harken::detail::VoicePoolReleaseTestAccess;
+#if defined(HARKEN_TEST_TIMELINE_CAPACITY_OVERRIDE)
+    struct Gate {
+        std::atomic<std::uint64_t> claimed{0};
+        std::atomic<bool> release{false};
+        static void Coordinator(void* context, std::uint64_t generation) noexcept {
+            auto& gate = *static_cast<Gate*>(context);
+            const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+            while (gate.claimed.load(std::memory_order_acquire) != generation &&
+                   std::chrono::steady_clock::now() < until) std::this_thread::yield();
+        }
+        static void Claimed(void* context, std::uint64_t generation, std::uint32_t) noexcept {
+            auto& gate = *static_cast<Gate*>(context);
+            gate.claimed.store(generation, std::memory_order_release);
+            while (!gate.release.load(std::memory_order_acquire)) std::this_thread::yield();
+        }
+    } gate;
+#endif
+    std::array<float, frames * 16> streamLeft{}, streamRight{};
+    harken::StreamRing ring;
+    auto config = MeasurementRegistryConfig(1, frames, rate);
+    config.renderWorkerCount = workers;
+    harkentest::EngineSession session(config);
+#if defined(HARKEN_TEST_TIMELINE_CAPACITY_OVERRIDE)
+    struct ReleaseBeforeTerm {
+        Gate& gate;
+        ~ReleaseBeforeTerm() { gate.release.store(true, std::memory_order_release); }
+    } releaseBeforeTerm{gate};
+#endif
+    ASSERT_EQ(VN_OK, session.InitResult());
+    auto& engine = *session.Engine();
+    auto& pool = engine.voices;
+    ASSERT_EQ(workers, pool.RenderWorkerCount());
+    std::vector<float> samples(frames * 16);
+    for (std::size_t i = 0; i < samples.size(); i += 2) {
+        samples[i] = 0.25f;
+        samples[i + 1] = -0.375f;
+    }
+    const auto pcm = harkentest::InterleavedDesc(samples, 2, rate);
+    const auto sound = harkentest::ObjectId(421);
+    ASSERT_EQ(VN_OK, Vn_RegisterPCM(sound, &pcm));
+    const auto play = harkentest::MakePlayDesc(sound);
+    VnVoiceHandle first = 0;
+    ASSERT_EQ(VN_OK, harkentest::PlayRaw(&play, &first));
+    engine.nullBackend.Pump(1);
+    const auto old = harkentest::RenderHandle(&engine, first);
+    ASSERT_NE(0u, old);
+    const auto slot = static_cast<std::uint32_t>(old);
+
+    VnMonitorSessionHandle handle = 0;
+    auto desc = MakeControlDesc();
+    ASSERT_EQ(VN_OK, Vn_MonitorOpenSession(&desc, &handle));
+    VnMonitorCaptureControlStatus lease{};
+    ASSERT_EQ(VN_OK, Acquire(handle, &lease));
+    VnMonitorTapDescriptor tap{};
+    tap.structSize = sizeof(tap);
+    tap.tapKind = VN_MONITOR_TAP_VOICE_PRE_CHAIN;
+    tap.ownerKind = VN_MONITOR_ENTITY_VOICE;
+    tap.selectorMode = VN_MONITOR_TAP_SELECTOR_FOLLOW_SLOT;
+    tap.slotId = slot;
+    VnMonitorCapturePlan plan{};
+    plan.structSize = sizeof(plan);
+    plan.streamKindMask = VN_MONITOR_STREAM_OPTIONAL_AUDIO;
+    plan.tapCount = 1;
+    plan.downsample = 1;
+    plan.taps = &tap;
+    VnMonitorEffectiveCapturePlan accepted{};
+    accepted.structSize = sizeof(accepted);
+    Access::SetMonitorChannelCommitPageLimit(pool, 1, 0);
+    ASSERT_EQ(VN_MONITOR_BUDGET_EXCEEDED,
+        Vn_MonitorApplyCapturePlan(handle, lease.leaseGeneration, &plan, &accepted));
+    const auto* left = Access::MonitorPreChainBacking(pool, slot, 0);
+    ASSERT_NE(nullptr, left);
+    ASSERT_EQ(nullptr, Access::MonitorPreChainBacking(pool, slot, 1));
+    ASSERT_FALSE(harken::monitor::AudioLiveArmed());
+
+    ASSERT_EQ(VN_OK, Vn_Stop(first, 0));
+    engine.nullBackend.Pump(1);
+    ASSERT_EQ(VN_OK, Vn_Update());
+    VnVoiceHandle replacement = 0;
+    if (streamed) {
+        streamLeft.fill(samples[0]);
+        streamRight.fill(samples[1]);
+        float* planes[harken::kMaxChannels] = {streamLeft.data(), streamRight.data()};
+        ring.Wire(planes, static_cast<std::uint32_t>(streamLeft.size()));
+        ring.ResetForUse(2);
+        ring.PublishWrite(frames * 8);
+        ring.state.store(harken::StreamSlotState::Active);
+        ASSERT_EQ(VN_OK, pool.PlayStream(&ring, 2, rate, frames, 0.0f, 1.0, 0, false, 0, 0, 0,
+            harken::ResolvePanGains(engine.config.mixChannelLayout, 0),
+            0, streamLeft.size(), 0, streamLeft.size(), 1,
+            harken::SelectResampleProfile(rate, rate), &replacement));
+        pool.ApplyPlay(replacement, replacement, 0, engine.mixer.BlocksRendered());
+    } else {
+        VnVoiceHandle next = 0;
+        ASSERT_EQ(VN_OK, harkentest::PlayRaw(&play, &next));
+        replacement = harkentest::RenderHandle(&engine, next);
+    }
+    engine.nullBackend.Pump(1);
+    ASSERT_NE(old, replacement);
+    ASSERT_EQ(slot, static_cast<std::uint32_t>(replacement));
+    const auto* ctx = pool.Resolve(replacement);
+    ASSERT_NE(nullptr, ctx);
+    ASSERT_EQ(nullptr, ctx->monitorPreChain[1]);
+    ASSERT_EQ(nullptr, ctx->monitorPreChain[0]);
+
+    const auto block = engine.mixer.BlocksRendered();
+#if defined(HARKEN_TEST_TIMELINE_CAPACITY_OVERRIDE)
+    if (workers) {
+        Access::SetOriginalSourceWorkerGates(pool, &Gate::Coordinator, &Gate::Claimed, &gate);
+        Access::SetWorkerDeadline(pool, harken::CpuClockTicksPerSecond() / 20);
+        engine.nullBackend.Pump(1);
+        ASSERT_NE(0u, gate.claimed.load(std::memory_order_acquire));
+        ASSERT_EQ(block, engine.mixer.BlocksRendered());
+        const auto job = Access::ObserveOriginalWorkerJob(pool, 0);
+        ASSERT_EQ(gate.claimed.load(), job.abandonedGeneration);
+        ASSERT_EQ(slot, job.renderSlot);
+        ASSERT_FALSE(job.finishedAtAbandonment);
+    }
+#endif
+    Access::SetMonitorChannelCommitPageLimit(pool, 1, SIZE_MAX);
+    ASSERT_EQ(VN_OK, Vn_MonitorApplyCapturePlan(handle, lease.leaseGeneration, &plan, &accepted));
+    harken::monitor::AdvanceExecuteFrameForTests(1);
+    ASSERT_TRUE(harken::monitor::AudioLiveArmed());
+    const auto* right = Access::MonitorPreChainBacking(pool, slot, 1);
+    ASSERT_NE(nullptr, right);
+    ASSERT_NE(left, right);
+    // Admission can publish backing, but must not write into the claimed job.
+    ASSERT_EQ(nullptr, ctx->monitorPreChain[0]);
+    ASSERT_EQ(nullptr, ctx->monitorPreChain[1]);
+#if defined(HARKEN_TEST_TIMELINE_CAPACITY_OVERRIDE)
+    gate.release.store(true, std::memory_order_release);
+#endif
+    ASSERT_TRUE(harkentest::WaitFor([&] {
+        engine.nullBackend.Pump(1);
+        return engine.mixer.BlocksRendered() != block;
+    }));
+    ASSERT_EQ(block + 1, engine.mixer.BlocksRendered());
+    ASSERT_EQ(ctx, pool.Resolve(replacement));
+    ASSERT_EQ(left, ctx->monitorPreChain[0]);
+    ASSERT_EQ(right, ctx->monitorPreChain[1]);
+    ASSERT_EQ(frames, ctx->monitorPreChainFrames);
+    std::vector<unsigned char> bytes;
+    VnMonitorPollResult result{};
+    ASSERT_TRUE(PollUntilAudioChunk(handle, &bytes, &result));
+    constexpr auto envelope = VN_MONITOR_RECORD_ENVELOPE_PACKED_BYTES;
+    bool seen = false;
+    for (std::uint64_t offset = 0; offset + envelope <= result.bytesWritten;) {
+        const auto* record = bytes.data() + offset;
+        const auto size = ReadU64(record + 16);
+        ASSERT_GE(size, envelope);
+        ASSERT_LE(size, result.bytesWritten - offset);
+        offset += size;
+        if (ReadU32(record) != VN_MONITOR_RECORD_AUDIO_CHUNK) continue;
+        ASSERT_FALSE(seen);
+        seen = true;
+        VnMonitorAudioChunk chunk{};
+        std::array<float, 2 * frames> output{};
+        ASSERT_GE(size, envelope + sizeof(chunk) + sizeof(output));
+        std::memcpy(&chunk, record + envelope, sizeof(chunk));
+        ASSERT_EQ(VN_MONITOR_TAP_VOICE_PRE_CHAIN, chunk.tapDescriptorId);
+        ASSERT_EQ(2u, chunk.channelCount);
+        ASSERT_EQ(block * frames, chunk.sourceFrameBegin);
+        ASSERT_EQ((block + 1) * frames, chunk.sourceFrameEnd);
+        std::memcpy(output.data(), record + envelope + sizeof(chunk), sizeof(output));
+        for (std::uint32_t i = 0; i < frames; ++i) {
+            EXPECT_FLOAT_EQ(samples[2 * i], left[i]);
+            EXPECT_FLOAT_EQ(samples[2 * i + 1], right[i]);
+            EXPECT_FLOAT_EQ(left[i], output[2 * i]);
+            EXPECT_FLOAT_EQ(right[i], output[2 * i + 1]);
+        }
+    }
+    EXPECT_TRUE(seen);
+    EXPECT_EQ(VN_OK, Vn_MonitorCloseSession(handle));
+}
+} // namespace
+
+TEST(MonitorMeasure, StereoPreChainRetryAfterPartialFailureAndSlotReuse) {
+    for (const auto streamed : {false, true}) {
+        SCOPED_TRACE(streamed);
+        ASSERT_NO_FATAL_FAILURE(CheckStereoPreChainRetry(0, streamed));
+    }
+}
+
+#if defined(HARKEN_TEST_TIMELINE_CAPACITY_OVERRIDE)
+TEST(MonitorMeasure, StereoPreChainRetryWhileReplacementJobIsClaimed) {
+    for (const auto streamed : {false, true}) {
+        SCOPED_TRACE(streamed);
+        ASSERT_NO_FATAL_FAILURE(CheckStereoPreChainRetry(1, streamed));
+    }
+}
+#endif
+
 
 TEST(MonitorMeasure, VoicePreAndPostChunksDifferAfterGain) {
     harkentest::EngineSession session(MeasurementRegistryConfig(0, 256));

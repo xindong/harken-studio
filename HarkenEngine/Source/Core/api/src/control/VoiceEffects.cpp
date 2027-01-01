@@ -94,11 +94,7 @@ VnResult SetVoiceEffectBypass(VnVoiceHandle handle, uint32_t slot,
     (void)engine->commands.TryPush(command); // space verified above
     // Mirror the bypass for audibility-parking reconstruction (bypass persists
     // per slot across effect installs, matching the render side).
-    const std::uint32_t bypassSlotIndex = static_cast<std::uint32_t>(render);
-    if (bypassSlotIndex < engine->effectSlotConfig.size()) {
-        engine->effectSlotConfig[bypassSlotIndex][slot].bypass =
-            (bypass01 != 0u);
-    }
+    engine->voiceMirror.SetBypass(render, slot, bypass01 != 0u);
     return VN_OK;
 }
 
@@ -152,8 +148,8 @@ VnResult ResetVoiceEffect(VnVoiceHandle handle, uint32_t effectSlot,
     }
     const std::uint32_t renderSlot =
         static_cast<std::uint32_t>(resolved.renderHandle);
-    if (renderSlot >= engine->effectSlotTypes.size() ||
-        engine->effectSlotTypes[renderSlot][effectSlot] !=
+    if (renderSlot >= engine->voiceMirror.Size() ||
+        engine->voiceMirror.Effects(renderSlot).refs[effectSlot].type !=
             expectedEffectType) {
         return VN_INVALID_ARG;
     }
@@ -427,12 +423,12 @@ VnResult SetVoiceEffect(VnVoiceHandle handle, uint32_t slot,
         built.reset(state);
     }
     harken::ApplyEffectDesc(type, desc, state);
-    float seedParams[harken::kMaxEffectParamCount] = {};
-    (void)harken::EffectParamsFromDesc(type, desc, seedParams);
+    harken::VoiceControlMirror::Params seedParams{};
+    (void)harken::EffectParamsFromDesc(type, desc, seedParams.data());
     const bool seeded = engine->effectParamTargets.SeedInstalledEffect(
         harken::EffectParamTargetStore::Scope::Voice,
         static_cast<std::uint64_t>(render), renderGeneration, slot, type,
-        seedParams, seedCount);
+        seedParams.data(), seedCount);
     if (!seeded) {
         engine->effectBank.Recycle(ref);
         return VN_DEVICE_ERROR;
@@ -447,21 +443,8 @@ VnResult SetVoiceEffect(VnVoiceHandle handle, uint32_t slot,
     command.payload.setVoiceEffect.poolIndex = ref.poolIndex;
     command.payload.setVoiceEffect.poolGeneration = ref.generation;
     (void)engine->commands.TryPush(command); // space verified above
-    // Mirror the installed type for parameter-range validation, keyed by the
-    // render slot the mirror is sized to.
-    const std::uint32_t slotIndex = static_cast<std::uint32_t>(render);
-    if (slotIndex < engine->effectSlotTypes.size()) {
-        engine->effectSlotTypes[slotIndex][slot] = type;
-        engine->voiceEffectInstanceRefs[slotIndex][slot] = ref;
-        engine->effectBank.PublishInstalled(ref);
-    }
-    // Mirror the committed parameters for audibility-parking reconstruction. A
-    // fresh install does not change the slot's bypass (it persists per slot), so
-    // only the params are written here.
-    if (slotIndex < engine->effectSlotConfig.size()) {
-        harken::EffectParamsFromDesc(
-            type, desc, engine->effectSlotConfig[slotIndex][slot].params.data());
-    }
+    engine->voiceMirror.Install(render, slot, ref, seedParams);
+    engine->effectBank.PublishInstalled(ref);
     return VN_OK;
 }
 
@@ -568,18 +551,7 @@ VnResult ClearVoiceEffect(VnVoiceHandle handle, uint32_t slot) {
         return VN_BACKPRESSURE;
     }
     (void)engine->commands.TryPush(command); // space verified above
-    const std::uint32_t slotIndex = static_cast<std::uint32_t>(render);
-    if (slotIndex < engine->effectSlotTypes.size()) {
-        engine->effectSlotTypes[slotIndex][slot] = harken::kEffectTypeNone;
-        engine->voiceEffectInstanceRefs[slotIndex][slot] =
-            harken::EffectInstanceRef{};
-    }
-    // Clear the params mirror alongside the type, but KEEP the slot's bypass:
-    // the render settles a cleared slot to its bypass target and keeps it (an
-    // empty slot behaves like a never-occupied one), so bypass persists here too.
-    if (slotIndex < engine->effectSlotConfig.size()) {
-        engine->effectSlotConfig[slotIndex][slot].params.fill(0.0f);
-    }
+    engine->voiceMirror.Clear(render, slot);
     // Drop the effect-parameter binding store's records for this slot so a
     // cleared parameter's base can never leak to the slot's next occupant.
     engine->effectParamTargets.ClearSlot(
@@ -726,10 +698,10 @@ VnResult SetVoiceEffectParam(VnVoiceHandle handle, uint32_t slot,
     // is looked up from the logic-side mirror, keyed by the render slot (an
     // empty slot has no type and no parameterizable effect).
     const std::uint32_t slotIndex = static_cast<std::uint32_t>(render);
-    if (slotIndex >= engine->effectSlotTypes.size()) {
+    if (slotIndex >= engine->voiceMirror.Size()) {
         return VN_INVALID_ARG;
     }
-    const std::uint32_t type = engine->effectSlotTypes[slotIndex][slot];
+    const std::uint32_t type = engine->voiceMirror.Effects(slotIndex).refs[slot].type;
     if (type == harken::kEffectTypeNone) {
         return VN_INVALID_ARG; // no effect installed to parameterize
     }
@@ -763,19 +735,12 @@ VnResult SetVoiceEffectParam(VnVoiceHandle handle, uint32_t slot,
         engine->effectParamTargets.NoteDirectBound(
             harken::EffectParamTargetStore::Scope::Voice,
             static_cast<std::uint64_t>(render), slot, paramIndex, value);
-        if (slotIndex < engine->effectSlotConfig.size()) {
-            engine->effectSlotConfig[slotIndex][slot].params[paramIndex] = value;
-        }
+        engine->voiceMirror.SetParameter(render, slot, paramIndex, value);
         return VN_OK;
     }
     if (!AdmitSingleCommand(*engine)) {
         engine->commands.NoteBackpressure();
         return VN_BACKPRESSURE;
-    }
-    // Mirror the committed value for audibility-parking reconstruction, keyed by
-    // the render slot (validated in range above).
-    if (slotIndex < engine->effectSlotConfig.size()) {
-        engine->effectSlotConfig[slotIndex][slot].params[paramIndex] = value;
     }
     // Record the direct value as this parameter's base in the binding store; a
     // binding attached later composes onto it. The command carries the base
@@ -784,6 +749,7 @@ VnResult SetVoiceEffectParam(VnVoiceHandle handle, uint32_t slot,
         harken::EffectParamTargetStore::Scope::Voice,
         static_cast<std::uint64_t>(render), slot, paramIndex, value, value);
     (void)engine->commands.TryPush(command); // space verified above
+    engine->voiceMirror.SetParameter(render, slot, paramIndex, value);
     return VN_OK;
 }
 

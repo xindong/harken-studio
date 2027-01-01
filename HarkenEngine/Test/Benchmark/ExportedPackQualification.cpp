@@ -4,7 +4,7 @@
 
 #include "Engine.h"
 #include "HostPacks.h"
-#include "harken/core/AllocGuard.h"
+#include "AudioAllocationReport.h"
 #include "harken/core/EngineConfig.h"
 #include "harken/media/PackFormat.h"
 #include "harken/media/PackFormatV2.h"
@@ -16,6 +16,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <initializer_list>
 #include <iterator>
 #include <string>
 #include <vector>
@@ -225,48 +226,76 @@ VnResult InitQualification(EngineGuard* guard) {
     return result;
 }
 
-void Pump(harken::Engine* engine) {
-    (void)Vn_Update();
-    if (engine != nullptr) {
-        engine->nullBackend.Pump(1);
+bool Pump(harken::Engine* engine) {
+    const auto result = Vn_Update();
+    if (result != VN_OK) {
+        std::fprintf(stderr, "qualification update failed (%d)\n", result);
+        return false;
     }
+    engine->nullBackend.Pump(1);
+    return true;
 }
 
-void DrainFiring(harken::Engine* engine, VnActionFiringHandle firing) {
-    if (engine == nullptr) {
-        return;
-    }
-    for (int i = 0; i < 256; ++i) {
-        Pump(engine);
-        if (engine->playableInstances.LiveCount() == 0 &&
-            engine->actionDeferredRecords.LiveCount() == 0 &&
-            engine->voices.ActiveCount() == 0) {
-            break;
+bool WaitAndRelease(harken::Engine* engine,
+                    std::initializer_list<VnActionFiringHandle> firings) {
+    // All roots advance together. Cap pump attempts at 30 seconds of audio
+    // even if the backend stalls or the action loops indefinitely.
+    constexpr auto maxPumps = 30 * kSampleRate / kBlockFrames;
+    auto remaining = maxPumps;
+    for (const auto firing : firings) {
+        VnActionFiringInfo info{sizeof(info)};
+        for (;;) {
+            const auto result = Vn_QueryActionFiring(firing, &info);
+            if (result != VN_OK) {
+                std::fprintf(stderr, "query firing %llu failed (%d)\n",
+                             static_cast<unsigned long long>(firing), result);
+                return false;
+            }
+            if (info.state == VN_ACTION_FIRING_TERMINAL_RETAINED) break;
+            if (remaining == 0) {
+                std::fprintf(stderr, "firing %llu timed out after %u shared pump attempts "
+                                     "(state=%u block=%llu)\n",
+                             static_cast<unsigned long long>(firing), maxPumps, info.state,
+                             static_cast<unsigned long long>(engine->mixer.BlocksRendered()));
+                return false;
+            }
+            --remaining;
+            if (!Pump(engine)) return false;
+        }
+        if (info.terminalReason != VN_ACTION_TERMINAL_NATURAL ||
+            info.outcome != VN_ACTION_OUTCOME_SUCCEEDED || info.livePlayableCount != 0 ||
+            info.directStepTerminalCount != info.directStepCount) {
+            std::fprintf(stderr, "firing %llu unexpected terminal reason=%u outcome=%u "
+                                 "live=%u steps=%u/%u\n",
+                         static_cast<unsigned long long>(firing), info.terminalReason,
+                         info.outcome, info.livePlayableCount, info.directStepTerminalCount,
+                         info.directStepCount);
+            return false;
         }
     }
-    if (firing != 0) {
-        (void)Vn_ReleaseActionFiring(firing);
-    }
-    for (int i = 0; i < 64; ++i) {
-        Pump(engine);
-        if (engine->packs.RetiringCount() == 0 &&
-            engine->playableInstances.LiveCount() == 0) {
-            break;
+    for (const auto firing : firings) {
+        const auto result = Vn_ReleaseActionFiring(firing);
+        if (result != VN_OK) {
+            std::fprintf(stderr, "release firing %llu failed (%d)\n",
+                         static_cast<unsigned long long>(firing), result);
+            return false;
         }
     }
+    return true;
 }
 
 bool DrainRetiring(harken::Engine* engine) {
-    if (engine == nullptr) {
-        return false;
-    }
     for (int i = 0; i < 256; ++i) {
-        Pump(engine);
-        if (engine->packs.RetiringCount() == 0) {
+        if (!Pump(engine)) return false;
+        if (engine->packs.RetiringCount() == 0 &&
+            engine->playableInstances.LiveCount() == 0 &&
+            engine->actionDeferredRecords.LiveCount() == 0 &&
+            engine->voices.ActiveCount() == 0) {
             return true;
         }
     }
-    return engine->packs.RetiringCount() == 0;
+    std::fprintf(stderr, "qualification drain timed out\n");
+    return false;
 }
 
 VnObjectId FirstPlayableId(harken::Engine* engine) {
@@ -284,17 +313,6 @@ VnObjectId FirstPlayableId(harken::Engine* engine) {
         }
     }
     return {};
-}
-
-void ReleaseFillers(harken::Engine* engine,
-                    std::vector<harken::PackIdentityLookup>* fillers) {
-    if (engine == nullptr || fillers == nullptr) {
-        return;
-    }
-    for (auto& extra : *fillers) {
-        (void)engine->ReleasePackIdentityLease(extra.lease);
-    }
-    fillers->clear();
 }
 
 harken::PackIdentityReadiness PeekReadiness(harken::Engine* engine,
@@ -360,9 +378,15 @@ bool PostWithHeldLeases(harken::Engine* engine, VnObjectId action, std::size_t c
     VnActionFiringHandle firing = 0;
     const bool accepted = held.size() == count &&
         PostQualificationAction(action, &firing) == VN_OK && firing != 0;
-    DrainFiring(engine, firing);
-    ReleaseFillers(engine, &held);
-    return accepted;
+    bool released = accepted && WaitAndRelease(engine, {firing});
+    for (const auto& extra : held) {
+        const auto result = engine->ReleasePackIdentityLease(extra.lease);
+        if (result != VN_OK) {
+            std::fprintf(stderr, "preflight lease release failed (%d)\n", result);
+            released = false;
+        }
+    }
+    return released && DrainRetiring(engine);
 }
 
 } // namespace
@@ -447,6 +471,7 @@ int main(int argc, char* argv[]) {
         return 1;
     }
     const ProcessMemory afterEngineInit = ReadProcessMemorySample();
+    const harkenhost::AudioAllocationWindow allocations(engine);
 
     VnCanonicalPackSetMemberResultV1 initRows[2]{};
     VnCanonicalPackSetActivationReportV1 initial{};
@@ -473,7 +498,7 @@ int main(int argc, char* argv[]) {
         warmLoadResult = ActivateExportedSet(initPath, init->packStableId, root,
             content, warmRows, warmActivation, initHandle, 0);
     });
-    VnPackHandle contentHandle = warmRows[1].handle;
+    const VnPackHandle contentHandle = warmRows[1].handle;
 
     const auto loadedReadiness = PeekReadiness(engine, actionId);
     VnActionFiringHandle firing = 0;
@@ -483,14 +508,14 @@ int main(int argc, char* argv[]) {
     });
     engine->nullBackend.Pump(8);
     for (int i = 0; i < 8; ++i) {
-        Pump(engine);
+        if (!Pump(engine)) return 1;
     }
-    const std::uint64_t audioHits = harken::memguard::HitCount();
     const ProcessMemory beforeWarmPost = ReadProcessMemorySample();
     VnActionFiringHandle warmFiring = 0;
     const VnResult warmPost = PostQualificationAction(actionId, &warmFiring);
     const ProcessMemory afterWarmPost = ReadProcessMemorySample();
 
+    const auto blocksAfterPosts = engine->mixer.BlocksRendered();
     VnResult replaceResult = VN_OK;
     double replaceUs = 0.0;
     if (!nextRoot.empty()) {
@@ -510,48 +535,48 @@ int main(int argc, char* argv[]) {
 
     const VnResult refuseWhileLive =
         Vn_UnloadPackEx(contentHandle, VN_PACK_UNLOAD_REFUSE_IF_USED);
-    DrainFiring(engine, firing);
-    DrainFiring(engine, warmFiring);
-    const VnResult refuseAfterDrain =
-        Vn_UnloadPackEx(contentHandle, VN_PACK_UNLOAD_REFUSE_IF_USED);
-    const VnResult refuseResult = refuseWhileLive;
+    const bool posted = postResult == VN_OK && firing != 0 &&
+        warmPost == VN_OK && warmFiring != 0;
+    const bool released = posted && WaitAndRelease(engine, {firing, warmFiring});
     VnResult unloadResult = VN_DEVICE_ERROR;
-    const double unloadUs = MeasureUs([&] {
-        unloadResult = (refuseAfterDrain == VN_OK)
-                           ? VN_OK
-                           : Vn_UnloadPack(contentHandle);
-        if (refuseAfterDrain == VN_OK) {
-            contentHandle = 0;
-        }
-    });
-    const bool retiringOk = DrainRetiring(engine);
+    double unloadUs = 0.0;
+    if (released) {
+        const auto refuseAfterRelease =
+            Vn_UnloadPackEx(contentHandle, VN_PACK_UNLOAD_REFUSE_IF_USED);
+        unloadUs = MeasureUs([&] {
+            unloadResult = refuseAfterRelease == VN_OK ? VN_OK : Vn_UnloadPack(contentHandle);
+        });
+    }
+    const bool drained = released && DrainRetiring(engine);
     const std::size_t retiringCount = engine->packs.RetiringCount();
     const auto unloadedReadiness = PeekReadiness(engine, actionId);
-    const ProcessMemory afterUnload = ReadProcessMemorySample();
+    const bool behaviorOk = loadInitResult == VN_OK && initHandle != 0 &&
+        coldLoadResult == VN_OK && firstUnloadResult == VN_OK &&
+        warmLoadResult == VN_OK && posted && refuseWhileLive == VN_IN_USE &&
+        unloadResult == VN_OK && replaceResult == VN_OK &&
+        loadedReadiness == harken::PackIdentityReadiness::Active &&
+        unloadedReadiness == harken::PackIdentityReadiness::Absent &&
+        drained && retiringCount == 0;
+    // A partial window can prove a hit, but never an observed zero.
+    const auto audio = allocations.Finish(behaviorOk &&
+        engine->mixer.BlocksRendered() > blocksAfterPosts);
 
+    const ProcessMemory afterUnload = ReadProcessMemorySample();
     const harken::EngineConfig resolved = engine->config;
+    const auto unloadCode = released ? std::to_string(unloadResult) : "skipped";
     std::fprintf(stderr,
                  "qual codes: init=%d cold=%d firstUnload=%d warm=%d "
-                 "post=%d/%llu warmPost=%d refuse=%d replace=%d unload=%d "
+                 "post=%d/%llu warmPost=%d refuse=%d replace=%d unload=%s "
                  "loaded=%u unloaded=%u retiring=%llu "
                  "held_leases=%llu\n",
                  loadInitResult, coldLoadResult,
                  firstUnloadResult, warmLoadResult, postResult,
-                 static_cast<unsigned long long>(firing), warmPost, refuseResult,
-                 replaceResult, unloadResult,
+                 static_cast<unsigned long long>(firing), warmPost, refuseWhileLive,
+                 replaceResult, unloadCode.c_str(),
                  static_cast<unsigned>(loadedReadiness),
                  static_cast<unsigned>(unloadedReadiness),
                  static_cast<unsigned long long>(retiringCount),
                  static_cast<unsigned long long>(heldLeases));
-
-    const bool behaviorOk = loadInitResult == VN_OK && initHandle != 0 &&
-        coldLoadResult == VN_OK && firstUnloadResult == VN_OK &&
-        warmLoadResult == VN_OK && postResult == VN_OK && firing != 0 &&
-        warmPost == VN_OK && refuseResult == VN_IN_USE &&
-        unloadResult == VN_OK && replaceResult == VN_OK &&
-        loadedReadiness == harken::PackIdentityReadiness::Active &&
-        unloadedReadiness == harken::PackIdentityReadiness::Absent &&
-        audioHits == 0 && retiringOk && retiringCount == 0;
 
     std::printf(
         "{\"benchmark\":\"exported-pack-runtime\","
@@ -573,7 +598,7 @@ int main(int argc, char* argv[]) {
         "\"max_action_firings\":%u,\"max_deferred_intents\":%u,"
         "\"max_playable_instances\":%u,"
         "\"retiring_count\":%llu,"
-        "\"audio_alloc_hits\":%llu,"
+        "\"blocks_after_posts\":%llu,\"replace_requested\":%s,%s,"
         "\"warm_post_private_delta\":%lld,"
         "\"memory_available\":%s,\"baseline_private_bytes\":%llu,"
         "\"engine_init_private_bytes\":%llu,"
@@ -600,7 +625,11 @@ int main(int argc, char* argv[]) {
         0u, resolved.maxDeferredIntents,
         resolved.maxPlayableInstances,
         static_cast<unsigned long long>(retiringCount),
-        static_cast<unsigned long long>(audioHits),
+        static_cast<unsigned long long>(blocksAfterPosts),
+        nextRoot.empty() ? "false" : "true",
+        audio.Fields(nextRoot.empty() ? "activate-post-warm-drain-unload"
+                                      : "activate-post-warm-replace-drain-unload",
+                     resolved).c_str(),
         static_cast<long long>(afterWarmPost.privateBytes) -
             static_cast<long long>(beforeWarmPost.privateBytes),
         baseline.available ? "true" : "false",
@@ -609,5 +638,5 @@ int main(int argc, char* argv[]) {
         static_cast<unsigned long long>(afterCold.privateBytes),
         static_cast<unsigned long long>(afterUnload.privateBytes));
     std::fflush(stdout);
-    return behaviorOk ? 0 : 1;
+    return behaviorOk && !audio.Hit() ? 0 : 1;
 }

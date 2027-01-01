@@ -5552,6 +5552,14 @@ TEST(VariableCurrentSlice, WorldReplacementDrainsPhysicalCutAndClosesPlay) {
     const std::uint64_t oldGeneration =
         engine->variables.CurrentWorldGeneration();
 
+    // Replaying the installed version succeeds without reopening a pending drain.
+    const auto same = harken::InstallContainerWorldV1(*engine, engine->variables.CurrentWorldInstallView());
+    ASSERT_EQ(harken::WorldInstallStatus::Ok, same.status);
+    EXPECT_TRUE(same.idempotent);
+    EXPECT_EQ(oldGeneration, same.resultGeneration);
+    EXPECT_TRUE(engine->variables.AdmissionClosed());
+    EXPECT_EQ(1u, engine->variables.PendingCount());
+
     static const std::vector<float> samples(kSampleRate, 0.05f);
     const VnPCMDesc pcm = MonoDesc(samples, kSampleRate);
     ASSERT_EQ(VN_OK, Vn_RegisterPCM(harkentest::ObjectId(2), &pcm));
@@ -5597,6 +5605,7 @@ TEST(VariableCurrentSlice, WorldReplacementDrainsPhysicalCutAndClosesPlay) {
     ASSERT_EQ(harken::WorldInstallStatus::Ok, installed.status);
     EXPECT_GT(installed.resultGeneration, oldGeneration);
 
+    EXPECT_FALSE(engine->variables.AdmissionClosed());
     VnVoiceHandle afterDrain = 0;
     EXPECT_EQ(VN_OK, harkentest::PlayRaw(&play, &afterDrain));
     EXPECT_NE(0u, afterDrain);

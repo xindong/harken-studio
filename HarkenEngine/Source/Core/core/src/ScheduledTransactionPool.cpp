@@ -8065,7 +8065,14 @@ std::size_t ScheduledTransactionPool::ConsumePage(
     }
     const std::uint32_t ring = RingIndex(page);
     SortPage(ring);
-    ++consumeTick_; // a fresh memo epoch for the per-transaction stale cache
+    if (++consumeTick_ == 0) {
+        // Zero marks a cold slot. Other pages may still cache any tick we reuse.
+        for (auto& record : transactions_) {
+            record.cacheTick = 0;
+            record.cacheValid = false;
+        }
+        consumeTick_ = 1;
+    }
 
     const std::uint32_t count = pageEventCount_[ring];
     if (count == 0) return 0;

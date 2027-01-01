@@ -58,7 +58,7 @@ public:
 
     void PruneOpens() noexcept;
 
-    void TransferToCaller() noexcept;
+    void RequestStop() noexcept;
 
     void Arm() noexcept;
     bool CanResumePreparation() const noexcept;
@@ -77,6 +77,7 @@ public:
 
     // Any intervening control operation may change the safe cutoff.
     void InvalidateOffer() noexcept { offeredThrough_ = 0; }
+    void ResetPublication() noexcept { requestedThrough_ = offeredThrough_ = 0; }
 
 private:
     friend struct HostPacingTestAccess;

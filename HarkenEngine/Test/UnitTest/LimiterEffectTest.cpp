@@ -2285,6 +2285,80 @@ TEST(CompressorEffect, ConfigVintageDefaultsAndNewTailValidation) {
     }
 }
 
+TEST(CompressorEffect, ScalarCommandsPreserveHostSpecificMutationAndTailRules) {
+    VnConfig config = harkentest::MakeNullConfig(1, kBlock, kRate);
+    config.fxSlotsPerVoice = 2;
+    config.fxSlotsPerBus = 1;
+    config.compressorEffectPoolCapacity = 2;
+    EngineSession session(config);
+    ASSERT_EQ(VN_OK, session.InitResult());
+    auto& engine = *session.Engine();
+    const auto source = harkentest::MakeDC(kBlock, 0.5f);
+    const auto pcm = harkentest::MonoDesc(source, kRate);
+    const auto id = harkentest::ObjectId(1);
+    ASSERT_EQ(VN_OK, Vn_RegisterPCM(id, &pcm));
+    const auto play = harkentest::MakePlayDesc(id);
+    VnVoiceHandle voice = 0;
+    ASSERT_EQ(VN_OK, harkentest::PlayRaw(&play, &voice));
+
+    // Keep the voice draining while both hosts receive the same commands.
+    VnFeedbackDelayDesc delay{};
+    delay.structSize = sizeof(delay);
+    delay.delayMs = 50.0f;
+    delay.wet = delay.dry = 1.0f;
+    ASSERT_EQ(VN_OK, Vn_SetVoiceEffect(voice, 0, VN_EFFECT_FEEDBACK_DELAY,
+                                        AsBase(&delay)));
+    const auto compressor = CompressorDesc();
+    constexpr auto type = VN_EFFECT_COMPRESSOR;
+    ASSERT_EQ(VN_OK, Vn_SetVoiceEffect(voice, 1, type, AsBase(&compressor)));
+    ASSERT_EQ(VN_OK, Vn_SetBusEffect(VN_BUS_MASTER, 0, type, AsBase(&compressor)));
+    engine.nullBackend.Pump(2);
+    const auto handle = harkentest::RenderHandle(&engine, voice);
+    auto* render = engine.voices.Resolve(handle);
+    auto* bus = engine.buses.BusState(0);
+    ASSERT_NE(nullptr, render);
+    ASSERT_NE(nullptr, bus);
+    ASSERT_TRUE(render->tailStarted);
+    ASSERT_EQ(harken::kNoTailRearmPosition, render->tailRearmPosition);
+    ASSERT_EQ(type, render->fxSlotEffectRef[1].type);
+    ASSERT_EQ(type, bus->fxSlotEffectRef[0].type);
+    const auto* voiceFx =
+        static_cast<const harken::CompressorState*>(render->fxSlots[1].state);
+    const auto* busFx =
+        static_cast<const harken::CompressorState*>(bus->fxSlots[0].state);
+    ASSERT_NE(nullptr, voiceFx);
+    ASSERT_NE(nullptr, busFx);
+
+    const auto revision = bus->activityRevision;
+    const auto generation = engine.buses.AudioGenerationAt(0);
+    ASSERT_NE(0u, generation);
+    constexpr auto index = harken::kCompressorParamThresholdDb;
+    constexpr float target = -30.0f;
+    engine.buses.ApplySetBusEffectParam(0, 0, index, target, type, {}, 0, 0,
+                                        generation + 1);
+    EXPECT_EQ(revision, bus->activityRevision);
+    engine.buses.ApplySetBusEffectParam(0, 0, index, target, type, {}, 0, 0,
+                                        generation);
+    engine.voices.ApplySetVoiceEffectParam(handle, 1, index, target, type, {}, 0);
+    EXPECT_EQ(revision + 1, bus->activityRevision);
+    EXPECT_EQ(harken::kNoTailRearmPosition, render->tailRearmPosition);
+    EXPECT_EQ(compressor.thresholdDb, voiceFx->targetParameters.thresholdDb);
+    EXPECT_EQ(compressor.thresholdDb, busFx->targetParameters.thresholdDb);
+
+    harken::CompressorParameters authored{};
+    authored.thresholdDb = target;
+    harken::CompressorPreparedParameters prepared{};
+    ASSERT_TRUE(harken::PrepareCompressorParameters(authored, kRate, &prepared));
+    engine.voices.ApplySetVoiceCompressorParameters(handle, 1, type, prepared,
+                                                    kBlock);
+    engine.buses.ApplySetBusCompressorParameters(0, 0, type, prepared, kBlock,
+                                                 generation);
+    EXPECT_EQ(revision + 2, bus->activityRevision);
+    EXPECT_EQ(1u, render->tailRearmPosition);
+    EXPECT_EQ(target, voiceFx->targetParameters.thresholdDb);
+    EXPECT_EQ(target, busFx->targetParameters.thresholdDb);
+}
+
 TEST(CompressorEffect, LiveCommandsCarryOneCompleteRetargetableVector) {
     VnConfig config = harkentest::MakeNullConfig(1, kBlock, kRate);
     config.fxSlotsPerVoice = 1;

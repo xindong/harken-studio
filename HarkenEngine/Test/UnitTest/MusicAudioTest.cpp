@@ -260,6 +260,231 @@ TEST(MusicAudio, ReversalAndSameLevelHandoffLeaveOtherAncestorsIntact) {
     }
 }
 
+void CheckRecoveryHandoff(Frame firstWritable, bool prepareFirst, unsigned pause) {
+    SCOPED_TRACE(::testing::Message() << firstWritable << " prepareFirst=" << prepareFirst << " pause=" << pause);
+    MusicTransport clock;
+    MusicGainSegment fade{0, 20, 1, 0, 0, 1, {}, true};
+    MusicGainSegment next{8, 20, .9f, 0, 0, 1, {}, true};
+    MusicAudioBinding old{source, MusicVoiceRole::Source, 0, 20, {&fade, 1}};
+    MusicAudioBinding incoming{source, MusicVoiceRole::Source, 8, 20, {&next, 1}};
+    MusicAudioBinding trigger{target, MusicVoiceRole::Target, 5};
+    MusicAudioOperation a, b, c, sibling;
+    MusicAudioQueue queue;
+    ASSERT_EQ(VN_OK, a.Prepare({Key(1), 0, 16, 18, never, {&old, 1}, &clock}));
+    ASSERT_EQ(VN_OK, b.Prepare({Key(2), 0, 5, 6, never, {&trigger, 1}, &clock}));
+    ASSERT_EQ(VN_OK, c.Prepare({Key(3), 8, 17, 18, never, {&incoming, 1}, &clock}));
+    ASSERT_EQ(VN_OK, queue.Publish(a));
+    ASSERT_EQ(VN_OK, queue.Publish(b));
+    if (pause) ASSERT_EQ(VN_OK, clock.FreezeAt(4));
+    queue.BeginQuantum(0, 5);
+    queue.EndQuantum();
+
+    if (pause) {
+        ASSERT_EQ(VN_OK, clock.ResumeAt(4 + pause));
+        queue.BeginQuantum(5, pause);
+        queue.EndQuantum();
+    }
+    MusicAudioPublication ticket;
+    MusicAudioOperation* add[] = {&c};
+    const MusicAudioTakeover cuts[] = {{&a, Key(1), &c, Key(3), 8}};
+    if (prepareFirst) ASSERT_EQ(VN_OK, queue.PreparePublish(add, ticket, {}, {}, cuts));
+    std::latch reading{1}, resume{1};
+    struct Race { std::latch& reading; std::latch& resume; } race{reading, resume};
+    std::thread render([&] {
+        queue.BeginQuantum(5 + pause, static_cast<unsigned>(firstWritable - 5), [](void* ctx, VnVoiceHandle, Frame) noexcept {
+            auto& race = *static_cast<Race*>(ctx);
+            race.reading.count_down();
+            race.resume.wait();
+            return MusicAudioFault::None;
+        }, &race);
+    });
+    reading.wait();
+    const auto cancel = a.Cancel(Key(1), 5);
+    const auto publish = prepareFirst ? VN_OK : queue.PreparePublish(add, ticket, {}, {}, cuts);
+    if (publish == VN_OK) queue.Commit(std::move(ticket));
+    resume.count_down();
+    render.join();
+    EXPECT_EQ(VN_OK, cancel);
+    EXPECT_EQ(VN_OK, publish);
+    for (Frame f = 5; f < firstWritable; ++f)
+        EXPECT_NEAR(.75f + .05f * (f - 5), queue.View(source).Gain(f + pause), 1e-6f) << f;
+    queue.EndQuantum();
+    EXPECT_EQ(5u + pause, a.Receipt().invalidated);
+    EXPECT_EQ(firstWritable == 10, a.RecoveryComplete());
+    // Rebuilding the snapshot on either side of the first new render
+    // cannot reset the phase or retain the old binding after retirement.
+    ASSERT_EQ(VN_OK, sibling.Prepare({Key(4), 0, never, never, never, {}, &clock}));
+    ASSERT_EQ(VN_OK, queue.Publish(sibling));
+    const float restored = .75f + .05f * (firstWritable - 5);
+    for (Frame f = firstWritable; f < 20; ++f) {
+        queue.BeginQuantum(f + pause, 1);
+        EXPECT_NEAR(restored * (20 - f) / (20 - firstWritable),
+            queue.View(source).Gain(f + pause), 1e-6f) << f;
+        queue.EndQuantum();
+        EXPECT_EQ(firstWritable + pause, c.Receipt().sourceApplied);
+        if (f == firstWritable) ASSERT_EQ(VN_OK, queue.Retire(a));
+        EXPECT_TRUE(a.RecoveryComplete());
+        EXPECT_EQ(5u + pause, a.Receipt().invalidated);
+    }
+    EXPECT_EQ(17u + pause, c.Receipt().targetStarted);
+}
+
+TEST(MusicAudio, OldSnapshotReversesUntilThePublishedSourceActuallyTakesOver) {
+    for (const bool prepareFirst : {false, true})
+        for (const auto pause : {0u, 4u})
+            for (Frame writable : {8u, 9u, 10u}) CheckRecoveryHandoff(writable, prepareFirst, pause);
+}
+
+TEST(MusicAudio, ReversingARetimedSourceRewindsThroughItsInheritedPhase) {
+    for (const unsigned pause : {0u, 4u}) for (const bool again : {false, true}) {
+        SCOPED_TRACE(::testing::Message() << "pause=" << pause << " again=" << again);
+        MusicTransport clock;
+        MusicGainSegment fade{0, 20, 1, 0, 0, 1, {}, true};
+        MusicGainSegment next{8, 26, 1, 0, .1, 1, {}, true};
+        next.elapsedBefore = 2;
+        MusicGainSegment last{13, 32, 1, 0, .05, 1, {}, true};
+        last.elapsedBefore = 1;
+        MusicGainSegment ancestor{0, 30, .8f, .8f};
+        MusicAudioBinding old{source, MusicVoiceRole::Source, 0, 20, {&fade, 1}};
+        MusicAudioBinding incoming{source, MusicVoiceRole::Source, 8, 26, {&next, 1}};
+        MusicAudioBinding outer{source, MusicVoiceRole::Gain, 0, never, {&ancestor, 1}};
+        MusicAudioBinding finalExit{source, MusicVoiceRole::Source, 13, 32, {&last, 1}};
+        MusicAudioOperation a, c, d, parent;
+        MusicAudioQueue queue;
+        ASSERT_EQ(VN_OK, a.Prepare({Key(1), 0, 16, 18, never, {&old, 1}, &clock}));
+        ASSERT_EQ(VN_OK, c.Prepare({Key(2), 8, 17, 26, never, {&incoming, 1}, &clock}));
+        ASSERT_EQ(VN_OK, parent.Prepare({Key(3), 0, never, never, never, {&outer, 1}, &clock}));
+        ASSERT_EQ(VN_OK, queue.Publish(a));
+        ASSERT_EQ(VN_OK, queue.Publish(parent));
+        queue.BeginQuantum(0, 5);
+        queue.EndQuantum();
+        ASSERT_EQ(VN_OK, a.Cancel(Key(1), 5));
+        queue.BeginQuantum(5, 4);
+        MusicAudioPublication ticket;
+        MusicAudioOperation* add[] = {&c};
+        const MusicAudioTakeover cuts[] = {{&a, Key(1), &c, Key(2), 8}};
+        ASSERT_EQ(VN_OK, queue.PreparePublish(add, ticket, {}, {}, cuts));
+        queue.Commit(std::move(ticket));
+        for (Frame f = 5; f < 9; ++f)
+            EXPECT_NEAR(.8f * (.75f + .05f * (f - 5)), queue.View(source).Gain(f), 1e-6f);
+        queue.EndQuantum();
+        const Frame complete = again ? 20 : 16;
+        for (Frame f = 9; f <= complete + 1; ++f) {
+            if (again && f == 16) ASSERT_EQ(VN_OK, d.Cancel(Key(4), f));
+            if (f == 11) ASSERT_EQ(VN_OK, c.Cancel(Key(2), f));
+            if (pause && f == 12) {
+                ASSERT_EQ(VN_OK, clock.FreezeAt(f));
+                queue.BeginQuantum(f, pause);
+                queue.EndQuantum();
+                ASSERT_FALSE(c.RecoveryComplete());
+                ASSERT_EQ(VN_OK, clock.ResumeAt(f + pause));
+            }
+            const auto mix = f >= 12 ? f + pause : f;
+            queue.BeginQuantum(mix, 1);
+            if (again && f == 13) {
+                ASSERT_EQ(VN_OK, d.Prepare({Key(4), 13, 22, 32, never, {&finalExit, 1}, &clock}));
+                MusicAudioOperation* extra[] = {&d};
+                const MusicAudioTakeover replace[] = {{&c, Key(2), &d, Key(4), 13}};
+                ASSERT_EQ(VN_OK, queue.PreparePublish(extra, ticket, {}, {}, replace));
+                queue.Commit(std::move(ticket));
+            }
+            // Retrace two audible frames, then the inherited prefix and
+            // the frame covered by the previous snapshot. The second handoff
+            // starts inside that prefix, with its own remaining duration.
+            const bool second = again && f >= 14;
+            const Frame first = second ? 14 : 9;
+            const Frame end = second ? 32 : 26;
+            const Frame finish = second ? 20 : 16;
+            const float level = second ? 1.f - .05f * 2 / 3 : .95f;
+            const auto position = f < first + 2 ? f : 2 * (first + 2) - f;
+            const float gain = f >= finish ? 1.f : position >= first
+                ? level * (end - position) / (end - first)
+                : 1.f - (1.f - level) * (finish - f) / (finish - first - 4);
+            EXPECT_NEAR(.8f * gain, queue.View(source).Gain(mix), 1e-6f) << f;
+            queue.EndQuantum();
+            if (f == 9) ASSERT_EQ(VN_OK, queue.Retire(a));
+            if (f <= (again ? 14u : 16u))
+                EXPECT_EQ(f >= (again ? 14u : 15u), c.RecoveryComplete()) << f;
+            if (f == (again ? 14u : 16u)) {
+                EXPECT_EQ(9u, c.Receipt().sourceApplied);
+                EXPECT_EQ(11u, c.Receipt().invalidated);
+                EXPECT_EQ(never, c.Receipt().targetStarted);
+                ASSERT_EQ(VN_OK, queue.Retire(c));
+            }
+            if (second && f <= complete) EXPECT_EQ(f + 1 >= complete, d.RecoveryComplete()) << f;
+            if (second && f == complete) {
+                EXPECT_EQ(14u + pause, d.Receipt().sourceApplied);
+                EXPECT_EQ(16u + pause, d.Receipt().invalidated);
+                EXPECT_EQ(never, d.Receipt().targetStarted);
+                ASSERT_EQ(VN_OK, queue.Retire(d));
+            }
+        }
+    }
+}
+
+TEST(MusicAudio, RecoveryCutRequiresTheMatchingPublishedBindingAndSurvivesLaterSnapshots) {
+    for (bool separate : {false, true}) {
+        SCOPED_TRACE(separate);
+        MusicGainSegment fade{0, 32, 1, 0, 0, 1, {}, true};
+        MusicGainSegment restore{8, 16, .75f, 1};
+        MusicGainSegment next{12, 20, .875f, 0};
+        MusicAudioBinding old{source, MusicVoiceRole::Source, 0, 32, {&fade, 1}};
+        if (separate) old = {source, MusicVoiceRole::Gain, 8, 16, {&restore, 1}};
+        MusicAudioBinding incoming{source, MusicVoiceRole::Source, 12, 20, {&next, 1}};
+        MusicAudioBinding wrong{target, MusicVoiceRole::Source, 12, 20, {&next, 1}};
+        MusicAudioOperation a, b, c, other;
+        MusicTransport transport;
+        MusicAudioQueue queue;
+        ASSERT_EQ(VN_OK, a.Prepare({Key(1), separate ? never : 0, separate ? never : 28,
+                                    never, never, {&old, 1}, &transport}));
+        ASSERT_EQ(VN_OK, b.Prepare({Key(2), 12, 18, never, never, {&wrong, 1}, &transport}));
+        ASSERT_EQ(VN_OK, c.Prepare({Key(3), 12, 18, never, never, {&incoming, 1}, &transport}));
+        ASSERT_EQ(VN_OK, other.Prepare({Key(4), 0, never, never, never, {}, &transport}));
+        ASSERT_EQ(VN_OK, queue.Publish(a));
+        if (!separate) ASSERT_EQ(VN_OK, a.Cancel(Key(1), 8));
+        queue.BeginQuantum(0, 10);
+        EXPECT_FLOAT_EQ(.75f, queue.View(source).Gain(8));
+        queue.EndQuantum();
+        MusicAudioPublication ticket;
+        MusicAudioOperation* add[] = {&c};
+        MusicAudioOperation* invalid[] = {&b};
+        MusicAudioTakeover cut{&a, Key(1), &c, Key(3), 12};
+        MusicAudioTakeover bad{&a, Key(1), &b, Key(2), 12};
+        EXPECT_EQ(VN_INVALID_ARG, queue.PreparePublish(invalid, ticket, {}, {}, {&bad, 1}));
+        ++cut.incomingKey.attempt;
+        EXPECT_EQ(VN_STALE_HANDLE, queue.PreparePublish(add, ticket, {}, {}, {&cut, 1}));
+        --cut.incomingKey.attempt;
+        detail::ArmLogicAllocFaultForTests(1, detail::LogicAllocSite::EngineStorage);
+        const auto refused = queue.PreparePublish(add, ticket, {}, {}, {&cut, 1});
+        detail::DisarmLogicAllocFaultForTests();
+        EXPECT_EQ(VN_OUT_OF_MEMORY, refused);
+        ASSERT_EQ(VN_OK, queue.PreparePublish(add, ticket, {}, {}, {&cut, 1}));
+        queue.Cancel(ticket);
+        EXPECT_TRUE(c.Reusable());
+        ASSERT_EQ(VN_OK, queue.Publish(other));
+        ASSERT_EQ(VN_OK, transport.FreezeAt(11));
+        queue.BeginQuantum(10, 4);
+        EXPECT_FLOAT_EQ(.8125f, queue.View(source).Gain(10));
+        queue.EndQuantum();
+        ASSERT_FALSE(a.RecoveryComplete());
+        ASSERT_EQ(VN_OK, queue.PreparePublish(add, ticket, {}, {}, {&cut, 1}));
+        queue.Commit(std::move(ticket));
+        ASSERT_EQ(VN_OK, queue.Retire(other));
+        ASSERT_EQ(VN_OK, transport.ResumeAt(15));
+        queue.BeginQuantum(14, 4);
+        EXPECT_FLOAT_EQ(.84375f, queue.View(source).Gain(15));
+        EXPECT_FLOAT_EQ(.875f, queue.View(source).Gain(16));
+        EXPECT_FLOAT_EQ(.765625f, queue.View(source).Gain(17));
+        queue.EndQuantum();
+        EXPECT_TRUE(a.RecoveryComplete());
+        EXPECT_EQ(separate ? 16u : 8u, a.Receipt().invalidated);
+        ASSERT_EQ(VN_OK, queue.Retire(c));
+        queue.BeginQuantum(18, 1);
+        EXPECT_FLOAT_EQ(1.f, queue.View(source).Gain(18));
+        queue.EndQuantum();
+    }
+}
+
 TEST(MusicAudio, PausingAReversalKeepsItsInheritedProgressAndTheEnclosingGain) {
     MusicTransport transport;
     MusicGainSegment segment{5, 20, 1, 0, .25, 1, {}, true};

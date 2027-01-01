@@ -60,15 +60,7 @@ bool Engine::PrepareActionPlayBacking(std::uint32_t low, std::uint32_t high,
             [this, width](const auto& scratch) noexcept { return CanPrepareIdleTree(scratch, width); },
             [this, width](std::uint32_t slot) noexcept { return PrepareIdleTree(slot, width); }, out, width != 0))
         return false;
-    if (!tree || !tree->width) return true;
-    try {
-        tree->widthEntry = deferredTreeWidths.insert(tree->width);
-        tree->widths = &deferredTreeWidths;
-        return true;
-    } catch (...) {
-        detail::RecordCurrentLogicAllocFailure(detail::LogicAllocSite::ActionPlayContainerStorage);
-        return false;
-    }
+    return !tree || !tree->width || HoldTreeWidth(*tree);
 }
 
 bool Engine::RecordOriginalWorldNoPackPreparation(EngineActionPlayScratch& scratch,

@@ -54,36 +54,50 @@
 
 namespace harken_api {
 
+namespace {
+
+enum class InitialRollback { Prepared, PrivatelyCommitted };
+
+bool BeginInitialRollback(harken::Engine& engine, harken::EngineActionPlayScratch& scratch,
+    InitialRollback stage, ImmediateActionReleaseWait* wait) noexcept {
+    const bool prepared = stage == InitialRollback::Prepared;
+    if (scratch.storage.phase == harken::EngineFrontierAttemptPhase::PublishedGroupReclaim) return false;
+    ReleasePreparedTimelineVoiceProofs(scratch);
+    // A native factory can fail before its parent invokes the child owner.
+    // Seal and retire shared admissions before any child or Source is released.
+    if (scratch.initialNativeForestOwner.Valid() &&
+        (!SealNativeEntryPrivateOwner(engine, scratch) ||
+         !CancelNativeEntryForestAdmissions(engine, scratch))) return false;
+    if (!CancelVariableScheduleChildren(engine, scratch)) return false;
+    // Only uncommitted preparations still own unpublished source loans.
+    if (prepared && !WithdrawUnpublishedSourceLoansBeforeExposure(engine, scratch)) return false;
+    if (!CancelPrivateInitialVcPageCohort(engine, scratch)) return false;
+    if (!BeginCancellingFrontierAttempt(engine, scratch)) return false;
+    if (prepared && scratch.storage.deferredContainerOwner.active &&
+        engine.forceActionVariableControlDeferredCleanupPendingOnceForTest) {
+        engine.forceActionVariableControlDeferredCleanupPendingOnceForTest = false;
+        if (wait != nullptr) *wait = ImmediateActionReleaseWait::DeferredContainerCleanup;
+        return false;
+    }
+    if (!BeginVariableControlPrivateRollback(engine, scratch)) return false;
+    if (scratch.packLeaseOrigin ==
+            harken::EngineActionPlayScratch::PackLeaseProvenance::DeferredRecordBorrowed &&
+        !scratch.storage.deferredContainerOwner.active) {
+        engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
+        return false;
+    }
+    return true;
+}
+
+} // namespace
+
 bool CancelPreparedVariableControlInitial(
     harken::Engine& engine,
     harken::EngineActionPlayScratch* scratch,
     const ImmediateActionPlan* plan,
     ImmediateActionReleaseWait* wait) noexcept {
     if (scratch == nullptr || !scratch->variableControl) return false;
-    if (scratch->storage.phase == harken::EngineFrontierAttemptPhase::PublishedGroupReclaim) return false;
-    ReleasePreparedTimelineVoiceProofs(*scratch);
-    // A native factory can fail before its parent invokes the child owner.
-    // Seal and retire shared admissions before any child or Source is released.
-    if (scratch->initialNativeForestOwner.Valid() &&
-        (!SealNativeEntryPrivateOwner(engine, *scratch) ||
-         !CancelNativeEntryForestAdmissions(engine, *scratch))) return false;
-    if (!CancelVariableScheduleChildren(engine, *scratch)) return false;
-    if (!WithdrawUnpublishedSourceLoansBeforeExposure(engine, *scratch)) return false;
-    if (!CancelPrivateInitialVcPageCohort(engine, *scratch)) return false;
-    if (!BeginCancellingFrontierAttempt(engine, *scratch)) return false;
-    if (scratch->storage.deferredContainerOwner.active &&
-        engine.forceActionVariableControlDeferredCleanupPendingOnceForTest) {
-        engine.forceActionVariableControlDeferredCleanupPendingOnceForTest = false;
-        if (wait != nullptr) *wait = ImmediateActionReleaseWait::DeferredContainerCleanup;
-        return false;
-    }
-    if (!BeginVariableControlPrivateRollback(engine, *scratch)) return false;
-    if (scratch->packLeaseOrigin ==
-            harken::EngineActionPlayScratch::PackLeaseProvenance::DeferredRecordBorrowed &&
-        !scratch->storage.deferredContainerOwner.active) {
-        engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
-        return false;
-    }
+    if (!BeginInitialRollback(engine, *scratch, InitialRollback::Prepared, wait)) return false;
     if (scratch->storage.variableControlRollbackStage ==
         harken::EngineActionPlayStorage::VariableControlRollbackStage::ParentReleased)
         return FinishVariableControlPrivateRollback(engine, *scratch, plan);
@@ -308,21 +322,7 @@ bool RollbackCommittedVariableControlInitial(
     const ImmediateActionPlan* plan,
     ImmediateActionReleaseWait* wait) noexcept {
     if (scratch == nullptr) return false;
-    if (scratch->storage.phase == harken::EngineFrontierAttemptPhase::PublishedGroupReclaim) return false;
-    ReleasePreparedTimelineVoiceProofs(*scratch);
-    if (scratch->initialNativeForestOwner.Valid() &&
-        (!SealNativeEntryPrivateOwner(engine, *scratch) ||
-         !CancelNativeEntryForestAdmissions(engine, *scratch))) return false;
-    if (!CancelVariableScheduleChildren(engine, *scratch)) return false;
-    if (!CancelPrivateInitialVcPageCohort(engine, *scratch)) return false;
-    if (!BeginCancellingFrontierAttempt(engine, *scratch)) return false;
-    if (!BeginVariableControlPrivateRollback(engine, *scratch)) return false;
-    if (scratch->packLeaseOrigin ==
-            harken::EngineActionPlayScratch::PackLeaseProvenance::DeferredRecordBorrowed &&
-        !scratch->storage.deferredContainerOwner.active) {
-        engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
-        return false;
-    }
+    if (!BeginInitialRollback(engine, *scratch, InitialRollback::PrivatelyCommitted, wait)) return false;
     if (scratch->storage.variableControlRollbackStage ==
         harken::EngineActionPlayStorage::VariableControlRollbackStage::ParentReleased)
         return FinishVariableControlPrivateRollback(engine, *scratch, nullptr);

@@ -306,8 +306,10 @@ struct HostPrincipal {
     std::uint32_t observeMask = 0;
 };
 
+#if defined(HARKEN_TEST_CORE_INJECTION)
 thread_local HostPrincipal t_hostPrincipal{};
 thread_local bool t_hostPrincipalOverride = false;
+#endif
 
 HostPrincipal DefaultHostPrincipal() {
     HostPrincipal principal;
@@ -317,9 +319,11 @@ HostPrincipal DefaultHostPrincipal() {
 }
 
 HostPrincipal CurrentHostPrincipal() {
+#if defined(HARKEN_TEST_CORE_INJECTION)
     if (t_hostPrincipalOverride) {
         return t_hostPrincipal;
     }
+#endif
     return DefaultHostPrincipal();
 }
 
@@ -505,8 +509,10 @@ struct ProcessOwner {
     std::uint64_t nextEpoch = 1;
     std::array<Session, VN_MONITOR_HARD_SESSIONS_PER_ENGINE> sessions{};
     std::array<RetiredSession, VN_MONITOR_HARD_PROCESS_SESSION_SLOTS> retired{};
+#if defined(HARKEN_TEST_CORE_INJECTION)
     std::atomic<bool> pollStall{false};
     std::atomic<std::uint32_t> pollEntered{0};
+#endif
     MonitorProducerRing producerRing;
     MonitorProducerRing logicRing;
     std::array<MonitorExecutionProducer, 2> executionProducers;
@@ -526,15 +532,19 @@ struct ProcessOwner {
     std::uint32_t identityMutationDepth = 0;
     std::uint32_t identityObservers = 0;
     std::uint32_t pendingIdentitySeals = 0;
+#if defined(HARKEN_TEST_CORE_INJECTION)
     std::uint64_t identityRefreshes = 0;
     std::int32_t dropIdentityRowForTests = -1;
+#endif
     std::vector<std::uint8_t> drainScratch{};
     std::vector<std::uint8_t> audioPackScratch{};
     std::vector<float> interleaveScratch{};
     bool captureResourcesReady = false;
+#if defined(HARKEN_TEST_CORE_INJECTION)
     bool failCaptureResourcesForTests = false;
     std::uint64_t processBudgetForTests = VN_MONITOR_HARD_PROCESS_QUEUE_BYTES;
     bool drainPausedForTests = false;
+#endif
     AtomicDropAccum producerDrop{};
     std::array<std::unique_ptr<ConsumerQueue>, kInternalConsumerCount> internals{};
     std::atomic<std::uint32_t> internalEnabledMask{0};
@@ -575,11 +585,13 @@ struct ProcessOwner {
     std::atomic<bool> drainRunning{false};
     std::atomic<bool> drainFailed{false};
     bool drainFailureReported = false; // Logic thread only.
+#if defined(HARKEN_TEST_CORE_INJECTION)
     std::atomic<unsigned> drainThrowForTests{0};
     std::atomic<bool> drainHold{false};
     std::atomic<std::uint32_t> drainEntered{0};
     std::atomic<bool> fanoutHold{false};
     std::atomic<std::uint32_t> fanoutEntered{0};
+#endif
     std::atomic<std::uint64_t> publishedCount{0};
     std::atomic<std::uint64_t> fanoutCompleted{0};
     std::atomic<std::uint64_t> lastLogicFanoutSequence{0};
@@ -632,8 +644,10 @@ struct ProcessOwner {
     }
     std::uint64_t nextStateSequence = 1;
     std::uint64_t nextDropSourceSequence = 1ull << 32;
+#if defined(HARKEN_TEST_CORE_INJECTION)
     std::atomic<std::uint32_t> publishMutexHits{0};
     bool failInitAfterThread = false;
+#endif
     std::atomic<std::uint64_t> leaseExpiryFrame{0};
     LeaseState lease{};
     std::array<PlanSlot, kTotalPlanSlots> planSlots{};
@@ -648,8 +662,10 @@ struct ProcessOwner {
     std::array<std::atomic<std::uint32_t>, kLiveTapSlots> lastAudioLayout{};
     std::array<std::atomic<std::uint32_t>, kLiveTapSlots> lastAudioRate{};
     std::array<std::atomic<std::uint32_t>, kLiveTapSlots> lastAudioChannels{};
+#if defined(HARKEN_TEST_CORE_INJECTION)
     bool dropNextActivation = false;
     bool holdPlanAck = false;
+#endif
     alignas(64) std::atomic<std::uint64_t> executeFrame{0};
     alignas(64) std::atomic<std::int32_t> publishedPending{-1};
     std::atomic<std::uint64_t> pendingReadyFrame{0};
@@ -721,8 +737,13 @@ struct ProcessOwner {
             LiveSlotsLocked() + RetiredSlotsLocked() + extraSlots;
         const std::uint64_t bytes =
             LiveQueueBytesLocked() + RetiredQueueBytesLocked() + identityStorageBytes + symbolStorageBytes + extraBytes;
+#if defined(HARKEN_TEST_CORE_INJECTION)
+        const auto queueBudget = processBudgetForTests;
+#else
+        constexpr auto queueBudget = VN_MONITOR_HARD_PROCESS_QUEUE_BYTES;
+#endif
         return slots > VN_MONITOR_HARD_PROCESS_SESSION_SLOTS ||
-               bytes > processBudgetForTests;
+               bytes > queueBudget;
     }
 
     bool InitWouldExceedLocked() {
@@ -797,8 +818,10 @@ struct ProcessOwner {
             lastAudioRate[i].store(0, std::memory_order_relaxed);
             lastAudioChannels[i].store(0, std::memory_order_relaxed);
         }
+#if defined(HARKEN_TEST_CORE_INJECTION)
         dropNextActivation = false;
         holdPlanAck = false;
+#endif
         liveTimeSeriesCadenceHz.store(0, std::memory_order_release);
         liveCapturePlanGeneration.store(1, std::memory_order_release);
         liveAudioArmed.store(0, std::memory_order_release);
@@ -1671,9 +1694,11 @@ void RetireLingeringLocked(ProcessOwner& owner) {
         if (slot.occupancy != SlotOccupancy::Lingering) {
             continue;
         }
+#if defined(HARKEN_TEST_CORE_INJECTION)
         if (owner.holdPlanAck) {
             continue;
         }
+#endif
         if (owner.activeSlot == static_cast<std::int32_t>(i)) {
             continue;
         }
@@ -1694,8 +1719,10 @@ void ActivatePendingLocked(ProcessOwner& owner) {
         PlanSlot& old = owner.planSlots[static_cast<std::size_t>(owner.activeSlot)];
         if (old.quarantined) {
             old.occupancy = SlotOccupancy::Quarantine;
+#if defined(HARKEN_TEST_CORE_INJECTION)
         } else if (owner.holdPlanAck) {
             old.occupancy = SlotOccupancy::Lingering;
+#endif
         } else {
             old.derivedState.reset();
             old.occupancy = SlotOccupancy::Free;
@@ -1723,6 +1750,7 @@ void ActivatePendingLocked(ProcessOwner& owner) {
 std::uint32_t PrepareActivationLocked(ProcessOwner& owner, std::uint8_t* packed,
                                       std::uint32_t capacity,
                                       std::uint32_t reason) {
+#if defined(HARKEN_TEST_CORE_INJECTION)
     if (owner.dropNextActivation) {
         owner.dropNextActivation = false;
         const std::uint64_t sourceSequence =
@@ -1731,6 +1759,7 @@ std::uint32_t PrepareActivationLocked(ProcessOwner& owner, std::uint8_t* packed,
                                 VN_MONITOR_EVENT_DROP);
         return 0;
     }
+#endif
     const std::uint64_t sourceSequence =
         owner.nextTimeSeriesSequence.fetch_add(1, std::memory_order_relaxed);
     return PackCapturePlanActivated(packed, capacity, sourceSequence,
@@ -2112,11 +2141,13 @@ void FanoutOne(ProcessOwner& owner, const std::uint8_t* bytes, std::uint32_t siz
             ++targetCount;
         }
     }
+#if defined(HARKEN_TEST_CORE_INJECTION)
     owner.fanoutEntered.fetch_add(1, std::memory_order_acq_rel);
     while (owner.fanoutHold.load(std::memory_order_acquire) &&
            !owner.drainStop.load(std::memory_order_acquire)) {
         std::this_thread::yield();
     }
+#endif
     const std::uint64_t recordWorld =
         ReadPackedU64(bytes, kPackedWorldGenerationOffset);
     const std::uint64_t currentWorld =
@@ -2388,10 +2419,12 @@ bool DrainIdentityBaseline(ProcessOwner& owner, std::uint8_t* scratch, std::uint
                         ++stage.emitted[value.fact.subjectNamespace];
                     } else size = 0;
                 }
+#if defined(HARKEN_TEST_CORE_INJECTION)
                 if (owner.dropIdentityRowForTests == static_cast<std::int32_t>(stage.cursor - 1)) {
                     owner.dropIdentityRowForTests = -1;
                     size = 0;
                 }
+#endif
             } else if (stage.cursor <= stage.count) {
                 expectedBytes = kHostSymbolRecordBytes;
                 const auto fieldIndex = stage.cursor - stage.identityCount - 1;
@@ -2409,10 +2442,12 @@ bool DrainIdentityBaseline(ProcessOwner& owner, std::uint8_t* scratch, std::uint
                         ++stage.emitted[VN_MONITOR_SUBJECT_HOST_SYMBOL];
                     } else size = 0;
                 }
+#if defined(HARKEN_TEST_CORE_INJECTION)
                 if (owner.dropIdentityRowForTests == static_cast<std::int32_t>(stage.cursor - 1)) {
                     owner.dropIdentityRowForTests = -1;
                     size = 0;
                 }
+#endif
             } else {
                 expectedBytes = PackedRecordBytes(kIdentityEndBytes);
                 ending = true;
@@ -2644,11 +2679,13 @@ bool DrainOneFrom(ProcessOwner& owner, MonitorProducerRing& ring,
     if (!ring.TryPop(scratch, scratchBytes, &size, &sourceKind, &origin, &ticket) || size == 0) {
         return execution.FinishEmpty(publishedBeforeRead, drop);
     }
+#if defined(HARKEN_TEST_CORE_INJECTION)
     owner.drainEntered.fetch_add(1, std::memory_order_acq_rel);
     while (owner.drainHold.load(std::memory_order_acquire) &&
            !owner.drainStop.load(std::memory_order_acquire)) {
         std::this_thread::yield();
     }
+#endif
     if (sourceKind == kExecutionSourceKind) {
         owner.pendingRingTickets[producerIndex] = ticket;
         if (!execution.Stage(scratch, size)) {
@@ -2753,9 +2790,11 @@ void DrainLoopBody(ProcessOwner* owner) {
     const std::uint32_t scratchBytes =
         static_cast<std::uint32_t>(owner->drainScratch.size());
     while (!owner->drainStop.load(std::memory_order_acquire)) {
+#if defined(HARKEN_TEST_CORE_INJECTION)
         const auto failure = owner->drainThrowForTests.exchange(0, std::memory_order_relaxed);
         if (failure == 1) throw std::bad_alloc{};
         if (failure == 2) throw std::runtime_error("injected monitor drain failure");
+#endif
         const std::uint64_t wakeGeneration =
             owner->drainWakeGeneration.load(std::memory_order_acquire);
         if (PendingReadyToActivate(*owner)) {
@@ -2836,10 +2875,12 @@ void EnsureCaptureResources(ProcessOwner& owner) {
         logicSlots *= 2;
     try {
         owner.producerRing.Init(producerSlots, slotBytes);
+#if defined(HARKEN_TEST_CORE_INJECTION)
         if (owner.failCaptureResourcesForTests) {
             owner.failCaptureResourcesForTests = false;
             throw std::bad_alloc();
         }
+#endif
         owner.logicRing.Init(logicSlots, logicSlotBytes);
         owner.drainScratch.assign(slotBytes, 0);
         owner.audioPackScratch.assign(slotBytes, 0);
@@ -2866,9 +2907,11 @@ bool StartDrain(ProcessOwner& owner) {
 #endif
     const bool hadResources = owner.captureResourcesReady;
     EnsureCaptureResources(owner);
+#if defined(HARKEN_TEST_CORE_INJECTION)
     if (owner.drainPausedForTests) {
         return true;
     }
+#endif
     owner.drainStop.store(false, std::memory_order_release);
     owner.drainRunning.store(true, std::memory_order_release);
     try {
@@ -2923,6 +2966,7 @@ bool LogicThreadReady() {
     return RequireEngineAndLogicThread(false) == VN_OK;
 }
 
+#if defined(HARKEN_TEST_CORE_INJECTION)
 void ResetLifecycleDedupeForTests() {
     ProcessOwner& owner = Owner();
     owner.lifecycleSeen = {};
@@ -2960,6 +3004,7 @@ bool FillLogicRingLeavingFreeSlotsForTests(std::uint32_t freeSlots) {
 }
 
 std::uint32_t LogicRingFreeSlotsForTests() { return Owner().logicRing.FreeSlots(); }
+#endif
 
 VnResult RequireEngineAndLogicThread(bool pollPath) {
     ProcessOwner& owner = Owner();
@@ -3071,7 +3116,9 @@ void ObserveEmitterChange(MonitorEmitterRegistry::Change change,
 
 VnResult OnEngineInit(Engine* engine) {
     ProcessOwner& owner = Owner();
+#if defined(HARKEN_TEST_CORE_INJECTION)
     bool failAfterThread = false;
+#endif
     {
         std::lock_guard<std::mutex> lock(owner.mutex);
         owner.SweepRetiredLocked();
@@ -3081,7 +3128,9 @@ VnResult OnEngineInit(Engine* engine) {
         owner.engine = engine;
         owner.drainFailed.store(false, std::memory_order_release);
         owner.drainFailureReported = false;
+#if defined(HARKEN_TEST_CORE_INJECTION)
         owner.drainThrowForTests.store(0, std::memory_order_relaxed);
+#endif
         engine->monitorEmitters.SetChangeSink(ObserveEmitterChange);
         owner.logicThread = std::this_thread::get_id();
         owner.nextTimeSeriesSequence.store(1, std::memory_order_relaxed);
@@ -3110,16 +3159,20 @@ VnResult OnEngineInit(Engine* engine) {
         owner.identityObservers = 0;
         owner.symbolObservers = 0;
         owner.pendingIdentitySeals = 0;
+#if defined(HARKEN_TEST_CORE_INJECTION)
         owner.identityRefreshes = 0;
         owner.dropIdentityRowForTests = -1;
+#endif
         owner.lastEventFanoutSequence.store(0, std::memory_order_release);
         owner.internalEnabledMask.store(0, std::memory_order_release);
+#if defined(HARKEN_TEST_CORE_INJECTION)
         owner.drainPausedForTests = false;
         owner.publishMutexHits.store(0, std::memory_order_relaxed);
         owner.drainHold.store(false, std::memory_order_relaxed);
         owner.drainEntered.store(0, std::memory_order_relaxed);
         owner.fanoutHold.store(false, std::memory_order_relaxed);
         owner.fanoutEntered.store(0, std::memory_order_relaxed);
+#endif
         owner.publishedCount.store(0, std::memory_order_relaxed);
         owner.fanoutCompleted.store(0, std::memory_order_relaxed);
         owner.lastLogicFanoutSequence.store(0, std::memory_order_relaxed);
@@ -3127,9 +3180,12 @@ VnResult OnEngineInit(Engine* engine) {
             session.Reset();
         }
         owner.ResetPlanLocked();
+#if defined(HARKEN_TEST_CORE_INJECTION)
         failAfterThread = owner.failInitAfterThread;
         owner.failInitAfterThread = false;
+#endif
     }
+#if defined(HARKEN_TEST_CORE_INJECTION)
     t_hostPrincipal = DefaultHostPrincipal();
     t_hostPrincipalOverride = false;
     if (failAfterThread) {
@@ -3139,6 +3195,7 @@ VnResult OnEngineInit(Engine* engine) {
         owner.engine = nullptr;
         return VN_IN_USE;
     }
+#endif
     return VN_OK;
 }
 
@@ -3171,8 +3228,10 @@ void OnEngineTeardown(Engine* engine) {
     owner.engine = nullptr;
     owner.ResetPlanLocked();
     owner.SweepRetiredLocked();
+#if defined(HARKEN_TEST_CORE_INJECTION)
     t_hostPrincipal = {};
     t_hostPrincipalOverride = false;
+#endif
 }
 
 bool InitWouldExceedProcessCap() {
@@ -3181,6 +3240,7 @@ bool InitWouldExceedProcessCap() {
     return owner.InitWouldExceedLocked();
 }
 
+#if defined(HARKEN_TEST_CORE_INJECTION)
 void SetPollStallForTests(bool stall) {
     Owner().pollStall.store(stall, std::memory_order_release);
 }
@@ -3192,6 +3252,7 @@ std::uint32_t PollEnteredForTests() {
 void ResetPollEnteredForTests() {
     Owner().pollEntered.store(0, std::memory_order_release);
 }
+#endif
 
 VnResult GetCapabilities(VnMonitorCapabilities* outCapabilities) {
     if (outCapabilities == nullptr) {
@@ -3476,7 +3537,9 @@ void RefreshIdentityBoundary() noexcept {
     const bool canAdvance = owner.observationRevision != UINT64_MAX;
     const auto revision = canAdvance ? owner.observationRevision + 1 : owner.observationRevision;
     if (owner.identityObservers != 0) {
+#if defined(HARKEN_TEST_CORE_INJECTION)
         ++owner.identityRefreshes;
+#endif
         owner.identityMirror.Refresh(
         [&](std::size_t domain, std::size_t slot, MonitorExecutionFact& fact) { return CaptureIdentitySlot(*owner.engine, domain, slot, fact); },
         [&](const MonitorExecutionFact& fact, std::uint64_t) {
@@ -4392,10 +4455,12 @@ VnResult Poll(VnMonitorSessionHandle handle, const VnMonitorPollDesc* desc,
         }
     }
 
+#if defined(HARKEN_TEST_CORE_INJECTION)
     owner.pollEntered.fetch_add(1, std::memory_order_acq_rel);
     while (owner.pollStall.load(std::memory_order_acquire)) {
         std::this_thread::yield();
     }
+#endif
 
     std::memset(outResult, 0, sizeof(*outResult));
     outResult->structSize = sizeof(*outResult);
@@ -4942,6 +5007,7 @@ VnResult GetEffectiveCapturePlan(VnMonitorSessionHandle handle,
     return VN_OK;
 }
 
+#if defined(HARKEN_TEST_CORE_INJECTION)
 bool PublishSyntheticTimeSeriesForTests(std::uint32_t count) {
     ProcessOwner& owner = Owner();
     EnsureCaptureResources(owner);
@@ -5034,6 +5100,7 @@ void DrainOneProducerForTests(bool audioProducer) {
     auto& ring = audioProducer ? owner.producerRing : owner.logicRing;
     while (DrainOneFrom(owner, ring, owner.drainScratch.data(), static_cast<std::uint32_t>(owner.drainScratch.size()))) {}
 }
+#endif
 
 VnResult EnableMonitorEndpoint(std::uint32_t profile) {
     const VnResult gate = GateControlEntry();
@@ -5171,6 +5238,7 @@ VnResult CheckMonitorEpoch(std::uint64_t epoch, VnResult stale) {
     return VN_OK;
 }
 
+#if defined(HARKEN_TEST_CORE_INJECTION)
 VnResult EnableMonitorEndpointForTests(std::uint32_t profile) {
     return EnableMonitorEndpoint(profile);
 }
@@ -5484,6 +5552,7 @@ bool PublishEpochBoundaryForTests() {
         kSyntheticStreamId, owner.nextEpoch);
     return size > 0 && PublishLogicPacked(packed, size);
 }
+#endif
 
 void OnAudioQuantum() {
     ProcessOwner& owner = Owner();
@@ -5935,6 +6004,7 @@ void PublishPlanarAudioChunk(std::uint32_t tapKind, std::uint64_t ownerHandle,
     }
 }
 
+#if defined(HARKEN_TEST_CORE_INJECTION)
 void AdvanceExecuteFrameForTests(std::uint64_t frames) {
     ProcessOwner& owner = Owner();
     owner.executeFrame.fetch_add(frames, std::memory_order_acq_rel);
@@ -5991,6 +6061,7 @@ void FillProducerRingForTests() {
         }
     }
 }
+#endif
 
 } // namespace harken::monitor
 

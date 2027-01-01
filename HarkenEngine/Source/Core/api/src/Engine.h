@@ -7,7 +7,7 @@
 
 #include <source_location>
 
-#include "BusEffectSettings.h"
+#include "topology/BusControl.h"
 #include "BusFilterSettings.h"
 #include <harken/ObjectId.h>
 #include "DeviceBackend.h"
@@ -115,7 +115,7 @@
 #include "harken/core/MonitorRequest.h"
 
 #include "playback/ExecutionAuthority.h"
-#include "control/VoiceState.h"
+#include "control/VoiceControlMirror.h"
 #include "playback/InstanceStorage.h"
 #include "playback/ServiceStorage.h"
 #include "schedule/ScheduleState.h"
@@ -128,7 +128,12 @@
 #include "action/ActionPlayScratch.h"
 #include "container/RetargetStorage.h"
 
+namespace harken_api {
+bool ResetImmediateActionPlayScratch(harken::Engine&, harken::EngineActionPlayScratch*) noexcept;
+}
+
 namespace harken {
+namespace native_backing { struct Profile; }
 struct Engine;
 
 struct ProjectGenerationReservationDomainV1 {
@@ -148,10 +153,13 @@ struct EngineHandleGenerationFloors {
 struct Engine {
     // Outlives every preparation that holds physical relation backing.
     GrowingRowStorage<EnginePlayableMemberRelation> memberRelations;
+private:
     // The logic owner keeps mixer workspace for delayed sounds until their
     // firing retires. Ordinary starts prepare any extra workspace before play.
     std::uint64_t heldRenderScratch = 0;
     std::uint32_t borrowedRenderScratch = 0;
+public:
+    std::uint64_t ReservedRenderScratch() const noexcept { return heldRenderScratch; }
     std::uint32_t freeMemberRelation = UINT32_MAX;
     std::uint32_t occupiedMemberRelations = 0;
     using OriginalPlayableServicePackDuty = harken::OriginalPlayableServicePackDuty;
@@ -263,12 +271,18 @@ struct Engine {
     };
     using DeferredTreeWidths = std::multiset<std::uint32_t>;
     struct PreparedTreeWidth {
-        DeferredTreeWidths* widths = nullptr;
-        DeferredTreeWidths::iterator widthEntry;
-        std::uint32_t width = 0;
+        PreparedTreeWidth() = default;
+        PreparedTreeWidth(const PreparedTreeWidth&) = delete;
+        PreparedTreeWidth& operator=(const PreparedTreeWidth&) = delete;
         ~PreparedTreeWidth() {
             if (widths != nullptr) widths->erase(widthEntry);
         }
+    private:
+        friend struct Engine;
+        DeferredTreeWidths* widths = nullptr;
+        DeferredTreeWidths::iterator widthEntry;
+    protected:
+        std::uint32_t width = 0;
     };
     struct NativeRuntimeBacking : PreparedTreeWidth {
         struct RootInitialArms {
@@ -319,8 +333,14 @@ struct Engine {
         EffectPoolBank::BackingPreparation effects;
         ParamSystem::BackingPreparation bindings;
     };
-    NativeRuntimeBacking* nativeRuntimeBackingInUse = nullptr;
-    struct NativeRuntimeBackingUse {
+    class NativeRuntimeBackingUse;
+private:
+    NativeRuntimeBackingUse* activeNativeUse = nullptr;
+    NativeRuntimeBacking* CurrentNativeBacking() const noexcept;
+    bool NativeBackingInUse(const NativeRuntimeBacking* backing) const noexcept;
+public:
+    class NativeRuntimeBackingUse {
+        friend struct Engine;
         std::array<StableStoragePreparedUse, 8> columns;
         CompositeCompletionOwnerPool::PreparedUse composites;
         VoiceLedger::BackingUse ledger;
@@ -342,48 +362,12 @@ struct Engine {
         EffectPoolBank::BackingUse effects;
         ParamSystem::PreparedUse bindings;
         Engine& owner;
-        NativeRuntimeBacking* previous;
-        NativeRuntimeBackingUse(Engine& engine, NativeRuntimeBacking* backing) noexcept
-            : columns{backing == nullptr ? StableStoragePreparedUse{} : backing->decisions.Use(), Use(backing, 7), Use(backing, 8),
-                      Use(backing, 9), Use(backing, 10), Use(backing, 11), Use(backing, 12), Use(backing, 13)},
-              composites(engine.compositeCompletionOwners, backing == nullptr ? nullptr : &backing->completions),
-              ledger(backing == nullptr ? VoiceLedger::BackingUse{} : backing->ledger.Use()),
-              monitor(backing == nullptr ? VoiceLedger::MonitorSelectionUse{} : backing->monitor.Use()),
-              selectionHistory(backing == nullptr ? SelectionMemoryTableV1::BackingUse{} : backing->selectionHistory.Use()),
-              groups(engine.armGroups, backing == nullptr ? nullptr : &backing->groups),
-              laneGroups(engine.timelinePool, backing == nullptr ? nullptr : &backing->laneGroups),
-              actionPlays(backing == nullptr ? StableSlotStorage<EngineActionPlayScratch>::PreparedUse{}
-                  : backing->actionPlays.Use()),
-              memberPrograms(backing == nullptr ? StableStoragePreparedUse{}
-                  : backing->memberPrograms.Use()),
-              members(backing == nullptr ? StableStoragePreparedUse{}
-                  : backing->members.Use()),
-              relations(backing == nullptr ? StableStoragePreparedUse{} : backing->relations.Use()),
-              queueFutures(backing == nullptr ? StableStoragePreparedUse{} : backing->queueFutures.Use()),
-              transitions(backing == nullptr ? StableStoragePreparedUse{} : backing->transitions.Use()),
-              queueBanks(backing == nullptr ? StableStoragePreparedUse{}
-                  : backing->queueBanks.Use()),
-              queueSchedules(backing == nullptr ? EngineQueueScheduleStorage::PreparedUse{}
-                  : backing->queueSchedules.Use()),
-              queues(backing == nullptr ? nullptr : &backing->queues),
-              checkpoints(backing == nullptr ? QueueCheckpointTable::BackingUse{} : backing->checkpoints.Use()),
-              readCuts(backing == nullptr ? VariableServiceV1::ReadCutBackingUse{}
-                  : backing->readCuts.Use()),
-              effects(EffectPoolBank::UseBacking(backing == nullptr ? nullptr : &backing->effects)),
-              bindings(engine.params, backing == nullptr ? nullptr : &backing->bindings),
-              owner(engine), previous(std::exchange(engine.nativeRuntimeBackingInUse, backing)) {}
-        ~NativeRuntimeBackingUse() { owner.nativeRuntimeBackingInUse = previous; }
-    private:
-        static StableStoragePreparedUse Use(NativeRuntimeBacking* backing, std::uint32_t index) noexcept {
-            if (backing == nullptr) return {};
-            if (index == 7u) return backing->voices.Use();
-            if (index == 8u) return backing->queueOrigins.Use();
-            if (index == 9u) return backing->laneEntries.Use();
-            if (index == 10u) return backing->laneAttempts.Use();
-            if (index == 12u) return backing->services.Use();
-            if (index == 13u) return backing->instances.Use();
-            return backing->arms.Use();
-        }
+        NativeRuntimeBacking* current;
+        NativeRuntimeBackingUse* previous;
+    public:
+        NativeRuntimeBackingUse(Engine& engine, NativeRuntimeBacking* backing) noexcept;
+        NativeRuntimeBackingUse(const NativeRuntimeBackingUse&) = delete;
+        ~NativeRuntimeBackingUse();
     };
     struct OriginalPendingVariableLeafSource {
         enum class Domain : std::uint8_t { Unbound, Current, QueueFuture };
@@ -540,7 +524,8 @@ struct Engine {
         }
         bool Close(Engine& receiver) noexcept {
             if (Empty()) return true;
-            if (engine != &receiver || !cut.Valid() || !producer.Valid() ||
+            if (engine != &receiver || receiver.NativeBackingInUse(nativeRuntimeBacking.get()) ||
+                !cut.Valid() || !producer.Valid() ||
                 !receiver.CanClosePendingVariableCohortGroup(*this) ||
                 !receiver.CancelPendingVariableGroupChildren(*this) ||
                 !receiver.variables.CanReleaseReadCut(cut) ||
@@ -741,16 +726,32 @@ struct Engine {
     };
     using PendingVariableGroupTop = EngineActionPlayScratch::PendingVariableReplacementTop;
 
-    struct NativeBackingReturnPlan {
+    class NativeBackingReturnPlan {
+        friend struct Engine;
+        const Engine* owner = nullptr;
+        const EngineActionPlayScratch* attempt = nullptr;
+        std::uint64_t generation = 0;
         EngineActionPlayScratch::NativeVoiceSide* current = nullptr;
         EngineFrontierAttemptToken* currentBorrower = nullptr;
         std::uint32_t* currentCapacity = nullptr;
         EngineActionPlayScratch::NativeVoiceSide* successor = nullptr;
         EngineFrontierAttemptToken* successorBorrower = nullptr;
         std::uint32_t* successorCapacity = nullptr;
-        QueueRoleReservationSlot* queue = nullptr;
+    public:
+        // Inspection never grants a writable slot or permission to return it.
+        class QueueDestination {
+            friend struct Engine;
+            QueueRoleReservationSlot* slot = nullptr;
+        public:
+            operator const QueueRoleReservationSlot*() const noexcept { return slot; }
+        } queue;
+        bool Matches(const Engine& engine, const EngineActionPlayScratch& scratch) const noexcept;
     };
+#if defined(HARKEN_TEST_CORE_INJECTION)
     bool AllowNativeBackingAllocation() noexcept;
+#else
+    constexpr bool AllowNativeBackingAllocation() const noexcept { return true; }
+#endif
     template <typename Values>
     bool PrepareVariableControlWeightColumn(EnginePlayableServiceRow& row, std::uint32_t count,
         std::shared_ptr<Values> EngineVariableMemberWeights::*column) noexcept {
@@ -758,7 +759,7 @@ struct Engine {
         auto& storage = row.VariablePayload().variableControlMemberWeights.*column;
         if (count <= (storage ? storage->size() : 0)) return true;
         if (memguard::IsAudioTagged()) return false;
-        if (nativeRuntimeBackingInUse != nullptr) {
+        if (auto* nativeRuntimeBackingInUse = CurrentNativeBacking()) {
             std::shared_ptr<Values>* selected = nullptr;
             for (auto& root : nativeRuntimeBackingInUse->rootMemberWeights) {
                 if (root.service != row.identity) continue;
@@ -809,12 +810,15 @@ struct Engine {
     OriginalPendingVariableGroupHolder* NativeBackingOwnerFor(
         OriginalPendingVariableGroupHolder& group, std::uint32_t* ordinal) noexcept;
     bool PrepareNativeVoiceSide(EngineActionPlayScratch& scratch, bool successor, std::uint32_t shape) noexcept;
-    void RecycleOrdinaryVoiceBackingAfterSafeReset(EngineActionPlayScratch& scratch) noexcept;
     bool AdoptPendingVariableQueueRoles(EngineActionPlayScratch& scratch) noexcept;
     bool PrepareNativeBackingReturn(const EngineActionPlayScratch& scratch, NativeBackingReturnPlan* plan) noexcept;
+    bool CommitNativeBackingTransferEnd(EngineActionPlayScratch& scratch, const NativeBackingReturnPlan& plan) noexcept;
+private:
+    friend bool harken_api::ResetImmediateActionPlayScratch(Engine&, EngineActionPlayScratch*) noexcept;
+    void RecycleOrdinaryVoiceBackingAfterSafeReset(EngineActionPlayScratch& scratch) noexcept;
     void CommitNativeBackingReturn(EngineActionPlayScratch& scratch, const NativeBackingReturnPlan& plan) noexcept;
-    void CommitNativeBackingTransferEnd(EngineActionPlayScratch& scratch, const NativeBackingReturnPlan& plan) noexcept;
     bool ReleasePendingVariableNativeBacking(OriginalPendingVariableGroupHolder& group) noexcept;
+public:
     bool EnsurePendingVariableNativeBacking(EngineActionPlayScratch& producer,
         const EngineImmediateEntryAttempt& attempt, bool* waiting) noexcept;
     bool ReserveRegisteredPendingVariableNativeBacking(EngineImmediateEntryAttempt& attempt, bool* waiting) noexcept;
@@ -1386,21 +1390,6 @@ public:
         }
         if (!params.AttachBindingDependencies(&bindings.Dependencies())) throw harken::detail::LogicPreparationFailure{};
         effectParamTargets.AttachBindingDependencies(&bindings.Dependencies());
-        buses.AttachEffectRevisionReader(this, ReadBusEffectRevision);
-        buses.AttachDormantEffects({this,
-            [](void* context, std::span<const BusDormantCapture* const> captures, std::uint64_t publication) noexcept {
-                auto& engine = *static_cast<Engine*>(context);
-                return engine.busEffects.CommitDormant(captures, publication, context, ReadBusEffectRevision);
-            },
-            [](const void* context, BusTree::Bus& bus) noexcept {
-                return static_cast<const Engine*>(context)->busEffects.RestoreDormant(bus, context, ReadBusEffectRevision);
-            },
-            [](const void* context, BusSlotRef bus) noexcept {
-                return static_cast<const Engine*>(context)->busEffects.DormantReceipt(bus, context, ReadBusEffectRevision);
-            },
-            [](void* context, BusSlotRef bus) noexcept {
-                static_cast<Engine*>(context)->busEffects.ConsumeDormant(bus.index);
-            }});
         variables.AttachWriteClock(*this);
         variables.AttachTargetRetirementStorage(this, [](void* context) noexcept {
             auto& engine = *static_cast<Engine*>(context);
@@ -1588,8 +1577,7 @@ public:
             !voiceOriginPlayable.Reserve(renderCapacity) ||
             !voicePlayFacts.Reserve(renderCapacity) || !playbackPaths.Reserve(renderCapacity) ||
             !timelineVoiceInstallIdentities.Reserve(renderCapacity) ||
-            !effectSlotTypes.Reserve(renderCapacity) || !voiceEffectInstanceRefs.Reserve(renderCapacity) ||
-            !effectSlotConfig.Reserve(renderCapacity) || !voiceSendConfig.Reserve(renderCapacity) ||
+            !voiceMirror.Reserve(renderCapacity) ||
             !voices.AttachSlotStoragePreparation(logicVoiceStorageRegistration, this,
                 [](void* context, std::uint32_t count) noexcept {
                     return static_cast<Engine*>(context)->PrepareLogicVoiceStorage(count);
@@ -1613,18 +1601,11 @@ public:
         spatial.AttachRetainedProfileStorage(this, [](void* context, std::size_t live, std::size_t retained) noexcept {
             return static_cast<Engine*>(context)->PrepareRetainedProfileKeyStorage(live, retained);
         });
-        busOwnerCookies.assign(resolved.maxBuses, 0);
-        busTopologyOwnerIds.assign(resolved.maxBuses, 0);
-        busTopologyOwners.assign(resolved.maxBusTopologyOwners,
-                                 BusTopologyOwnerRecord{});
-        previewMasterHolders.assign(resolved.maxBusTopologyOwners, PreviewMasterHolderV1{});
+        busControl.GrowDefinitions(resolved.maxBuses);
+        busControl.GrowOwners(resolved.maxBusTopologyOwners);
         currentWorldBusAdmission.assign(resolved.maxBusTopologyOwners,
                                         CurrentWorldBusAdmissionRowV1{});
-        // Logic-side mirror of the effect type installed in each bus slot, used
-        // to validate Vn_SetBusEffectParam against the correct type (the voice
-        // effectSlotTypes analogue). Only installed slots own effect settings.
         busVolumePublished.assign(resolved.maxBuses, 0);
-        busEffectSlotBypass.assign(resolved.maxBuses, 0);
         busFaderAfterSlots.assign(resolved.maxBuses, resolved.fxSlotsPerBus);
         // Per-bus mute/solo audibility state: every bus starts unmuted and
         // unsoloed (fully audible).
@@ -1877,27 +1858,36 @@ public:
     }
     std::size_t ImmediateEntryAttemptStorageBytes() const noexcept;
 
+private:
     DeferredTreeWidths deferredTreeWidths;
     std::uint32_t borrowedTreeWidth = 0;
     ActionFiringHandle preparingDeferredTreeOwner = 0;
+    bool HoldTreeWidth(PreparedTreeWidth& tree) noexcept;
+public:
     struct DeferredTreeBacking final : ActionTreeBacking, PreparedTreeWidth {
+    private:
+        friend struct Engine;
         std::uint32_t renderScratch = 0;
         std::uint64_t* heldRenderScratch = nullptr;
+    public:
         ~DeferredTreeBacking() override {
             if (heldRenderScratch != nullptr) *heldRenderScratch -= renderScratch;
         }
         bool AddRenderScratch(std::uint64_t count) noexcept {
-            if (count > UINT32_MAX - renderScratch) return false;
+            if (heldRenderScratch || count > UINT32_MAX - renderScratch) return false;
             renderScratch += static_cast<std::uint32_t>(count);
             return true;
         }
+    private:
         StableStoragePreparation arms;
         std::uint32_t armCount = 0;
+    public:
         bool AddArms(std::uint64_t count) noexcept {
-            if (count > UINT32_MAX - armCount) return false;
+            if (heldRenderScratch || count > UINT32_MAX - armCount) return false;
             armCount += static_cast<std::uint32_t>(count);
             return true;
         }
+    private:
         StableSlotStorage<EngineActionPlayScratch>::Preparation attempts;
         StableStoragePreparation variableControls;
         std::uint32_t controlCount = 0;
@@ -1908,13 +1898,15 @@ public:
         EngineQueueScheduleStorage::Preparation schedules;
         QueueScheduleShape scheduleShape{};
         std::uint32_t bankCount = 0;
+    public:
         bool AddQueueBanks(std::uint32_t queues, std::uint32_t continuations, QueueScheduleShape shape) noexcept {
             const auto count = static_cast<std::uint64_t>(queues) + continuations;
-            if (count > UINT32_MAX - bankCount) return false;
+            if (heldRenderScratch || count > UINT32_MAX - bankCount) return false;
             bankCount += static_cast<std::uint32_t>(count);
             scheduleShape = QueueScheduleShape::Maximum(scheduleShape, shape);
             return true;
         }
+    private:
         DecisionTable::BackingPreparation decisions;
         ArmGroupTable::BackingPreparation groups;
         std::uint32_t groupCount = 0;
@@ -1922,10 +1914,13 @@ public:
         std::vector<std::uint32_t> completionWidths;
         CompositeCompletionOwnerPool::BackingPreparation completions;
         std::uint32_t count = 0;
+    public:
+        std::uint32_t Width() const noexcept { return width; }
+        bool AddCompletionWidths(const native_backing::Profile& profile);
         bool Include(std::uint32_t additional, std::uint32_t rows, std::uint32_t controls,
                      std::uint32_t queueRows, std::uint32_t conditionalRows,
                      std::uint64_t groupsNeeded, std::uint64_t membersNeeded) noexcept {
-            if (additional > UINT32_MAX - count || controls > UINT32_MAX - controlCount ||
+            if (heldRenderScratch || additional > UINT32_MAX - count || controls > UINT32_MAX - controlCount ||
                 queueRows > UINT32_MAX - queueCount || conditionalRows > UINT32_MAX - conditionalCount) return false;
             if (groupsNeeded > UINT32_MAX - groupCount || membersNeeded > UINT32_MAX - groupMembers) return false;
             groupCount += static_cast<std::uint32_t>(groupsNeeded);
@@ -1956,7 +1951,23 @@ public:
         return mixer.PrepareVoiceBacking(static_cast<std::uint32_t>(count));
     }
     bool PrepareDeferredTrees(DeferredTreeBacking& backing) noexcept;
-    struct BorrowedTree {
+    std::uint32_t BorrowedActionPlayWidth() const noexcept {
+        const auto* native = CurrentNativeBacking();
+        return std::max(borrowedTreeWidth, native ? native->width : 0u);
+    }
+    class SuspendedDeferredMusicSlots {
+        Engine& engine;
+        StableSlotStorage<EngineActionPlayScratch>::SuspendedPreparedUse suspended;
+        const std::uint32_t width;
+        const ActionFiringHandle owner;
+    public:
+        explicit SuspendedDeferredMusicSlots(Engine& e) noexcept;
+        ~SuspendedDeferredMusicSlots();
+        SuspendedDeferredMusicSlots(const SuspendedDeferredMusicSlots&) = delete;
+    };
+    class BorrowedTree {
+        friend struct Engine;
+        ActionTreeBacking::Borrow hold;
         std::uint32_t& active;
         const std::uint32_t previous;
         StableSlotStorage<EngineActionPlayScratch>::PreparedUse use;
@@ -1970,49 +1981,55 @@ public:
         std::optional<StableStoragePreparedUse> arms;
         std::optional<StableStoragePreparedUse> banks;
         std::optional<EngineQueueScheduleStorage::PreparedUse> schedules;
-        BorrowedTree(Engine& engine, const DeferredTreeBacking* held, ActionFiringHandle owner, bool stopping) noexcept
-            : active(engine.borrowedTreeWidth), previous(active), use(held ? held->attempts.Use() : decltype(use){}),
-              controlOwner(engine.preparingDeferredTreeOwner), previousOwner(controlOwner),
-              borrowedScratch(engine.borrowedRenderScratch), previousScratch(borrowedScratch) {
-            if (held != nullptr) borrowedScratch = held->renderScratch;
-            if (held) {
-                if (owner && held->bankCount && !engine.nativeRuntimeBackingInUse) {
-                    banks.emplace(held->banks.Use());
-                    schedules.emplace(held->schedules.Use());
-                }
-                if ((owner || stopping) && held->arms.Valid() && !engine.nativeRuntimeBackingInUse)
-                    arms.emplace(held->arms.Use());
-                active = held->width;
-                controlOwner = held->controlCount != 0 || held->queueCount != 0 || held->groupCount != 0 ? owner : 0;
-                if (owner && !held->completionWidths.empty() && !engine.nativeRuntimeBackingInUse)
-                    composites.emplace(engine.compositeCompletionOwners, &held->completions);
-                if (owner && held->groups.Valid() && !engine.nativeRuntimeBackingInUse) {
-                    groups.emplace(engine.armGroups, &held->groups);
-                    decisions.emplace(held->decisions.Use());
-                }
-            }
-        }
+        BorrowedTree(Engine& engine, const DeferredTreeBacking* held,
+                     ActionFiringHandle owner, bool stopping) noexcept;
+    public:
         BorrowedTree(const BorrowedTree&) = delete;
-        ~BorrowedTree() {
-            borrowedScratch = previousScratch;
-            active = previous;
-            controlOwner = previousOwner;
-        }
+        ~BorrowedTree();
     };
     BorrowedTree UseDeferredTrees(ActionFiringHandle firing, ActionFiringHandle controlOwner, bool stopping = false) noexcept {
         return {*this, static_cast<const DeferredTreeBacking*>(actionFirings.TreeBackingFor(firing)), controlOwner, stopping};
     }
+private:
     const DeferredTreeBacking* DeferredBackingFor(const EnginePlayableServiceRow* service) const noexcept {
         const auto owner = service && service->InvocationValid() ? service->Invocation().deferredTreeOwner : 0;
         return owner ? static_cast<const DeferredTreeBacking*>(actionFirings.TreeBackingFor(owner)) : nullptr;
     }
-    QueueInstanceTable::BackingUse UseDeferredQueueRows(const EnginePlayableServiceRow* service) const noexcept {
-        const auto* backing = DeferredBackingFor(service);
-        return QueueInstanceTable::BackingUse(backing ? &backing->queues : nullptr);
+public:
+    class DeferredQueueUse {
+        friend struct Engine;
+        ActionTreeBacking::Borrow hold;
+        QueueInstanceTable::BackingUse rows;
+        explicit DeferredQueueUse(const DeferredTreeBacking* tree) noexcept
+            : hold(tree), rows(tree ? &tree->queues : nullptr) {}
+    };
+    DeferredQueueUse UseDeferredQueueRows(const EnginePlayableServiceRow* service) const noexcept {
+        return DeferredQueueUse(DeferredBackingFor(service));
+    }
+    class DeferredQueueDecisions {
+        friend struct Engine;
+        ActionTreeBacking::Borrow hold;
+        std::optional<ArmGroupTable::PreparedUse> groups;
+        std::optional<StableStoragePreparedUse> decisions;
+        DeferredQueueDecisions(Engine& engine, const DeferredTreeBacking* tree) noexcept;
+    };
+    DeferredQueueDecisions UseDeferredQueueDecisions(const EnginePlayableServiceRow& service) noexcept {
+        return {*this, CurrentNativeBacking() ? nullptr : DeferredBackingFor(&service)};
+    }
+    class DeferredQueueSchedule {
+        friend struct Engine;
+        ActionTreeBacking::Borrow hold;
+        StableStoragePreparedUse banks;
+        EngineQueueScheduleStorage::PreparedUse schedules;
+        explicit DeferredQueueSchedule(const DeferredTreeBacking* tree) noexcept;
+    };
+    DeferredQueueSchedule UseDeferredQueueSchedule(const EnginePlayableServiceRow& service) const noexcept {
+        return DeferredQueueSchedule(CurrentNativeBacking() ? nullptr : DeferredBackingFor(&service));
     }
     VariableControlInstanceStatus PrepareVariableControlInstance(const EnginePlayableServiceRow& service,
         const VariableControlInstanceCreateRequest& request, PreparedVariableControlInstance* result) noexcept {
         const auto* backing = DeferredBackingFor(&service);
+        ActionTreeBacking::Borrow hold(backing);
         auto use = backing ? backing->variableControls.Use() : StableStoragePreparedUse{};
         return variableControlInstances.PrepareAcquire(request, result);
     }
@@ -2507,220 +2524,7 @@ public:
 
     bool PrepareQueueSelectionStorage(const ContainerWorldInstallViewV1& world) noexcept;
 
-    ~Engine() {
-        timelineGroupCapturePreparation.Detach();
-        timelinePool.DetachImmediateLaneRowStoragePreparation();
-        timelinePool.SetImmediateLaneGroupDisposalObserver(nullptr, nullptr);
-        InvalidateProjectGenerationReservations();
-        // The scheduling-domain transaction spans two members, so declaration
-        // order alone cannot make teardown safe. Keep this as an idempotent
-        // final guard for constructor rollback and direct internal deletion;
-        // normal API teardown performs the same sequence before trace cleanup.
-        gameOutputStartup.Stop();
-        device.RevokeRenderAdmission();
-        voices.DisableRenderWorkers();
-        (void)device.StopCallback();
-        (void)voices.UnbindRealtimeWorkerDomain();
-        device.ReleasePrepared();
-        for (auto& row : playableServices) {
-            for (auto& held : row.sourceStartLanes) {
-                held->original.Return();
-                const bool returned = !held->sourceArm.Valid() || ReturnSourceStartLane(held->sourceArm, held->source);
-                assert(returned);
-                (void)returned;
-            }
-            row.sourceStartLanes.clear();
-        }
-        for (auto& revision : logicPacks.pending) revision.dynamicBusTapBacking.Release();
-        // Private readers are unread loans, distinct from completed audio fences.
-        for (std::uint32_t index = 0; index < immediateEntryAttempts.size(); ++index) {
-            auto& attempt = immediateEntryAttempts[index];
-            attempt.plainLayout = {};
-            // This is the Engine's own original structural output. Real joined
-            // teardown does not fabricate a capture/ACK or clear foreign loans.
-            attempt.originalLaneLifetime.Return();
-            attempt.originalLaneFactoryRoot = 0;
-            attempt.originalLaneFactoryAttemptGeneration = 0;
-            // Owner teardown is joined and foreign caps must already be returned.
-            // This clears only the certificate, never a native count or receipt.
-            if (attempt.originalC0Factory != nullptr)
-                attempt.originalC0Factory->ClearCertificateAfterNativeDisposition();
-            for (auto& source : attempt.plainSources) {
-                if (!source.bindingReader.Valid()) continue;
-                const bool released = source.bindingReader.Release(0);
-                assert(released);
-                (void)released;
-            }
-        }
-        // Original caps and tables are still alive after callback quiescence.
-        ReturnPreparedActionDeferredLoansAfterQuiescence();
-        // Child cancellation needs the original unpublished command reservation.
-        for (auto& group : acceptedPendingVariableGroups) {
-            const bool returned = CancelPendingVariableGroupChildren(group);
-            assert(returned);
-            (void)returned;
-        }
-        for (auto& scratch : actionPlayScratch) {
-            scratch.privateInitialVcPageCohort.ReleasePageTransferProofs();
-            scratch.privateInitialVcPageCohort.ReleaseLaneTransferProofs();
-            scratch.variableControlOwnerContext.serviceCommitProof.Release();
-            scratch.playableTreeExecutor.ReleaseCommitProofs();
-            for (const auto side : scratch.VoiceOwnerContextSides())
-                for (auto& owner : side) owner.ReleaseCommitProofs();
-            scratch.variableControlDiscreteDecisionOwnerContext.ticketCommitProof.Release();
-            scratch.variableControlContinuousDecisionOwnerContext.ticketCommitProof.Release();
-            scratch.variableControlOwnerContext.commitProof.Release();
-        }
-        preparedVoiceCommandBatchProof.Release();
-        if (originalQueueReplacementBatch != nullptr) {
-            const bool closed = originalQueueReplacementBatch->Close();
-            assert(closed);
-            (void)closed;
-        }
-        for (auto& replacement : actionQueueReplacementScratch) {
-            if (!replacement.nativeReplacement.Valid()) continue;
-            const auto* holder = OriginalQueueReplacementFor(replacement);
-            if (holder != nullptr && holder->phase >= OriginalQueueReplacementHolder::Phase::Selected) continue;
-            const bool returned = CancelOriginalQueueReplacementBody(replacement);
-            assert(returned);
-            (void)returned;
-        }
-        for (auto& resource : authoredStopResources) {
-            resource.nativeControlCommit.Release();
-            resource.nativeStopLaneOwner.Return();
-        }
-        originalSourceSubmissions.ReturnContinuationPublicationsAfterQuiescence();
-        queueInstances.EndOriginalConditionalAssociationsAfterQuiescence();
-        for (auto& bank : queueProgramBanks) {
-            bank.continuationLane.ReturnAfterQuiescence();
-            bank.chain.original.Release();
-            const bool sourceReturned = bank.chain.sourceReader.Release(UINT64_MAX);
-            assert(sourceReturned);
-            (void)sourceReturned;
-            bank.chain.following = nullptr;
-        }
-        if (originalQueueReplacementHolders.size() != 0)
-            for (std::uint32_t i = 0; i < originalQueueReplacementHolders.size(); ++i) {
-                auto& holder = originalQueueReplacementHolders[i];
-                if (holder.phase == OriginalQueueReplacementHolder::Phase::Empty) continue;
-                holder.sourceArmCommit.Release();
-                holder.sourceVoiceCommit.Release();
-                for (auto& proof : holder.sourceEffectCommits) proof.Release();
-                holder.calendar.ReturnOwnStorageAfterQuiescence();
-                const bool returned = holder.conditionalReader.Release();
-                assert(returned);
-                (void)returned;
-                holder.selected.Release();
-                holder.domain.ReturnOwnStorageAfterQuiescence();
-                holder.clock.Release();
-                holder.current.Release();
-                holder.serviceRetention.Return();
-                holder.bankRetention.Release();
-                holder.oldBankRetention.Release();
-            }
-        // Joined shutdown withdraws Engine associations before their native
-        // baselines. Every foreign borrower must return before Engine death.
-        for (auto& current : originalSingleCurrentHolders) {
-            current.Dispose();
-            current.retirementHold.Release();
-        }
-        // Callback and workers are joined. Voices still playing keep timeline and
-        // entry uses on the group cuts; drop them so each group can close its cut.
-        variables.ReleaseReadCutUsesAfterQuiescence();
-        // Joined owner teardown ends this observer ledger without claiming native disposal.
-        for (auto& original : pendingVariableQueueNativeOrigins) original = {};
-        for (auto& original : pendingVariableFutureNodes) original = {};
-        for (auto& group : preparedPendingVariableGroups) group.futureNodeCount = 0;
-        for (auto& group : acceptedPendingVariableGroups) group.futureNodeCount = 0;
-        for (auto& group : preparedPendingVariableGroups) group.queueNativeOriginCount = 0;
-        for (auto& group : acceptedPendingVariableGroups) group.queueNativeOriginCount = 0;
-        for (auto& group : preparedPendingVariableGroups) {
-            const bool closed = group.Close(*this);
-            assert(closed);
-            (void)closed;
-        }
-        for (auto& group : acceptedPendingVariableGroups) {
-            const bool closed = group.Close(*this);
-            assert(closed);
-            (void)closed;
-        }
-        for (auto& source : pendingVariableLeafSources) {
-            assert(source.group == nullptr);
-            ReturnPendingVariableLeafSource(source);
-        }
-        for (auto& storage : actionPlayStorage) {
-            const bool cancelled = storage.initialSelectionBatch.Cancel();
-            assert(cancelled);
-            (void)cancelled;
-        }
-        for (auto& ordinary : pendingOrdinarySelections) {
-            const bool closed = ClosePendingOrdinarySelection(ordinary);
-            assert(closed);
-            (void)closed;
-        }
-        for (auto& original : originalPlayableLifetimeHolders) original.Release();
-        // Actual callback/worker join has completed. Return structural own
-        // factory outputs before their Source/Body receivers are shut down.
-        for (auto& proof : originalSingleOccurrenceCommitProofs) proof.Release();
-        compositeCompletionOwners.ReleaseOriginalPreparedLeafCommitProofsForQuiescentOwnerTeardown();
-        originalQueueSourcePreparationHolders.ForEachConstructed([](auto& original) { original.ReturnAfterJoinedTerm(); });
-        originalSinglePreparationHolders.ForEachConstructed([](auto& original) { original.ReturnAfterJoinedTerm(); });
-        for (auto& original : originalSingleOccurrenceBaselines) original.Release();
-        for (auto& original : originalSingleDecisionBaselines) original.Release();
-        // Actual callback/worker join permits own structural Return, never a
-        // fabricated leaf completion or a forced foreign Return.
-        for (auto& original : originalCompositeCompletionPreparations) original.original_.Release();
-        for (auto& original : originalOccurrencePreparations) original.original_.Release();
-        // Pool backing outlives the genuine conditional group-loan returns.
-        queueInstances.EndOriginalConditionalsForQuiescentOwnerTeardown();
-        if (originalQueueConditionalHolders.size() != 0)
-            for (std::uint32_t index = 0; index < originalQueueConditionalHolders.size(); ++index)
-                assert(queueInstances.OriginalConditionalOwnerEmpty(
-                    originalQueueConditionalHolders[index].baseline,
-                    originalQueueConditionalHolders[index].clock));
-        // These are storage baselines, not fabricated audio completion fences.
-        // Every external loan must have returned before the owning Engine dies.
-        for (std::size_t index = 0; index < originalQueueGroupHolders.size(); ++index)
-            originalQueueGroupHolders[index].Release();
-        for (auto& holder : originalQueueLifetimeHolders) holder.Release();
-        for (auto& holder : originalQueueBankHolders) {
-            holder.baseline.Release();
-            holder.reservation.Release();
-        }
-        // Join every offline/real-time worker before Source registry destruction.
-        // Disposed Source records can still have a physical installed Slot loan.
-        voices.ShutdownOriginalSourceBodiesAfterQuiescence();
-        variables.ShutdownReadCutsAfterQuiescence();
-        originalSourceSubmissions.ShutdownAfterQuiescence();
-        ReturnScheduleCohortSourceLoansAfterQuiescence();
-        mixer.FinishControlHeaderAckAfterQuiescence();
-        for (auto& resource : authoredStopResources) {
-            auto& range = resource.originalControlHeader;
-            if (range.State() == CommandQueue::OriginalRangeState::Published) {
-                const bool completed = commands.CompleteOriginalControlHeaderRange(
-                    range, CommandQueue::OriginalControlDisposition::QuiescedDiscard);
-                assert(completed);
-                (void)completed;
-            }
-            // Workers and deferred native ACK have already joined/returned.
-            // External origins must return before their owning Engine dies.
-            const bool released = resource.ReturnOriginalControlHeaderAfterDisposition();
-            assert(released);
-            (void)released;
-        }
-        // Joined Source/Body/control exit precedes our service storage Return.
-        for (auto& bank : queueProgramBanks) {
-            const bool returned = ReleaseQueueProgramMembers(bank);
-            assert(returned);
-            (void)returned;
-            bank.scheduleStorageLoan.Reset();
-        }
-        ReturnOriginalPlayableServiceStorageAfterQuiescence();
-        ShutdownOriginalPackIdentityLeasesAfterQuiescence();
-        // Executors borrow scratch tokens, whose sparse backing is destroyed first.
-        for (auto& storage : actionPlayStorage) storage.playableTreeExecutor.reset();
-    }
-
+    ~Engine();
 
     static OriginalDecisionLifetimePin* ResolveOriginalSingleDecisionBaseline(
         void* context, DecisionTable& table, DecisionToken token) noexcept {
@@ -3824,8 +3628,10 @@ public:
     bool PrepareQueueFutureBacking(std::uint32_t count, StableStoragePreparation* out) noexcept {
         return queueFutureRecords.PrepareBacking(count, UnavailableRows(queueFutureRecords, QueueFutureReusable), out);
     }
+#if defined(HARKEN_TEST_CORE_INJECTION)
     void (*voiceCommandBatchPublishHookForTest)(Engine&, void*) = nullptr;
     void* voiceCommandBatchPublishHookContextForTest = nullptr;
+#endif
     void (*immediateEntryAfterPublishHookForTest)(Engine&, void*) = nullptr;
     void* immediateEntryAfterPublishContextForTest = nullptr;
     GrowingRowStorage<EngineActionQueueReplacementScratch>
@@ -4199,7 +4005,9 @@ public:
     GrowingRowStorage<OriginalPendingVariableGroupHolder> acceptedPendingVariableGroups;
     bool pendingVariableGroupReplacementActive = false;
     bool deferRegisteredPendingVariableSelectionReplacementForTest = false;
+#if defined(HARKEN_TEST_CORE_INJECTION)
     bool deferPendingImmediateEntriesForTest = false;
+#endif
     GrowingRowStorage<OriginalPendingVariableLeafSource> pendingVariableLeafSources;
     std::uint32_t pendingVariableLeafSourceCount = 0;
     GrowingRowStorage<OriginalPendingVariableFutureSource> pendingVariableFutureSources;
@@ -4576,10 +4384,14 @@ public:
             ++runtimeFault.repeatCount;
         }
     }
+#if defined(HARKEN_TEST_CORE_INJECTION)
     bool forceActionPlayCommitFailureForTest = false;
+#endif
     bool forceImmediateLaneReservationFailureForTest = false;
     std::uint32_t forceImmediateLaneBindLeafFailureForTest = UINT32_MAX;
+#if defined(HARKEN_TEST_CORE_INJECTION)
     std::uint32_t forceImmediateQueueArmPublishFailureAtForTest = UINT32_MAX;
+#endif
     std::uint32_t forceImmediateQueuePostC0PublishFailureForTest = 0;
 #if defined(HARKEN_TEST_TIMELINE_CAPACITY_OVERRIDE)
     std::uint32_t forcePrivateVcRootPublicationFailureAtForTest = UINT32_MAX;
@@ -4598,25 +4410,33 @@ public:
     void* initialQueuePartialPublishAbortContextForTest = nullptr;
     void (*immediateLaneReservedHookForTest)(Engine&, void*) = nullptr;
     void* immediateLaneReservedContextForTest = nullptr;
+#if defined(HARKEN_TEST_CORE_INJECTION)
     bool forceActionPlayPostTransferCommitFailureForTest = false;
+#endif
     bool forceOrdinaryStartPostRemoveVerificationFailureForTest = false;
     bool holdOrdinaryDeferredPageCancellationForTest = false;
     bool forceRetainedPagePublicationPressureForTest = false;
+#if defined(HARKEN_TEST_CORE_INJECTION)
     std::uint32_t forceInitialQueueEntryTransferFailureAfterForTest = 0;
+#endif
     bool forceActionTimelineVoiceOwnerCommitFailureForTest = false;
     bool forceActionTimelineVoiceOwnerRollbackFailureForTest = false;
     void (*timelineVoicePreparedHookForTest)(Engine&, const EnginePreparedTimelineVoiceStart&, void*) = nullptr;
     void (*servicePartitionProvedHookForTest)(Engine&, EngineActionPlayScratch&, void*) = nullptr;
     void* servicePartitionProvedContextForTest = nullptr;
+#if defined(HARKEN_TEST_CORE_INJECTION)
     void (*privateInitialVcLaneTransferHookForTest)(Engine&, EngineActionPlayScratch&,
         std::uint32_t, void*) = nullptr;
     void* privateInitialVcLaneTransferContextForTest = nullptr;
+#endif
     void (*privateInitialVcPageTransferHookForTest)(Engine&, EngineActionPlayScratch&,
         std::uint32_t, void*) = nullptr;
     void* privateInitialVcPageTransferContextForTest = nullptr;
+#if defined(HARKEN_TEST_CORE_INJECTION)
     void (*privateInitialVcPageBatchHookForTest)(Engine&, EngineActionPlayScratch&,
         std::uint32_t, void*) = nullptr;
     void* privateInitialVcPageBatchContextForTest = nullptr;
+#endif
     void* timelineVoicePreparedContextForTest = nullptr;
     bool forceTimelineVoiceCommitRollbackForTest = false;
     bool forceTimelineVoiceCommitRollbackUnbindFailureForTest = false;
@@ -4635,11 +4455,13 @@ public:
     bool forceActionVariableControlDeferredRetryResetFailureOnceForTest = false;
     std::uint32_t actionFinalOwnerCommitFailureSkipForTest = 0;
     std::uint32_t actionTimelineVoiceOwnerRollbackAttemptsForTest = 0;
+#if defined(HARKEN_TEST_CORE_INJECTION)
     std::uint32_t actionQueueInstanceOwnerCancelAttemptsForTest = 0;
     bool forceDirectPlayablePostFailureForTest = false;
     bool forcePreparedScheduleAllocationFailureForTest = false;
     std::int32_t nativeBackingAllocationFailureCountdownForTest = -1;
     std::uint64_t nativeBackingAllocationCountForTest = 0;
+#endif
     bool forceContainerLoopPostFailureForTest = false;
     void (*queueArrivalCancelObservationHookForTest)(Engine&, TimelineArmToken) = nullptr;
     void (*armGroupTombstoneObservationHookForTest)(
@@ -4818,38 +4640,7 @@ public:
     // writer. Logic thread only.
     SnapshotPayload lastSnapshotPayload;
 
-    // Logic-side mirror of the effect type installed in each voice slot,
-    // indexed [voice slot index][chain slot]. Reset for a slot at raw voice start,
-    // written at Vn_SetVoiceEffect / cleared at Vn_ClearVoiceEffect, and read
-    // at Vn_SetVoiceEffectParam so the value range is validated against the
-    // installed type. A stale voice handle is gated by generation before this
-    // is consulted, and reuse resets the entry, so no generational field is
-    // needed here. Logic thread only.
-    StableRowStorage<std::array<std::uint32_t, kMaxFxSlotsPerVoice>>
-        effectSlotTypes;
-    StableRowStorage<std::array<EffectInstanceRef, kMaxFxSlotsPerVoice>>
-        voiceEffectInstanceRefs;
-
-    // One voice slot's committed effect parameters and bypass. The installed
-    // type lives in effectSlotTypes; the values here complete the picture so
-    // audibility parking can reconstruct a voice's effect chain on return.
-    struct VoiceEffectSlotConfig {
-        bool bypass = false;
-        std::array<float, kMaxEffectParamCount> params{};
-    };
-    // Logic-side mirror of each voice slot's effect parameters/bypass, indexed
-    // [voice slot index][chain slot]. Reset for a slot at each start, written at
-    // Vn_SetVoiceEffect / Vn_SetVoiceEffectParam / Vn_SetVoiceEffectBypass, and
-    // captured at park. Logic thread only.
-    StableRowStorage<std::array<VoiceEffectSlotConfig, kMaxFxSlotsPerVoice>>
-        effectSlotConfig;
-
-    // Logic-side mirror of each render slot's voice sends, indexed [voice slot
-    // index][send slot]. Reset for a slot at each start, written at
-    // Vn_SetVoiceSend / Vn_ClearVoiceSend / Vn_SetVoiceSendLevel, captured at
-    // park, and staged for a pending start. Logic thread only.
-    StableRowStorage<VoiceSendConfigs>
-        voiceSendConfig;
+    VoiceControlMirror voiceMirror{ledger};
     VoicePool::SlotStorageRegistration logicVoiceStorageRegistration;
 
     bool PrepareRetainedProfileKeyStorage(std::size_t live, std::size_t retained) noexcept {
@@ -4873,12 +4664,7 @@ public:
             !params.PrepareVoiceStorage(count) || !spatial.PrepareVoiceStorage(count) ||
             !voiceOriginPlayable.ConstructThrough(count) || !voicePlayFacts.ConstructThrough(count) ||
             !playbackPaths.ConstructThrough(count) || !timelineVoiceInstallIdentities.ConstructThrough(count) ||
-            !voiceEffectInstanceRefs.ConstructThrough(count) || !effectSlotConfig.ConstructThrough(count) ||
-            !voiceSendConfig.ConstructThrough(count)) return false;
-        const auto previous = effectSlotTypes.size();
-        if (!effectSlotTypes.ConstructThrough(count)) return false;
-        for (auto index = previous; index < effectSlotTypes.size(); ++index)
-            effectSlotTypes[index].fill(kEffectTypeNone);
+            !voiceMirror.Prepare(count)) return false;
         return true;
     }
 
@@ -4891,28 +4677,7 @@ public:
             throw std::length_error("Bus Send generation exhausted");
         return nextBusSendGeneration++;
     }
-    std::vector<VnPackHandle> busOwnerCookies;
-    struct TopologyRetirementV1 {
-        std::uint32_t index = UINT32_MAX;
-        std::uint32_t generation = 0;
-        std::uint64_t revision = 0;
-        std::uint64_t ownerId = 0;
-        VnPackHandle cookie = 0;
-    };
-    std::vector<TopologyRetirementV1> busRetirements;
-    bool PrepareBusRetirements(std::size_t additions) noexcept {
-        if (additions > busRetirements.max_size() - busRetirements.size()) return false;
-        try { busRetirements.reserve(busRetirements.size() + additions); return true; }
-        catch (...) { harken::detail::RecordCurrentLogicAllocFailure(harken::detail::LogicAllocSite::EngineStorage); return false; }
-    }
-    const TopologyRetirementV1* BusRetirement(std::uint32_t bus) const noexcept {
-        const auto it = std::find_if(busRetirements.begin(), busRetirements.end(),
-            [bus](const auto& row) { return row.index == bus; });
-        return it == busRetirements.end() ? nullptr : &*it;
-    }
-    std::vector<std::uint64_t> busTopologyOwnerIds;
-    std::vector<BusTopologyOwnerRecord> busTopologyOwners;
-    std::vector<PreviewMasterHolderV1> previewMasterHolders;
+    BusControl busControl{buses, effectParamTargets};
 
     struct CurrentWorldBusAdmissionRowV1 {
         WorldGeneration generation = 0;
@@ -4962,12 +4727,6 @@ public:
     // Logic-owned settings survive sleep. Effect parameters remain in the
     // target store; bypass bits also survive an empty slot for later installs.
     BusFilterSettings busFilterSettings;
-    static std::uint32_t ReadBusEffectRevision(const void* context, BusSlotRef bus,
-        std::uint32_t slot, std::uint32_t type) noexcept {
-        return static_cast<const Engine*>(context)->effectParamTargets.InstalledSlotRevision(
-            EffectParamTargetStore::Scope::Bus, bus.index, bus.generation, slot, type);
-    }
-    BusEffectSettings busEffects;
     std::vector<std::uint8_t> busVolumePublished;
 
     // Prepares an unpublished cold row. The caller must cancel or transfer
@@ -4981,21 +4740,8 @@ public:
     const BusTree::LogicEffectReferences& BusEffectRefs(std::uint32_t bus) const noexcept {
         return buses.LogicEffects(buses.RefAt(bus));
     }
-    void SetBusEffectRefs(std::uint32_t bus, const BusTree::LogicEffectReferences& refs) noexcept {
-        buses.SetLogicEffects(buses.RefAt(bus), refs);
-    }
-    void SetBusEffectRef(std::uint32_t bus, std::uint32_t slot, EffectInstanceRef ref) noexcept {
-        auto refs = BusEffectRefs(bus);
-        refs[slot] = ref;
-        SetBusEffectRefs(bus, refs);
-    }
-    std::vector<std::uint8_t> busEffectSlotBypass;
     bool BusEffectBypass(std::uint32_t bus, std::uint32_t slot) const noexcept {
-        return (busEffectSlotBypass[bus] & (1u << slot)) != 0;
-    }
-    void SetBusEffectBypass(std::uint32_t bus, std::uint32_t slot, bool value) noexcept {
-        const auto mask = static_cast<std::uint8_t>(1u << slot);
-        busEffectSlotBypass[bus] = value ? busEffectSlotBypass[bus] | mask : busEffectSlotBypass[bus] & ~mask;
+        return busControl.Bypass(bus, slot);
     }
     std::vector<std::uint32_t> busFaderAfterSlots;
 
@@ -5021,7 +4767,6 @@ public:
     std::uint64_t noSendCount = 0;
     std::uint64_t busSendActive = 0;   // active bus->bus edges
     std::uint64_t nextVoiceSendIncarnation = 1;
-    std::uint64_t voiceSendActive = 0; // active voice->bus send slots
     std::uint64_t sendSlotHighWater = 0;
     std::uint64_t acceptedBusTopologyRevision = 0;
     VnResult lastTopologyRefusalResult = VN_OK;
@@ -5079,7 +4824,7 @@ bool ProvePrivateInitialVcPageTransferForTests(Engine&, EngineActionPlayScratch&
 bool ProvePrivateInitialVcPageBatchTransferForTests(Engine&, EngineActionPlayScratch&) noexcept;
 bool CommitPreparedVariableControlOwnerForTests(
     EngineActionPlayScratch::PreparedVariableControlOwnerContext* context) noexcept;
-#if !defined(HARKEN_RT_QUALIFICATION)
+#if defined(HARKEN_TEST_CORE_INJECTION)
 // Internal construction-only limits; zero restores the resolved default.
 // Tests can reduce either bound before Init without mutating a live config.
 void SetPlayableCapacitiesForTests(std::uint32_t playable, std::uint32_t modes) noexcept;

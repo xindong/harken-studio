@@ -12,6 +12,7 @@
 #include "harken/core/DecisionTable.h"
 #include "harken/core/ResamplerAdvance.h"
 #include "harken/render/BuiltinEffects.h"
+#include "harken/render/PreparedEffectParam.h"
 #include "harken/render/VoiceTimelineEligibility.h"
 #include "harken/dsp/GainRamp.h"
 
@@ -143,12 +144,15 @@ void VoicePool::BindHighRatioBacking(std::uint32_t slot) noexcept {
 #if HARKEN_ENGINE_DEV
 void VoicePool::BindMonitorPreChainBacking(std::uint32_t slot) noexcept {
     auto& render = m_slots[slot].render;
-    // A capture started after the voice binds these stable pointers on its first monitored block.
-    for (std::uint32_t ch = 0; ch < kMaxChannels; ++ch) {
-        render.monitorPreChain[ch] = ch < render.pcm.channelCount
-            ? m_monitorPreChainStorage[ch].TryAt(slot * m_monitorStride)
-            : nullptr;
+    // Failed admission can leave individual backing rows allocated. Only the
+    // published group may be bound to a new voice or a previously claimed job.
+    if (render.monitorPreChain[0] || !m_monitorPreChainPrepared.load(std::memory_order_acquire)) return;
+    float* planes[kMaxChannels]{};
+    for (std::uint32_t ch = 0; ch < render.pcm.channelCount; ++ch) {
+        planes[ch] = m_monitorPreChainStorage[ch].TryAt(slot * m_monitorStride);
+        if (!planes[ch]) return;
     }
+    std::copy_n(planes, kMaxChannels, render.monitorPreChain);
 }
 #endif
 
@@ -5679,32 +5683,9 @@ void VoicePool::ApplySetVoiceEffectParam(VnVoiceHandle handle,
     if (fx.process == nullptr) {
         return; // empty slot: nothing to parameterize
     }
-    if (effectType == VN_EFFECT_THREE_BAND_TONE) {
-        QueueVoiceTailSuffixRearm(render, slot);
-        ToneApplyPreparedParam(fx.state, paramIndex, value, coeffs,
-                               tailFrames);
-    } else if (effectType == VN_EFFECT_FEEDBACK_DELAY) {
-        QueueVoiceTailSuffixRearm(render, slot);
-        DelayApplyPreparedParam(fx.state, paramIndex, value,
-                                transitionFrames);
-    } else if (effectType == VN_EFFECT_GAIN) {
-        QueueVoiceTailSuffixRearm(render, slot);
-        GainApplyPreparedParam(fx.state, coeffs.b0, transitionFrames);
-    } else if (effectType == VN_EFFECT_LIMITER) {
-        QueueVoiceTailSuffixRearm(render, slot);
-        LimiterRequestPreparedParam(fx.state, paramIndex, coeffs.b0,
-                                    transitionFrames);
-    } else if (effectType == VN_EFFECT_COMPRESSOR) {
-        // Compressor vectors require their dedicated nine-float transport.
-        // A generic command is incomplete and therefore fails closed.
-        return;
-    } else {
-        if (fx.setParam == nullptr) {
-            return;
-        }
-        QueueVoiceTailSuffixRearm(render, slot);
-        fx.setParam(fx.state, paramIndex, value);
-    }
+    ApplyPreparedEffectParam(
+        fx, effectType, paramIndex, value, coeffs, tailFrames, transitionFrames,
+        [&render, slot] { QueueVoiceTailSuffixRearm(render, slot); });
 }
 
 void VoicePool::ApplySetVoiceCompressorParameters(
@@ -5729,9 +5710,7 @@ void VoicePool::ApplySetVoiceCompressorParameters(
         return;
     }
     QueueVoiceTailSuffixRearm(render, slot);
-    CompressorRequestPreparedParameters(
-        static_cast<CompressorState*>(fx.state), prepared,
-        transitionFrames);
+    ApplyPreparedEffectParam(fx, prepared, transitionFrames);
 }
 
 void VoicePool::ApplyBusTombstones(const std::uint8_t* alive,
@@ -6310,8 +6289,7 @@ VoicePool::RenderAllResult VoicePool::RenderAll(
             slot.render.monitorRenderSlot = i;
             slot.render.monitorRenderGeneration =
                 slot.generation.load(std::memory_order_relaxed);
-            if (!slot.render.monitorPreChain[0] && m_monitorPreChainPrepared.load(std::memory_order_acquire))
-                BindMonitorPreChainBacking(i);
+            BindMonitorPreChainBacking(i);
             slot.render.monitorPreChainFrames = 0;
 #endif
             slot.render.dynamicVoiceTapActive =
@@ -6376,8 +6354,6 @@ VoicePool::RenderAllResult VoicePool::RenderAll(
             slot.render.monitorRenderSlot = i;
             slot.render.monitorRenderGeneration =
                 slot.generation.load(std::memory_order_relaxed);
-            if (!slot.render.monitorPreChain[0] && m_monitorPreChainPrepared.load(std::memory_order_acquire))
-                BindMonitorPreChainBacking(i);
             slot.render.monitorPreChainFrames = 0;
 #endif
             slot.render.dynamicVoiceTapActive =
@@ -6592,6 +6568,8 @@ void VoicePool::RunCascadeJob(std::uint32_t jobIndex) {
     }
     if (ctx.cascade.runnable) {
 #if HARKEN_ENGINE_DEV
+        // Capture may have been admitted after dispatch while this job was held.
+        BindMonitorPreChainBacking(m_jobSlots[jobIndex]);
         ctx.monitorRenderSlot = m_jobSlots[jobIndex];
         ctx.monitorRenderGeneration = m_jobGenerations[jobIndex];
 #endif

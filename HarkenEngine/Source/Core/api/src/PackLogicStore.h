@@ -386,13 +386,14 @@ struct Engine;
 bool PeekPackHeader(const char* utf8Path, std::uint32_t* outVersion,
                     std::uint32_t* outHeaderBytes);
 
-// The section-19.4 staged, all-or-nothing v2 load: parse -> closure ->
+// Read a compatibility file and dispatch to immediate media registration
+// or the section-19.4 staged, all-or-nothing v2 load: parse -> closure ->
 // id conflicts -> every capacity (pools, variable table, topology-plan
 // slot, command-queue admission) -> apply. Every failure mode is
 // exhausted before the first mutation; the apply path cannot refuse for
 // business reasons. Logic thread only.
-VnResult LoadPackV2(Engine& engine, const char* utf8Path,
-                    VnPackHandle* outHandle);
+VnResult LoadPackFile(Engine& engine, const char* utf8Path,
+                      VnPackHandle* outHandle);
 
 // The v2 unload: refused on resident packs (dedicated readable
 // refusal) and on providers with loaded consumers (VN_IN_USE, consumer

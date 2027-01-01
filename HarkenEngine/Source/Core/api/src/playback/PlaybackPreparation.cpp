@@ -146,9 +146,11 @@ bool CancelPreparedQueueInstanceOwner(void* opaque) noexcept {
         (!CancelPreparedActionResourceOwner(context->resources) ||
          !CancelPreparedQueueCompletionBindings(*context->engine, *context->resources->scratch))) return false;
     if (context->committed) {
+#if defined(HARKEN_TEST_CORE_INJECTION)
         if (context->cancelAttemptsForTest != nullptr) {
             ++*context->cancelAttemptsForTest;
         }
+#endif
         const bool released = context->output != nullptr &&
                               context->output->Valid() &&
                               (context->engine != nullptr

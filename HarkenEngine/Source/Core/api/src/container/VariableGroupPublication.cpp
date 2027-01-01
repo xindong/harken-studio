@@ -34,6 +34,7 @@
 #include <array>
 #include <cassert>
 #include <cstddef>
+#include <span>
 #include <utility>
 
 using namespace harken_api;
@@ -1905,7 +1906,10 @@ bool Engine::TransferPendingVariableGroupReplacementPublication(EngineActionPlay
     const bool ledgerTransferred = treeTransferred && child.storage.ownerLedger.Transfer(child.storage.generation);
     assert(treeTransferred && ledgerTransferred);
     if (!ledgerTransferred) { RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE); return false; }
-    CommitNativeBackingTransferEnd(child, nativeTransfer);
+    if (!CommitNativeBackingTransferEnd(child, nativeTransfer)) {
+        RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
+        return false;
+    }
     TransferFrontierQueueCurrentResponsibilities(*this, child);
     for (std::uint32_t index = 0; index < child.pendingVariableReplacementQueueLaneCount; ++index) {
         const auto& owned = child.pendingVariableReplacementQueueLanes[index];
@@ -2174,55 +2178,101 @@ bool Engine::TransferPendingVariableGroupReplacementPublication(EngineActionPlay
     return true;
 }
 
+namespace {
+
+// Both paths have already checked their own placement and command
+// ownership. A command consumer may install every source as soon as the
+// head moves, even before the lane makes the first start visible.
+template<class Transfer>
+bool PublishPreparedVariableGroups(Engine& engine, EngineImmediateEntryAttempt& attempt,
+    PrivateImmediateLanePlacementProof& placement, std::span<EngineActionPlayScratch* const> children,
+    CommandQueue::BatchReservation& reservation, std::uint32_t commandCount, bool& reserved,
+    Transfer transfer) noexcept {
+    const auto first = std::find_if(children.begin(), children.end(), [](const auto* child) { return child != nullptr; });
+    if (first == children.end() ||
+        !engine.immediateActionLane.PinGroups(attempt.lane, engine.timelinePool, engine.decisions,
+            engine.config.maxScheduleGroupHeadersPerPage) ||
+        !engine.immediateActionLane.PinArms(attempt.lane, engine.timelineArms)) return false;
+#if defined(HARKEN_TEST_CORE_INJECTION)
+    if (engine.privateInitialVcLaneTransferHookForTest != nullptr)
+        engine.privateInitialVcLaneTransferHookForTest(engine, **first, 6, engine.privateInitialVcLaneTransferContextForTest);
+#endif
+    placement.Release();
+    PendingPrivateVcRootPublicationProof publication(engine);
+    PendingSelectionCensusPublication selection(engine, attempt);
+    if (!ProvePendingVariableReplacementPublication(engine, attempt, children.data(),
+            static_cast<std::uint32_t>(children.size()), publication) || !selection.Prepare()) return false;
+
+    // Queue activations follow their owning child. Stopped producers do
+    // not own a child or an activation in this publication.
+    std::uint32_t activation = 0;
+    for (std::size_t index = 0; index < children.size(); ++index) {
+        auto* child = children[index];
+        if (child == nullptr) continue;
+        if (!transfer(index, *child, engine.initialRootActivationPublicationProofs[activation], publication.groups)) {
+            if (attempt.privateVcProducerCount != 0) engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
+            return false;
+        }
+        activation += 1u + child->pendingVariableReplacementQueueLaneCount;
+    }
+    assert(activation == publication.activationCount);
+    ApplyPendingPrivateVcRootGroupPublication(publication);
+    if (commandCount != 0)
+        PublishVoiceCommandBatch(engine, &reservation, {engine.actionPlayCommandScratch.data(), commandCount});
+    reserved = false;
+#if defined(HARKEN_TEST_CORE_INJECTION)
+    if (engine.privateInitialVcLaneTransferHookForTest != nullptr)
+        engine.privateInitialVcLaneTransferHookForTest(engine, **first, 7, engine.privateInitialVcLaneTransferContextForTest);
+#endif
+    ApplyPendingPrivateVcRootLanePublication(publication);
+    attempt.producerAbortFullyPrivate = false;
+    attempt.producerAbortPartialArmPublished = false;
+    if (!selection.Apply()) {
+        engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
+        return false;
+    }
+    PublishMonitorPendingCensusSelections(engine, attempt);
+    return true;
+}
+
+void ReleasePublishedVariableChild(EngineActionPlayScratch& child) noexcept {
+    std::fill(child.pendingVariableReplacementGroups.begin(), child.pendingVariableReplacementGroups.end(),
+        ScheduleGroupSliceIdentity{});
+    for (auto& side : child.pendingVariableReplacementSideLifetimes) side.Release();
+    child.storage.phase = EngineFrontierAttemptPhase::Free;
+}
+
+void FinishVariablePlacement(EngineImmediateEntryAttempt& attempt, std::uint64_t quantum,
+    std::uint32_t events) noexcept {
+    attempt.entryQuantum = quantum;
+    attempt.entryEventCount = events;
+    attempt.producerSlot = UINT32_MAX;
+    attempt.producerGeneration = 0;
+    ClearPrivateImmediateVcProducerChain(attempt);
+}
+
+} // namespace
+
 bool Engine::PublishPendingVariableGroupReplacement(EngineActionPlayScratch& producer,
     EngineImmediateEntryAttempt& attempt, PrivateImmediateLanePlacementProof& placement) noexcept {
     if (attempt.privateVcProducerCount != 0 ||
         !PreparePendingVariableGroupInstallationPublication(producer, attempt, placement)) return false;
     auto& group = *OriginalPendingVariableGroupForReprepare(producer, attempt);
     auto& child = *FindFrontierAttempt(*this, group.reprepare_.replacementChildren);
-    const auto descriptor = child.frontierDescriptor;
-    const auto anchor = descriptor.order.executeFrame;
+    const auto anchor = child.frontierDescriptor.order.executeFrame;
+    const auto events = child.frontierDescriptor.expectedEntryEventCount;
     auto& row = *producer.row;
-    if (!immediateActionLane.PinGroups(attempt.lane, timelinePool, decisions, config.maxScheduleGroupHeadersPerPage) ||
-        !immediateActionLane.PinArms(attempt.lane, timelineArms)) return false;
-    if (privateInitialVcLaneTransferHookForTest != nullptr)
-        privateInitialVcLaneTransferHookForTest(*this, child, 6, privateInitialVcLaneTransferContextForTest);
-    placement.Release();
-    PendingPrivateVcRootPublicationProof publication(*this);
-    auto* preparedChild = &child;
-    PendingSelectionCensusPublication selection(*this, attempt);
-    if (!ProvePendingVariableReplacementPublication(*this, attempt, &preparedChild, 1, publication) ||
-        !selection.Prepare() ||
-        !TransferPendingVariableGroupReplacementPublication(producer, child, group, attempt,
-            initialRootActivationPublicationProofs[0], publication.groups)) return false;
-    // Installation can consume the Head immediately; its grouped lease must already be Ready.
-    ApplyPendingPrivateVcRootGroupPublication(publication);
-    attempt.producerSlot = UINT32_MAX;
-    attempt.producerGeneration = 0;
-    ClearPrivateImmediateVcProducerChain(attempt);
-    if (child.pendingVariableReplacementCommandCount != 0)
-        PublishVoiceCommandBatch(*this, &child.directCommandReservation,
-            {actionPlayCommandScratch.data(), child.pendingVariableReplacementCommandCount});
-    child.directCommandsReserved = false;
-    group.reprepare_.replacementChildren = {};
-    if (privateInitialVcLaneTransferHookForTest != nullptr)
-        privateInitialVcLaneTransferHookForTest(*this, child, 7, privateInitialVcLaneTransferContextForTest);
-    ApplyPendingPrivateVcRootLanePublication(publication);
-    attempt.producerAbortFullyPrivate = false;
-    attempt.producerAbortPartialArmPublished = false;
-    if (!selection.Apply()) { RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE); return false; }
-    PublishMonitorPendingCensusSelections(*this, attempt);
+    EngineActionPlayScratch* children[] = {&child};
+    if (!PublishPreparedVariableGroups(*this, attempt, placement, children, child.directCommandReservation,
+            child.pendingVariableReplacementCommandCount, child.directCommandsReserved,
+            [&](std::size_t, auto& prepared, const auto& activation, const auto& groups) noexcept {
+                return TransferPendingVariableGroupReplacementPublication(producer, prepared, group, attempt,
+                    activation, groups);
+            })) return false;
     PublishMonitorPendingInitialSelections(*this, producer);
-    // Original group registrations remain in the engine until ordinary retirement.
-    std::fill(child.pendingVariableReplacementGroups.begin(), child.pendingVariableReplacementGroups.end(),
-        ScheduleGroupSliceIdentity{});
-    for (auto& side : child.pendingVariableReplacementSideLifetimes) side.Release();
-    child.storage.phase = EngineFrontierAttemptPhase::Free;
-    attempt.entryQuantum = anchor / config.blockFrames;
-    attempt.entryEventCount = descriptor.expectedEntryEventCount;
-    attempt.producerSlot = UINT32_MAX;
-    attempt.producerGeneration = 0;
-    ClearPrivateImmediateVcProducerChain(attempt);
+    group.reprepare_.replacementChildren = {};
+    ReleasePublishedVariableChild(child);
+    FinishVariablePlacement(attempt, anchor / config.blockFrames, events);
     producer.storage.phase = ClosePendingVariableGroupsForAttempt(producer.storage)
         ? EngineFrontierAttemptPhase::Free : EngineFrontierAttemptPhase::PublishedGroupReclaim;
     RebasePendingImmediateStopIntents(*this, row);
@@ -2302,45 +2352,15 @@ bool Engine::PublishRegisteredPendingVariableCohortReplacement(EngineImmediateEn
             !timelinePool.IsOriginalQueueFutureGroupRegistrationFor(
                 originalQueueGroupHolders[identity.committedRow], identity, attempt.root)) return false;
     }
-    if (!immediateActionLane.PinGroups(attempt.lane, timelinePool, decisions, config.maxScheduleGroupHeadersPerPage) ||
-        !immediateActionLane.PinArms(attempt.lane, timelineArms)) return false;
-
-    auto* firstChild = *std::find_if(children.begin(), children.begin() + count,
-        [](const auto* child) { return child != nullptr; });
-    if (privateInitialVcLaneTransferHookForTest != nullptr)
-        privateInitialVcLaneTransferHookForTest(*this, *firstChild, 6, privateInitialVcLaneTransferContextForTest);
-    placement.Release();
-    PendingPrivateVcRootPublicationProof publication(*this);
-    if (!ProvePendingVariableReplacementPublication(*this, attempt, children.data(), count, publication)) return false;
-    PendingSelectionCensusPublication selection(*this, attempt);
-    if (!selection.Prepare()) return false;
-    // Preflight has proved every transfer. This uninterrupted section cannot use private rollback.
-    std::uint32_t activationIndex = 0;
-    for (std::uint32_t index = 0; index < count; ++index) {
-        if (children[index] != nullptr) {
-            if (!TransferPendingVariableGroupReplacementPublication(*producers[index], *children[index], *groups[index], attempt,
-                    initialRootActivationPublicationProofs[activationIndex++], publication.groups)) {
-                RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
-                return false;
-            }
-            activationIndex += children[index]->pendingVariableReplacementQueueLaneCount;
-        }
-    }
-    ApplyPendingPrivateVcRootGroupPublication(publication);
-    if (root.replacementCommandCount != 0)
-        PublishVoiceCommandBatch(*this, &root.replacementCommandReservation,
-            {actionPlayCommandScratch.data(), root.replacementCommandCount});
-    root.replacementCommandsReserved = false;
+    if (!PublishPreparedVariableGroups(*this, attempt, placement, {children.data(), count},
+            root.replacementCommandReservation, root.replacementCommandCount, root.replacementCommandsReserved,
+            [&](std::size_t index, auto& child, const auto& activation, const auto& laneGroups) noexcept {
+                return TransferPendingVariableGroupReplacementPublication(*producers[index], child, *groups[index],
+                    attempt, activation, laneGroups);
+            })) return false;
     root.replacementCommandCount = 0;
     root.replacementLane = {};
     root.replacementDemand = {};
-    if (privateInitialVcLaneTransferHookForTest != nullptr)
-        privateInitialVcLaneTransferHookForTest(*this, *firstChild, 7, privateInitialVcLaneTransferContextForTest);
-    ApplyPendingPrivateVcRootLanePublication(publication);
-    attempt.producerAbortFullyPrivate = false;
-    attempt.producerAbortPartialArmPublished = false;
-    if (!selection.Apply()) { RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE); return false; }
-    PublishMonitorPendingCensusSelections(*this, attempt);
     for (std::uint32_t index = 0; index < count; ++index)
         PublishMonitorPendingInitialSelections(*this, *producers[index]);
     // Head publication transfers all children. Original holders close through ordinary reclaim, head last.
@@ -2349,18 +2369,11 @@ bool Engine::PublishRegisteredPendingVariableCohortReplacement(EngineImmediateEn
         issued.replacementChildren = {};
         issued.cohortPhase = Initial::CohortPhase::Closing;
         if (auto* child = children[index]) {
-            std::fill(child->pendingVariableReplacementGroups.begin(), child->pendingVariableReplacementGroups.end(),
-                ScheduleGroupSliceIdentity{});
-            for (auto& side : child->pendingVariableReplacementSideLifetimes) side.Release();
-            child->storage.phase = EngineFrontierAttemptPhase::Free;
+            ReleasePublishedVariableChild(*child);
             RebasePendingImmediateStopIntents(*this, *producers[index]->row);
         }
     }
-    attempt.entryQuantum = anchor / config.blockFrames;
-    attempt.entryEventCount = eventCount;
-    attempt.producerSlot = UINT32_MAX;
-    attempt.producerGeneration = 0;
-    ClearPrivateImmediateVcProducerChain(attempt);
+    FinishVariablePlacement(attempt, anchor / config.blockFrames, eventCount);
     for (std::uint32_t index = 0; index < count; ++index)
         producers[index]->storage.phase = ClosePendingVariableGroupsForAttempt(producers[index]->storage)
             ? EngineFrontierAttemptPhase::Free : EngineFrontierAttemptPhase::PublishedGroupReclaim;

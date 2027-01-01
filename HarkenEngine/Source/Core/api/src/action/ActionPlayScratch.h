@@ -560,7 +560,9 @@ public:
         QueueInstanceTable* table = nullptr;
         PreparedQueueInstanceV1* prepared = nullptr;
         QueueInstanceToken* output = nullptr;
+#if defined(HARKEN_TEST_CORE_INJECTION)
         std::uint32_t* cancelAttemptsForTest = nullptr;
+#endif
         bool committed = false;
         Engine* engine = nullptr;
         EnginePlayableServiceRow* service = nullptr;

@@ -523,7 +523,8 @@ bool IsPublishedIndependentQueueEntry(harken::Engine& engine,
 }
 
 bool CaptureNativeQueueInitialPublication(harken::Engine& engine,
-    harken::EnginePlayableServiceRow& row, QueueSignalEntryPublication* out) noexcept {
+    harken::EnginePlayableServiceRow& row, QueueSignalEntryPublication* out,
+    bool* waitingOnSignal = nullptr) noexcept {
     if (out == nullptr || !row.queueMode || !row.queueInstance.Valid() || !row.InvocationValid() ||
         !row.frontierLifetimeEntry.Valid() || !row.frontierLifetimePin.Valid() ||
         row.frontierLifetimePin.Owner() != &engine.decisions ||
@@ -609,6 +610,15 @@ bool CaptureNativeQueueInitialPublication(harken::Engine& engine,
             !(signal.frontier->entry == dependency.entry) || !(signal.frontier->primary == dependency.primary) ||
             !(signal.frontier->operation.group == dependency.member) ||
             !(signal.frontier->operation.order < descriptor.order)) return false;
+        // A nested Queue can share the signal's page without a read of its own.
+        // Its prerequisite must reach audio to enter SourceWait.
+        if (waitingOnSignal && dependency.kind == harken::FrontierEntryPrerequisiteKind::QueueSignal &&
+            dependency.appliedSignal == nullptr && !descriptor.initialVariables.Valid() &&
+            !descriptor.initialMediaWaitAllowed && original->State() == harken::FrontierReceiptState::Pending &&
+            original->Descriptor().order.executeFrame == descriptor.order.executeFrame &&
+            original->Descriptor().initialVariables.Valid())
+            *waitingOnSignal = engine.variables.FrontierEntrySourcesStatus(original->Descriptor()) ==
+                harken::VariableReadCutStatus::Waiting;
     }
     if (independentInitial && (primary.frontier->prerequisite.Valid() ||
         primary.frontier->appliedPrerequisite != nullptr)) return false;
@@ -667,7 +677,7 @@ bool CaptureNativeQueueInitialPublication(harken::Engine& engine,
 
 bool InspectQueueSignalEntryArms(harken::Engine& engine,
     const QueueSignalEntryPublication& entry, std::uint64_t observed,
-    bool* ready, bool* published, bool* pendingPage) noexcept {
+    bool* ready, bool* published, bool* pendingPage, bool waitingOnSignal = false) noexcept {
     const auto& descriptor = entry.activation->Descriptor();
     const auto& group = entry.group;
     if (engine.config.blockFrames == 0 ||
@@ -676,9 +686,9 @@ bool InspectQueueSignalEntryArms(harken::Engine& engine,
     const bool sourceWaiting = entry.activation->SourceWaitSequence(descriptor.entry, observed) != 0;
     *ready = true;
     *published = true;
-    *pendingPage = (descriptor.initialVariables.Valid() || descriptor.initialMediaWaitAllowed) &&
-        engine.variables.FrontierEntrySourcesStatus(descriptor) != harken::VariableReadCutStatus::Failed &&
-        (observed <= quantum || sourceWaiting);
+    const bool ownSource = (descriptor.initialVariables.Valid() || descriptor.initialMediaWaitAllowed) &&
+        engine.variables.FrontierEntrySourcesStatus(descriptor) != harken::VariableReadCutStatus::Failed;
+    *pendingPage = (ownSource || waitingOnSignal) && (observed <= quantum || sourceWaiting);
     std::uint32_t acknowledged = 0;
     for (std::uint32_t index = 0; index < group.memberCount; ++index) {
         const auto token = group.members[index];
@@ -718,7 +728,7 @@ bool InspectQueueSignalEntryArms(harken::Engine& engine,
         const auto use = engine.voices.TimelineVariableSourceRead(token.renderSlot, token.renderGeneration);
         if (use.Valid() && engine.variables.TimelineReadUseSourcesStatus(use, render) ==
                 harken::VariableReadCutStatus::Failed) return false;
-        const bool originalMedia = descriptor.initialMediaWaitAllowed &&
+        const bool originalMedia = (descriptor.initialMediaWaitAllowed || waitingOnSignal) &&
             arm->startFrame == descriptor.order.executeFrame &&
             engine.originalSourceSubmissions.Find(token) == arm->originalSourceSubmission &&
             engine.originalSourceSubmissions.OriginalVoiceStillCurrent(token);
@@ -815,12 +825,13 @@ bool QueueSignalArmMayPublishPending(harken::Engine& engine,
     auto* row = engine.ResolvePlayableService({owner.serviceSlot, owner.serviceGeneration}, owner.child, owner.childEpoch);
     QueueSignalEntryPublication entry{};
     bool ready = false, published = false, pendingPage = false;
+    bool waitingOnSignal = false;
     return row != nullptr && (binding->queueSignal.Valid()
             ? CaptureQueueSignalEntryPublication(engine, *row, &entry)
-            : CaptureNativeQueueInitialPublication(engine, *row, &entry)) &&
+            : CaptureNativeQueueInitialPublication(engine, *row, &entry, &waitingOnSignal)) &&
         entry.group.frontier == binding && arm->memberIndex < entry.group.memberCount &&
         harken::Engine::SameOriginalSingleArm(entry.group.members[arm->memberIndex], token) &&
-        InspectQueueSignalEntryArms(engine, entry, observed, &ready, &published, &pendingPage) && pendingPage;
+        InspectQueueSignalEntryArms(engine, entry, observed, &ready, &published, &pendingPage, waitingOnSignal) && pendingPage;
 }
 
 bool IsNativeInitialQueueMember(const harken::Engine& engine,

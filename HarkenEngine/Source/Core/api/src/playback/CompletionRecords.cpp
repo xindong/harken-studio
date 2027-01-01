@@ -484,6 +484,71 @@ bool RestoreDeferredQueueSourceObservation(
         observation->logicalCompletionSequence != 0 && observation->tombstoneAudioSequence != 0;
 }
 
+static bool QueueChainMatchesFiling(const harken::EngineQueueProgramBank& bank,
+    const harken::EngineQueueFutureFilingLayout& filing) noexcept {
+    return bank.chain.conditional.version == filing.queueConditional.version &&
+        SameCanonicalDecision(bank.chain.decision, filing.queueDecision);
+}
+
+// A receipt settles only the filing it was issued for. The initial filing stays
+// comparable while a replacement owns the public alias.
+static bool MatchesInitialQueueReceipt(const harken::Engine& engine,
+    const harken::EngineImmediateEntryAttempt& attempt,
+    const harken::EnginePlayableServiceRow& queue) noexcept {
+    if (!queue.queueFirstContinuationLane) return true;
+    if (queue.identity != attempt.queueContinuationService ||
+        queue.queueInstance.slot != attempt.queueContinuationQueue.slot ||
+        queue.queueInstance.generation != attempt.queueContinuationQueue.generation) return false;
+    const auto& filing = engine.InitialQueueFilingFuture(queue);
+    // Cancellation can retire the conditional before its lane leaves.
+    if (queue.phase == harken::EnginePlayableStartPhase::Cancelling &&
+        !filing.queueConditional.Valid()) return true;
+    if (filing.queueConditional.version != attempt.queueContinuationVersion.version ||
+        !SameCanonicalDecision(filing.queueDecision, attempt.queueContinuationMemberDecision)) return false;
+    // A Queue settled for a sibling Sound must still be the admitted participant.
+    if (engine.HasInitialSoundQueueCohort(attempt) &&
+        !engine.MatchesInitialSoundQueueParticipant(attempt, queue, true)) return false;
+    // A selected replacement, a returned bank or an unrecorded chain has no
+    // original successor to compare.
+    const auto* bank = filing.queueSuccessorProgramBank;
+    return bank == nullptr || !bank->chain.recorded ||
+        !engine.IsOriginalQueueFilingSelected(queue) || QueueChainMatchesFiling(*bank, filing);
+}
+
+static bool MatchesPendingInitialQueueReceipts(const harken::Engine& engine,
+    const harken::EngineImmediateEntryAttempt& attempt) noexcept {
+    if (attempt.initialService.slot >= engine.playableServices.size()) return false;
+    const auto& issuer = engine.playableServices[attempt.initialService.slot];
+    if (issuer.identity != attempt.initialService ||
+        issuer.invocationGeneration != attempt.initialInvocationGeneration) return false;
+    // A settled Queue may already have returned its bank and advanced.
+    return std::none_of(engine.playableServices.begin(), engine.playableServices.end(),
+        [&](const auto& member) {
+            return member.queueTimingPending && !member.queueTimingFinalized &&
+                member.PendingImmediateCohortRoot() == attempt.root &&
+                !MatchesInitialQueueReceipt(engine, attempt, member);
+        });
+}
+
+static void FinalizeAppliedQueueTiming(harken::Engine& engine,
+    const harken::EngineImmediateEntryAttempt& attempt) noexcept {
+    if (attempt.initialService.slot >= engine.playableServices.size()) return;
+    auto& issuer = engine.playableServices[attempt.initialService.slot];
+    if (issuer.identity != attempt.initialService ||
+        issuer.PendingImmediateCohortRoot() != attempt.root ||
+        issuer.invocationGeneration != attempt.initialInvocationGeneration) return;
+
+    // A Sound can issue the lane for a sibling Queue. Only the Queue owns
+    // the filing and can discharge its timing while a reader holds the lane.
+    auto* queue = issuer.queueMode ? &issuer : engine.ResolveInitialSoundQueueParticipant(attempt);
+    if (queue == nullptr || !queue->queueMode || !queue->HasFeatureArrays()) return;
+    const auto& filing = queue->QueueFiling();
+    const auto* bank = filing.queueSuccessorProgramBank;
+    if (bank != nullptr && bank->chain.recorded && QueueChainMatchesFiling(*bank, filing) &&
+        engine.IsOriginalQueueFilingSelected(*queue))
+        queue->queueTimingFinalized = true;
+}
+
 void ServiceImmediateLaneReceipts(harken::Engine& engine,
     std::uint64_t observedAudioSequence) noexcept {
     for (std::uint32_t index = 0; engine.activeImmediateEntryAttemptCount != 0 &&
@@ -1354,22 +1419,14 @@ void ServiceImmediateLaneReceipts(harken::Engine& engine,
             initialQueueApplied = receipt.outcome ==
                 harken::FrontierReceiptOutcome::Applied &&
                 !observation.missed;
-            if (initialQueueApplied) {
-                auto* root = attempt.initialService.slot < engine.playableServices.size()
-                    ? &engine.playableServices[attempt.initialService.slot] : nullptr;
-                if (root != nullptr && root->identity == attempt.initialService &&
-                    root->PendingImmediateCohortRoot() == attempt.root &&
-                    root->invocationGeneration == attempt.initialInvocationGeneration &&
-                    !attempt.queueContinuationFailed && !observation.protocolRefused && !observation.cancelled &&
-                    root->QueueFiling().queueSuccessorProgramBank != nullptr && root->QueueFiling().queueSuccessorProgramBank->chain.recorded &&
-                    root->QueueFiling().queueSuccessorProgramBank->chain.conditional.version == root->QueueFiling().queueConditional.version &&
-                    SameCanonicalDecision(root->QueueFiling().queueSuccessorProgramBank->chain.decision, root->QueueFiling().queueDecision) &&
-                    engine.IsOriginalQueueFilingSelected(*root)) {
-                    // The completed cohort fixes timing even while its structural
-                    // loans wait for a later callback before physical retirement.
-                    root->queueTimingFinalized = true;
-                }
+            // Both the early settlement and the one after retirement rely on this proof.
+            if (initialQueueApplied && !MatchesPendingInitialQueueReceipts(engine, attempt)) {
+                engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
+                continue;
             }
+            if (initialQueueApplied && !attempt.queueContinuationFailed &&
+                !observation.protocolRefused && !observation.cancelled)
+                FinalizeAppliedQueueTiming(engine, attempt);
         }
         harken::EnginePlayableServiceRow* plainRetryResource = nullptr;
         harken::EnginePlainInitialRetryRetirement retiredPlain{};

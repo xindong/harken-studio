@@ -2980,11 +2980,13 @@ bool PublishPendingVariableControlLane(harken::Engine& engine,
         return false;
     };
     const auto publishArm = [&](harken::TimelineArmToken token) {
-        if (engine.forceImmediateQueueArmPublishFailureAtForTest ==
-                publishIndex++) {
+        [[maybe_unused]] const auto index = publishIndex++;
+#if defined(HARKEN_TEST_CORE_INJECTION)
+        if (engine.forceImmediateQueueArmPublishFailureAtForTest == index) {
             engine.forceImmediateQueueArmPublishFailureAtForTest = UINT32_MAX;
             return false;
         }
+#endif
         return engine.timelineArms.Publish(token);
     };
     if (!PublishPendingVariableControlInitialArms(engine, row, publishIndex,
@@ -3309,9 +3311,11 @@ bool ProvePendingPrivateVcRootPublication(harken::Engine& engine,
         if (!engine.decisions.ProveFrontierActivationPublication(
                 producer->frontierCoordinator, producer->frontierDescriptor.entry, engine.timelinePool,
                 &engine.initialRootActivationPublicationProofs[proof.activationCount])) {
+#if defined(HARKEN_TEST_CORE_INJECTION)
             if (engine.privateInitialVcLaneTransferHookForTest != nullptr)
                 engine.privateInitialVcLaneTransferHookForTest(engine, *producer, 5,
                     engine.privateInitialVcLaneTransferContextForTest);
+#endif
             return false;
         }
         ++proof.activationCount;
@@ -3341,22 +3345,27 @@ bool ProvePendingVariableReplacementPublication(harken::Engine& engine,
     harken::EngineImmediateEntryAttempt& attempt,
     harken::EngineActionPlayScratch* const* children, std::uint32_t count,
     PendingPrivateVcRootPublicationProof& proof) noexcept {
+    const auto capacity = engine.initialRootActivationPublicationProofs.size();
     if (&proof.engine != &engine || children == nullptr || count == 0 ||
-        count > engine.initialRootActivationPublicationProofs.size() || proof.lane.Valid() ||
+        count > capacity || proof.lane.Valid() ||
         proof.arms.Valid() || proof.gate.Valid() || proof.groups.Valid() || proof.activationCount != 0 ||
         !engine.immediateActionLane.ProvePrivatePublication(attempt.lane, attempt.root, &proof.lane)) return false;
     for (std::uint32_t index = 0; index < count; ++index) {
         const auto* child = children[index];
         if (child == nullptr) continue;
+        // Earlier children may have consumed additional slots for nested Queues.
+        const auto queues = child->pendingVariableReplacementQueueLaneCount;
+        if (proof.activationCount >= capacity || queues > capacity - proof.activationCount - 1u ||
+            queues > child->pendingVariableReplacementQueueLanes.size()) return false;
         const auto& descriptor = child->frontierDescriptor;
         if (!engine.decisions.ProveFrontierActivationPublication(descriptor.entry.coordinator,
                 descriptor.entry, engine.timelinePool,
                 &engine.initialRootActivationPublicationProofs[proof.activationCount])) return false;
         ++proof.activationCount;
-        for (std::uint32_t queue = 0; queue < child->pendingVariableReplacementQueueLaneCount; ++queue) {
+        for (std::uint32_t queue = 0; queue < queues; ++queue) {
             const auto& owned = child->pendingVariableReplacementQueueLanes[queue];
             auto borrowed = BorrowQueueLaneRecord(engine, owned.continuation, owned.recordIndex);
-            if (!borrowed || proof.activationCount >= engine.initialRootActivationPublicationProofs.size()) return false;
+            if (!borrowed) return false;
             const auto& next = *borrowed;
             if (!engine.decisions.ProveFrontierActivationPublication(next.coordinator, next.descriptor.entry, engine.timelinePool,
                     &engine.initialRootActivationPublicationProofs[proof.activationCount])) return false;
@@ -3449,10 +3458,12 @@ bool BindPendingPrivateVcRoot(harken::Engine& engine,
     PendingPrivateVcRootPublicationProof publication(engine);
     if (!ProvePendingPrivateVcRootPublication(engine, attempt, anchor, queueProgramCount, publication)) return false;
 #if defined(HARKEN_TEST_TIMELINE_CAPACITY_OVERRIDE)
+#if defined(HARKEN_TEST_CORE_INJECTION)
     if (engine.forceImmediateQueueArmPublishFailureAtForTest < attempt.originalLaneDemand.members) {
         engine.forceImmediateQueueArmPublishFailureAtForTest = UINT32_MAX;
         return false;
     }
+#endif
     if (engine.forcePrivateVcRootPublicationFailureAtForTest <= 2) {
         engine.forcePrivateVcRootPublicationFailureAtForTest = UINT32_MAX;
         return false;

@@ -104,6 +104,8 @@ bool PrepareImmediateActionPlayScratchResourceReset(
 
 bool PrepareImmediateActionPlayScratchReset(harken::Engine& engine,
     harken::EngineActionPlayScratch* scratch, harken::Engine::NativeBackingReturnPlan* plan) noexcept {
+    if (!plan) return false;
+    *plan = {};
     // Resetting frees the queue records, so no registered entry may still point into them.
     for (std::uint32_t index = 0; scratch != nullptr && index < engine.initialQueueEntryDecisionOwnerCount; ++index)
         if (BorrowsInitialQueueCurrentFrom(
@@ -111,8 +113,17 @@ bool PrepareImmediateActionPlayScratchReset(harken::Engine& engine,
     return PrepareImmediateActionPlayScratchResourceReset(scratch) && engine.PrepareNativeBackingReturn(*scratch, plan);
 }
 
-void CommitImmediateActionPlayScratchReset(harken::Engine& engine,
+bool CommitImmediateActionPlayScratchReset(harken::Engine& engine,
     harken::EngineActionPlayScratch* scratch, const harken::Engine::NativeBackingReturnPlan& plan) noexcept {
+    // A deferred step can settle other owners after the preflight. Never use
+    // saved destinations to reclaim a reused slot or a newly published attempt.
+    return scratch && plan.Matches(engine, *scratch) && ResetImmediateActionPlayScratch(engine, scratch);
+}
+
+bool ResetImmediateActionPlayScratch(harken::Engine& engine,
+    harken::EngineActionPlayScratch* scratch) noexcept {
+    harken::Engine::NativeBackingReturnPlan plan;
+    if (!PrepareImmediateActionPlayScratchReset(engine, scratch, &plan)) return false;
     auto& storage = scratch->storage;
     const bool producerReturned = storage.originalPendingVariableProducer.ForgetAfterOwnLoansReturned();
     assert(producerReturned);
@@ -166,13 +177,6 @@ void CommitImmediateActionPlayScratchReset(harken::Engine& engine,
     std::destroy_at(scratch);
     std::construct_at(scratch, storage);
     storage.phase = harken::EngineFrontierAttemptPhase::Free;
-}
-
-bool ResetImmediateActionPlayScratch(harken::Engine& engine,
-    harken::EngineActionPlayScratch* scratch) noexcept {
-    harken::Engine::NativeBackingReturnPlan plan;
-    if (!PrepareImmediateActionPlayScratchReset(engine, scratch, &plan)) return false;
-    CommitImmediateActionPlayScratchReset(engine, scratch, plan);
     return true;
 }
 
@@ -199,8 +203,7 @@ harken::EngineActionPlayScratch* AcquireFrontierAttempt(
             storage.phase = harken::EngineFrontierAttemptPhase::Quarantined;
             continue;
         }
-        const auto nativeWidth = engine.nativeRuntimeBackingInUse ? engine.nativeRuntimeBackingInUse->width : 0u;
-        const auto width = std::max(engine.borrowedTreeWidth, nativeWidth);
+        const auto width = engine.BorrowedActionPlayWidth();
         if (width != 0 && !engine.FitsDeferredTree(storage, width)) continue;
         if (!engine.EnsureActionPlaySlot(index, needsContainerState)) return nullptr;
         if (!engine.ProtectActionPlayBackingForAcquire(index)) return nullptr;
@@ -482,7 +485,7 @@ bool TransferFrontierQueueFutureResponsibilities(harken::Engine& engine,
         }
         if (!child->playableTreeExecutor.ReleasePublishedOwnership() ||
             !child->storage.ownerLedger.Transfer(child->storage.generation)) return false;
-        engine.CommitNativeBackingTransferEnd(*child, nativeTransfer);
+        if (!engine.CommitNativeBackingTransferEnd(*child, nativeTransfer)) return false;
         if (!child->storage.originalPendingVariableProducer.ReclaimReady()) return false;
         child->pendingVariableReplacementTopology.ReturnOriginalLifetimes();
         child->storage.phase = harken::EngineFrontierAttemptPhase::Free;
@@ -814,7 +817,7 @@ bool TransferScheduleChildResponsibilities(harken::Engine& engine,
         if (!engine.PrepareNativeBackingReturn(*child, &transfer)) return false;
         child->storage.phase = harken::EngineFrontierAttemptPhase::Published;
         if (!TransferFrontierAttempt(engine, *child)) return false;
-        engine.CommitNativeBackingTransferEnd(*child, transfer);
+        if (!engine.CommitNativeBackingTransferEnd(*child, transfer)) return false;
         if (child->packLeaseBorrowed && !child->packLeaseOwned &&
             !ReleaseImmediateActionPlayableLease(engine, child, true)) return false;
         if (!ResetImmediateActionPlayScratch(engine, child)) return false;

@@ -31,6 +31,7 @@
 
 namespace harken {
 
+#if defined(HARKEN_TEST_CORE_INJECTION)
 // Deterministic recorder allocation failure for internal API boundary tests.
 enum class TraceRecorderFault : std::uint32_t {
     None = 0,
@@ -42,6 +43,7 @@ enum class TraceRecorderFault : std::uint32_t {
 
 void SetTraceRecorderFaultForTests(TraceRecorderFault fault) noexcept;
 TraceRecorderFault TraceRecorderFaultForTests() noexcept;
+#endif
 
 struct Engine;
 struct PlayableControlState;
@@ -175,11 +177,13 @@ public:
     void RememberEmitterHandle(VnEmitterHandle handle) noexcept;
     std::uint64_t RecordedEmitterHandle(VnEmitterHandle handle) const noexcept;
 
+#if defined(HARKEN_TEST_CORE_INJECTION)
     // Test injection: the next buffered flush reports failure as if the
     // stream write fell short, driving the mid-session write-failure path
     // (sticky traceFailed + log record + engine keeps running) without
     // needing an actual full disk.
     void InjectWriteFailure() noexcept { m_injectWriteFailure = true; }
+#endif
 
 private:
     friend class TraceCallScribe;
@@ -227,7 +231,9 @@ private:
     void RecordRuntimeMediaOpen(std::uint64_t locator, VnResult result, std::shared_ptr<const StreamByteSource>& file) noexcept;
     bool m_active = false;
     bool m_appendFailed = false;
+#if defined(HARKEN_TEST_CORE_INJECTION)
     bool m_injectWriteFailure = false;
+#endif
     std::uint64_t m_ordinal = 0;
     std::uint64_t m_updateIndex = 0;
     // Nonzero while journaling between an update's begin/end barriers: an

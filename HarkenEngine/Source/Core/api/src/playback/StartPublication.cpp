@@ -1238,10 +1238,12 @@ void ObservePlayableMemberArm(harken::Engine& engine,
 }
 
 std::unique_ptr<PreparedScheduleLeaves> AllocatePreparedScheduleLeaves(
-    const harken::Engine& engine) noexcept {
+    [[maybe_unused]] const harken::Engine& engine) noexcept {
+#if defined(HARKEN_TEST_CORE_INJECTION)
     if (engine.forcePreparedScheduleAllocationFailureForTest) {
         return nullptr;
     }
+#endif
     auto result = std::unique_ptr<PreparedScheduleLeaves>(
         new (std::nothrow) PreparedScheduleLeaves{});
     if (!result) harken::detail::RecordLogicAllocFailure(harken::detail::LogicAllocSite::CapturedScheduleVoices);
@@ -1249,9 +1251,11 @@ std::unique_ptr<PreparedScheduleLeaves> AllocatePreparedScheduleLeaves(
 }
 
 std::unique_ptr<PreparedScheduleLeafStart[]> AllocatePreparedScheduleLeafBuffer(
-    const harken::Engine& engine, std::uint32_t count) noexcept {
-    if (count == 0 || count > harken::kMaxKnownScheduleLeaves ||
-        engine.forcePreparedScheduleAllocationFailureForTest) return {};
+    [[maybe_unused]] const harken::Engine& engine, std::uint32_t count) noexcept {
+    if (count == 0 || count > harken::kMaxKnownScheduleLeaves) return {};
+#if defined(HARKEN_TEST_CORE_INJECTION)
+    if (engine.forcePreparedScheduleAllocationFailureForTest) return {};
+#endif
     auto result = std::unique_ptr<PreparedScheduleLeafStart[]>(
         new (std::nothrow) PreparedScheduleLeafStart[count]{});
     if (!result) harken::detail::RecordLogicAllocFailure(harken::detail::LogicAllocSite::CapturedScheduleVoices);
@@ -1259,10 +1263,10 @@ std::unique_ptr<PreparedScheduleLeafStart[]> AllocatePreparedScheduleLeafBuffer(
 }
 
 ServicePreparationLease BorrowServicePreparation(harken::Engine& engine) noexcept {
-    if (engine.forcePreparedScheduleAllocationFailureForTest ||
-        engine.servicePreparedScheduleLeavesInUse) {
-        return {};
-    }
+#if defined(HARKEN_TEST_CORE_INJECTION)
+    if (engine.forcePreparedScheduleAllocationFailureForTest) return {};
+#endif
+    if (engine.servicePreparedScheduleLeavesInUse) return {};
     engine.servicePreparedScheduleLeavesInUse = true;
     return ServicePreparationLease(&engine.servicePreparedScheduleLeavesInUse);
 }

@@ -45,7 +45,8 @@ void ResetBusLogicSlot(Engine& engine, std::uint32_t busIndex,
 VnResult AcquireCanonicalBytes(const VnPackLoadDesc& desc,
                                PackTable::AlignedBuffer* owned,
                                VnPackByteSpan* span, bool* releaseSpan,
-                               std::uint64_t maxBytes = UINT64_MAX);
+                               std::uint64_t maxBytes = UINT64_MAX,
+                               const StreamByteSource* source = nullptr);
 void ReleaseCanonicalBytes(const VnPackLoadDesc& desc, VnPackByteSpan span,
                            bool releaseSpan);
 
@@ -145,12 +146,13 @@ namespace harken::detail {
 
 extern Engine* g_engine;
 
-// Snapshot and resolve under timeline control. Only detached inspection
-// may release control in between, without retaining an Engine pointer.
+// Snapshot and resolve under timeline control. Detached inspections can outlive
+// a session. Pack staging retains its session through canonical admission.
 class ApiCallScope final : public LogicAllocCallScope {
 public:
     ApiCallScope() noexcept;
     ~ApiCallScope();
+    bool TopLevel() const noexcept { return previous_ == nullptr; }
     bool faultedAtEntry = false;
     std::uint64_t faultedInstanceAtEntry = 0;
 private:
@@ -180,6 +182,7 @@ VnResult InvokeApi(Operation&& operation) noexcept {
 }
 
 bool CanonicalSetMutationBlocked() noexcept;
+std::uint64_t PackPreparationSession(const Engine& engine) noexcept;
 
 MonitorRequestContext BeginMonitorRequest(
     MonitorRequestOrigin origin, std::uint32_t operation) noexcept;

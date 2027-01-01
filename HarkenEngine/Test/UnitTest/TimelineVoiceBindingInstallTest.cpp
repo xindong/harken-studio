@@ -9,6 +9,10 @@
 #include "PlayableRuntime.h"
 #include "Common/TestUtil.h"
 #include "HarkenApiInternal.h"
+#include "SignalPublication.h"
+#include "playback/VoiceInstallPlan.h"
+#include "topology/TopologyPublication.h"
+#include "harken/render/BusActivityPlan.h"
 #include "CommandQueueSubmissionTestAccess.h"
 #include "VoicePoolReleaseTestAccess.h"
 #include "harken/core/CurrentWorld.h"
@@ -973,6 +977,99 @@ TEST(TimelineVoiceInstall, BorrowedInputCopiesOnlyNativeFactsAndKeepsBindingSnap
 }
 #endif
 
+TEST(TimelineVoiceInstall, BusOwnersFollowPreparedRoutesThenPublishedSendsAcrossSlotReuse) {
+    using namespace harken;
+    EngineSession session(TimelineInstallConfig(1, kBlock, kRate));
+    ASSERT_EQ(VN_OK, session.InitResult());
+    auto& engine = *session.Engine();
+    for (unsigned id = 301; id <= 303; ++id)
+        ASSERT_EQ(VN_OK, Vn_CreateBus(harkentest::ObjectId(id), VN_BUS_MASTER));
+    const auto x = engine.buses.FindRef(harkentest::ObjectId(301));
+    const auto y = engine.buses.FindRef(harkentest::ObjectId(302));
+    const auto z = engine.buses.FindRef(harkentest::ObjectId(303));
+    ASSERT_NO_FATAL_FAILURE(RegisterLeaf());
+    ASSERT_TRUE(engine.PrepareLogicVoiceStorage(1));
+    VnVoiceHandle previous = 0;
+    std::uint32_t ledgerSlot = 0;
+    ASSERT_TRUE(engine.ledger.Acquire(&previous, &ledgerSlot));
+    constexpr VnVoiceHandle oldRender = VnVoiceHandle{17} << 32;
+    engine.ledger.BindRender(ledgerSlot, oldRender, 0);
+    const auto oldSends = VoiceSendConfigs::From({{true, x.index, -12.f, x.generation, 0, 77}});
+    engine.voiceMirror.PublishStart(oldRender, VoiceControlMirror::Chain{}, oldSends);
+    engine.ledger.Release(ledgerSlot);
+
+    const auto parent = engine.playableInstances.Acquire(PlayableKind::Sound, 0);
+    ASSERT_NE(0u, parent);
+    TimelineVoiceInstallFacts facts{};
+    facts.soundId = kSound;
+    facts.outputBusId = VN_BUS_MASTER;
+    facts.capturedMedia = engine.registry.Lookup(kSound);
+    const std::array<TimelineVoiceSendInstall, 1> sends{{{harkentest::ObjectId(302), -9.f}}};
+    const auto check = [&](std::span<const CommandRecord> commands, BusSlotRef expected) {
+        BusActivityRoots roots;
+        ASSERT_TRUE(CaptureBusActivityOwners(engine, engine.buses.AcceptedTopology(), commands, roots));
+        for (const auto bus : {x, y, z}) {
+            SCOPED_TRACE(bus.index);
+            EXPECT_EQ(bus == expected, std::find(roots.buses.begin(), roots.buses.end(), bus) != roots.buses.end());
+            EXPECT_EQ(bus == expected, HasTopologyBusConsumersV1(engine, bus));
+        }
+    };
+    const auto frame = engine.timelinePool.PublishCutoffFrame();
+    const TimelineVoiceInstallInput input{&facts, {}, {}, sends};
+    for (unsigned count : {0u, 1u}) {
+        SCOPED_TRACE(count);
+        EnginePreparedTimelineVoiceStart start;
+        const TimelineVoiceInstallInput candidate{&facts, {}, {}, std::span{sends}.first(count)};
+        const auto result = harken_api::InstallTimelineVoiceStart(engine, candidate, parent, frame,
+            parent, parent, nullptr, nullptr, {}, UINT16_MAX, nullptr, &start);
+        ASSERT_EQ(VN_OK, result.status);
+        ASSERT_EQ(0u, static_cast<std::uint32_t>(start.renderHandle));
+        ASSERT_NE(oldRender, start.renderHandle);
+        ASSERT_TRUE(ValidatePreparedTimelineVoiceStartRoutingV1(engine, start));
+        EXPECT_EQ(oldSends, engine.voiceMirror.Sends(0));
+        const auto expected = count ? y : BusSlotRef{};
+        check({}, expected);
+        check({start.commands.data(), start.commandCount}, expected);
+
+        // A stale arm can name the same handle after cancellation and retry.
+        auto& identity = engine.timelineVoiceInstallIdentities[0];
+        const auto original = identity;
+        ++identity.startArm.generation;
+        identity.voiceSends = oldSends;
+        EXPECT_FALSE(ValidatePreparedTimelineVoiceStartRoutingV1(engine, start));
+        check({}, expected);
+
+        // Exercise the raw-facts reader independently of the timeline reader.
+        identity = {};
+        auto& raw = engine.voicePlayFacts[0];
+        const auto previousFacts = raw;
+        raw.valid = true;
+        raw.renderHandle = start.renderHandle;
+        raw.busIndex = original.busIndex;
+        raw.busGeneration = original.busGeneration;
+        check({}, expected);
+        raw = previousFacts;
+        identity = original;
+        ASSERT_TRUE(ValidatePreparedTimelineVoiceStartRoutingV1(engine, start));
+        ASSERT_TRUE(harken_api::CancelPreparedTimelineVoiceStart(engine, &start, nullptr));
+        EXPECT_EQ(oldSends, engine.voiceMirror.Sends(0));
+        check({}, {});
+    }
+
+    engine.forceTimelineInheritedStopPreparationRefusalForTest = true;
+    EnginePreparedTimelineVoiceStart rejected;
+    EXPECT_EQ(VN_BACKPRESSURE, harken_api::InstallTimelineVoiceStart(engine, input, parent, frame,
+        parent, parent, nullptr, nullptr, {}, UINT16_MAX, nullptr, &rejected).status);
+    EXPECT_EQ(oldSends, engine.voiceMirror.Sends(0));
+    check({}, {});
+    const auto published = harken::test::InstallTimelineVoiceStart(engine, input, parent, parent, parent, true, frame);
+    ASSERT_EQ(VN_OK, published.status);
+    ASSERT_EQ(0u, static_cast<std::uint32_t>(published.renderHandle));
+    check({}, y);
+    ASSERT_EQ(VN_OK, harken_api::ApplyVoiceSendLive(engine, published.renderHandle, 0, z.index, -3.f));
+    check({}, z);
+}
+
 TEST(TimelineVoiceInstall, ThreeHundredSendsStartInOneDefaultQueueBatch) {
     auto config = TimelineInstallConfig(4, kBlock, kRate);
     config.voiceSendSlots = 1;
@@ -1011,6 +1108,11 @@ TEST(TimelineVoiceInstall, ThreeHundredSendsStartInOneDefaultQueueBatch) {
     ASSERT_NE(nullptr, voice);
     EXPECT_EQ(300u, voice->voiceSendActiveCount);
     ASSERT_EQ(300u, voice->voiceSends.size());
+    const auto& published = engine.voiceMirror.Sends(static_cast<std::uint32_t>(result.renderHandle));
+    EXPECT_EQ(voice->voiceSendActiveCount, published.size());
+    EXPECT_EQ(published.size(), engine.voiceMirror.ActiveSends());
+    ASSERT_NE(nullptr, published.Find(299));
+    EXPECT_FLOAT_EQ(-60.0f, published.Find(299)->levelDb);
     const auto observation = engine.playbackPaths[static_cast<std::uint32_t>(result.renderHandle)].Capture();
     ASSERT_EQ(300u, observation.sends.size());
     EXPECT_EQ(VN_BUS_MASTER, observation.sends.back().targetBusId);
@@ -1325,8 +1427,9 @@ TEST(TimelineVoiceInstall, BorrowedInputFailureUnwindsNativePrefixAndAllowsFresh
     EXPECT_EQ(armFree, engine.timelineArms.FreeCount());
     EXPECT_EQ(published, engine.commands.PublishedHead());
     EXPECT_EQ(0u, engine.effectBank.InUseOf(VN_EFFECT_GAIN));
-    EXPECT_EQ(0u, engine.voiceSendActive);
-    for (const auto& row : engine.voiceSendConfig) EXPECT_TRUE(row.empty());
+    EXPECT_EQ(0u, engine.voiceMirror.ActiveSends());
+    for (std::uint32_t row = 0; row < engine.voiceMirror.Size(); ++row)
+        EXPECT_TRUE(engine.voiceMirror.Sends(row).empty());
     engine.voices.DrainVoiceSendSets();
     EXPECT_EQ(0u, engine.voices.RetainedVoiceSendCount());
     const std::array<harken::PlaybackPathRow, 2> paths{{
@@ -2889,11 +2992,11 @@ TEST(TimelineVoiceInstall, OriginalSourceUnpublishedRollbackPreservesActualRepla
     EXPECT_FALSE(engine.voices.ReleaseObserved(replacement.identity.releaseObserver));
     EXPECT_EQ(1u, BindingInstanceCount(&engine, replacement.fresh));
     const auto replacementSlot = static_cast<std::uint32_t>(replacement.fresh);
-    ASSERT_EQ(2u, engine.voiceSendConfig[replacementSlot].size());
-    EXPECT_EQ(2u, engine.voiceSendActive);
+    ASSERT_EQ(2u, engine.voiceMirror.Sends(replacementSlot).size());
+    EXPECT_EQ(2u, engine.voiceMirror.ActiveSends());
     ASSERT_EQ(VN_OK, Vn_Update());
-    ASSERT_EQ(2u, engine.voiceSendConfig[replacementSlot].size());
-    EXPECT_EQ(2u, engine.voiceSendActive);
+    ASSERT_EQ(2u, engine.voiceMirror.Sends(replacementSlot).size());
+    EXPECT_EQ(2u, engine.voiceMirror.ActiveSends());
     float contribution = 0;
     EXPECT_TRUE(BindingContribution(&engine, replacement.fresh, &contribution));
     harken::EngineTimelineVoiceInstallIdentity retained{};
@@ -2937,12 +3040,20 @@ TEST(TimelineVoiceInstall, EffectMirrorPublishesAuthoredConfigOnlyAfterValidated
         }
         ASSERT_TRUE(engine.PrepareLogicVoiceStorage(2));
         for (std::uint32_t row = 0; row < 2; ++row) {
-            engine.effectSlotTypes[row].fill(VN_EFFECT_GAIN);
+            VnVoiceHandle previous = 0;
+            std::uint32_t ledgerSlot = 0;
+            ASSERT_TRUE(engine.ledger.Acquire(&previous, &ledgerSlot));
+            const auto render = (VnVoiceHandle{17} << 32) | row;
+            engine.ledger.BindRender(ledgerSlot, render, 0);
+            harken::VoiceControlMirror::Chain prior;
             for (std::uint32_t slot = 0; slot < harken::kMaxFxSlotsPerVoice; ++slot) {
-                engine.voiceEffectInstanceRefs[row][slot] = {VN_EFFECT_GAIN, 99, 17};
-                engine.effectSlotConfig[row][slot].bypass = true;
-                engine.effectSlotConfig[row][slot].params.fill(23.0f);
+                prior.refs[slot] = {VN_EFFECT_GAIN, 99, 17};
+                prior.config[slot].bypass = true;
+                prior.config[slot].params.fill(23.0f);
             }
+            engine.voiceMirror.PublishStart(render, prior,
+                harken::VoiceSendConfigs::From({{true, 0, -12.f, 1, 0, 77}}));
+            engine.ledger.Release(ledgerSlot);
         }
         struct Context {
             std::uint32_t mode, count = 0;
@@ -2959,11 +3070,13 @@ TEST(TimelineVoiceInstall, EffectMirrorPublishesAuthoredConfigOnlyAfterValidated
                 harken::EffectParamTargetStore::Scope::Voice, captured.renderHandle,
                 {VN_EFFECT_LIMITER, 0, harken::kLimiterParamCeilingDb}));
             const auto row = static_cast<std::uint32_t>(captured.renderHandle);
+            EXPECT_EQ(1u, current.voiceMirror.Sends(row).size());
+            EXPECT_EQ(2u, current.voiceMirror.ActiveSends());
             for (std::uint32_t slot = 0; slot < harken::kMaxFxSlotsPerVoice; ++slot) {
-                EXPECT_EQ(VN_EFFECT_GAIN, current.effectSlotTypes[row][slot]);
-                EXPECT_EQ(17u, current.voiceEffectInstanceRefs[row][slot].generation);
-                EXPECT_TRUE(current.effectSlotConfig[row][slot].bypass);
-                EXPECT_FLOAT_EQ(23.0f, current.effectSlotConfig[row][slot].params[0]);
+                EXPECT_EQ(VN_EFFECT_GAIN, current.voiceMirror.Effects(row).refs[slot].type);
+                EXPECT_EQ(17u, current.voiceMirror.Effects(row).refs[slot].generation);
+                EXPECT_TRUE(current.voiceMirror.Effects(row).config[slot].bypass);
+                EXPECT_FLOAT_EQ(23.0f, current.voiceMirror.Effects(row).config[slot].params[0]);
             }
             auto& prepared = const_cast<harken::EnginePreparedTimelineVoiceStart&>(captured);
             auto found = std::find_if(prepared.commands.begin(), prepared.commands.begin() + prepared.commandCount,
@@ -3038,19 +3151,21 @@ TEST(TimelineVoiceInstall, EffectMirrorPublishesAuthoredConfigOnlyAfterValidated
         } else ASSERT_EQ(VN_OK, posted);
         for (std::uint32_t ordinal = 0; ordinal < context.count; ++ordinal) {
             const auto row = static_cast<std::uint32_t>(context.renders[ordinal]);
+            EXPECT_EQ(mode >= 2 ? 1u : 0u, engine.voiceMirror.Sends(row).size());
+            EXPECT_EQ(mode >= 2 ? 2u : 2u - context.count, engine.voiceMirror.ActiveSends());
             for (std::uint32_t slot = 0; slot < harken::kMaxFxSlotsPerVoice; ++slot) {
-                const auto& config = engine.effectSlotConfig[row][slot];
+                const auto& config = engine.voiceMirror.Effects(row).config[slot];
                 if (mode >= 2) {
                     EXPECT_FALSE(engine.effectParamTargets.CanBind(
                         harken::EffectParamTargetStore::Scope::Voice, context.renders[ordinal],
                         {VN_EFFECT_LIMITER, slot, harken::kLimiterParamCeilingDb}));
-                    EXPECT_EQ(VN_EFFECT_GAIN, engine.effectSlotTypes[row][slot]);
-                    EXPECT_EQ(17u, engine.voiceEffectInstanceRefs[row][slot].generation);
+                    EXPECT_EQ(VN_EFFECT_GAIN, engine.voiceMirror.Effects(row).refs[slot].type);
+                    EXPECT_EQ(17u, engine.voiceMirror.Effects(row).refs[slot].generation);
                     EXPECT_TRUE(config.bypass);
                     EXPECT_FLOAT_EQ(23.0f, config.params[0]);
                 } else if (slot == 0) {
-                    EXPECT_EQ(VN_EFFECT_LIMITER, engine.effectSlotTypes[row][slot]);
-                    const auto ref = engine.voiceEffectInstanceRefs[row][slot];
+                    EXPECT_EQ(VN_EFFECT_LIMITER, engine.voiceMirror.Effects(row).refs[slot].type);
+                    const auto ref = engine.voiceMirror.Effects(row).refs[slot];
                     EXPECT_NE(nullptr, engine.effectBank.LiveStateFor(ref));
                     EXPECT_EQ(effect.effectId, engine.effectBank.ObjectIdentity(ref).effectId);
                     EXPECT_EQ(mode == 1, config.bypass);
@@ -3062,8 +3177,8 @@ TEST(TimelineVoiceInstall, EffectMirrorPublishesAuthoredConfigOnlyAfterValidated
                     EXPECT_FLOAT_EQ(config.params[0], engine.effectParamTargets.LastCommitted(
                         harken::EffectParamTargetStore::Scope::Voice, context.renders[ordinal], slot, 0));
                 } else {
-                    EXPECT_EQ(harken::kEffectTypeNone, engine.effectSlotTypes[row][slot]);
-                    EXPECT_EQ(harken::kEffectTypeNone, engine.voiceEffectInstanceRefs[row][slot].type);
+                    EXPECT_EQ(harken::kEffectTypeNone, engine.voiceMirror.Effects(row).refs[slot].type);
+                    EXPECT_EQ(0u, engine.voiceMirror.Effects(row).refs[slot].generation);
                     EXPECT_FALSE(config.bypass);
                     EXPECT_EQ((std::array<float, harken::kMaxEffectParamCount>{}), config.params);
                 }
@@ -3090,17 +3205,17 @@ TEST(TimelineVoiceInstall, EmptyInitialSourceClearsAllEightMirrorsAfterDirectVoi
         ASSERT_EQ(VN_OK, Vn_SetVoiceEffect(direct, slot, VN_EFFECT_LIMITER,
             reinterpret_cast<const VnEffectDesc*>(&limiter)));
         ASSERT_EQ(VN_OK, Vn_SetVoiceEffectBypass(direct, slot, 1));
-        EXPECT_FLOAT_EQ(-11.0f, engine.effectSlotConfig[row][slot].params[0]);
-        EXPECT_TRUE(engine.effectSlotConfig[row][slot].bypass);
+        EXPECT_FLOAT_EQ(-11.0f, engine.voiceMirror.Effects(row).config[slot].params[0]);
+        EXPECT_TRUE(engine.voiceMirror.Effects(row).config[slot].bypass);
     }
     engine.nullBackend.Pump(1);
     ASSERT_EQ(VN_OK, Vn_Stop(direct, 0));
     engine.nullBackend.Pump(2);
     ASSERT_EQ(VN_OK, Vn_Update());
     for (std::uint32_t slot = 0; slot < harken::kMaxFxSlotsPerVoice; ++slot) {
-        ASSERT_EQ(VN_EFFECT_LIMITER, engine.effectSlotTypes[row][slot]);
-        ASSERT_FLOAT_EQ(-11.0f, engine.effectSlotConfig[row][slot].params[0]);
-        ASSERT_TRUE(engine.effectSlotConfig[row][slot].bypass);
+        ASSERT_EQ(VN_EFFECT_LIMITER, engine.voiceMirror.Effects(row).refs[slot].type);
+        ASSERT_FLOAT_EQ(-11.0f, engine.voiceMirror.Effects(row).config[slot].params[0]);
+        ASSERT_TRUE(engine.voiceMirror.Effects(row).config[slot].bypass);
     }
     DirectWorldSoundPlayAction image(engine.registry.Lookup(kSound).contentRevision);
     ASSERT_EQ(harken::WorldInstallStatus::Ok, harken::InstallContainerWorldV1(engine, image.world).status);
@@ -3111,10 +3226,10 @@ TEST(TimelineVoiceInstall, EmptyInitialSourceClearsAllEightMirrorsAfterDirectVoi
     EXPECT_EQ(row, static_cast<std::uint32_t>(fresh));
     EXPECT_NE(oldRender, fresh);
     for (std::uint32_t slot = 0; slot < harken::kMaxFxSlotsPerVoice; ++slot) {
-        EXPECT_EQ(harken::kEffectTypeNone, engine.effectSlotTypes[row][slot]);
-        EXPECT_EQ(harken::kEffectTypeNone, engine.voiceEffectInstanceRefs[row][slot].type);
-        EXPECT_FALSE(engine.effectSlotConfig[row][slot].bypass);
-        EXPECT_EQ((std::array<float, harken::kMaxEffectParamCount>{}), engine.effectSlotConfig[row][slot].params);
+        EXPECT_EQ(harken::kEffectTypeNone, engine.voiceMirror.Effects(row).refs[slot].type);
+        EXPECT_EQ(0u, engine.voiceMirror.Effects(row).refs[slot].generation);
+        EXPECT_FALSE(engine.voiceMirror.Effects(row).config[slot].bypass);
+        EXPECT_EQ((std::array<float, harken::kMaxEffectParamCount>{}), engine.voiceMirror.Effects(row).config[slot].params);
     }
     EXPECT_GT(FreshSourcePeak(engine), 0.2f);
     EXPECT_EQ(0u, engine.effectBank.InUseOf(VN_EFFECT_LIMITER));
@@ -3153,13 +3268,13 @@ TEST(TimelineVoiceInstall, LiveEffectChainIsAtomicPreservesStateAndRetiresAcross
         chain.entries[0] = {harkentest::ObjectId(901), VN_EFFECT_LIMITER, 0, -12.0f, 73.0f};
         chain.entries[1] = {harkentest::ObjectId(902), VN_EFFECT_LIMITER, 0, -18.0f, 91.0f};
         ASSERT_EQ(VN_OK, VnPreview_SetVoiceEffectChain(render, &chain));
-        const auto original = engine.voiceEffectInstanceRefs[row];
+        const auto original = engine.voiceMirror.Effects(row).refs;
         EXPECT_EQ(2u, engine.effectBank.InUseOf(VN_EFFECT_LIMITER));
         EXPECT_EQ(harken::kEffectTypeNone, context->fxSlotEffectRef[0].type);
         EXPECT_EQ(VN_OK, VnPreview_SetVoiceEffectChain(render, &chain));
         chain.entries[0].ceilingDb = -6;
         EXPECT_EQ(VN_BACKPRESSURE, VnPreview_SetVoiceEffectChain(render, &chain));
-        EXPECT_FLOAT_EQ(-12, engine.effectSlotConfig[row][0].params[0]);
+        EXPECT_FLOAT_EQ(-12, engine.voiceMirror.Effects(row).config[0].params[0]);
         chain.entries[0].ceilingDb = -12;
         engine.nullBackend.Pump(1);
         ASSERT_NE(nullptr, context->fxChainTransition);
@@ -3174,15 +3289,15 @@ TEST(TimelineVoiceInstall, LiveEffectChainIsAtomicPreservesStateAndRetiresAcross
         const auto gain = state->currentGain;
         chain.entries[0].ceilingDb = -6;
         ASSERT_EQ(VN_OK, VnPreview_SetVoiceEffectChain(render, &chain));
-        EXPECT_EQ(original[0].poolIndex, engine.voiceEffectInstanceRefs[row][0].poolIndex);
-        EXPECT_EQ(original[0].generation, engine.voiceEffectInstanceRefs[row][0].generation);
+        EXPECT_EQ(original[0].poolIndex, engine.voiceMirror.Effects(row).refs[0].poolIndex);
+        EXPECT_EQ(original[0].generation, engine.voiceMirror.Effects(row).refs[0].generation);
         EXPECT_DOUBLE_EQ(gain, state->currentGain);
         engine.nullBackend.Pump(1);
         EXPECT_EQ(state, context->fxSlots[0].state);
         ASSERT_EQ(VN_OK, Vn_Update());
         std::swap(chain.entries[0], chain.entries[1]);
         ASSERT_EQ(VN_OK, VnPreview_SetVoiceEffectChain(render, &chain));
-        const auto moved = engine.voiceEffectInstanceRefs[row];
+        const auto moved = engine.voiceMirror.Effects(row).refs;
         EXPECT_NE(original[0].poolIndex, moved[1].poolIndex);
         EXPECT_NE(original[1].poolIndex, moved[0].poolIndex);
         EXPECT_NE(moved[0].poolIndex, moved[1].poolIndex);
@@ -3326,7 +3441,7 @@ TEST(TimelineVoiceInstall, LiveEffectChainRetirementBackpressureRetainsOwnerAfte
         ASSERT_EQ(VN_OK, VnPreview_SetVoiceEffectChain(render, &chain));
         engine.nullBackend.Pump(4);
         ASSERT_EQ(VN_OK, Vn_Update());
-        const auto old = engine.voiceEffectInstanceRefs[slot][0];
+        const auto old = engine.voiceMirror.Effects(slot).refs[0];
         chain.entries[0].effectId = harkentest::ObjectId(902);
         ASSERT_EQ(VN_OK, VnPreview_SetVoiceEffectChain(render, &chain));
         auto* update = harken::detail::VoicePoolReleaseTestAccess::EffectUpdate(engine.voices, slot);

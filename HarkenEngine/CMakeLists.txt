@@ -139,6 +139,7 @@ set(HARKEN_CORE_SOURCES
     ${HARKEN_CORE_DIR}/api/src/control/VoiceAdmission.cpp
     ${HARKEN_CORE_DIR}/api/src/control/VoiceCommands.cpp
     ${HARKEN_CORE_DIR}/api/src/control/VoiceControl.cpp
+    ${HARKEN_CORE_DIR}/api/src/control/VoiceControlMirror.cpp
     ${HARKEN_CORE_DIR}/api/src/control/VoiceEffects.cpp
     ${HARKEN_CORE_DIR}/api/src/control/VoiceProperties.cpp
     ${HARKEN_CORE_DIR}/api/src/playback/ChildService.cpp
@@ -168,6 +169,7 @@ set(HARKEN_CORE_SOURCES
     ${HARKEN_CORE_DIR}/api/src/topology/BusGraph.cpp
     ${HARKEN_CORE_DIR}/api/src/topology/BusProperties.cpp
     ${HARKEN_CORE_DIR}/api/src/topology/BusTopology.cpp
+    ${HARKEN_CORE_DIR}/api/src/topology/BusControl.cpp
     ${HARKEN_CORE_DIR}/api/src/topology/Routing.cpp
     ${HARKEN_CORE_DIR}/api/src/topology/SignalBindings.cpp
     ${HARKEN_CORE_DIR}/api/src/topology/TopologyPublication.cpp
@@ -408,61 +410,52 @@ endif()
 
 add_subdirectory(ThirdParty/vorbis-decoder)
 
+function(harken_add_static_runtime target development)
+    add_library(${target} STATIC ${HARKEN_CORE_SOURCES})
+    target_link_libraries(${target} PRIVATE harken_buildinfo harken_vorbis_decoder)
+    target_compile_definitions(${target} PUBLIC HARKEN_ENGINE_DEV=${development})
+    target_include_directories(${target}
+        PUBLIC ${HARKEN_CORE_DIR}/api/include
+        PRIVATE ${HARKEN_RUNTIME_PRIVATE_INCLUDES} ${HARKEN_CORE_DIR}/api/src)
+    if(development)
+        target_sources(${target} PRIVATE ${HARKEN_DEVELOPMENT_SOURCES})
+        target_include_directories(${target}
+            PUBLIC ${HARKEN_DEVELOPMENT_DIR}/include
+            PRIVATE ${HARKEN_DEVELOPMENT_PRIVATE_INCLUDES})
+        if(WIN32)
+            target_link_libraries(${target} PUBLIC ws2_32 iphlpapi)
+        endif()
+    endif()
+    if(HARKEN_PLATFORM_AUDIO_LIBS)
+        target_link_libraries(${target} PUBLIC ${HARKEN_PLATFORM_AUDIO_LIBS})
+    endif()
+    if(WIN32)
+        target_link_libraries(${target} PUBLIC advapi32)
+    endif()
+    if(HARKEN_ENABLE_STAGE_TAPS)
+        target_compile_definitions(${target} PRIVATE HARKEN_ENABLE_STAGE_TAPS)
+    endif()
+endfunction()
+
 if(HARKEN_BUILD_INTERNAL_RUNTIME)
-add_library(harken_core STATIC ${HARKEN_CORE_SOURCES} ${HARKEN_DEVELOPMENT_SOURCES})
-target_link_libraries(harken_core PRIVATE harken_buildinfo harken_vorbis_decoder)
-target_compile_definitions(harken_core PUBLIC HARKEN_ENGINE_DEV=1)
-set_target_properties(harken_core PROPERTIES OUTPUT_NAME HarkenCore)
-if(HARKEN_BUILD_RUNTIME_UNIT_TESTS)
-    # Native lifetime observation belongs to the test-linked static runtime.
-    # It does not change capacity or enter the shared shipping runtime.
-    target_compile_definitions(harken_core PUBLIC
-        HARKEN_TEST_PACK_RESOURCE_OBSERVATION HARKEN_TEST_VOICE_RELEASE_HOOK)
-endif()
-if(HARKEN_TEST_TIMELINE_CAPACITY_OVERRIDE)
-    # Internal Engine headers must use the same test layout as this library.
-    target_compile_definitions(harken_core PUBLIC
-        HARKEN_TEST_TIMELINE_CAPACITY_OVERRIDE)
-endif()
-target_include_directories(harken_core
-    PUBLIC ${HARKEN_CORE_DIR}/api/include ${HARKEN_DEVELOPMENT_DIR}/include
-    PRIVATE ${HARKEN_RUNTIME_PRIVATE_INCLUDES}
-            ${HARKEN_DEVELOPMENT_PRIVATE_INCLUDES}
-            ${HARKEN_CORE_DIR}/api/src
-)
-if(HARKEN_PLATFORM_AUDIO_LIBS)
-    target_link_libraries(harken_core PUBLIC ${HARKEN_PLATFORM_AUDIO_LIBS})
-endif()
-if(WIN32)
-    target_link_libraries(harken_core PUBLIC advapi32 ws2_32 iphlpapi)
-endif()
-if(HARKEN_ENABLE_STAGE_TAPS)
-    target_compile_definitions(harken_core PRIVATE HARKEN_ENABLE_STAGE_TAPS)
-endif()
+    harken_add_static_runtime(harken_core 1)
+    set_target_properties(harken_core PROPERTIES OUTPUT_NAME HarkenCore)
 endif()
 
 if(HARKEN_BUILD_RUNTIME_UNIT_TESTS)
-    add_library(harken_core_release STATIC ${HARKEN_CORE_SOURCES})
-    target_link_libraries(harken_core_release PRIVATE harken_buildinfo harken_vorbis_decoder)
-    target_include_directories(harken_core_release
-        PUBLIC ${HARKEN_CORE_DIR}/api/include
-        PRIVATE ${HARKEN_RUNTIME_PRIVATE_INCLUDES}
-                ${HARKEN_CORE_DIR}/api/src)
-    target_compile_definitions(harken_core_release PUBLIC
-        HARKEN_ENGINE_DEV=0 HARKEN_TEST_PACK_RESOURCE_OBSERVATION HARKEN_TEST_VOICE_RELEASE_HOOK)
-    if(HARKEN_PLATFORM_AUDIO_LIBS)
-        target_link_libraries(harken_core_release PUBLIC ${HARKEN_PLATFORM_AUDIO_LIBS})
-    endif()
-    if(WIN32)
-        target_link_libraries(harken_core_release PUBLIC advapi32)
-    endif()
-    if(HARKEN_ENABLE_STAGE_TAPS)
-        target_compile_definitions(harken_core_release PRIVATE HARKEN_ENABLE_STAGE_TAPS)
-    endif()
-    if(HARKEN_TEST_TIMELINE_CAPACITY_OVERRIDE)
-        target_compile_definitions(harken_core_release PUBLIC
-            HARKEN_TEST_TIMELINE_CAPACITY_OVERRIDE)
-    endif()
+    # Training and tools must not inherit test layouts, even in a test build.
+    harken_add_static_runtime(harken_core_release 0)
+    set_target_properties(harken_core_release PROPERTIES EXCLUDE_FROM_ALL TRUE)
+    harken_add_static_runtime(harken_core_test 1)
+    harken_add_static_runtime(harken_core_release_test 0)
+    foreach(target harken_core_test harken_core_release_test)
+        # Every private header consumer in a test binary needs the same layout.
+        target_compile_definitions(${target} PUBLIC
+            HARKEN_TEST_CORE_INJECTION HARKEN_TEST_PACK_RESOURCE_OBSERVATION HARKEN_TEST_VOICE_RELEASE_HOOK)
+        if(HARKEN_TEST_TIMELINE_CAPACITY_OVERRIDE)
+            target_compile_definitions(${target} PUBLIC HARKEN_TEST_TIMELINE_CAPACITY_OVERRIDE)
+        endif()
+    endforeach()
 endif()
 
 option(HARKEN_DEVELOPMENT_PREVIEW
@@ -664,9 +657,9 @@ if(HARKEN_BUILD_RT_QUALIFICATION)
         PRIVATE ${HARKEN_RUNTIME_PRIVATE_INCLUDES}
                 ${HARKEN_DEVELOPMENT_PRIVATE_INCLUDES}
                 ${HARKEN_CORE_DIR}/api/src)
-    target_compile_definitions(harken_core_rt_qualification PUBLIC HARKEN_ENGINE_DEV=1)
+    target_compile_definitions(harken_core_rt_qualification PUBLIC
+        HARKEN_ENGINE_DEV=1 HARKEN_RT_QUALIFICATION)
     target_compile_definitions(harken_core_rt_qualification PRIVATE
-        HARKEN_RT_QUALIFICATION
         ${HARKEN_RT_PROBE_DEFINITIONS})
     if(HARKEN_ENABLE_STAGE_TAPS)
         target_compile_definitions(harken_core_rt_qualification PRIVATE
@@ -681,6 +674,15 @@ if(HARKEN_BUILD_RT_QUALIFICATION)
     endif()
     add_subdirectory(Tool/Qualification)
 endif()
+
+# Reject an indirect dependency on a second Core with a different private layout.
+foreach(runtime harken_core harken_core_release harken_core_test
+                harken_core_release_test harken_core_rt_qualification)
+    if(TARGET ${runtime})
+        set_property(TARGET ${runtime} PROPERTY INTERFACE_HARKEN_CORE_LAYOUT ${runtime})
+        set_property(TARGET ${runtime} APPEND PROPERTY COMPATIBLE_INTERFACE_STRING HARKEN_CORE_LAYOUT)
+    endif()
+endforeach()
 
 if(HARKEN_BUILD_TOOLS)
 
@@ -721,6 +723,12 @@ endif()
 
 if(HARKEN_BUILD_RUNTIME_UNIT_TESTS OR HARKEN_BUILD_RUNTIME_BENCHMARKS)
     add_subdirectory(Test)
+endif()
+
+# Mobile has no desktop unit-test host. Keep its device probe opt-in.
+if((HARKEN_BUILD_RUNTIME_UNIT_TESTS OR ANDROID OR IOS)
+   AND NOT (HARKEN_ENABLE_ASAN OR HARKEN_ENABLE_UBSAN OR HARKEN_ENABLE_TSAN))
+    add_subdirectory(Test/HeapProbe)
 endif()
 
 if(TARGET harken_rt_probe_test)

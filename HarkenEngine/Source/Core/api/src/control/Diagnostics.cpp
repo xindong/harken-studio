@@ -658,7 +658,7 @@ VnResult CaptureCompressorRuntimeInfo(
     };
 
     for (std::uint32_t renderSlot = 0;
-         renderSlot < engine.voiceEffectInstanceRefs.size();
+         renderSlot < engine.voiceMirror.Size();
          ++renderSlot) {
         const VnVoiceHandle renderHandle =
             engine.ledger.CurrentRenderHandle(renderSlot);
@@ -669,7 +669,7 @@ VnResult CaptureCompressorRuntimeInfo(
         for (std::uint32_t effectSlot = 0;
              effectSlot < engine.config.fxSlotsPerVoice; ++effectSlot) {
             const EffectInstanceRef& ref =
-                engine.voiceEffectInstanceRefs[renderSlot][effectSlot];
+                engine.voiceMirror.Effects(renderSlot).refs[effectSlot];
             if (ref.type == VN_EFFECT_COMPRESSOR) {
                 emit(ref, VN_EFFECT_HOST_SCOPE_VOICE, renderSlot,
                      {}, renderHandle, publicHandle, effectSlot);

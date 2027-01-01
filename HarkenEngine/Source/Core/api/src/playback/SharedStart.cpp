@@ -1678,8 +1678,8 @@ PendingScheduleEntryStatus PublishPendingScheduleEntry(harken::Engine& engine,
     scratch->pendingScheduleOccurrence = {};
     scratch->pendingScheduleOccurrencePrepared = false;
     scratch->pendingScheduleOccurrenceOwnerContext = {};
-    engine.CommitNativeBackingTransferEnd(*scratch, transfer);
-    if ((scratch->packLeaseBorrowed && !ReleaseImmediateActionPlayableLease(engine, scratch, true)) ||
+    if (!engine.CommitNativeBackingTransferEnd(*scratch, transfer) ||
+        (scratch->packLeaseBorrowed && !ReleaseImmediateActionPlayableLease(engine, scratch, true)) ||
         !ResetImmediateActionPlayScratch(engine, scratch)) {
         engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
         return Status::Failed;

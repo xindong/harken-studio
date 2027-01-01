@@ -1101,9 +1101,11 @@ InitialFrontierPrepareStatus PrepareInitialVariableControlFrontier(harken::Engin
         if (!MatchesPrivateInitialVcPageBatchProof(engine, scratch, sequence))
             return InitialFrontierPrepareStatus::Failed;
         privateBatch.pageBatchBindingsStarted = true;
+#if defined(HARKEN_TEST_CORE_INJECTION)
         if (engine.privateInitialVcPageBatchHookForTest != nullptr)
             engine.privateInitialVcPageBatchHookForTest(engine, scratch, 1,
                 engine.privateInitialVcPageBatchContextForTest);
+#endif
     } else {
         const auto batchRefusal = engine.timelinePool.PrepareTransactionBatch(
             engine.initialFrontierRequests.data(), requestCount,
@@ -1279,9 +1281,11 @@ InitialFrontierPrepareStatus PrepareInitialVariableControlFrontier(harken::Engin
             std::move(privateBatch.pageBatchTransferProof));
         scratch.queueTransactions = std::move(publicationOwner);
         privateBatch.pageBatchConsumed = true;
+#if defined(HARKEN_TEST_CORE_INJECTION)
         if (engine.privateInitialVcPageBatchHookForTest != nullptr)
             engine.privateInitialVcPageBatchHookForTest(engine, scratch, 3,
                 engine.privateInitialVcPageBatchContextForTest);
+#endif
     } else if (!engine.timelinePool.CommitPreparedTransactionBatch(&scratch.queueTransactions, sequence, true)) {
         return InitialFrontierPrepareStatus::Failed;
     }
@@ -2012,24 +2016,14 @@ VariableRetargetPrepareStatus PrepareVariableControlRetarget(
     std::uint32_t reservedArmCount = 0;
     std::array<std::size_t, 64> transitionMemberSlots{};
     bool sidePrepared = false;
-    const auto restorePreparedSide = [&]() noexcept {
-        if (!sidePrepared) return;
-        if (!engine.variableControlInstances.CancelPreparedSideAndRestoreCommitted(
-                row.variableControlInstance,
-                harken::VariableControlSide::Continuous,
-                decision,
-                control.continuous.decision)) {
-engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
-        }
-        sidePrepared = false;
-    };
     const auto rollback = [&]() {
         starts.Cancel();
         if (decision.Valid()) {
             (void)engine.decisions.Cancel(decision);
             (void)engine.decisions.ReclaimCancelled(decision);
         }
-        restorePreparedSide();
+        RestorePreparedVariableSide(engine, row, harken::VariableControlSide::Continuous,
+            decision, control.continuous.decision, sidePrepared);
     };
     if (!ReserveQueueDecision(engine, row, &decision, &ticket, {}, 1)) {
         rollback();

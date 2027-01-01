@@ -1233,6 +1233,7 @@ TEST(Steal, PendingBypassPersistsAcrossClearAndInstall) {
         VnPlayDesc play = PlayWith(harkentest::ObjectId(1), 128);
         ASSERT_EQ(VN_OK, harkentest::PlayRaw(&play, &a));
         engine->nullBackend.Pump(1);
+        const auto victim = harkentest::RenderHandle(engine, a);
         VnVoiceHandle incoming = 0;
         ASSERT_EQ(VN_OK, harkentest::PlayRaw(&play, &incoming));
         ASSERT_EQ(harken::VoiceLedger::HandleKind::Pending,
@@ -1252,6 +1253,20 @@ TEST(Steal, PendingBypassPersistsAcrossClearAndInstall) {
             engine->voices.Resolve(harkentest::RenderHandle(engine, incoming));
         ASSERT_NE(nullptr, ctx);
         ASSERT_NE(nullptr, ctx->fxSlots[0].process); // effect installed
+        const auto replacement = harkentest::RenderHandle(engine, incoming);
+        const auto row = static_cast<std::uint32_t>(replacement);
+        ASSERT_EQ(static_cast<std::uint32_t>(victim), row);
+        ASSERT_NE(victim, replacement);
+        ASSERT_EQ(VN_OK, Vn_SetVoiceSend(incoming, 9, VN_BUS_MASTER, -12));
+        engine->voiceMirror.Clear(victim, 0);
+        engine->voiceMirror.SetBypass(victim, 0, false);
+        engine->voiceMirror.SetSends(victim, {});
+        EXPECT_NE(nullptr, engine->voiceMirror.Sends(row).Find(9));
+        EXPECT_EQ(1u, engine->voiceMirror.ActiveSends());
+        const auto& chain = engine->voiceMirror.Effects(row);
+        EXPECT_EQ(ctx->fxSlotEffectRef[0].type, chain.refs[0].type);
+        EXPECT_EQ(ctx->fxSlotEffectRef[0].generation, chain.refs[0].generation);
+        EXPECT_TRUE(chain.config[0].bypass);
     }
     harkentest::Capture noEffect;
     {

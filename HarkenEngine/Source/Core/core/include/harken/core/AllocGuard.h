@@ -1,8 +1,8 @@
 // Debug allocation guard: detects system-heap use on threads tagged as
 // audio-rendering threads. Debug builds install a CRT allocation hook; a
 // tagged thread performing an alloc/realloc increments the hit counter,
-// reports a raw stack backtrace, and aborts. Release builds compile to
-// no-ops. See spec section 4: the audio thread never touches the system heap.
+// reports a raw stack backtrace, and aborts. The tag is independent of the
+// MSVC Debug CRT hook and remains active on every platform.
 #ifndef HARKEN_CORE_ALLOC_GUARD_H
 #define HARKEN_CORE_ALLOC_GUARD_H
 
@@ -19,9 +19,18 @@ void Uninstall();
 // True when the Debug hook is live. Always false in Release builds.
 bool IsArmed();
 
-// Number of heap events observed on tagged threads since Install.
-// The expected steady-state value is zero; any hit is a rule violation.
+// Process-lifetime count. A zero alone says nothing about coverage.
 std::uint64_t HitCount();
+
+// Sample on the control thread. Reinstalling the hook starts a new interval
+// even if both endpoint samples find the hook installed.
+struct GuardSnapshot {
+    bool supported;
+    bool installed;
+    std::uint64_t installation;
+    std::uint64_t hits;
+};
+GuardSnapshot ReadGuard();
 
 // True while the calling thread is inside at least one AudioThreadScope.
 // The tag itself is live in every build (only the hook is Debug-only),
@@ -52,6 +61,7 @@ public:
     AllocationObservationScope& operator=(const AllocationObservationScope&) = delete;
 private:
     AllocationObservation* result_ = nullptr;
+    std::uint64_t installation_ = 0;
 };
 
 // Tags the calling thread for the lifetime of the scope. Re-entrant: the

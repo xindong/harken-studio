@@ -601,7 +601,7 @@ TEST(BusAdmissionStart, DirectOwnerDoesNotTakeReservedPreviewDestination) {
         engine->preparedPreviewOwnerSlots.end(), [](auto slot) { return slot != UINT32_MAX; });
     ASSERT_NE(engine->preparedPreviewOwnerSlots.end(), destination);
     const auto reservedSlot = *destination;
-    ASSERT_FALSE(engine->busTopologyOwners[reservedSlot].live);
+    ASSERT_FALSE(engine->busControl.Owners()[reservedSlot].live);
     VnBusTopologyDesc direct{};
     direct.structSize = sizeof(direct);
     direct.busStructSize = sizeof(VnBusTopologyBus);
@@ -609,9 +609,9 @@ TEST(BusAdmissionStart, DirectOwnerDoesNotTakeReservedPreviewDestination) {
     direct.ownerId = view.ownerId;
     direct.revision = 1;
     ASSERT_EQ(VN_OK, Vn_ApplyBusTopology(&direct));
-    EXPECT_FALSE(engine->busTopologyOwners[reservedSlot].live);
+    EXPECT_FALSE(engine->busControl.Owners()[reservedSlot].live);
     EXPECT_TRUE(prepared.Valid());
-    EXPECT_TRUE(std::any_of(engine->busTopologyOwners.begin(), engine->busTopologyOwners.end(),
+    EXPECT_TRUE(std::any_of(engine->busControl.Owners().begin(), engine->busControl.Owners().end(),
         [&](const auto& row) { return row.live && row.ownerId == direct.ownerId; }));
 }
 
@@ -821,7 +821,7 @@ TEST(BusAdmissionStart, PreparedPoolAcquireDoesNotChangeLiveInUse) {
     EXPECT_EQ(engine->topologyPlans.InUse(), liveBefore);
     EXPECT_EQ(engine->preparedTopologyPlans.InUse(), preparedBefore);
     EXPECT_EQ(engine->preparedOwnerClaims.size(),
-              engine->busTopologyOwners.size());
+              engine->busControl.Owners().size());
     EXPECT_EQ(engine->projectGenerationInstallAckSideTable.size(),
               engine->topologyPlans.Capacity());
 }
@@ -1192,7 +1192,7 @@ TEST(BusAdmissionStart, PairedCommitWritesCurrentWorldInstallWithBoundTail) {
 }
 
 std::uint32_t LiveOwnerRevision(const harken::Engine& engine, std::uint64_t ownerId) {
-    for (const auto& owner : engine.busTopologyOwners) {
+    for (const auto& owner : engine.busControl.Owners()) {
         if (owner.live && owner.ownerId == ownerId) {
             return static_cast<std::uint32_t>(owner.currentRevision);
         }
@@ -2924,7 +2924,7 @@ TEST(BusAdmissionStart, DormantPreviewGainCanBeClearedOrDeleted) {
         SleepLiveBus(engine, host);
         ASSERT_FALSE(HasFatalFailure());
         ASSERT_EQ(engine.effectBank.InUseOf(VN_EFFECT_GAIN), 0u);
-        ASSERT_EQ(engine.busEffects.Get(host.index, 0).type, VN_EFFECT_GAIN);
+        ASSERT_EQ(engine.busControl.Effects().Get(host.index, 0).type, VN_EFFECT_GAIN);
         publication.Next(0);
         publication.view.effects = {};
         publication.view.effectParameters = {};
@@ -2939,7 +2939,7 @@ TEST(BusAdmissionStart, DormantPreviewGainCanBeClearedOrDeleted) {
         EXPECT_EQ(engine.effectBank.InUseOf(VN_EFFECT_GAIN), 0u);
         if (removeBus) EXPECT_FALSE(engine.buses.FindRef(child).Valid());
         else {
-            EXPECT_EQ(engine.busEffects.Get(host.index, 0).type, kEffectTypeNone);
+            EXPECT_EQ(engine.busControl.Effects().Get(host.index, 0).type, kEffectTypeNone);
             ASSERT_NE(engine.buses.BusState(host.index), nullptr);
             EXPECT_EQ(engine.buses.BusState(host.index)->fxSlotEffectRef[0].type, kEffectTypeNone);
         }
@@ -2991,7 +2991,7 @@ TEST(BusAdmissionStart, LiveBusLimiterColdEffectHandoffKeepsOneWriterAndCanRetur
     harken::PreparedProjectGenerationV1 refused;
     EXPECT_EQ(harken::ProjectGenerationPrepareStatusV1::Backpressure,
         harken::PrepareProjectGenerationV1(engine, publication.view, refused).status);
-    EXPECT_EQ(VN_EFFECT_LIMITER, engine.busEffects.Get(0, 0).type);
+    EXPECT_EQ(VN_EFFECT_LIMITER, engine.busControl.Effects().Get(0, 0).type);
     EXPECT_EQ(0u, engine.effectBank.InUseOf(VN_EFFECT_GAIN));
 }
 
@@ -3057,6 +3057,64 @@ TEST(BusAdmissionStart, LiveBusV5DirectBypassAdvancesNewBranchAndClearRetirement
     SetLiveBusLimiter(publication, VN_BUS_MASTER);
     EXPECT_EQ(harken::ProjectGenerationPrepareStatusV1::CapabilityUnavailable,
         harken::PrepareProjectGenerationV1(engine, publication.view, prepared).status);
+}
+
+TEST(BusAdmissionStart, PreviewPreparationReturnsOnlyNewLimitersOnFailureAndCancel) {
+    using namespace harken;
+    AdmissionSession fixture;
+    auto& engine = *fixture.session.Engine();
+    auto& buses = engine.buses;
+    LiveBusPublication publication(engine, fixture.image, 5);
+    SetLiveBusLimiter(publication, VN_BUS_MASTER);
+    CommitAndConsumeLiveBus(engine, publication);
+    ASSERT_FALSE(HasFatalFailure());
+    engine.nullBackend.Pump(4);
+    ASSERT_EQ(VN_OK, Vn_Update());
+    const auto host = buses.RefAt(0);
+    const auto* state = buses.PreviewEffectState(host);
+    ASSERT_NE(nullptr, state);
+    const auto owner = state->owner;
+    const auto revision = state->revision;
+    const auto head = engine.commands.PublishedHead();
+    const auto current = engine.BusEffectRefs(0);
+    const auto* installed = engine.effectBank.LiveStateFor(current[0]);
+    ASSERT_NE(nullptr, installed);
+    ASSERT_EQ(1u, engine.effectBank.InUseOf(VN_EFFECT_LIMITER));
+
+    auto targets = state->accepted;
+    targets[0].ceilingDb = -12;
+    targets[1] = {harkentest::ObjectId(402), VN_EFFECT_LIMITER, false, -15, 90};
+    targets[2] = {harkentest::ObjectId(403), VN_EFFECT_GAIN, false, -18, 100};
+    PreparedBusEffectChain prepared;
+    const auto prepare = [&] {
+        return buses.PreparePreviewEffectChain(host, owner, targets, current,
+            engine.CurrentProjectId(), prepared);
+    };
+    const auto unchanged = [&] {
+        EXPECT_EQ(head, engine.commands.PublishedHead());
+        EXPECT_EQ(owner, state->owner);
+        EXPECT_EQ(revision, state->revision);
+        EXPECT_EQ(-18.0f, state->accepted[0].ceilingDb);
+        EXPECT_EQ(EffectChainUpdate::Phase::Free, state->phase.load());
+        EXPECT_EQ(1u, engine.effectBank.InUseOf(VN_EFFECT_LIMITER));
+        EXPECT_EQ(installed, engine.effectBank.LiveStateFor(current[0]));
+        EXPECT_EQ(installed, buses.BusState(0)->fxSlots[0].state);
+    };
+    // A later invalid slot must not recycle the borrowed first slot.
+    EXPECT_EQ(VN_INVALID_ARG, prepare());
+    unchanged();
+    targets[2] = {};
+    ASSERT_EQ(VN_OK, prepare());
+    ASSERT_TRUE(prepared.changes);
+    EXPECT_EQ(2u, engine.effectBank.InUseOf(VN_EFFECT_LIMITER));
+    PreparedBusEffectChain blocked;
+    EXPECT_EQ(VN_BACKPRESSURE, buses.PreparePreviewEffectChain(host, owner, targets, current,
+        engine.CurrentProjectId(), blocked));
+    buses.CancelPreviewEffectChain(blocked);
+    EXPECT_TRUE(buses.CanCommitPreviewEffectChain(prepared));
+    buses.CancelPreviewEffectChain(prepared);
+    unchanged();
+    StartLiveBusConsumer(engine, fixture.image, std::pow(10.0f, -18.0f / 20.0f));
 }
 
 TEST(BusAdmissionStart, PreviewRetirementReusesCompletedMiddleWhileOtherChainsRemainBlocked) {
@@ -3758,8 +3816,8 @@ TEST(BusAdmissionStart, RecycledValidAckSurvivesFinalPreflightRefusalAndRetryPub
     const auto busFingerprint = engine.lastPairedPublishedBusFingerprint;
     const auto profileFingerprint = engine.lastPairedCompileTargetProfileFingerprint;
     const auto acks = engine.projectGenerationInstallAckSideTable;
-    const auto owners = engine.busTopologyOwners;
-    const auto holders = engine.previewMasterHolders;
+    const auto owners = engine.busControl.Owners();
+    const auto holders = engine.busControl.Holders();
     const auto admissions = engine.currentWorldBusAdmission;
     const auto publicationVintage = engine.lastPairedPublicationVintage;
     const auto revision = engine.acceptedBusTopologyRevision;
@@ -3799,17 +3857,17 @@ TEST(BusAdmissionStart, RecycledValidAckSurvivesFinalPreflightRefusalAndRetryPub
     }
     for (std::size_t i = 0; i < owners.size(); ++i) {
         const auto& before = owners[i];
-        const auto& after = engine.busTopologyOwners[i];
+        const auto& after = engine.busControl.Owners()[i];
         EXPECT_EQ(before.live, after.live);
         EXPECT_EQ(before.ownerId, after.ownerId);
         EXPECT_EQ(before.currentRevision, after.currentRevision);
         EXPECT_EQ(before.predecessorRevision, after.predecessorRevision);
         EXPECT_EQ(before.digestLow, after.digestLow);
         EXPECT_EQ(before.digestHigh, after.digestHigh);
-        EXPECT_EQ(holders[i].occupied, engine.previewMasterHolders[i].occupied);
-        EXPECT_EQ(holders[i].ownerId, engine.previewMasterHolders[i].ownerId);
-        EXPECT_EQ(holders[i].revision, engine.previewMasterHolders[i].revision);
-        EXPECT_EQ(holders[i].fingerprint, engine.previewMasterHolders[i].fingerprint);
+        EXPECT_EQ(holders[i].occupied, engine.busControl.Holders()[i].occupied);
+        EXPECT_EQ(holders[i].ownerId, engine.busControl.Holders()[i].ownerId);
+        EXPECT_EQ(holders[i].revision, engine.busControl.Holders()[i].revision);
+        EXPECT_EQ(holders[i].fingerprint, engine.busControl.Holders()[i].fingerprint);
     }
     ASSERT_EQ(admissions.size(), engine.currentWorldBusAdmission.size());
     for (std::size_t i = 0; i < admissions.size(); ++i) {

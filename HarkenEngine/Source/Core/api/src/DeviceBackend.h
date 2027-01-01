@@ -24,6 +24,7 @@
 
 namespace harken {
 
+#if defined(HARKEN_TEST_CORE_INJECTION)
 // Deterministic startup failure for internal API boundary tests.
 enum class DeviceStartFault : std::uint32_t {
     None = 0,
@@ -32,6 +33,7 @@ enum class DeviceStartFault : std::uint32_t {
 
 void SetDeviceStartFaultForTests(DeviceStartFault fault) noexcept;
 DeviceStartFault DeviceStartFaultForTests() noexcept;
+#endif
 
 inline constexpr std::uint32_t kDeviceRateRequestedKnown = 1u << 0;
 inline constexpr std::uint32_t kDeviceRateOpenedClientKnown = 1u << 1;
@@ -49,6 +51,7 @@ struct DeviceRateObservation {
     std::uint32_t knownFields = 0;
 };
 
+#if defined(HARKEN_TEST_CORE_INJECTION)
 // Internal lifecycle seam. When installed, device creation and destruction are
 // counted without opening a platform endpoint; requested failures remain fully
 // deterministic. This header is private to the Runtime implementation/tests.
@@ -102,6 +105,7 @@ struct DeviceBackendTestState {
 };
 
 void SetDeviceBackendTestState(DeviceBackendTestState* state) noexcept;
+#endif
 
 // The default playback device's native format, as read by
 // QueryDefaultDeviceFormat. A field left 0 means "the platform reported no
@@ -173,6 +177,7 @@ public:
     }
     void SetHostOutputMute(bool muted, std::uint32_t fadeMs) noexcept;
 
+#if defined(HARKEN_TEST_CORE_INJECTION)
     // Internal deterministic seam for lifecycle tests. Both operations run on
     // the logic thread while the fake device seam has no callback.
     bool SetRenderStateForTests(const float* data, std::uint32_t sampleCount,
@@ -185,6 +190,7 @@ public:
         bool started, std::uint64_t callbackDomainGeneration) noexcept;
     bool PumpCallbackForTests(float* output,
                               std::uint32_t frameCount) noexcept;
+#endif
 
     struct Impl; // public so the C data callback can name it
     struct RenderState; // persistent staging owned across device rebuilds

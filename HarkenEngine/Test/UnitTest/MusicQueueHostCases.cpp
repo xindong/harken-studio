@@ -1,4 +1,4 @@
-#include "AllocationProbe.h"
+#include "MusicReceiptProbe.h"
 #include "Common/MusicHost.h"
 #include "Common/MusicScore.h"
 #include "Common/MusicStreamSource.h"
@@ -7,6 +7,7 @@
 #include "Engine.h"
 #include "PlayableRuntime.h"
 #include "TimelineControl.h"
+#include "container/MusicPlanService.h"
 #include "container/MusicRuntime.h"
 #include "schedule/TimelineWorker.h"
 #include <tuple>
@@ -3061,7 +3062,616 @@ TEST(MusicQueueHost, RunningOutOfMemoryWhileStemsJoinAheadOfABlockedReadEndsTheM
     CheckFaultsWhileStemsJoin(true);
 }
 
-TEST(MusicResponse, AClaimedTransitionPostponesItsReplacementWithoutUsingUpAChoice) {
+#if HARKEN_ENGINE_DEV && defined(HARKEN_TEST_CORE_INJECTION)
+enum class ClipRace { Pair, Together, Adjacent, Collect, Staggered };
+
+const auto nextClipAction = ObjectId(harkentest::packfoundation::kActionBase + 1);
+
+void BuildClipPack(Fixture& f, bool reset, ClipRace race, Ref& selected, Ref& last) {
+    const bool third = race != ClipRace::Pair && race != ClipRace::Staggered;
+    ScoreBuilder score{f};
+    auto& music = f.music;
+    score.Range(2);
+    const auto bed = score.Sound(2, .125f, 0);
+    selected = score.Sound(.25, 0, .5f);
+    last = score.Sound(.25, 0, .25f);
+    const auto choice = score.Group({score.Sound(.25, .25f, 0), selected, last}, {}, {});
+    music.containers.back().mode = m::Mode::Single;
+    music.containers.back().memoryScope = MemoryScopeV1::Global;
+    music.tracks.push_back({m::absent, {0, 1}});
+    music.clips.push_back({ObjectId(score.serial++), 7, 9, 0, 0, 0, 0, 3840});
+    const auto base = score.Add(Kind::Track, 0, {bed});
+    const auto count = third ? 3u : 2u;
+    music.tracks.push_back({m::absent, {1, count}});
+    for (unsigned i = 0; i < count; ++i) {
+        const bool later = (i == 2 && race == ClipRace::Adjacent) || (i == 1 && race == ClipRace::Staggered);
+        music.clips.push_back({ObjectId(score.serial++), 7, 10 + i, i, i, 0, later ? 11 : 10, 480});
+    }
+    const auto clips = score.Add(Kind::Track, 1, {choice});
+    f.AddOccurrence(clips, choice, 1);
+    if (third) f.AddOccurrence(clips, choice, 2);
+    music.segments.push_back({{0, 3840, 3840}, {}});
+    const auto night = score.Add(Kind::Segment, 0, {base, clips});
+    const auto day = score.Part(.0625f, 0, 2);
+    const auto root = score.Group({day, night, score.Part(.125f, 0, 2)}, f.variableId,
+        {{.exitAt = m::ExitAt::NextBeat}});
+    f.rootId = root.stableId;
+    f.steps = {f.Play(root), f.Play(choice)};
+    ASSERT_TRUE(f.RefreshReferences());
+    std::array steps{f.steps.back(), f.steps.back()};
+    f.steps.pop_back();
+    steps[0].opcode = ActionOpcodeV1::Reset;
+    steps[0].scope = ActionScopeV1::Global;
+    steps[1].authoredEventIndex = reset ? 1 : 0;
+    ActionProgramViewV1 next{};
+    next.actionStableId = nextClipAction;
+    next.steps = &steps[reset ? 0 : 1];
+    next.stepCount = next.expandedStepOccurrenceCount = reset ? 2 : 1;
+    next.expandedFiringCount = 1;
+    next.programSemanticFingerprint = ComputeActionProgramFingerprintV1(next);
+    ASSERT_TRUE(f.Build(false, &next));
+}
+
+// Count only allocations after the first cancelled clip and before its
+// reservation disappears. The last allocation builds the repaired suffix.
+struct WithdrawalProbe {
+    std::size_t refuse = 0, allocations = 0, lastBytes = 0;
+
+    VnResult Update(harken::EngineMusicTree& tree, const m::SelectionHistory& history) {
+        struct Watch {
+            const harken::EngineMusicTree& tree;
+            const m::SelectionHistory& history;
+            std::size_t refuse, before = 0;
+        } watch{tree, history, refuse};
+        allocation_probe::count = allocation_probe::bytes = 0;
+        allocation_probe::countContext = &watch;
+        allocation_probe::countIf = [](void* context) noexcept {
+            auto& w = *static_cast<Watch*>(context);
+            if (w.tree.afterWithdrawalForTest || w.history.pending.size() != 2 ||
+                (w.refuse && allocation_probe::count >= w.refuse)) return false;
+            w.before = allocation_probe::bytes;
+            return true;
+        };
+        allocation_probe::failAt = refuse;
+        allocation_probe::enabled = true;
+        const auto result = Vn_Update();
+        allocation_probe::enabled = false;
+        allocation_probe::countIf = nullptr;
+        allocation_probe::countContext = nullptr;
+        allocation_probe::failAt = 0;
+        allocations = allocation_probe::count;
+        lastBytes = allocation_probe::bytes - watch.before;
+        return result;
+    }
+};
+
+void CheckClaimedClip(bool reset, ClipRace race = ClipRace::Pair, std::size_t* faultProbe = nullptr,
+    WithdrawalProbe* withdrawal = nullptr) {
+    SCOPED_TRACE(static_cast<int>(race));
+    SCOPED_TRACE(reset);
+    const bool third = race != ClipRace::Pair;
+    const auto count = third ? 3u : 2u;
+    Host host;
+    auto& f = host.pack;
+    Ref selected{}, last{};
+    ASSERT_NO_FATAL_FAILURE(BuildClipPack(f, reset, race, selected, last));
+    PackBytes init{f.init}, content{f.content};
+    harkentest::EngineSession session(HostConfig());
+    ASSERT_EQ(VN_OK, session.InitResult());
+    auto& engine = *session.Engine();
+    const auto freeStreams = engine.streams.FreeSlotCount();
+    ASSERT_NO_FATAL_FAILURE(ActivateFromBytes(host, init, content));
+    auto& history = engine.musicSession->history;
+    ASSERT_NO_FATAL_FAILURE(host.Render(24));
+    auto& tree = *engine.musicSession->trees.front();
+    ASSERT_EQ(VN_OK, Vn_SetValue(f.variableId, 1));
+    const auto entries = [&] {
+        std::vector<harken::EngineMusicOperation*> result;
+        for (auto& op : tree.operations)
+            if (op->entryClip && op->published && !op->cancelled && !op->retired) result.push_back(op.get());
+        return result;
+    };
+    while (entries().size() < count && host.pcm.size() < host.Onset() + rate / 2)
+        ASSERT_NO_FATAL_FAILURE(host.Render(1));
+    const auto ops = entries();
+    ASSERT_EQ(count, ops.size()) << history.pending.size();
+    ASSERT_EQ(count, history.pending.size());
+    ASSERT_NE(ops[0]->entryClip, ops[1]->entryClip);
+    ASSERT_EQ(ops[0]->anchor, ops[1]->anchor);
+    ASSERT_EQ(history.pending[0].proposed.key, history.pending[1].proposed.key);
+    ASSERT_EQ(0u, history.pending[0].expectedVersion);
+    ASSERT_EQ(1u, history.pending[1].expectedVersion);
+    const auto firstDraw = history.pending[0];
+    const auto draw = history.pending[1];
+    ASSERT_EQ(0u, history.pending[0].row);
+    ASSERT_EQ(1u, draw.row);
+    ASSERT_EQ(1u, ops[1]->members.size());
+    ASSERT_EQ(selected.stableId, ops[1]->members.front()->planned.need.leaf.sound);
+    ASSERT_TRUE(std::any_of(ops[1]->events.begin(), ops[1]->events.end(), [&](const auto& event) {
+        return event.kind == m::EventKind::Start && !event.leaf && event.instance == draw.instance &&
+            event.attempt == draw.attempt && event.frame == draw.start;
+    }));
+    if (third) {
+        if (race == ClipRace::Adjacent) ASSERT_LT(ops[1]->anchor, ops[2]->anchor);
+        else ASSERT_EQ(ops[1]->anchor, ops[2]->anchor);
+        ASSERT_EQ(1u, ops[2]->members.size());
+        ASSERT_EQ(last.stableId, ops[2]->members.front()->planned.need.leaf.sound);
+        ASSERT_NE(ops[1]->entryClip, ops[2]->entryClip);
+        ASSERT_EQ(draw.proposed.key, history.pending[2].proposed.key);
+        ASSERT_EQ(2u, history.pending[2].expectedVersion);
+        ASSERT_EQ(2u, history.pending[2].row);
+    }
+    // All entries and reservations came from the pack. Only the mixer
+    // interleaving is forced, between the first and second cancellation.
+    tree.afterWithdrawalForTest = [](auto& owner, auto& original) {
+        if (!original.entryClip) return;
+        owner.afterWithdrawalForTest = nullptr;
+        auto& current = *harken::detail::ActiveEngine();
+        auto& queue = current.voices.MusicAudio();
+        auto first = current.mixer.BlocksRendered() * block;
+        // Consume every preceding frame, including the cancelled parent
+        // transition. Jumping ahead would skip its real cancellation point.
+        while (first < original.anchor) {
+            const auto count = static_cast<unsigned>(std::min<std::uint64_t>(block, original.anchor - first));
+            queue.BeginQuantum(first, count);
+            queue.EndQuantum();
+            first += count;
+        }
+        queue.BeginQuantum(original.anchor, 1);
+    };
+    const auto anchor = ops[0]->anchor;
+    SCOPED_TRACE(::testing::Message() << "anchor " << anchor << " now " << host.pcm.size());
+    ASSERT_EQ(VN_OK, Vn_SetValue(f.variableId, 2));
+    for (unsigned i = 0; i < 12; ++i) {
+        const auto result = withdrawal ? withdrawal->Update(tree, history) : Vn_Update();
+        if (!tree.afterWithdrawalForTest) break;
+        ASSERT_EQ(VN_OK, result);
+        ASSERT_EQ(VN_OK, Vn_RenderHostOutput(host.output.data(), block, 2));
+    }
+    const bool claimed = !tree.afterWithdrawalForTest;
+    tree.afterWithdrawalForTest = nullptr;
+    if (claimed && race == ClipRace::Collect) {
+        harken::detail::TimelineControlScope control;
+        tree.afterReceiptForTest = [](auto& owner, const auto& op, const auto& receipt) {
+            if (!owner.claim || owner.claim->key != op.desc.key) return;
+            owner.afterReceiptForTest = nullptr;
+            EXPECT_TRUE(receipt.locked);
+            EXPECT_EQ(m::forever, receipt.targetStarted);
+            harken::detail::ActiveEngine()->voices.MusicAudio().EndQuantum();
+        };
+        // B was sampled before publication. C will be sampled after it.
+        harken_api::ObserveMusicAudio(engine);
+        if (tree.afterReceiptForTest) engine.voices.MusicAudio().EndQuantum();
+        ASSERT_FALSE(tree.afterReceiptForTest);
+        ASSERT_FALSE(tree.failed);
+        ASSERT_TRUE(tree.claim);
+        EXPECT_TRUE(history.committed.empty());
+        EXPECT_EQ(2u, history.pending.size());
+        for (unsigned i : {1u, 2u}) {
+            EXPECT_FALSE(ops[i]->claimObserved);
+            EXPECT_FALSE(ops[i]->retired);
+            EXPECT_EQ(anchor, ops[i]->audio.Receipt().targetStarted);
+        }
+    } else if (claimed) engine.voices.MusicAudio().EndQuantum();
+    ASSERT_TRUE(claimed) << entries().size() << " entries, " << history.pending.size() << " tickets";
+    ASSERT_TRUE(ops[0]->cancelled);
+    ASSERT_EQ(ops[1]->anchor, ops[1]->audio.Receipt().targetStarted);
+    if (withdrawal && withdrawal->refuse) {
+        ASSERT_EQ(withdrawal->refuse, withdrawal->allocations);
+        ASSERT_TRUE(ops[0]->withdrawnFromCurrentPlan);
+        EXPECT_EQ(m::forever, ops[0]->audio.Receipt().targetStarted);
+        EXPECT_TRUE(ops[1]->audio.Receipt().locked);
+        EXPECT_TRUE(history.committed.empty());
+        ASSERT_EQ(2u, history.pending.size());
+        ::testing::Test::RecordProperty("refused_index", std::to_string(withdrawal->allocations));
+        ::testing::Test::RecordProperty("refused_bytes", std::to_string(withdrawal->lastBytes));
+        ::testing::Test::RecordProperty("start_frame", std::to_string(ops[1]->audio.Receipt().targetStarted));
+        auto owner = engine.musicSession->trees.front();
+        std::weak_ptr<harken::EngineMusicTree> retired = owner;
+        const auto actual = [&](const auto& ticket) {
+            const auto& instances = tree.plan.instances;
+            const auto it = std::find_if(instances.begin(), instances.end(), [&](const auto& instance) {
+                return instance.id == ticket.instance && instance.attempt == ticket.attempt;
+            });
+            EXPECT_NE(instances.end(), it);
+            return it == instances.end() ? m::forever : it->actualStart;
+        };
+        ASSERT_EQ(VN_OK, Vn_Update());
+        for (unsigned pass = 0; pass < 2; ++pass) {
+            ASSERT_EQ(VN_OK, Vn_Update());
+            EXPECT_EQ(m::forever, actual(firstDraw));
+            EXPECT_EQ(draw.start, actual(draw));
+            EXPECT_TRUE(history.pending.empty());
+            EXPECT_EQ(1u, history.committed.size());
+            if (history.committed.size() == 1) {
+                const auto& done = history.committed.front();
+                EXPECT_EQ(draw.proposed.key, done.key);
+                EXPECT_EQ(1u, done.lastRow);
+                EXPECT_EQ(1u, done.version);
+                EXPECT_EQ(1u, done.draws);
+                ::testing::Test::RecordProperty("row", std::to_string(done.lastRow));
+                ::testing::Test::RecordProperty("version", std::to_string(done.version));
+                ::testing::Test::RecordProperty("draws", std::to_string(done.draws));
+            }
+        }
+        owner.reset();
+        ASSERT_NO_FATAL_FAILURE(host.Render(32));
+        VnActionStepResult step{sizeof(step)};
+        ASSERT_EQ(VN_OK, Vn_QueryActionStep(host.firing, 0, &step));
+        ::testing::Test::RecordProperty("terminal", std::to_string(step.result));
+        EXPECT_EQ(VN_OUT_OF_MEMORY, step.result);
+        ASSERT_NO_FATAL_FAILURE(host.CheckEnd(VN_ACTION_OUTCOME_FAILED));
+        ASSERT_NO_FATAL_FAILURE(host.Render(2));
+        EXPECT_TRUE(retired.expired());
+        EXPECT_TRUE(history.pendingResets.empty());
+        ASSERT_NO_FATAL_FAILURE(CheckMusicReleased(host, engine, freeStreams));
+        return;
+    }
+    ASSERT_TRUE(tree.claim);
+    if (race == ClipRace::Adjacent) {
+        auto& queue = engine.voices.MusicAudio();
+        ASSERT_FALSE(ops[2]->audio.Receipt().locked);
+        const auto frames = static_cast<unsigned>(ops[2]->anchor - anchor);
+        if (faultProbe) {
+            // C alone is unavailable. B's Start is already published.
+            auto render = ops[2]->bindings.front().render;
+            queue.BeginQuantum(anchor + 1, frames, [](void* context, VnVoiceHandle voice, std::uint64_t) noexcept {
+                return voice == *static_cast<const VnVoiceHandle*>(context) ?
+                    m::MusicAudioFault::Unavailable : m::MusicAudioFault::None;
+            }, &render);
+        } else queue.BeginQuantum(anchor + 1, frames);
+        queue.EndQuantum();
+    }
+    if (faultProbe) {
+        const auto fault = ops[2]->audio.Receipt();
+        ASSERT_EQ(m::MusicAudioFault::Unavailable, fault.fault);
+        ASSERT_EQ(ops[2]->anchor, fault.faultFrame);
+        ASSERT_EQ(ops[2]->anchor, fault.invalidated);
+        ASSERT_EQ(m::forever, fault.targetStarted);
+        ASSERT_EQ(2u, history.pending.size());
+        const auto unheard = history.pending.back();
+        const auto actual = [&](const auto& ticket) {
+            const auto& instances = tree.plan.instances;
+            const auto it = std::find_if(instances.begin(), instances.end(), [&](const auto& i) {
+                return i.id == ticket.instance && i.attempt == ticket.attempt;
+            });
+            EXPECT_NE(instances.end(), it);
+            return it == instances.end() ? m::forever : it->actualStart;
+        };
+        {
+            harken::detail::TimelineControlScope control;
+            const bool fail = *faultProbe != 0;
+            ASSERT_NO_FATAL_FAILURE(ProbeHistoryInsertion(history, 0, *faultProbe, [&] {
+                harken_api::ObserveMusicAudio(engine);
+            }));
+            ASSERT_TRUE(tree.failed);
+            EXPECT_EQ(VN_DEVICE_ERROR, tree.failureResult);
+            if (fail) {
+                EXPECT_EQ(m::forever, actual(draw));
+                ASSERT_EQ(2u, history.pending.size());
+            }
+            for (unsigned pass = 0; pass < 2; ++pass) {
+                harken_api::ObserveMusicAudio(engine);
+                ASSERT_EQ(1u, history.committed.size());
+                const auto& state = history.committed.front();
+                EXPECT_EQ(draw.proposed.key, state.key);
+                EXPECT_EQ(1u, state.lastRow);
+                EXPECT_EQ(1u, state.version);
+                EXPECT_EQ(1u, state.draws);
+                EXPECT_EQ(draw.start, actual(draw));
+                EXPECT_EQ(m::forever, actual(unheard));
+                EXPECT_EQ(VN_DEVICE_ERROR, tree.failureResult);
+            }
+        }
+        ASSERT_NO_FATAL_FAILURE(host.Render(32));
+        VnActionStepResult step{sizeof(step)};
+        ASSERT_EQ(VN_OK, Vn_QueryActionStep(host.firing, 0, &step));
+        EXPECT_EQ(VN_DEVICE_ERROR, step.result);
+        ASSERT_NO_FATAL_FAILURE(host.CheckEnd(VN_ACTION_OUTCOME_FAILED));
+        ASSERT_NO_FATAL_FAILURE(host.Render(2));
+        EXPECT_TRUE(engine.musicSession->trees.empty());
+        EXPECT_TRUE(history.pending.empty());
+        EXPECT_TRUE(history.pendingResets.empty());
+        return;
+    }
+    if (third) ASSERT_EQ(ops[2]->anchor, ops[2]->audio.Receipt().targetStarted);
+    const auto heard = count - 1;
+    const auto pending = history.pending;
+    EXPECT_EQ(heard, pending.size());
+    for (unsigned i = 0; i < heard && i < pending.size(); ++i) {
+        const auto& ticket = pending[i];
+        EXPECT_EQ(i + 1, ticket.row);
+        EXPECT_EQ(i, ticket.expectedVersion);
+        EXPECT_EQ(i + 1, ticket.proposed.version);
+        ASSERT_TRUE(std::any_of(ops[i + 1]->events.begin(), ops[i + 1]->events.end(), [&](const auto& event) {
+            return event.kind == m::EventKind::Start && !event.leaf && event.instance == ticket.instance &&
+                event.attempt == ticket.attempt && event.frame == ticket.start;
+        }));
+    }
+    EXPECT_TRUE(history.committed.empty());
+    ASSERT_EQ(VN_OK, Vn_Update());
+    EXPECT_FALSE(tree.failed);
+    ASSERT_EQ(1u, history.committed.size());
+    EXPECT_EQ(third ? 2u : draw.row, history.committed.front().lastRow);
+    EXPECT_EQ(heard, history.committed.front().version);
+    EXPECT_EQ(heard, history.committed.front().draws);
+    for (const auto& ticket : pending) {
+        const auto& instances = tree.plan.instances;
+        const auto it = std::find_if(instances.begin(), instances.end(), [&](const auto& instance) {
+            return instance.id == ticket.instance && instance.attempt == ticket.attempt;
+        });
+        ASSERT_NE(instances.end(), it);
+        EXPECT_EQ(ticket.start, it->actualStart);
+    }
+    ASSERT_EQ(VN_OK, Vn_Update());
+    EXPECT_EQ(heard, history.committed.front().version);
+    ASSERT_NO_FATAL_FAILURE(host.RenderTo(anchor + block));
+    EXPECT_FALSE(tree.claim);
+    EXPECT_FALSE(tree.failed);
+    VnActionFiringInfo live{sizeof(live)};
+    ASSERT_EQ(VN_OK, Vn_QueryActionFiring(host.firing, &live));
+    EXPECT_EQ(1u, live.livePlayableCount);
+    VnPostActionDesc post{};
+    post.structSize = sizeof(post);
+    post.actionId = nextClipAction;
+    VnActionFiringHandle again{};
+    ASSERT_EQ(VN_OK, Vn_PostAction(&post, &again));
+    ASSERT_NO_FATAL_FAILURE(host.Render(32));
+    ASSERT_EQ(1u, history.committed.size());
+    EXPECT_EQ(reset || third ? 0u : 2u, history.committed.front().lastRow);
+    EXPECT_EQ(reset ? 1u : heard + 1, history.committed.front().version);
+    EXPECT_TRUE(history.pendingResets.empty());
+    ASSERT_NO_FATAL_FAILURE(host.Render(64));
+    ASSERT_EQ(VN_OK, Vn_ReleaseActionFiring(again));
+    ASSERT_NO_FATAL_FAILURE(host.Stop());
+    EXPECT_TRUE(history.pending.empty());
+}
+
+TEST(MusicQueueHost, ClaimedClipKeepsItsActualDrawWhenTheEarlierClipWasWithdrawn) {
+    CheckClaimedClip(false);
+    CheckClaimedClip(true);
+}
+
+TEST(MusicQueueHost, CollectFailureAfterWithdrawalKeepsTheClaimedDraw) {
+    WithdrawalProbe collect{1};
+    CheckClaimedClip(false, ClipRace::Pair, nullptr, &collect);
+}
+
+TEST(MusicQueueHost, RepairFailureAfterWithdrawalKeepsTheClaimedDraw) {
+    WithdrawalProbe control;
+    ASSERT_NO_FATAL_FAILURE(CheckClaimedClip(false, ClipRace::Pair, nullptr, &control));
+    ASSERT_GT(control.allocations, 1u);
+    ::testing::Test::RecordProperty("repair_bytes", std::to_string(control.lastBytes));
+    WithdrawalProbe repair{control.allocations};
+    ASSERT_NO_FATAL_FAILURE(CheckClaimedClip(false, ClipRace::Pair, nullptr, &repair));
+    EXPECT_EQ(control.lastBytes, repair.lastBytes);
+}
+
+TEST(MusicQueueHost, PublishedClipCanClaimAfterTheEarlierWithdrawalSample) {
+    CheckClaimedClip(false, ClipRace::Adjacent);
+    CheckClaimedClip(false, ClipRace::Together);
+}
+
+TEST(MusicQueueHost, EndQuantumBetweenReceiptReadsDefersBothClaimedClips) {
+    CheckClaimedClip(false, ClipRace::Collect);
+}
+
+TEST(MusicQueueHost, LaterClipFailureKeepsTheEarlierStartedDraw) {
+    std::size_t insertion = 0;
+    for (bool fail : {false, true}) {
+        SCOPED_TRACE(fail);
+        ASSERT_EQ(fail, insertion != 0);
+        ASSERT_NO_FATAL_FAILURE(CheckClaimedClip(false, ClipRace::Adjacent, &insertion));
+    }
+}
+
+enum class ClipClose { Fault, Stop, Detached, DuringClaim };
+
+void CheckClipClose(ClipClose close, bool reset) {
+    m::SelectionReset barrier{};
+    for (bool calibrate : {true, false}) {
+        Host host;
+        Ref selected{}, last{};
+        ASSERT_NO_FATAL_FAILURE(BuildClipPack(host.pack, false, ClipRace::Staggered, selected, last));
+        PackBytes init{host.pack.init}, content{host.pack.content};
+        harkentest::EngineSession session(HostConfig());
+        ASSERT_EQ(VN_OK, session.InitResult());
+        auto& engine = *session.Engine();
+        const auto freeStreams = engine.streams.FreeSlotCount();
+        ASSERT_NO_FATAL_FAILURE(ActivateFromBytes(host, init, content));
+        ASSERT_NO_FATAL_FAILURE(host.Render(24));
+        harken::detail::TimelineControlScope control;
+        auto& state = *engine.musicSession;
+        auto& history = state.history;
+        ASSERT_EQ(1u, state.trees.size());
+        auto owner = state.trees.front();
+        auto& tree = *owner;
+        ASSERT_TRUE(history.pending.empty());
+        barrier.key.world = tree.plan.origin.identity.world;
+        if (!calibrate && reset) {
+            // The reset must precede planning. Inserting it after publication
+            // would invalidate the very reservation this test needs to keep.
+            ASSERT_EQ(VN_OK, m::ReserveSelectionReset(barrier, history));
+            ASSERT_EQ(1u, history.pendingResets.size());
+        }
+        ASSERT_EQ(VN_OK, Vn_SetValue(host.pack.variableId, 1));
+        const auto entries = [&] {
+            std::vector<harken::EngineMusicOperation*> result;
+            for (auto& op : tree.operations)
+                if (op->entryClip && op->published && !op->cancelled && !op->retired) result.push_back(op.get());
+            return result;
+        };
+        while (entries().size() < 2 && host.pcm.size() < host.Onset() + rate / 2)
+            ASSERT_NO_FATAL_FAILURE(host.Render(1));
+        const auto ops = entries();
+        ASSERT_EQ(2u, ops.size());
+        ASSERT_EQ(2u, history.pending.size());
+        const auto a = history.pending.front();
+        const auto b = history.pending.back();
+        ASSERT_LT(a.mixFrame + 1, b.mixFrame);
+        ASSERT_EQ(a.proposed.key, b.proposed.key);
+        ASSERT_NE(a.instance, b.instance);
+        ASSERT_EQ(a.attempt, b.attempt);
+        ASSERT_NE(ops[0]->entryClip, ops[1]->entryClip);
+        for (unsigned i = 0; i < 2; ++i) {
+            const auto& draw = history.pending[i];
+            ASSERT_TRUE(std::any_of(ops[i]->events.begin(), ops[i]->events.end(), [&](const auto& event) {
+                return event.kind == m::EventKind::Start && !event.leaf && event.instance == draw.instance &&
+                    event.attempt == draw.attempt && event.frame == draw.start;
+            }));
+        }
+        ASSERT_EQ(ops[0]->anchor, a.mixFrame);
+        ASSERT_EQ(ops[1]->anchor, b.mixFrame);
+        if (calibrate) {
+            barrier = {a.proposed.key, (a.mixFrame + b.mixFrame) / 2, a.sequence, a.ordinal};
+            owner.reset();
+            ASSERT_NO_FATAL_FAILURE(host.Stop());
+            continue;
+        }
+        ASSERT_EQ(barrier.key, a.proposed.key);
+        ASSERT_LT(a.mixFrame, barrier.mixFrame);
+        ASSERT_LT(barrier.mixFrame, b.mixFrame);
+        ASSERT_EQ(0u, a.expectedVersion);
+        ASSERT_EQ(0u, a.proposed.resetInterval);
+        ASSERT_EQ(reset ? 0u : 1u, b.expectedVersion);
+        ASSERT_EQ(reset ? 0u : 1u, b.row);
+        ASSERT_EQ(reset ? 1u : 0u, history.pendingResets.size());
+        const auto interval = reset ? history.pendingResets.front().interval : 0;
+        ASSERT_EQ(interval, b.proposed.resetInterval);
+        ASSERT_EQ(1u, ops[0]->bindings.size());
+        ASSERT_EQ(1u, ops[1]->bindings.size());
+        auto first = ops[0]->bindings.front().render;
+        ASSERT_NE(first, ops[1]->bindings.front().render);
+        auto& queue = engine.voices.MusicAudio();
+        const bool fault = close == ClipClose::Fault;
+        if (!fault) ASSERT_EQ(VN_OK, ops[0]->audio.Stop(ops[0]->desc.key, a.mixFrame));
+        // No control pass between the two real target gates.
+        auto frame = engine.mixer.BlocksRendered() * block;
+        ASSERT_LE(frame, a.mixFrame);
+        while (frame <= b.mixFrame) {
+            const auto frames = static_cast<unsigned>(std::min<std::uint64_t>(block, b.mixFrame + 1 - frame));
+            queue.BeginQuantum(frame, frames, [](void* context, VnVoiceHandle voice, std::uint64_t) noexcept {
+                return context && voice == *static_cast<const VnVoiceHandle*>(context) ?
+                    m::MusicAudioFault::Unavailable : m::MusicAudioFault::None;
+            }, fault ? &first : nullptr);
+            if (close == ClipClose::DuringClaim && frame + frames > b.mixFrame) {
+                EXPECT_TRUE(ops[1]->audio.Receipt().locked);
+                EXPECT_EQ(m::forever, ops[1]->audio.Receipt().targetStarted);
+                EXPECT_EQ(VN_OK, Vn_StopActionFiring(host.firing, 0));
+                EXPECT_EQ(VN_OK, Vn_Update());
+                EXPECT_EQ(VN_OK, Vn_Update());
+                EXPECT_TRUE(tree.cancelled);
+                EXPECT_TRUE(history.committed.empty());
+                EXPECT_TRUE(std::any_of(history.pending.begin(), history.pending.end(), [&](const auto& t) {
+                    return t.attempt == b.attempt && t.instance == b.instance;
+                }));
+            }
+            queue.EndQuantum();
+            frame += frames;
+        }
+        const auto left = ops[0]->audio.Receipt();
+        const auto right = ops[1]->audio.Receipt();
+        ASSERT_FALSE(left.locked);
+        ASSERT_EQ(a.mixFrame, left.invalidated);
+        ASSERT_EQ(m::forever, left.targetStarted);
+        ASSERT_EQ(fault ? m::MusicAudioFault::Unavailable : m::MusicAudioFault::None, left.fault);
+        ASSERT_TRUE(right.locked);
+        ASSERT_EQ(b.mixFrame, right.targetStarted);
+        ASSERT_LT(b.mixFrame, queue.CompletedThrough());
+        ::testing::Test::RecordProperty("a_frame", std::to_string(a.mixFrame));
+        ::testing::Test::RecordProperty("reset_frame", std::to_string(reset ? barrier.mixFrame : 0));
+        ::testing::Test::RecordProperty("b_frame", std::to_string(b.mixFrame));
+        ::testing::Test::RecordProperty("b_interval", std::to_string(interval));
+        ::testing::Test::RecordProperty("completed", std::to_string(queue.CompletedThrough()));
+        ::testing::Test::RecordProperty("a_invalidated", std::to_string(left.invalidated));
+        ::testing::Test::RecordProperty("b_started", std::to_string(right.targetStarted));
+        ::testing::Test::RecordProperty("b_expected_version", std::to_string(b.expectedVersion));
+        const auto service = tree.service;
+        if (close == ClipClose::Detached) tree.service = {};
+        if (close == ClipClose::Stop) ASSERT_EQ(VN_OK, Vn_StopActionFiring(host.firing, 0));
+        harken_api::ObserveMusicAudio(engine);
+        harken_api::ObserveMusicAudio(engine);
+        if (close == ClipClose::Detached) {
+            tree.service = service;
+            EXPECT_TRUE(history.pending.empty());
+            EXPECT_TRUE(history.pendingResets.empty());
+            EXPECT_EQ(1u, history.committed.size());
+        }
+        if (fault) {
+            ASSERT_TRUE(tree.failed);
+            EXPECT_EQ(VN_DEVICE_ERROR, tree.failureResult);
+        } else EXPECT_FALSE(tree.failed);
+        if (close == ClipClose::Detached) ASSERT_EQ(VN_OK, Vn_StopActionFiring(host.firing, 0));
+        ASSERT_EQ(VN_OK, Vn_Update());
+        ASSERT_EQ(VN_OK, Vn_Update());
+        const auto actual = [&](const auto& ticket) {
+            const auto& instances = tree.plan.instances;
+            const auto it = std::find_if(instances.begin(), instances.end(), [&](const auto& i) {
+                return i.id == ticket.instance && i.attempt == ticket.attempt;
+            });
+            EXPECT_NE(instances.end(), it);
+            return it == instances.end() ? m::forever : it->actualStart;
+        };
+        for (unsigned pass = 0; pass < 2; ++pass) {
+            harken_api::ObserveMusicAudio(engine);
+            EXPECT_EQ(m::forever, actual(a));
+            EXPECT_EQ(b.start, actual(b));
+            EXPECT_TRUE(history.pending.empty()) << history.pending.size();
+            EXPECT_TRUE(history.pendingResets.empty());
+            ASSERT_EQ(1u, history.committed.size()) << tree.startDeferred << " " << tree.cancelled;
+            const auto& done = history.committed.front();
+            EXPECT_EQ(b.proposed.key, done.key);
+            EXPECT_EQ(b.row, done.lastRow);
+            EXPECT_EQ(interval, done.resetInterval);
+            ::testing::Test::RecordProperty("committed_row", std::to_string(done.lastRow));
+            ::testing::Test::RecordProperty("version", std::to_string(done.version));
+            ::testing::Test::RecordProperty("draws", std::to_string(done.draws));
+            EXPECT_EQ(1u, done.version);
+            EXPECT_EQ(1u, done.draws);
+        }
+        std::weak_ptr<harken::EngineMusicTree> retired = owner;
+        owner.reset();
+        ASSERT_NO_FATAL_FAILURE(host.Render(32));
+        if (fault) {
+            VnActionStepResult step{sizeof(step)};
+            ASSERT_EQ(VN_OK, Vn_QueryActionStep(host.firing, 0, &step));
+            EXPECT_EQ(VN_DEVICE_ERROR, step.result);
+        }
+        ASSERT_NO_FATAL_FAILURE(host.CheckEnd(fault ? VN_ACTION_OUTCOME_FAILED : VN_ACTION_OUTCOME_CANCELLED));
+        ASSERT_NO_FATAL_FAILURE(host.Render(2));
+        EXPECT_TRUE(retired.expired());
+        EXPECT_TRUE(history.pendingResets.empty());
+        ASSERT_NO_FATAL_FAILURE(CheckMusicReleased(host, engine, freeStreams));
+    }
+}
+
+TEST(MusicQueueHost, UnheardClipCannotBlockAStartedSiblingAcrossReset) {
+    CheckClipClose(ClipClose::Fault, true);
+}
+
+TEST(MusicQueueHost, StoppingClipsKeepsOnlyTheStartedSiblingAcrossReset) {
+    CheckClipClose(ClipClose::Stop, true);
+}
+
+TEST(MusicQueueHost, UnheardClipRepairsTheStartedSiblingInTheSameInterval) {
+    CheckClipClose(ClipClose::Fault, false);
+    CheckClipClose(ClipClose::Stop, false);
+}
+
+TEST(MusicQueueHost, DetachedClipsKeepTheStartedSiblingAcrossReset) {
+    CheckClipClose(ClipClose::Detached, true);
+}
+
+TEST(MusicQueueHost, ClosingBetweenClaimAndReceiptKeepsTheLaterClip) {
+    CheckClipClose(ClipClose::DuringClaim, true);
+    CheckClipClose(ClipClose::DuringClaim, false);
+}
+
+#endif
+
+enum class ReplacementRace { Hold, Join, Stop, Seek, Deadline, Stale, Unclaimed };
+
+void CheckClaimedReplacement(ReplacementRace race) {
     Host host;
     auto& f = host.pack;
     ScoreBuilder score{f};
@@ -3092,6 +3702,126 @@ TEST(MusicResponse, AClaimedTransitionPostponesItsReplacementWithoutUsingUpAChoi
     });
     ASSERT_NE(tree.operations.end(), pending);
     auto& claimed = (*pending)->audio;
+#if HARKEN_ENGINE_DEV && defined(HARKEN_TEST_CORE_INJECTION)
+    if (race != ReplacementRace::Hold) {
+        auto& transition = **pending;
+        ASSERT_TRUE(transition.published);
+        ASSERT_EQ(beat, transition.desc.targetFrame);
+        auto& queue = engine.voices.MusicAudio();
+        // Publish a separate unheard clock before the transition in the
+        // withdrawal order. Its cancellation is irreversible even when
+        // the genuine transition is claimed in the very next iteration.
+        auto clock = std::make_unique<harken::EngineMusicOperation>();
+        clock->attempt = transition.attempt;
+        clock->attempt.op.sequence = tree.nextOperation + 1024;
+        clock->anchor = beat;
+        clock->desc.key = transition.desc.key;
+        clock->desc.key.sequence = tree.nextOperation++;
+        clock->desc.targetFrame = beat;
+        clock->desc.transport = &tree.transport;
+        ASSERT_EQ(VN_OK, clock->audio.Prepare(clock->desc));
+        ASSERT_EQ(VN_OK, queue.Publish(clock->audio));
+        clock->published = true;
+        auto& withdrawn = *clock;
+        tree.operations.insert(pending, std::move(clock));
+        const bool refused = race == ReplacementRace::Stale || race == ReplacementRace::Unclaimed;
+        if (race == ReplacementRace::Stale) {
+            ++withdrawn.desc.key.attempt;
+        } else if (race == ReplacementRace::Unclaimed) {
+            // A second cancel returns IN_USE with no mixer claim.
+            ASSERT_EQ(VN_OK, withdrawn.audio.Cancel(withdrawn.desc.key, beat));
+        } else {
+            tree.afterWithdrawalForTest = [](auto& owner, auto& original) {
+                owner.afterWithdrawalForTest = nullptr;
+                harken::detail::ActiveEngine()->voices.MusicAudio().BeginQuantum(original.anchor, 1);
+            };
+        }
+        struct Join {
+            harken::music::MusicAudioQueue& queue;
+            bool active = false;
+            void End() { if (active) queue.EndQuantum(); active = false; }
+            ~Join() { End(); }
+        } join{queue};
+        auto* row = engine.ResolvePlayableService(tree.service);
+        ASSERT_NE(nullptr, row);
+        const auto ordinal = tree.nextOrdinal;
+        ASSERT_EQ(VN_OK, Vn_SetValue(f.variableId, 2));
+        for (unsigned i = 0; i < 12; ++i) {
+            const auto status = Vn_Update();
+            join.active = !refused && !tree.afterWithdrawalForTest;
+            ASSERT_EQ(VN_OK, status);
+            if (join.active || row->scheduleAggregate->failureReason != harken::PlayableControlReason::None) break;
+            ASSERT_EQ(VN_OK, Vn_RenderHostOutput(host.output.data(), block, 2));
+        }
+        if (refused) {
+            EXPECT_FALSE(tree.claim);
+            EXPECT_FALSE(withdrawn.cancelled);
+            if (race == ReplacementRace::Stale) --withdrawn.desc.key.attempt;
+            EXPECT_EQ(harken::PlayableControlReason::StartRefused, row->scheduleAggregate->failureReason);
+            EXPECT_EQ(race == ReplacementRace::Stale ? VN_STALE_HANDLE : VN_IN_USE, row->Invocation().actionTerminalResult);
+            ASSERT_NO_FATAL_FAILURE(host.Render(32));
+            VnActionFiringInfo info{sizeof(info)};
+            ASSERT_EQ(VN_OK, Vn_QueryActionFiring(host.firing, &info));
+            EXPECT_EQ(0u, info.livePlayableCount);
+            ASSERT_EQ(VN_OK, Vn_ReleaseActionFiring(host.firing));
+            EXPECT_TRUE(engine.musicSession->history.pending.empty());
+            return;
+        }
+        ASSERT_TRUE(join.active);
+        ASSERT_TRUE(withdrawn.cancelled);
+        ASSERT_TRUE(claimed.Receipt().locked);
+        ASSERT_EQ(harken::music::forever, claimed.Receipt().targetStarted);
+        ASSERT_TRUE(tree.claim);
+        EXPECT_EQ(transition.desc.key, tree.claim->key);
+        EXPECT_EQ(transition.attempt, tree.claim->attempt);
+        EXPECT_EQ(ordinal, tree.nextOrdinal);
+        const auto count = tree.operations.size();
+        const auto now = engine.mixer.BlocksRendered() * block;
+        ASSERT_EQ(VN_OK, Vn_Update());
+        ASSERT_EQ(VN_OK, harken_api::AdvanceMusicTree(engine, *row, now, false));
+        tree.needsAudio = true;
+        ASSERT_EQ(VN_OK, harken_api::PublishMusicTree(engine, *row, now));
+        EXPECT_EQ(count, tree.operations.size());
+        EXPECT_EQ(ordinal, tree.nextOrdinal);
+        EXPECT_TRUE(engine.musicSession->history.pending.empty());
+        EXPECT_TRUE(tree.claim);
+        EXPECT_EQ(harken::PlayableControlReason::None, row->scheduleAggregate->failureReason);
+        VnMusicActionStatusV1 seekStatus{sizeof(seekStatus)};
+        VnMusicActionControlV1 seek{sizeof(seek), VN_MUSIC_ACTION_SEEK, host.firing, rate / 10};
+        if (race == ReplacementRace::Stop) {
+            ASSERT_EQ(VN_OK, Vn_StopActionFiring(host.firing, 0));
+        } else if (race == ReplacementRace::Seek) {
+            ASSERT_EQ(VN_OK, Vn_ControlMusicAction(&seek, &seekStatus));
+        } else if (race == ReplacementRace::Deadline) {
+            tree.failureAt = tree.transport.ToLogicalFrame(now);
+            tree.failureResult = VN_BAD_STREAM_FILE;
+            EXPECT_EQ(VN_BAD_STREAM_FILE, harken_api::AdvanceMusicTree(engine, *row, now, false));
+        }
+        join.End();
+        EXPECT_EQ(beat, claimed.Receipt().targetStarted);
+        ASSERT_EQ(VN_OK, Vn_Update());
+        if (race == ReplacementRace::Join) {
+            EXPECT_FALSE(tree.claim);
+            EXPECT_FALSE(tree.failed);
+        }
+        if (race == ReplacementRace::Seek) {
+            ASSERT_NO_FATAL_FAILURE(host.Render(12));
+            seek.command = VN_MUSIC_ACTION_QUERY;
+            seek.positionFrame = 0;
+            ASSERT_EQ(VN_OK, Vn_ControlMusicAction(&seek, &seekStatus));
+            EXPECT_EQ(VN_MUSIC_ACTION_PLAYING, seekStatus.state);
+        }
+        if (race == ReplacementRace::Stop || race == ReplacementRace::Deadline) {
+            ASSERT_NO_FATAL_FAILURE(host.Render(32));
+            VnActionFiringInfo info{sizeof(info)};
+            ASSERT_EQ(VN_OK, Vn_QueryActionFiring(host.firing, &info));
+            EXPECT_EQ(0u, info.livePlayableCount);
+            ASSERT_EQ(VN_OK, Vn_ReleaseActionFiring(host.firing));
+        } else ASSERT_NO_FATAL_FAILURE(host.Stop());
+        EXPECT_TRUE(engine.musicSession->history.pending.empty());
+        return;
+    }
+#endif
     // Stands in for the mixer taking the start while control is replanning.
     ASSERT_EQ(VN_OK, claimed.HoldTarget((*pending)->desc.key));
     const auto ordinal = tree.nextOrdinal;
@@ -3128,5 +3858,19 @@ TEST(MusicResponse, AClaimedTransitionPostponesItsReplacementWithoutUsingUpAChoi
     EXPECT_TRUE(history.pending.empty());
     host.Stop();
 }
+
+TEST(MusicResponse, AClaimedTransitionPostponesItsReplacementWithoutUsingUpAChoice) {
+    CheckClaimedReplacement(ReplacementRace::Hold);
+}
+
+#if HARKEN_ENGINE_DEV
+TEST(MusicResponse, PartialWithdrawalWaitsForTheActualMixerReceiptBeforeReplanning) {
+    for (auto race : {ReplacementRace::Join, ReplacementRace::Stop, ReplacementRace::Seek,
+                      ReplacementRace::Deadline, ReplacementRace::Stale, ReplacementRace::Unclaimed}) {
+        SCOPED_TRACE(static_cast<int>(race));
+        EXPECT_NO_FATAL_FAILURE(CheckClaimedReplacement(race));
+    }
+}
+#endif
 
 } // namespace

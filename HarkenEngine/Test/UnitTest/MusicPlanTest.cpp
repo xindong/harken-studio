@@ -1,6 +1,7 @@
 #include "harken/core/MusicTime.h"
 #include "harken/core/ClockKernel.h"
 #include "../../Source/Core/core/src/MusicSelection.h"
+#include "harken/core/detail/MusicSelectionRecovery.h"
 #include <algorithm>
 
 #include <gtest/gtest.h>
@@ -164,6 +165,12 @@ TEST(MusicSelection, CommitsOnlyExactStartedInstanceInSharedOrder) {
     ASSERT_EQ(2u, h.pending.size());
     EXPECT_TRUE(h.committed.empty());
     EXPECT_EQ(VN_STALE_HANDLE, ApplyReceipt(b, {b.events[0], 100}, h));
+    // An identical choice at the same frame still belongs to its original instance.
+    auto sibling = a;
+    ++sibling.instances.front().id;
+    ++sibling.events.front().instance;
+    ++sibling.selections.front().instance;
+    EXPECT_EQ(VN_STALE_HANDLE, ApplyReceipt(sibling, {sibling.events.front(), 100}, h));
     auto stale = a.events[0];
     stale.attempt.transport++;
     EXPECT_EQ(VN_STALE_HANDLE, ApplyReceipt(a, {stale, 100}, h));
@@ -179,6 +186,39 @@ TEST(MusicSelection, CommitsOnlyExactStartedInstanceInSharedOrder) {
     EXPECT_EQ(absent, h.committed[0].lastRow);
 }
 
+TEST(MusicSelection, SameInstanceCannotReuseAMismatchedReservation) {
+    const auto check = [](const char* field, void (*change)(SelectionTicket&)) {
+        SCOPED_TRACE(field);
+        auto plan = DrawPlan(7, 0, 22);
+        SelectionHistory history;
+        ASSERT_EQ(VN_OK, ReserveSelections(plan, history));
+        // Explicit and implicit mix frames are equivalent until one clock moves.
+        history.pending.at(0).mixFrame = plan.selections.front().start;
+        ASSERT_FALSE(SelectionNeedsRefresh(plan, history));
+        ASSERT_EQ(VN_OK, ReserveSelections(plan, history));
+        change(history.pending.at(0));
+        EXPECT_TRUE(SelectionNeedsRefresh(plan, history));
+        EXPECT_EQ(VN_STALE_HANDLE, ReserveSelections(plan, history));
+        EXPECT_EQ(VN_STALE_HANDLE, ApplyReceipt(plan, {plan.events.front(), 100}, history));
+        EXPECT_EQ(forever, plan.instances.front().actualStart);
+        EXPECT_TRUE(history.committed.empty());
+        EXPECT_EQ(1u, history.pending.size());
+    };
+    check("logical frame", [](auto& t) { ++t.start; });
+    check("mix frame", [](auto& t) { ++t.mixFrame; });
+    check("commit sequence", [](auto& t) { ++t.sequence; });
+    check("execution ordinal", [](auto& t) { ++t.ordinal; });
+    check("row", [](auto& t) { ++t.row; });
+    check("expected version", [](auto& t) { ++t.expectedVersion; });
+    check("revision", [](auto& t) { ++t.revision; });
+    check("project", [](auto& t) { ++t.proposed.key.project.low; });
+    check("world", [](auto& t) { ++t.proposed.key.world; });
+    check("container", [](auto& t) { ++t.proposed.key.container.low; });
+    check("fingerprint", [](auto& t) { ++t.proposed.key.fingerprint; });
+    check("scope", [](auto& t) { t.proposed.key.memoryScope = harken::MemoryScopeV1::Global; });
+    check("emitter", [](auto& t) { ++t.proposed.key.scope; });
+}
+
 TEST(MusicSelection, ReplacingOneClipKeepsTheOtherDrawOnTheSameOperation) {
     auto p = DrawPlan(7, 0, 22);
     auto sibling = p.selections.front();
@@ -190,6 +230,18 @@ TEST(MusicSelection, ReplacingOneClipKeepsTheOtherDrawOnTheSameOperation) {
     SelectionHistory h;
     ASSERT_EQ(VN_OK, ReserveSelections(p, h));
     ASSERT_EQ(2u, h.pending.size());
+
+    auto partial = h;
+    auto leaf = p.events.front();
+    leaf.leaf = 1;
+    AbandonSelection(leaf, partial);
+    EXPECT_EQ(2u, partial.pending.size());
+    AbandonSelection(p.events.front(), partial);
+    AbandonSelection(p.events.front(), partial);
+    ASSERT_EQ(1u, partial.pending.size());
+    EXPECT_EQ(sibling.instance, partial.pending.front().instance);
+    EXPECT_EQ(1u, detail::RevisionFor(partial, p.selections.front().proposed.key));
+    EXPECT_EQ(0u, detail::RevisionFor(partial, sibling.proposed.key));
 
     p.selections.erase(p.selections.begin());
     p.instances.erase(p.instances.begin());
@@ -6027,6 +6079,93 @@ TEST(MusicPlan, CancellingOuterFadeNeverRestoresAnAlreadyCutInnerSource) {
     EXPECT_EQ(nullptr, Audible(p, 1, 2.5));
     ASSERT_NE(nullptr, Audible(p, 2, 2));
     EXPECT_FLOAT_EQ(.5f, EvaluateGain(*Audible(p, 2, 2), At(2)));
+}
+
+TEST(MusicSelection, WithdrawnPrefixSeparatesPublishedStartsFromForecastsAcrossReset) {
+    Score s;
+    const auto single = s.Group(Mode::Single, {s.Sound(.25), s.Sound(.25), s.Sound(.25), s.Sound(.25)});
+    const auto root = s.Lane(single, 1, .25, 4, false);
+    for (bool reset : {false, true}) {
+        SCOPED_TRACE(reset);
+        SelectionHistory history;
+        TreePlan a, b, c, forecast;
+        const auto reserve = [&](TreePlan& plan, U32 ordinal) {
+            auto request = Firing(s, root, 3);
+            request.identity.root += ordinal;
+            request.identity.executionOrdinal = ordinal;
+            request.service.through = At(3);
+            ASSERT_EQ(VN_OK, LocateAt(s.Read(), request, history, plan));
+            ASSERT_EQ(1u, plan.selections.size());
+            ASSERT_EQ(VN_OK, ReserveSelections(plan, history));
+        };
+        ASSERT_NO_FATAL_FAILURE(reserve(a, 0));
+        ASSERT_NO_FATAL_FAILURE(reserve(b, 1));
+        const SelectionReset boundary{a.selections.front().proposed.key, At(1), 3, 2};
+        if (reset) ASSERT_EQ(VN_OK, ReserveSelectionReset(boundary, history));
+        ASSERT_NO_FATAL_FAILURE(reserve(c, 3));
+        ASSERT_NO_FATAL_FAILURE(reserve(forecast, 4));
+        ASSERT_EQ(4u, history.pending.size());
+        const auto entry = [](const TreePlan& plan) -> const Event* {
+            const auto& t = plan.selections.front();
+            for (const auto& e : plan.events)
+                if (e.kind == EventKind::Start && !e.leaf && e.instance == t.instance &&
+                    e.attempt == t.attempt && e.frame == t.start) return &e;
+            return nullptr;
+        };
+        const auto* withdrawn = entry(a);
+        ASSERT_NE(nullptr, withdrawn);
+        const detail::PublishedStart starts[] = {{&b, entry(b), true}, {&c, entry(c), false}};
+        ASSERT_NE(nullptr, starts[0].event);
+        ASSERT_NE(nullptr, starts[1].event);
+        const auto original = history.pending[1].row;
+        ++history.pending[1].row;
+        EXPECT_EQ(VN_STALE_HANDLE, detail::WithdrawSelection(*withdrawn, history, starts));
+        ASSERT_EQ(4u, history.pending.size());
+        history.pending[1].row = original;
+        ASSERT_EQ(VN_OK, detail::WithdrawSelection(*withdrawn, history, starts));
+        ASSERT_EQ(reset ? 3u : 2u, history.pending.size());
+        ASSERT_EQ(1u, history.pending[0].row);
+        ASSERT_EQ(0u, history.pending[0].expectedVersion);
+        EXPECT_EQ(reset ? 0u : 2u, history.pending[1].row);
+        EXPECT_EQ(reset ? 0u : 1u, history.pending[1].expectedVersion);
+        EXPECT_EQ(!reset, SelectionNeedsRefresh(c, history));
+        EXPECT_EQ(!reset, SelectionNeedsRefresh(forecast, history));
+        ASSERT_NO_FATAL_FAILURE(StartedThrough(b, At(2), history));
+        ASSERT_EQ(1u, history.committed.size());
+        EXPECT_EQ(1u, history.committed.front().lastRow);
+        EXPECT_EQ(1u, history.committed.front().version);
+        if (reset) {
+            ASSERT_EQ(VN_OK, ApplySelectionReset(boundary, history));
+            ASSERT_FALSE(SelectionNeedsRefresh(c, history));
+        } else {
+            // An open gate still has a settleable ticket, but its forecast
+            // must be rebuilt in a private plan against the actual B.
+            TreePlan next;
+            ASSERT_EQ(VN_OK, RefreshSelections(s.Read(), c, {At(.25), At(3)}, history, next));
+            auto trial = history;
+            ASSERT_EQ(VN_OK, ReserveSelections(next, trial));
+            ASSERT_FALSE(SelectionNeedsRefresh(next, trial));
+            ASSERT_EQ(1u, trial.pending.size());
+            EXPECT_EQ(2u, trial.pending.front().row);
+            EXPECT_EQ(1u, trial.pending.front().expectedVersion);
+            EXPECT_NE(forever, trial.pending.front().revision);
+            // If C is instead withdrawn, the unpublished successor is next.
+            AbandonSelection(*starts[1].event, history);
+            ASSERT_TRUE(history.pending.empty());
+            ASSERT_EQ(VN_OK, RefreshSelections(s.Read(), forecast, {At(.25), At(3)}, history, forecast));
+            ASSERT_EQ(VN_OK, ReserveSelections(forecast, history));
+            ASSERT_EQ(1u, history.pending.size());
+            EXPECT_EQ(2u, history.pending.front().row);
+            EXPECT_EQ(1u, history.pending.front().expectedVersion);
+        }
+        if (reset) ASSERT_NO_FATAL_FAILURE(StartedThrough(c, At(2), history));
+        ASSERT_NO_FATAL_FAILURE(StartedThrough(forecast, At(2), history));
+        EXPECT_TRUE(history.pending.empty());
+        EXPECT_TRUE(history.pendingResets.empty());
+        EXPECT_EQ(reset ? 1u : 2u, history.committed.front().lastRow);
+        EXPECT_EQ(2u, history.committed.front().version);
+        EXPECT_EQ(2u, history.committed.front().draws);
+    }
 }
 
 TEST(MusicSelection, PhysicalResetBetweenTwoStartsInOneActionWaitsForTheEarlierReceipt) {

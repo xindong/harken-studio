@@ -29,6 +29,14 @@ struct VoicePoolReleaseTestAccess {
         for (auto& channel : pool.m_monitorPreChainStorage)
             channel.SetCommitPageLimitForTests(pages);
     }
+    static void SetMonitorChannelCommitPageLimit(VoicePool& pool, std::uint32_t channel,
+        std::size_t pages) {
+        pool.m_monitorPreChainStorage[channel].SetCommitPageLimitForTests(pages);
+    }
+    static const float* MonitorPreChainBacking(const VoicePool& pool, std::uint32_t slot,
+        std::uint32_t channel = 0) {
+        return pool.m_monitorPreChainStorage[channel].TryAt(slot * pool.m_monitorStride);
+    }
     static std::size_t MonitorPreChainStorageBytes(const VoicePool& pool) {
         std::size_t bytes = 0;
         for (const auto& channel : pool.m_monitorPreChainStorage)
@@ -81,6 +89,18 @@ struct VoicePoolReleaseTestAccess {
     static std::uint64_t OriginalOwnerCount(const VoicePool& pool) {
         return pool.m_liveOriginalVoiceOwners.load(std::memory_order_relaxed);
     }
+    // Split a refused cancellation across the callback's initial scan. The
+    // ungated voice must remain eligible once the logic owner rolls back.
+    static bool BeginDuringRefusedCancellation(VoicePool& pool, VnVoiceHandle voice) {
+        auto* slot = pool.SlotFor(voice);
+        if (!slot || slot->render.timelineGated) return false;
+        auto expected = VoicePool::SlotState::Rendering;
+        if (!slot->state.compare_exchange_strong(expected, VoicePool::SlotState::ReleaseHeld))
+            return false;
+        pool.BeginAudioBlock();
+        slot->state.store(VoicePool::SlotState::Rendering, std::memory_order_release);
+        return true;
+    }
     static void SetCancelTimelineReadHook(VoicePool& pool, void (*hook)(void*), void* context) {
         pool.m_cancelTimelineReadContext.store(context, std::memory_order_relaxed);
         pool.m_cancelTimelineReadHook.store(hook, std::memory_order_release);
@@ -117,6 +137,10 @@ struct VoicePoolReleaseTestAccess {
     }
     static void SetWorkerDeadline(VoicePool& pool, std::uint64_t ticks) {
         pool.m_workers.SetJobDeadlineTicksForTest(ticks);
+    }
+    static std::thread::id WorkerThread(const VoicePool& pool, unsigned i) {
+        const auto& threads = pool.m_workers.m_threads;
+        return i < threads.size() ? threads[i].get_id() : std::thread::id{};
     }
     static void JoinWorkers(VoicePool& pool) {
         pool.m_workers.Stop();

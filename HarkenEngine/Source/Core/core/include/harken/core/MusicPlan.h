@@ -238,6 +238,8 @@ struct Change {
     U64 received = 0, due = 0, decided = 0, immutableThroughExclusive = 0;
     U64 firstExecution = forever, lock = forever, sync = forever;
     U64 sourceEnd = forever, hardEnd = forever, actualStart = forever, actualSync = forever;
+    // An earlier gate in a partially adopted plan has already reversed.
+    U64 committedWithdrawal = forever;
     I64 targetPosition = 0;
     std::vector<InstanceId> locked;
     DecisionFrames physical{};
@@ -341,6 +343,7 @@ VnResult ReserveSelections(const TreePlan&, SelectionHistory&) noexcept;
 bool SelectionNeedsRefresh(const TreePlan&, const SelectionHistory&, U64 through = 0) noexcept;
 VnResult RefreshSelections(const ReadContext&, const TreePlan&, Service,
                            const SelectionHistory&, TreePlan&) noexcept;
+void AbandonSelection(const Event& start, SelectionHistory&) noexcept;
 void AbandonSelections(const Attempt&, SelectionHistory&, U64 atOrAfter = 0) noexcept;
 VnResult ResetSelection(const SelectionKey&, SelectionHistory&) noexcept;
 SelectionKey SelectionKeyFor(const Identity&, const ResolvedNode&) noexcept;

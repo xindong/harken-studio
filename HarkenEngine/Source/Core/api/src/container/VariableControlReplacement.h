@@ -7,6 +7,10 @@
 
 namespace harken_api {
 
+void RestorePreparedVariableSide(harken::Engine& engine, harken::EnginePlayableServiceRow& row,
+    harken::VariableControlSide side, harken::DecisionToken attempted, harken::DecisionToken prior,
+    bool& prepared) noexcept;
+
 VariableRetargetPrepareStatus FatalRetarget(VnRuntimeFaultCategory category) noexcept;
 
 bool IsFatalRetarget(VariableRetargetPrepareStatus status) noexcept;

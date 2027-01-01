@@ -400,8 +400,8 @@ bool PublishNativeScheduleTransition(NativeScheduleTransitionPreparation& native
     auto& record = parent.scheduleVariableChildren->back();
     if (!TransferFrontierAttempt(engine, scratch)) return false;
     record.lifecycleOwned = true;
-    engine.CommitNativeBackingTransferEnd(scratch, native.backing);
-    if ((scratch.packLeaseBorrowed && !ReleaseImmediateActionPlayableLease(engine, &scratch, true)) ||
+    if (!engine.CommitNativeBackingTransferEnd(scratch, native.backing) ||
+        (scratch.packLeaseBorrowed && !ReleaseImmediateActionPlayableLease(engine, &scratch, true)) ||
         !ResetImmediateActionPlayScratch(engine, &scratch)) return false;
     native.scratch = nullptr;
     return true;
@@ -1248,8 +1248,8 @@ QueueContinuationPrepareStatus PrepareQueueScheduleSuccessor(
         parent.scheduleVariableChildren->push_back(std::move(record));
         preparedRecord.reset();
     }
-    engine.CommitNativeBackingTransferEnd(scratch, nativeTransfer);
-    if ((scratch.packLeaseBorrowed && !ReleaseImmediateActionPlayableLease(engine, &scratch, true)) ||
+    if (!engine.CommitNativeBackingTransferEnd(scratch, nativeTransfer) ||
+        (scratch.packLeaseBorrowed && !ReleaseImmediateActionPlayableLease(engine, &scratch, true)) ||
         !ResetImmediateActionPlayScratch(engine, &scratch)) {
         engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
         return Status::Failed;

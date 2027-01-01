@@ -7,6 +7,7 @@
 #include <array>
 #include <atomic>
 #include <memory>
+#include <mutex>
 #include <unordered_map>
 
 struct HvTables;
@@ -197,11 +198,19 @@ private:
     std::size_t maxWindowRecordBytes_ = 0;
 };
 
+// Detached Pack staging only enters the codec owner's lock for shared state.
+// Keep the decode mode and retry evidence local to this attempt.
+struct VorbisPackPreparation {
+    std::recursive_mutex& control;
+    bool compact;
+    bool wideRequested = false;
+};
+
 class VorbisResident final : public EncodedMedia {
 public:
     static std::shared_ptr<VorbisResident> Prepare(VorbisCodec& codec,
         std::vector<std::uint8_t> bytes, std::size_t budget, VorbisPrepareResult& result, bool packFormat = false,
-        const std::uint64_t* verifiedChecksum = nullptr);
+        const std::uint64_t* verifiedChecksum = nullptr, VorbisPackPreparation* preparation = nullptr);
     const VorbisSettings& Settings() const noexcept { return *settings_; }
     std::size_t TryWidenUnpublished(std::size_t budget) noexcept;
     MediaDecoder* Acquire() const noexcept override;

@@ -243,13 +243,13 @@ TEST(BusDestroy, VoiceSendsTargetingTheCascadeDeactivate) {
     VnVoiceHandle handle = 0;
     ASSERT_EQ(VN_OK, harkentest::PlayRaw(&play, &handle));
     ASSERT_EQ(VN_OK, Vn_SetVoiceSend(handle, 0, kBusB, 0.0f));
-    ASSERT_EQ(1u, session.Engine()->voiceSendActive);
+    ASSERT_EQ(1u, session.Engine()->voiceMirror.ActiveSends());
     Capture out = PumpBlock(session.Engine());
     // Dry on the master plus the unity send copy through B: double.
     ASSERT_NEAR(0.6f, out.left[kBlockFrames - 1], 1e-5f);
 
     ASSERT_EQ(VN_OK, Vn_DestroyBus(kBusB));
-    EXPECT_EQ(0u, session.Engine()->voiceSendActive);
+    EXPECT_EQ(0u, session.Engine()->voiceMirror.ActiveSends());
     out = PumpBlock(session.Engine());
     ASSERT_NEAR(0.3f, out.left[kBlockFrames - 1], 1e-5f);
     // The staged mirror cleared with the swap: the slot holds no send.

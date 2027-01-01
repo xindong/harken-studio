@@ -21,15 +21,15 @@ std::uint64_t HandoffArmLead(const Engine& engine) noexcept {
 }
 
 ActionTimelineWorker::~ActionTimelineWorker() {
-    // Teardown holds the control gate. A blocking lock in Run would
-    // deadlock a callback that terminates its own engine.
+    // Admission is normally revoked under control. An unpublished worker
+    // can also be destroyed directly during initialization rollback.
     stopping_.store(true, std::memory_order_release);
     wake_.Signal();
     thread_.join();
     CancelOpens();
 }
 
-void ActionTimelineWorker::TransferToCaller() noexcept {
+void ActionTimelineWorker::RequestStop() noexcept {
     if (stopping_.exchange(true, std::memory_order_acq_rel)) return;
     Disarm();
     // A callback may still hold the wake pointer. Keep it and any
@@ -120,7 +120,7 @@ void ActionTimelineWorker::Run() noexcept {
     bool retry = false;
     while (!stopping_.load(std::memory_order_acquire)) {
         // A consumed wake still owns the last rendered block if the caller
-        // holds the gate. Keep it pending without blocking a joining Term.
+        // holds the gate. Keep it pending without blocking stop requests.
         if (!wake_.Wait(std::chrono::milliseconds(retry ? 1 : 1000)) && !retry) continue;
         std::unique_lock lock(TimelineControlMutex(), std::try_to_lock);
         retry = !lock.owns_lock();
@@ -147,7 +147,7 @@ void ActionTimelineWorker::Run() noexcept {
                 // checked prefix from its most recent control operation.
                 if (rendered - engine_.scheduleSourceObservedAudioSequence > PullLead() &&
                     offeredThrough_ > engine_.timelinePool.PublishCutoffFrame()) {
-                    engine_.timelinePlanner.PublishThrough(offeredThrough_);
+                    engine_.timelineService->PublishOffer(offeredThrough_);
                     InvalidateOffer();
                 }
                 // A burst may end on this block without another signal.

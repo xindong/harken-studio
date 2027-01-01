@@ -90,7 +90,7 @@ inline const harken::PreviewMasterHolderV1* PackMasterHolder(
     if (engine == nullptr) {
         return nullptr;
     }
-    for (const auto& holder : engine->previewMasterHolders) {
+    for (const auto& holder : engine->busControl.Holders()) {
         if (holder.occupied &&
             holder.ownerId == harken::kCanonicalPackSetMasterOwnerId) {
             return &holder;

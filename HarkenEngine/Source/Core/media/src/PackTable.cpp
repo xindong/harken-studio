@@ -84,6 +84,9 @@ std::uint8_t* ReadWholeFileAligned(const char* utf8Path,
     if (!in) {
         return nullptr;
     }
+#if defined(HARKEN_TEST_PACK_RESOURCE_OBSERVATION)
+    if (packFileReadProbe.beforeRead) packFileReadProbe.beforeRead(packFileReadProbe.context);
+#endif
     std::uint8_t* buffer = static_cast<std::uint8_t*>(::operator new[](
         static_cast<std::size_t>(size),
         std::align_val_t{HK_PACK_BLOB_ALIGN}, std::nothrow));
@@ -457,9 +460,7 @@ VnResult PackTable::ReleaseResourceClosure(
     return VN_OK;
 }
 
-VnResult PackTable::ReadAndValidate(
-    const char* utf8Path, AlignedBuffer* outBytes,
-    std::vector<PackTocEntry>* outParsed) const {
+VnResult PackTable::ReadMediaFile(const char* utf8Path, MediaFile& file) {
     std::uint64_t fileBytes = 0;
     AlignedBuffer bytes(ReadWholeFileAligned(utf8Path, &fileBytes));
     if (bytes == nullptr || fileBytes < kPackBytes<HkPackMediaFileHeader>) {
@@ -517,14 +518,15 @@ VnResult PackTable::ReadAndValidate(
             return VN_BAD_PACK;
         }
     }
-    *outBytes = std::move(bytes);
-    *outParsed = std::move(parsed);
+    file.bytes = std::move(bytes);
+    file.entries = std::move(parsed);
     return VN_OK;
 }
 
-VnResult PackTable::Load(const char* utf8Path, PCMRegistry& registry,
-                              VnPackHandle* outHandle,
-                              ReservedIdFn isReserved, void* reservedCtx) {
+VnResult PackTable::Load(MediaFile&& file, PCMRegistry& registry,
+                         VnPackHandle* outHandle,
+                         ReservedIdFn isReserved, void* reservedCtx) {
+    if (!file.IsReady()) return VN_INVALID_ARG;
     const std::uint32_t capacity =
         static_cast<std::uint32_t>(m_slots.size());
     std::uint32_t slotIndex = 0;
@@ -537,12 +539,8 @@ VnResult PackTable::Load(const char* utf8Path, PCMRegistry& registry,
         return VN_BACKPRESSURE;
     }
 
-    AlignedBuffer bytes;
-    std::vector<PackTocEntry> parsed;
-    const VnResult valid = ReadAndValidate(utf8Path, &bytes, &parsed);
-    if (valid != VN_OK) {
-        return valid;
-    }
+    auto& bytes = file.bytes;
+    const auto& parsed = file.entries;
     const std::uint32_t entryCount =
         static_cast<std::uint32_t>(parsed.size());
 
@@ -691,26 +689,27 @@ VnResult PackTable::Unload(VnPackHandle handle,
 VnResult PackTable::Replace(VnPackHandle handle, const char* utf8Path,
                             PCMRegistry& registry, ReservedIdFn isReserved,
                             void* reservedCtx) {
+    const auto check = CheckReplace(handle);
+    if (check != VN_OK) return check;
+    MediaFile file;
+    const auto read = ReadMediaFile(utf8Path, file);
+    if (read != VN_OK) return read;
     PreparedReplaceToken prepared;
-    const VnResult valid = PrepareReplace(handle, utf8Path, registry,
+    const VnResult valid = PrepareReplace(handle, std::move(file), registry,
                                           isReserved, reservedCtx, &prepared);
     return valid == VN_OK ? CommitPreparedReplace(&prepared, registry)
                           : valid;
 }
 
-VnResult PackTable::PrepareReplace(VnPackHandle handle, const char* utf8Path,
-                                   const PCMRegistry& registry,
-                                   ReservedIdFn isReserved,
-                                   void* reservedCtx,
-                                   PreparedReplaceToken* out) {
-    if (out == nullptr) {
-        return VN_INVALID_ARG;
-    }
+VnResult PackTable::CheckReplace(VnPackHandle handle) {
     Slot* slot = SlotFor(handle);
     if (slot == nullptr) {
         ++m_staleHandleHits;
         return VN_STALE_HANDLE;
     }
+    // Compact replacement cannot publish a new canonical resource identity.
+    // Check the live slot both before file I/O and again in PrepareReplace.
+    if (slot->resourceToken != 0) return VN_AUTHORITY_CONFLICT;
     // One retiring generation per asset (the structural bound): the caller
     // sweeps drained generations first, so this refusal means the previous
     // old content genuinely still has logical voices.
@@ -718,12 +717,23 @@ VnResult PackTable::PrepareReplace(VnPackHandle handle, const char* utf8Path,
         return VN_IN_USE;
     }
 
-    PreparedReplaceToken prepared;
-    const VnResult valid =
-        ReadAndValidate(utf8Path, &prepared.m_bytes, &prepared.m_parsed);
-    if (valid != VN_OK) {
-        return valid;
+    return VN_OK;
+}
+
+VnResult PackTable::PrepareReplace(VnPackHandle handle, MediaFile&& file,
+                                   const PCMRegistry& registry,
+                                   ReservedIdFn isReserved,
+                                   void* reservedCtx,
+                                   PreparedReplaceToken* out) {
+    if (out == nullptr || !file.IsReady()) {
+        return VN_INVALID_ARG;
     }
+    const auto check = CheckReplace(handle);
+    if (check != VN_OK) return check;
+    Slot* slot = SlotFor(handle);
+    PreparedReplaceToken prepared;
+    prepared.m_bytes = std::move(file.bytes);
+    prepared.m_parsed = std::move(file.entries);
 
     // Ownership screen, before any state change: a new entry id may collide
     // only with a registration this pack still owns (that entry is about to

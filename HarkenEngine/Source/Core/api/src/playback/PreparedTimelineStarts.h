@@ -298,6 +298,7 @@ public:
 
     bool PermanentFailure() const noexcept { return permanentFailure_; }
     VnRuntimeFaultCategory FailureCategory() const noexcept { return failureCategory_; }
+    bool Published() const noexcept { return committed_; }
     void PublishQueueOnInstallation() noexcept { automaticQueuePublication_ = true; }
 
     void AttachPreparedTree(harken::EngineActionPlayScratch& scratch, bool& published) noexcept {
@@ -439,7 +440,7 @@ public:
         ownsScratch_ = false;
     }
 
-    void Cancel(bool retainStartFailure = false, bool retainQueuePrograms = false) noexcept {
+    void Cancel(bool retainStartFailure = false) noexcept {
         if (!ownsScratch_ || committed_) return;
         for (const auto& start : starts_)
             if (start.arm.Valid()) engine_.originalSourceSubmissions.CancelUnpublishedContinuationPublication(start.arm);
@@ -523,7 +524,6 @@ public:
         }
         controlCount_ = 0;
         committedControlCount_ = 0;
-        if (retainQueuePrograms) return;
         // The stable Engine holder owns the factory baseline and reservation.
         // Unpublished cleanup rejects external loans before consuming those originals.
         assert(queueBank_ == nullptr || !engine_.OriginalQueueBankHasExternalOwners(*queueBank_));

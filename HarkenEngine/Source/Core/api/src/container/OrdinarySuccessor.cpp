@@ -444,10 +444,17 @@ ContainerLoopSuccessorStatus StartContainerLoopSuccessorAttempt(
     auto& selectionOwnerContexts = scratch.selectionOwnerContexts;
     for (std::uint32_t index = 0; index < selectionOwnerContexts.size(); ++index)
         selectionOwnerContexts[index] = {&engine.selectionMemory, &preparedSelections[index], false};
-    const auto cancelPreparedSelections = [&]() noexcept {
-        if (scratch.storage.phase != harken::EngineFrontierAttemptPhase::Free &&
-            scratch.storage.phase != harken::EngineFrontierAttemptPhase::CancelPending)
-            (void)CancelDirectFrontierAttempt(engine, scratch);
+    using Owner = harken::FrontierOwnerKind;
+    auto& ledger = scratch.storage.ownerLedger;
+    const auto prepareOwner = [&](Owner kind) noexcept {
+        return ledger.PrepareNextOwner(scratch.storage.generation, kind);
+    };
+    const auto commitTree = [&]() noexcept {
+        if (treeStep.Commit(ticket)) return true;
+        // Commit has already tried to cancel its owners. Leave a refused
+        // ordinary rollback for service instead of retrying on scope exit.
+        if (ledger.CancellationPending()) (void)BeginCancellingFrontierAttempt(engine, scratch);
+        return false;
     };
     harken::SelectionPlayRequestV1 selection{};
     selection.key = key;
@@ -487,7 +494,7 @@ ContainerLoopSuccessorStatus StartContainerLoopSuccessorAttempt(
     const auto appendDirectSelection =
         [&](std::uint32_t* selectedOrdinal,
             harken::PreparedSelectionPlayV1* prepared = nullptr) noexcept {
-            if (selectedOrdinal == nullptr || appendedSelectionDelta ||
+            if (selectedOrdinal == nullptr || appendedSelectionDelta || !prepareOwner(Owner::Selection) ||
                 scratch.directSelectionOwnerCount >=
                     scratch.directSelectionOwnerContexts.size()) {
                 return false;
@@ -509,31 +516,20 @@ ContainerLoopSuccessorStatus StartContainerLoopSuccessorAttempt(
                 }
                 delta = appendedSelection.delta;
             }
+            // Keep the factory output reachable if validation or registration fails.
+            auto& directSelectionOwner =
+                scratch.directSelectionOwnerContexts[scratch.directSelectionOwnerCount++];
+            directSelectionOwner = {&engine.selectionMemory, delta};
             const auto selected = engine.selectionMemory.Delta(delta);
-            if (!selected.live ||
-                selected.status != harken::SelectionMemoryStatusV1::Ok) {
-                (void)engine.selectionMemory.CancelDelta(delta);
-                return false;
-            }
+            if (!selected.live || selected.status != harken::SelectionMemoryStatusV1::Ok ||
+                !RegisterFrontierPreparedOwner(scratch, &directSelectionOwner,
+                    ValidatePreparedDirectSelectionOwner, CommitPreparedDirectSelectionOwner,
+                    CancelPreparedDirectSelectionOwner)) return false;
             *selectedOrdinal = selected.selectedChildOrdinal;
             appendedSelectionDelta = delta;
-            auto& directSelectionOwner =
-                scratch.directSelectionOwnerContexts[
-                    scratch.directSelectionOwnerCount++];
-            directSelectionOwner = {
-                &engine.selectionMemory, delta};
-            if (!RegisterFrontierPreparedOwner(
-                    scratch, &directSelectionOwner,
-                    ValidatePreparedDirectSelectionOwner,
-                    CommitPreparedDirectSelectionOwner,
-                    CancelPreparedDirectSelectionOwner)) {
-                (void)engine.selectionMemory.CancelDelta(delta);
-                appendedSelectionDelta = {};
-                --scratch.directSelectionOwnerCount;
-                return false;
-            }
             return true;
         };
+    if (!prepareOwner(Owner::Selection)) return ContainerLoopSuccessorStatus::Refused;
     const auto preparedSelectionStatus =
         engine.selectionMemory.PreparePlay(
             selection, &preparedSelections[preparedSelectionCount],
@@ -581,15 +577,13 @@ ContainerLoopSuccessorStatus StartContainerLoopSuccessorAttempt(
     if (!ResolveSharedContainerChild(
             authority, *program, selectedChildOrdinal, &child) ||
         child == nullptr) {
-        cancelPreparedSelections();
         return ContainerLoopSuccessorStatus::Invalidated;
     }
     const auto reserveNativeChild = [&]() noexcept {
         OrdinarySuccessorPath prefix;
         if (!BuildOrdinarySuccessorPath(engine, row, nextSelectedChildOrdinals.data(), nextPath.data(),
                 nextSelectionCount, prefix)) return ContainerLoopSuccessorStatus::Invalidated;
-        cancelPreparedSelections();
-        if (scratch.storage.phase != harken::EngineFrontierAttemptPhase::Free)
+        if (!CancelDirectFrontierAttempt(engine, scratch))
             return ContainerLoopSuccessorStatus::Deferred;
         const auto status = ReserveOrdinaryNativeChild(engine, row, child->playable, prefix, continuationFrame,
             selection, selectedChildOrdinal, prepareAhead ? ownerPlayback.activeChild : ownerPlayback.lastConsumedChild,
@@ -620,7 +614,6 @@ ContainerLoopSuccessorStatus StartContainerLoopSuccessorAttempt(
             [](const auto& item) { return item.playable.kind != harken::PlayableKindV1::Sound; }))))
         return reserveNativeChild();
     if (prepareAhead && child->playable.kind != harken::PlayableKindV1::Sound) {
-        cancelPreparedSelections();
         return ContainerLoopSuccessorStatus::Deferred;
     }
     if (prepareAhead && engine.selectionInputHookForTest != nullptr)
@@ -741,14 +734,10 @@ ContainerLoopSuccessorStatus StartContainerLoopSuccessorAttempt(
     bool markerOnlySchedule = false;
     auto preparedScheduleLeavesStorage = AllocatePreparedScheduleLeaves(engine);
     if (!preparedScheduleLeavesStorage) {
-        cancelPreparedSelections();
         return ContainerLoopSuccessorStatus::Refused;
     }
     auto& preparedScheduleLeaves = *preparedScheduleLeavesStorage;
     std::uint32_t scheduleLeafCount = 0;
-    const auto rollbackCreated = [&]() noexcept {
-        cancelPreparedSelections();
-    };
     if (selectedLeaf != nullptr && selectedLeaf->playable.kind == harken::PlayableKindV1::Container) {
         PreparedFrontierPath path{};
         path.path = nextPath;
@@ -791,14 +780,11 @@ ContainerLoopSuccessorStatus StartContainerLoopSuccessorAttempt(
             ValidatePreparedDirectExposureOwner, CommitPreparedDirectExposureOwner,
             CancelPreparedDirectExposureOwner)) return ContainerLoopSuccessorStatus::Refused;
     if (selectedLeaf == nullptr) {
-        cancelPreparedSelections();
-        rollbackCreated();
         return ContainerLoopSuccessorStatus::Invalidated;
     }
     OrdinarySuccessorPath property;
     if (!BuildOrdinarySuccessorPath(engine, row, nextSelectedChildOrdinals.data(), nextPath.data(),
             nextSelectionCount, property)) {
-        rollbackCreated();
         return ContainerLoopSuccessorStatus::Invalidated;
     }
     const harken::PlayableKindV1 selectedKind = selectedLeaf->playable.kind;
@@ -806,8 +792,6 @@ ContainerLoopSuccessorStatus StartContainerLoopSuccessorAttempt(
         if (!treeStep.PrepareInstance(engine.playableInstances,
                                       harken::PlayableKind::Sound,
                                       parentInstance)) {
-            cancelPreparedSelections();
-            rollbackCreated();
             // A speculative successor can wait for the outgoing instances to retire.
             return prepareAhead ? ContainerLoopSuccessorStatus::Deferred : ContainerLoopSuccessorStatus::Refused;
         }
@@ -828,7 +812,6 @@ ContainerLoopSuccessorStatus StartContainerLoopSuccessorAttempt(
                 : harken::PlayableKind::Segment;
         if (!treeStep.PrepareInstance(engine.playableInstances, intermediate,
                                       parentInstance)) {
-            rollbackCreated();
             return ContainerLoopSuccessorStatus::Refused;
         }
         const harken::PlayableInstanceHandle intermediateInstance =
@@ -856,7 +839,6 @@ ContainerLoopSuccessorStatus StartContainerLoopSuccessorAttempt(
             scratch.continuationOrder.executeFrame, materializedSchedule);
         if (clipStatus == harken::NaturalClipStartStatus::Invalid ||
             clipStatus == harken::NaturalClipStartStatus::Ended) {
-            rollbackCreated();
             return clipStatus == harken::NaturalClipStartStatus::Ended
                 ? ContainerLoopSuccessorStatus::NaturalEnd : ContainerLoopSuccessorStatus::Invalidated;
         }
@@ -870,7 +852,6 @@ ContainerLoopSuccessorStatus StartContainerLoopSuccessorAttempt(
             (materializedSchedule.leafCount == 0 && !markerOnlySchedule) ||
             materializedSchedule.leafCount >
                 harken::kMaxKnownScheduleLeaves) {
-            rollbackCreated();
             return materializeStatus == ScheduleMaterializeStatus::Invalid
                 ? ContainerLoopSuccessorStatus::Invalidated
                 : ContainerLoopSuccessorStatus::Refused;
@@ -880,7 +861,6 @@ ContainerLoopSuccessorStatus StartContainerLoopSuccessorAttempt(
                     materializedSchedule,
                     scratch.continuationOrder.executeFrame,
                     &zeroWorkCompletionFrame)) {
-                rollbackCreated();
                 return ContainerLoopSuccessorStatus::Refused;
             }
             leafInstance = intermediateInstance;
@@ -891,7 +871,6 @@ ContainerLoopSuccessorStatus StartContainerLoopSuccessorAttempt(
                 materializedSchedule.leaves[index];
             if (property.count + scheduleLeaf.selectionCount >
                 scheduleLeaf.selectedOrdinals.size()) {
-                rollbackCreated();
                 return ContainerLoopSuccessorStatus::Refused;
             }
             for (std::uint32_t move = scheduleLeaf.selectionCount;
@@ -917,7 +896,6 @@ ContainerLoopSuccessorStatus StartContainerLoopSuccessorAttempt(
                 !treeStep.PrepareInstance(
                     engine.playableInstances, harken::PlayableKind::Sound,
                     intermediateInstance)) {
-                rollbackCreated();
                 if (leafStatus == harken::PlayableStartStatus::Backpressure) return awaitMedia();
                 return leafStatus == harken::PlayableStartStatus::InvalidInput ||
                         leafStatus == harken::PlayableStartStatus::MediaMismatch
@@ -938,13 +916,10 @@ ContainerLoopSuccessorStatus StartContainerLoopSuccessorAttempt(
     for (std::uint32_t index = 0; index < scheduleLeafCount; ++index)
         streamedSchedule = streamedSchedule || preparedScheduleLeaves[index].voice.streamed;
     if (!streamRetry && DeferContainerLoopSuccessorForStream(engine, streamedSchedule, continuationFrame, retryFrame)) {
-        rollbackCreated();
         *deferredTicket = ticket;
         return ContainerLoopSuccessorStatus::RetryAtFrame;
     }
     if (leafInstance == 0) {
-        cancelPreparedSelections();
-        rollbackCreated();
         return ContainerLoopSuccessorStatus::Refused;
     }
     if (prepareAhead && !appendedSelectionDelta) {
@@ -958,17 +933,16 @@ ContainerLoopSuccessorStatus StartContainerLoopSuccessorAttempt(
             engine.selectionMemory.CancelPreparedPlay(
                 &preparedSelections[0]) !=
                 harken::SelectionMemoryStatusV1::Ok) {
-            rollbackCreated();
             return ContainerLoopSuccessorStatus::Refused;
         }
         preparedSelectionCount = 0;
         selection.executeFrame = zeroWorkCompletionFrame;
+        if (!prepareOwner(Owner::Selection)) return ContainerLoopSuccessorStatus::Refused;
         const auto markerSelectionStatus =
             engine.selectionMemory.PreparePlay(
                 selection, &preparedSelections[0],
                 &selectedChildOrdinal);
         if (markerSelectionStatus != harken::SelectionMemoryStatusV1::Ok) {
-            rollbackCreated();
             return ContainerLoopSuccessorStatus::Refused;
         }
         preparedSelectionCount = 1;
@@ -976,14 +950,12 @@ ContainerLoopSuccessorStatus StartContainerLoopSuccessorAttempt(
         if (markerChildOrdinal !=
             nextSelectedChildOrdinals[frame.pathPrefixCount]) {
             *retryFrame = zeroWorkCompletionFrame;
-            rollbackCreated();
             return ContainerLoopSuccessorStatus::RetryAtFrame;
         }
         std::uint32_t appendedChildOrdinal = 0;
         if (!appendDirectSelection(
                 &appendedChildOrdinal, &preparedSelections[0]) ||
             appendedChildOrdinal != markerChildOrdinal) {
-            rollbackCreated();
             return ContainerLoopSuccessorStatus::Refused;
         }
         preparedSelectionCount = 0;
@@ -994,20 +966,16 @@ ContainerLoopSuccessorStatus StartContainerLoopSuccessorAttempt(
                 CancelPreparedSelectionOwner)) return ContainerLoopSuccessorStatus::Refused;
     scratch.continuationChildRoot = createdTreeRoot;
     if (markerOnlySchedule) {
+        scratch.frontierOwnerLedgerComplete = true;
         if (!treeStep.Validate()) {
-            cancelPreparedSelections();
-            rollbackCreated();
             return ContainerLoopSuccessorStatus::Refused;
         }
-        scratch.frontierOwnerLedgerComplete = true;
-        if (!treeStep.Commit(ticket)) {
-            rollbackCreated();
+        if (!commitTree()) {
             return ContainerLoopSuccessorStatus::Refused;
         }
         scratch.continuationParentLinked = true;
         if (engine.forceContainerLoopPostFailureForTest) {
             engine.forceContainerLoopPostFailureForTest = false;
-            rollbackCreated();
             return ContainerLoopSuccessorStatus::Refused;
         }
         for (std::uint32_t depth = frame.pathPrefixCount;
@@ -1022,7 +990,6 @@ ContainerLoopSuccessorStatus StartContainerLoopSuccessorAttempt(
             if (!harken::PlayableTreeExecutor::ServiceActiveChild(
                     engine.playableInstances, engine.containerPlayback,
                     parent, childHandle)) {
-                rollbackCreated();
                 return ContainerLoopSuccessorStatus::Refused;
             }
         }
@@ -1076,7 +1043,6 @@ ContainerLoopSuccessorStatus StartContainerLoopSuccessorAttempt(
         auto& scheduleRow = nestedModeService != nullptr ? *nestedModeService : row;
         harken::StableStoragePreparation relationBacking;
         if (!engine.PrepareMemberRelationWrite(scheduleLeafCount, &relationBacking)) {
-            rollbackCreated();
             return ContainerLoopSuccessorStatus::Refused;
         }
         const PlayableStorageBases bases = StorageBasesForRow(engine, scheduleRow);
@@ -1087,19 +1053,16 @@ ContainerLoopSuccessorStatus StartContainerLoopSuccessorAttempt(
                 engine.PlayableMemberCount() ||
             pairedBase + scheduleLeafCount >
                 engine.PlayablePairedCount()) {
-            rollbackCreated();
             return ContainerLoopSuccessorStatus::Refused;
         }
         scratch.frontierProgramBank = ReserveQueueProgramBank(engine,
             {scheduleLeafCount, scheduleLeafCount});
         if (scratch.frontierProgramBank == nullptr) {
-            rollbackCreated();
             return ContainerLoopSuccessorStatus::Refused;
         }
         auto& programBank = *scratch.frontierProgramBank;
         for (std::uint32_t index = 0; index < scheduleLeafCount; ++index) {
             if (engine.AcquireQueueProgramMember(programBank, index) == nullptr) {
-                rollbackCreated();
                 return ContainerLoopSuccessorStatus::Refused;
             }
         }
@@ -1107,7 +1070,6 @@ ContainerLoopSuccessorStatus StartContainerLoopSuccessorAttempt(
         if (PreflightScheduleLeafStarts(
                 engine, preparedScheduleLeaves.data(), scheduleLeafCount,
                 baseStartFrame) != harken::PlayableStartStatus::Accepted) {
-            rollbackCreated();
             return ContainerLoopSuccessorStatus::Refused;
         }
         std::uint64_t latestStartFrame = baseStartFrame;
@@ -1122,7 +1084,6 @@ ContainerLoopSuccessorStatus StartContainerLoopSuccessorAttempt(
                 engine, latestStartFrame + engine.config.blockFrames, &scheduleRow);
         }
         if (latestStartFrame >= engine.timelinePool.WindowEndFrame()) {
-            rollbackCreated();
             return ContainerLoopSuccessorStatus::Refused;
         }
         auto& parentOccurrence = scratch.queueCurrentOccurrence;
@@ -1132,9 +1093,8 @@ ContainerLoopSuccessorStatus StartContainerLoopSuccessorAttempt(
         parentOccurrenceKey.clipId = selectedLeaf->playable.stableId;
         parentOccurrenceKey.occurrenceOrdinal =
             nextSelectedChildOrdinals[nextSelectionCount - 1u];
-        if (!engine.PrepareOriginalOccurrence(
-                parentOccurrenceKey, &parentOccurrence)) {
-            rollbackCreated();
+        if (!prepareOwner(Owner::Occurrence) ||
+            !engine.PrepareOriginalOccurrence(parentOccurrenceKey, &parentOccurrence)) {
             return ContainerLoopSuccessorStatus::Refused;
         }
         parentOccurrencePrepared = true;
@@ -1147,11 +1107,9 @@ ContainerLoopSuccessorStatus StartContainerLoopSuccessorAttempt(
                 ValidatePreparedOccurrenceOwner,
                 CommitPreparedOccurrenceOwner,
                 CancelPreparedOccurrenceOwner)) {
-            rollbackCreated();
             return ContainerLoopSuccessorStatus::Refused;
         }
         if (!engine.PrepareNativeVoiceSide(scratch, false, scheduleLeafCount)) {
-            rollbackCreated();
             return ContainerLoopSuccessorStatus::Refused;
         }
         auto& leafOccurrences = scratch.queueCurrentLeafOccurrences;
@@ -1179,8 +1137,8 @@ ContainerLoopSuccessorStatus StartContainerLoopSuccessorAttempt(
             occurrenceKey.arrangingInstance = selectedTreeRoot;
             occurrenceKey.clipId = source.leaf.stableId;
             occurrenceKey.occurrenceOrdinal = source.occurrenceOrdinal;
-            if (!engine.PrepareOriginalOccurrence(
-                    occurrenceKey, &leafOccurrences[index])) {
+            if (!prepareOwner(Owner::Occurrence) ||
+                !engine.PrepareOriginalOccurrence(occurrenceKey, &leafOccurrences[index])) {
                 installFailed = true;
                 break;
             }
@@ -1205,7 +1163,8 @@ ContainerLoopSuccessorStatus StartContainerLoopSuccessorAttempt(
                 source.leaf.expectedProgramSemanticFingerprint;
             const std::uint64_t leafStartFrame =
                 baseStartFrame + source.startOffsetFrames;
-            if (CaptureTimelineVoiceInstall(source.voice, &capturedLeaves[index]) !=
+            if (!prepareOwner(Owner::Voice) ||
+                CaptureTimelineVoiceInstall(source.voice, &capturedLeaves[index]) !=
                     harken::PlayableStartStatus::Accepted) {
                 installFailed = true;
                 break;
@@ -1255,10 +1214,11 @@ ContainerLoopSuccessorStatus StartContainerLoopSuccessorAttempt(
         // Ordinary playback consumes real Source outcomes. A fixed composite
         // completion proof is optional, including when render workers are active.
         if (!installFailed && allKnown &&
-            engine.PrepareOriginalCompositeCompletion(
+            (!prepareOwner(Owner::Composite) ||
+             engine.PrepareOriginalCompositeCompletion(
                 parentOccurrence, 1, knownLeaves.data(), scheduleLeafCount,
                 engine.timelineOccurrences, &compositeOwner, &scratch.queueCurrentOriginalComposite) !=
-                harken::CompositeCompletionAcquireStatus::Ok) {
+                harken::CompositeCompletionAcquireStatus::Ok)) {
             installFailed = true;
         }
         if (!installFailed && allKnown) {
@@ -1273,6 +1233,7 @@ ContainerLoopSuccessorStatus StartContainerLoopSuccessorAttempt(
                 installFailed = true;
             }
         }
+        if (!installFailed) scratch.frontierOwnerLedgerComplete = true;
         for (std::uint32_t index = 0;
              !installFailed && allKnown && index < scheduleLeafCount; ++index) {
             if (!engine.compositeCompletionOwners.CapturePreparedLeaf(
@@ -1443,22 +1404,15 @@ ContainerLoopSuccessorStatus StartContainerLoopSuccessorAttempt(
         for (std::uint32_t index = 0; !installFailed && index < scheduleLeafCount; ++index)
             if (!engine.PreparePlayableMemberBinding(scheduleRow, index, programBank.members[index])) installFailed = true;
         if (installFailed || !treeStep.Validate()) {
-            rollbackCreated();
             return transportDeferred ? ContainerLoopSuccessorStatus::Deferred
                                      : ContainerLoopSuccessorStatus::Refused;
         }
-        const auto rollbackCommittedComposite = [&]() noexcept {
-            rollbackCreated();
-        };
-        scratch.frontierOwnerLedgerComplete = true;
-        if (!treeStep.Commit(ticket)) {
-            rollbackCreated();
+        if (!commitTree()) {
             return ContainerLoopSuccessorStatus::Refused;
         }
         scratch.continuationParentLinked = true;
         if (engine.forceContainerLoopPostFailureForTest) {
             engine.forceContainerLoopPostFailureForTest = false;
-            rollbackCommittedComposite();
             return ContainerLoopSuccessorStatus::Refused;
         }
         for (std::uint32_t depth = frame.pathPrefixCount;
@@ -1473,14 +1427,12 @@ ContainerLoopSuccessorStatus StartContainerLoopSuccessorAttempt(
             if (!harken::PlayableTreeExecutor::ServiceActiveChild(
                     engine.playableInstances, engine.containerPlayback,
                     parent, childHandle)) {
-                rollbackCommittedComposite();
                 return ContainerLoopSuccessorStatus::Refused;
             }
         }
         const auto relationUse = relationBacking.Use();
         if (!engine.timelinePool.CommitPreparedTransactionBatch(
                 &transactionBatch, ticket, true)) {
-            rollbackCommittedComposite();
             return ContainerLoopSuccessorStatus::Refused;
         }
         if (!childAlreadyRetired) retiring.Commit(row);
@@ -1562,21 +1514,15 @@ engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
         return ContainerLoopSuccessorStatus::Started;
     }
     if (!treeStep.Validate()) {
-        cancelPreparedSelections();
-        rollbackCreated();
         return ContainerLoopSuccessorStatus::Refused;
     }
     if (!engine.PrepareNativeVoiceSide(scratch, false, 1)) {
-        rollbackCreated();
         return ContainerLoopSuccessorStatus::Refused;
     }
     auto& preparedVoice = scratch.voiceStarts[0];
     auto& transactionBatch = scratch.queueTransactions;
     auto& commandReservation = scratch.directCommandReservation;
     auto& commandsReserved = scratch.directCommandsReserved;
-    const auto rollbackCommitted = [&]() noexcept {
-        rollbackCreated();
-    };
     const auto cutStatus = packAuthority
         ? engine.playablePropertyCutScratch.Resolve(
               row.Invocation().packPlaybackView, property.root,
@@ -1585,7 +1531,6 @@ engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
               *world, property.root, property.ordinals.data(), property.count, property.tracks.data());
     if (cutStatus !=
         harken::ResolvedPlayablePropertyCutStatusV1::Ok) {
-        rollbackCommitted();
         return cutStatus == harken::ResolvedPlayablePropertyCutStatusV1::Capacity
             ? ContainerLoopSuccessorStatus::Refused
             : ContainerLoopSuccessorStatus::Invalidated;
@@ -1596,14 +1541,12 @@ engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
     const auto voiceStatus = BuildTimelineVoiceInstallFromCut(
         engine, cut, &voice, packAuthority ? &row.Invocation().packLease : nullptr, true);
     if (voiceStatus != harken::PlayableStartStatus::Accepted) {
-        rollbackCommitted();
         if (voiceStatus == harken::PlayableStartStatus::Backpressure) return awaitMedia();
         return voiceStatus == harken::PlayableStartStatus::MediaMismatch
                    ? ContainerLoopSuccessorStatus::Invalidated
                    : ContainerLoopSuccessorStatus::Refused;
     }
     if (!streamRetry && DeferContainerLoopSuccessorForStream(engine, voice.streamed, continuationFrame, retryFrame)) {
-        rollbackCommitted();
         *deferredTicket = ticket;
         return ContainerLoopSuccessorStatus::RetryAtFrame;
     }
@@ -1617,7 +1560,6 @@ engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
         !std::isfinite(voice.pitchRatio) || voice.pitchRatio <= 0.0f ||
         !engine.buses.FindRef(voice.outputBusId).Valid() ||
         PreflightTimelineVoiceStart(engine, voice) != VN_OK) {
-        rollbackCommitted();
         return ContainerLoopSuccessorStatus::Refused;
     }
     const std::uint64_t startFrame = scratch.continuationOrder.executeFrame;
@@ -1629,7 +1571,6 @@ engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
         engine.timelinePool.PreflightSingleEvent(
             startFrame, engine.timelinePool.PublishCutoffFrame()) !=
             harken::ReserveRefusal::None) {
-        rollbackCommitted();
         return ContainerLoopSuccessorStatus::Refused;
     }
     const auto clipStatus = LimitInheritedNaturalClipDuration(engine,
@@ -1637,29 +1578,26 @@ engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
         startFrame, &voice.authoredDurationFrames);
     if (clipStatus == harken::NaturalClipStartStatus::Invalid ||
         clipStatus == harken::NaturalClipStartStatus::Ended) {
-        rollbackCommitted();
         return clipStatus == harken::NaturalClipStartStatus::Ended
             ? ContainerLoopSuccessorStatus::NaturalEnd : ContainerLoopSuccessorStatus::Invalidated;
     }
     harken::CapturedTimelineVoiceInstall captured;
     if (CaptureTimelineVoiceInstall(voice, &captured) != harken::PlayableStartStatus::Accepted) {
-        rollbackCommitted();
         return ContainerLoopSuccessorStatus::Refused;
     }
     auto& scheduleRow = nestedModeService != nullptr ? *nestedModeService : row;
     harken::StableStoragePreparation relationBacking;
     if (!engine.PrepareMemberRelationWrite(1, &relationBacking)) {
-        rollbackCommitted();
         return ContainerLoopSuccessorStatus::Refused;
     }
     scratch.frontierProgramBank = ReserveQueueProgramBank(engine, {1, 1});
     auto* member = scratch.frontierProgramBank == nullptr ? nullptr
         : engine.AcquireQueueProgramMember(*scratch.frontierProgramBank, 0);
     if (member == nullptr) {
-        rollbackCommitted();
         return ContainerLoopSuccessorStatus::Refused;
     }
     auto& programBank = *scratch.frontierProgramBank;
+    if (!prepareOwner(Owner::Voice)) return ContainerLoopSuccessorStatus::Refused;
     const TimelineVoiceInstallResult installed = InstallTimelineVoiceStart(
         engine, captured.Input(), leafInstance, startFrame, row.rootInstance,
         row.rootInstance, nullptr, nullptr, {}, UINT16_MAX, nullptr, &preparedVoice, nullptr,
@@ -1668,12 +1606,12 @@ engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
     scratch.voiceStartCount = 1;
     scratch.voiceStarts.Owners()[0] = {&engine, &preparedVoice, false};
     if (installed.status != VN_OK) {
-        rollbackCommitted();
         return ContainerLoopSuccessorStatus::Refused;
     }
     if (!RegisterFrontierPreparedOwner(scratch, &scratch.voiceStarts.Owners()[0],
             ValidatePreparedTimelineVoiceOwner, CommitPreparedTimelineVoiceOwner,
             CancelPreparedTimelineVoiceOwner)) return ContainerLoopSuccessorStatus::Refused;
+    scratch.frontierOwnerLedgerComplete = true;
     harken::TimelineEventPayload nextPayload{};
     nextPayload.kind = harken::TimelineEventKind::Start;
     nextPayload.target = voice.target;
@@ -1701,7 +1639,6 @@ engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
     engine.SetPlayableMemberCompletion(*member, {leafInstance, nextSchedule.ownerInstanceScheduleEpoch, installed.sourceTerminal});
     if (FreezeQueueProgram(engine, programBank, nextSchedule) == nullptr ||
         !engine.PreparePlayableMemberBinding(scheduleRow, 0, programBank.members[0])) {
-        rollbackCommitted();
         return ContainerLoopSuccessorStatus::Refused;
     }
     harken::ScheduledEventInput startEvent{};
@@ -1725,31 +1662,25 @@ engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
         ? engine.timelinePool.PreflightTransaction(startRequest, cutoff)
         : engine.timelinePool.PrepareTransactionBatch(&startRequest, 1, cutoff, &transactionBatch);
     if (refusal != harken::ReserveRefusal::None) {
-        rollbackCommitted();
         return ContainerLoopSuccessorStatus::Refused;
     }
     if (!engine.commands.ReserveBatch(preparedVoice.commandCount, &commandReservation)) {
         const bool inheritedStop = preparedVoice.inheritedStop.resourceCount != 0;
-        rollbackCommitted();
         return inheritedStop ? ContainerLoopSuccessorStatus::Refused
                              : ContainerLoopSuccessorStatus::Deferred;
     }
     commandsReserved = true;
     if (!PrepareVoiceCommandBatch(engine, &commandReservation,
             {preparedVoice.commands.data(), preparedVoice.commandCount})) {
-        rollbackCommitted();
         return ContainerLoopSuccessorStatus::Refused;
     }
-    scratch.frontierOwnerLedgerComplete = true;
     const auto relationUse = relationBacking.Use();
-    if (!treeStep.Validate() || !treeStep.Commit(ticket)) {
-        rollbackCommitted();
+    if (!treeStep.Validate() || !commitTree()) {
         return ContainerLoopSuccessorStatus::Refused;
     }
     scratch.continuationParentLinked = true;
     if (engine.forceContainerLoopPostFailureForTest) {
         engine.forceContainerLoopPostFailureForTest = false;
-        rollbackCommitted();
         return ContainerLoopSuccessorStatus::Refused;
     }
     for (std::uint32_t depth = frame.pathPrefixCount; !prepareAhead && depth <= selectedPrefix; ++depth) {
@@ -1760,24 +1691,20 @@ engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
             : newlyCreatedContainers[depth - frame.pathPrefixCount];
         if (!harken::PlayableTreeExecutor::ServiceActiveChild(
                 engine.playableInstances, engine.containerPlayback, parent, childHandle)) {
-            rollbackCommitted();
             return ContainerLoopSuccessorStatus::Refused;
         }
     }
     if (!prepareAhead && !engine.timelinePool.CommitPreparedTransactionBatch(&transactionBatch, ticket, true)) {
-        rollbackCommitted();
         return ContainerLoopSuccessorStatus::Refused;
     }
     if (prepareAhead) {
         harken::Engine::NativeBackingReturnPlan backing;
         if (!scratch.storage.ownerLedger.CanTransfer(scratch.storage.generation) ||
             !treeStep.CanReleasePublishedOwnership() || !engine.PrepareNativeBackingReturn(scratch, &backing)) {
-            rollbackCommitted();
             return ContainerLoopSuccessorStatus::Refused;
         }
         const auto posted = engine.timelinePool.Reserve(startRequest, harken::PrePublishLatePolicy::Refuse, cutoff);
         if (posted.status != harken::ReserveStatus::Committed) {
-            rollbackCommitted();
             return ContainerLoopSuccessorStatus::Refused;
         }
         auto& future = *preparedFuture;

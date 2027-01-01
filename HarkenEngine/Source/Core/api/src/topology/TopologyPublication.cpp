@@ -10,6 +10,7 @@
 #include "../TopologySlotPlan.h"
 #include "../control/VoiceControl.h"
 #include "../playback/VoiceInstallPlan.h"
+#include "BusAudibility.h"
 #include "TopologyPlan.h"
 
 #include "harken/core/LogicAllocCheckpoint.h"
@@ -49,35 +50,7 @@ bool BusOnSoloPathWith(const harken::Engine& engine, std::uint32_t busIndex,
                    : engine.buses.ParentOf(c);
     };
     // A soloed ancestor-or-self keeps the whole subtree audible.
-    for (std::uint32_t cursor = busIndex;;) {
-        if (soloed(cursor)) {
-            return true;
-        }
-        const std::uint32_t parent = parentOf(cursor);
-        if (parent == cursor) {
-            break; // master reached
-        }
-        cursor = parent;
-    }
-    // An ancestor of a soloed bus stays audible so the soloed signal
-    // reaches the master.
-    const std::uint32_t count = engine.buses.BusCount();
-    for (std::uint32_t s = 0; s < count; ++s) {
-        if (!soloed(s)) {
-            continue;
-        }
-        for (std::uint32_t up = s;;) {
-            const std::uint32_t parent = parentOf(up);
-            if (parent == up) {
-                break;
-            }
-            up = parent;
-            if (up == busIndex) {
-                return true;
-            }
-        }
-    }
-    return false;
+    return OnSoloPath(busIndex, engine.buses.BusCount(), parentOf, soloed);
 }
 
 // Effective audibility under a prospective solo state (one flag overridden,
@@ -566,31 +539,6 @@ std::uint32_t ReserveTopologyChange(harken::Engine& engine,
     return planIndex;
 }
 
-// Releases a render slot's voice-send mirror at reuse: decrements the live count
-// for each active slot, then clears the row. Called wherever a slot's per-voice
-// logic mirrors are reset (each play path).
-void ResetVoiceSendMirror(harken::Engine& engine, std::uint32_t slot) {
-    if (slot >= engine.voiceSendConfig.size()) {
-        return;
-    }
-    for (const harken::VoiceSendConfig& c : engine.voiceSendConfig[slot]) {
-        if (c.active && engine.voiceSendActive > 0) {
-            --engine.voiceSendActive;
-        }
-    }
-    engine.voiceSendConfig[slot] = {};
-}
-
-void ResetFreeVoiceSendMirror(harken::Engine& engine, std::uint32_t slot) {
-    // Only the logic thread claims slots. An old source's release observer
-    // cannot prove that the physical slot is still unoccupied after reuse.
-    std::uint32_t generation = 0;
-    if (slot < engine.voiceSendConfig.size() && !engine.voiceSendConfig[slot].empty() &&
-        engine.voices.FreeSlotGeneration(slot, &generation)) {
-        ResetVoiceSendMirror(engine, slot);
-    }
-}
-
 std::uint64_t NextVoiceSendIncarnation(harken::Engine& engine) {
     if (engine.nextVoiceSendIncarnation == UINT64_MAX) throw harken::detail::LogicPreparationFailure{};
     return engine.nextVoiceSendIncarnation++;
@@ -622,10 +570,7 @@ VnResult PrepareVoiceSendBacking(harken::Engine& engine, VnVoiceHandle render,
 
 void CommitVoiceSendMirror(harken::Engine& engine, VnVoiceHandle render,
     const harken::VoiceSendConfigs& sends) noexcept {
-    const auto slot = static_cast<std::uint32_t>(render);
-    ResetVoiceSendMirror(engine, slot);
-    engine.voiceSendConfig[slot] = sends;
-    engine.voiceSendActive += sends.size();
+    engine.voiceMirror.SetSends(render, sends);
     UpdateSendHighWater(engine);
 }
 
@@ -655,16 +600,12 @@ VnResult InstallFutureVoiceSends(harken::Engine& engine, VnVoiceHandle render,
     if (prepared.set != nullptr && !engine.voices.InstallPreparedVoiceSendSet(render, *prepared.set))
         return VN_STALE_HANDLE;
     prepared = {};
-    CommitVoiceSendMirror(engine, render, sends);
     return VN_OK;
 }
 
 VnResult PrepareInitialVoiceSends(harken::Engine& engine, VnVoiceHandle render,
     const harken::VoiceSendConfigs& sends) {
-    if (sends.empty()) {
-        CommitVoiceSendMirror(engine, render, sends);
-        return VN_OK;
-    }
+    if (sends.empty()) return VN_OK;
     harken::VoiceSendSet* set = nullptr;
     const auto status = PrepareVoiceSendBacking(engine, render, sends, false, 0, &set);
     if (status != VN_OK) return status;
@@ -672,7 +613,6 @@ VnResult PrepareInitialVoiceSends(harken::Engine& engine, VnVoiceHandle render,
         engine.voices.CancelVoiceSendSet(*set);
         return VN_STALE_HANDLE;
     }
-    CommitVoiceSendMirror(engine, render, sends);
     return VN_OK;
 }
 
@@ -680,7 +620,7 @@ VnResult ApplyVoiceSendLive(harken::Engine& engine, VnVoiceHandle render,
     std::uint32_t sendSlot, std::uint32_t targetBusIndex, float levelDb) noexcept {
     try {
     const auto slot = static_cast<std::uint32_t>(render);
-    auto candidate = engine.voiceSendConfig[slot].WithSet({true, targetBusIndex, levelDb,
+    auto candidate = engine.voiceMirror.Sends(slot).WithSet({true, targetBusIndex, levelDb,
         engine.buses.GenerationAt(targetBusIndex), sendSlot, NextVoiceSendIncarnation(engine)});
     harken::VoiceSendSet* set = nullptr;
     const auto status = PrepareVoiceSendBacking(engine, render, candidate, true, sendSlot, &set);

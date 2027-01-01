@@ -1711,7 +1711,8 @@ bool runtimeLoadCanonicalPack(const QString& path, const QByteArray& bytes,
     if (outResult) *outResult = VN_DEVICE_ERROR;
     if (!ensureRuntimeStarted())
         return false;
-    const QString normalized = QFileInfo(path).absoluteFilePath();
+    const QFileInfo file(path);
+    const QString normalized = file.absoluteFilePath();
     if (g_runtime.loadedPacksByPath.find(normalized) != g_runtime.loadedPacksByPath.end()) {
         if (outResult) *outResult = VN_OK;
         return true;
@@ -1723,6 +1724,15 @@ bool runtimeLoadCanonicalPack(const QString& path, const QByteArray& bytes,
             || (loaded.kind == VN_CANONICAL_PACK_SET_MEMBER_INIT
                 && packKind == VN_CANONICAL_PACK_SET_MEMBER_INIT))
             return false;
+    }
+    if (packKind == VN_CANONICAL_PACK_SET_MEMBER_INIT) {
+        // Byte providers carry no path. Match file activation's Media directory beside Init.
+        const auto media = file.absoluteDir().filePath(QStringLiteral("Media")).toUtf8();
+        const auto result = Vn_SetMediaRoot(media.constData());
+        if (result != VN_OK) {
+            if (outResult) *outResult = result;
+            return false;
+        }
     }
     auto desired = g_runtime.loadedPacksByPath;
     desired.emplace(normalized, LoadedPack{0, packStableId, packKind, bytes});

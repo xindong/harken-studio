@@ -54,6 +54,12 @@ double Cubic(double a, double b, double c, double d, double t) noexcept {
     return s * s * (s * a + 3.0 * t * b) + t * t * (3.0 * s * c + t * d);
 }
 
+// One curve can span multiple elastic segments and an inherited prefix.
+// Measure its reversible time once from the original logical origin.
+Frame ReversibleElapsed(const MusicGainSegment& head, Frame end, Frame at) noexcept {
+    return at < head.beginFrame ? 0 : Add(head.elapsedBefore, std::min(at, end) - head.beginFrame);
+}
+
 double Phase(const MusicGainSegment& g, Frame logical) noexcept {
     const auto duration = g.endFrame - g.beginFrame;
     const double progress = logical < g.beginFrame ? 0.0 :
@@ -82,6 +88,8 @@ float LevelAtPhase(const MusicGainSegment& g, double phase) noexcept {
 struct Quantum {
     MusicAudioOperation* op{};
     Frame stopAt{none};
+    Frame takeover{none};
+    bool separateRecovery{};
     Frame first{}, last{}, offset{};
     Frame end{none}, undo{none}, target{none}, source{none}, sync{none};
     Frame stopped{none}, cancelled{none}, fault{none};
@@ -215,6 +223,8 @@ void MusicAudioOperation::ReleaseTargetHold() noexcept {
     gate_.compare_exchange_strong(expected, none);
 }
 
+bool MusicAudioOperation::TargetHeld() const noexcept { return gate_.load() == held; }
+
 VnResult MusicAudioOperation::RequestCancel(const MusicPlaybackKey& key, Frame frame, bool replace) noexcept {
     if (!prepared_ || key != desc_.key) return VN_STALE_HANDLE;
     if (frame >= held) return VN_INVALID_ARG;
@@ -253,11 +263,61 @@ MusicAudioReceipt MusicAudioOperation::Receipt() const noexcept {
     return receipt;
 }
 
+// Snapshot copies share only the incoming voice's one-time timing
+// decision. The audio thread is the sole reader and writer of the result.
+struct SourceHandoff {
+    Frame requested{}, first{none};
+    MusicGainSegment ramp{};
+    Frame prefix{};
+    float level{}, from{}, to{}, initial{};
+
+    void Begin(const MusicAudioBinding& binding, Frame writable, float restored) noexcept {
+        first = writable;
+        if (binding.gains.empty() || first <= binding.gains.front().beginFrame) return;
+        // Elastic fades can have a second segment after Sync. Keep the
+        // next authored endpoint and all later segments in place.
+        for (const auto& gain : binding.gains) {
+            if (gain.curveId != binding.gains.front().curveId) break;
+            if (gain.endFrame <= first) continue;
+            ramp = gain;
+            ramp.beginFrame = first;
+            prefix = ReversibleElapsed(binding.gains.front(), gain.endFrame, first);
+            initial = LevelAtPhase(binding.gains.front(), 0);
+            level = restored;
+            from = LevelAtPhase(ramp, ramp.phaseBegin);
+            to = LevelAtPhase(ramp, ramp.phaseEnd);
+            break;
+        }
+    }
+
+    // After retracing the audible ramp, rewind the prefix from the level
+    // actually restored by the previous snapshot. Keep virtual time unsigned
+    // even when the inherited part would begin before logical frame zero.
+    float PrefixGain(Frame elapsed) const noexcept {
+        if (!elapsed) return initial;
+        const double left = static_cast<double>(elapsed) / prefix;
+        const double progress = from != initial
+            ? (LevelAtPhase(ramp, ramp.phaseBegin * left) - initial) / (from - initial)
+            : left;
+        return static_cast<float>(std::lerp(initial, level, progress));
+    }
+
+    float Gain(Frame when) const noexcept {
+        const auto phase = Phase(ramp, when);
+        const auto progress = from != to ? (LevelAtPhase(ramp, phase) - from) / (to - from)
+            : static_cast<double>(Subtract(when, first)) / (ramp.endFrame - first);
+        return static_cast<float>(std::lerp(level, to, progress));
+    }
+};
+
 struct MusicVoicePart {
     const MusicAudioBinding* binding{};
     Quantum* q{};
     mutable Frame rendered{none}, nonzero{none}, fault{none};
     mutable MusicPitchCursor pitch{};
+    std::shared_ptr<SourceHandoff> handoff;
+    const MusicVoicePart* recovery{};
+    float CurveGain(Frame logical, Frame replaceAt, float result = 1.f) const noexcept;
 };
 
 struct MusicAudioQueue::Snapshot {
@@ -350,7 +410,8 @@ void MusicAudioQueue::Commit(MusicAudioPublication&& ticket) noexcept {
 
 VnResult MusicAudioQueue::PreparePublish(std::span<MusicAudioOperation* const> add,
     MusicAudioPublication& ticket, std::span<const MusicAudioStop> stops,
-    std::span<MusicAudioOperation* const> remove) noexcept {
+    std::span<MusicAudioOperation* const> remove,
+    std::span<const MusicAudioTakeover> takeovers) noexcept {
     if (ticket_ || ticket.owner_) return VN_IN_USE;
     if (add.empty() && stops.empty() && remove.empty()) return VN_INVALID_ARG;
     Collect();
@@ -363,7 +424,7 @@ VnResult MusicAudioQueue::PreparePublish(std::span<MusicAudioOperation* const> a
             for (const auto& q : owned_->quanta) {
                 if (std::find(remove.begin(), remove.end(), q.op) != remove.end())
                     next->removed.push_back(q.op);
-                else next->quanta.push_back({q.op, q.stopAt});
+                else next->quanta.push_back({q.op, q.stopAt, q.takeover, q.separateRecovery});
             }
         }
         if (next->removed.size() != remove.size()) return VN_STALE_HANDLE;
@@ -380,6 +441,37 @@ VnResult MusicAudioQueue::PreparePublish(std::span<MusicAudioOperation* const> a
                 if (q.op == op || q.op->desc_.key == op->desc_.key) return VN_IN_USE;
             next->quanta.push_back({op});
         }
+        for (const auto& cut : takeovers) {
+            const auto old = std::find_if(next->quanta.begin(), next->quanta.end(),
+                [&](const auto& q) { return q.op == cut.previous; });
+            if (old == next->quanta.end() || !cut.incoming || !old->op->published_ ||
+                std::find(add.begin(), add.end(), cut.incoming) == add.end() ||
+                old->op->desc_.key != cut.previousKey || cut.incoming->desc_.key != cut.incomingKey)
+                return VN_STALE_HANDLE;
+            const auto& from = old->op->desc_;
+            const auto& to = cut.incoming->desc_;
+            if (from.transport != to.transport || cut.frame == none ||
+                from.key.session != to.key.session || from.key.world != to.key.world ||
+                from.key.firing != to.key.firing || from.key.ownerSlot != to.key.ownerSlot ||
+                from.key.treeGeneration != to.key.treeGeneration ||
+                from.key.cancellationEpoch != to.key.cancellationEpoch ||
+                from.key.transportEpoch != to.key.transportEpoch ||
+                from.key.ownerGeneration != to.key.ownerGeneration ||
+                to.sourceFrame > cut.frame || to.hardEndFrame <= cut.frame) return VN_INVALID_ARG;
+            const bool separate = from.targetFrame == none && from.sourceFrame == none;
+            const auto role = separate ? MusicVoiceRole::Gain : MusicVoiceRole::Source;
+            bool matched = false;
+            for (const auto& binding : from.bindings) {
+                if (binding.role != role) continue;
+                matched |= std::any_of(to.bindings.begin(), to.bindings.end(), [&](const auto& b) {
+                    return b.render == binding.render && b.role == MusicVoiceRole::Source &&
+                        b.beginFrame <= cut.frame && cut.frame <= b.endFrame;
+                });
+            }
+            if (!matched) return VN_INVALID_ARG;
+            old->takeover = std::min(old->takeover, cut.frame);
+            old->separateRecovery = separate;
+        }
         for (auto& q : next->quanta) {
             for (const auto& b : q.op->desc_.bindings) {
                 if (!b.render || next->parts.size() == UINT32_MAX) return VN_INVALID_ARG;
@@ -395,6 +487,42 @@ VnResult MusicAudioQueue::PreparePublish(std::span<MusicAudioOperation* const> a
             if (previous.binding->render == current.binding->render &&
                 previous.q->op->desc_.transport != current.q->op->desc_.transport)
                 return VN_INVALID_ARG;
+        }
+        // A sibling publication can precede the first render. Carry the
+        // timing record forward, but resolve every pointer in the new view.
+        for (auto& part : next->parts) {
+            if (part.binding->role != MusicVoiceRole::Source) continue;
+            const auto render = part.binding->render;
+            const auto siblings = next->View(render);
+            const auto recovery = [&](const MusicAudioOperation* previous) -> const MusicVoicePart* {
+                for (std::uint32_t i = 0; i < siblings.count; ++i) {
+                    const auto& other = siblings.parts[i];
+                    const auto role = other.q->separateRecovery ? MusicVoiceRole::Gain : MusicVoiceRole::Source;
+                    if (other.q->op == previous && other.binding->role == role) return &other;
+                }
+                return nullptr;
+            };
+            if (part.q->op->published_) {
+                const auto prior = owned_->View(render);
+                for (std::uint32_t i = 0; i < prior.count; ++i) {
+                    const auto& original = prior.parts[i];
+                    if (original.q->op != part.q->op || original.binding != part.binding) continue;
+                    part.handoff = original.handoff;
+                    if (original.recovery) part.recovery = recovery(original.recovery->q->op);
+                    break;
+                }
+                continue;
+            }
+            for (const auto& cut : takeovers) {
+                if (cut.incoming != part.q->op || part.binding->beginFrame > cut.frame ||
+                    part.binding->endFrame < cut.frame) continue;
+                const auto* previous = recovery(cut.previous);
+                if (!previous) continue;
+                part.handoff = std::make_shared<SourceHandoff>();
+                part.handoff->requested = cut.frame;
+                part.recovery = previous;
+                break;
+            }
         }
         for (const auto& q : next->quanta) ++q.op->pins_;
         pending_ = std::move(next);
@@ -476,7 +604,7 @@ void MusicAudioQueue::BeginQuantum(Frame first, std::uint32_t frames, CheckStart
         q.stopped = q.end < last ? std::max(q.end, first) : none;
         q.target = Add(d.targetFrame, q.offset);
         q.source = q.sync = q.cancelled = q.fault = none;
-        q.replaceAt = none;
+        q.replaceAt = q.takeover;
         q.halted = q.recovered = false;
         q.faultType = MusicAudioFault::None;
         q.undo = op.cancelledLogical_;
@@ -493,6 +621,15 @@ void MusicAudioQueue::BeginQuantum(Frame first, std::uint32_t frames, CheckStart
             auto& p = parts[j];
             p.rendered = p.nonzero = p.fault = none;
             p.pitch.after = 0;
+            // Whichever snapshot the mixer actually acquired owns this
+            // whole quantum. Resolve the first writable logical frame here,
+            // after pause mapping, never from a control-side clock sample.
+            if (auto* h = p.handoff.get(); h && h->first == none && p.q->first < p.q->last &&
+                Add(h->requested, p.q->offset) < p.q->last) {
+                const auto first = std::max(h->requested, Subtract(p.q->first, p.q->offset));
+                const float level = p.recovery ? p.recovery->CurveGain(first, none) : 1.f;
+                h->Begin(*p.binding, first, level);
+            }
             cut = std::min(cut, p.q->end);
             if (p.binding->role == MusicVoiceRole::Target)
                 cut = std::min(cut, Add(p.binding->endFrame, p.q->offset));
@@ -566,7 +703,15 @@ void MusicAudioQueue::BeginQuantum(Frame first, std::uint32_t frames, CheckStart
                 q.cancelled = std::max(q.first, Add(gate, q.offset));
                 op.cancelledLogical_ = Subtract(q.cancelled, q.offset);
             }
-            q.replaceAt = op.replaceAt_.load();
+            // Explicit single-operation CancelAndReplace has no incoming
+            // descriptor. Tree handoffs use only the snapshot cutoff.
+            q.replaceAt = std::min(q.replaceAt, op.replaceAt_.load());
+        }
+        // A separately installed gain has no target gate. End only the
+        // envelope, never the source voice shared with the next operation.
+        if (q.separateRecovery && q.first < q.last && Add(q.takeover, q.offset) < q.last) {
+            q.cancelled = std::max(q.first, Add(q.takeover, q.offset));
+            q.recovered = true;
         }
         q.undo = op.cancelledLogical_;
         if (q.undo != none) {
@@ -574,15 +719,11 @@ void MusicAudioQueue::BeginQuantum(Frame first, std::uint32_t frames, CheckStart
             if (q.replaceAt > q.undo && !op.recovered_.load()) {
                 for (const auto& b : d.bindings) {
                     if (b.role != MusicVoiceRole::Source) continue;
-                    Frame begin = 0;
-                    std::uint32_t curve{};
-                    for (const auto& g : b.gains) {
-                        if (&g == b.gains.data() || curve != g.curveId) begin = g.beginFrame;
-                        curve = g.curveId;
-                        if (g.reversible && q.undo >= begin) {
-                            const auto elapsed = Add(g.elapsedBefore, std::min(q.undo, g.endFrame) - begin);
-                            remaining = std::max(remaining, elapsed);
-                        }
+                    for (std::size_t i = 0; i < b.gains.size();) {
+                        const auto& head = b.gains[i++];
+                        while (i < b.gains.size() && b.gains[i].curveId == head.curveId) ++i;
+                        if (head.reversible)
+                            remaining = std::max(remaining, ReversibleElapsed(head, b.gains[i - 1].endFrame, q.undo));
                     }
                 }
             }
@@ -658,6 +799,45 @@ void MusicVoiceView::Window(Frame& begin, Frame& end, bool& terminal, bool* natu
     begin = std::min(begin, end);
 }
 
+float MusicVoicePart::CurveGain(Frame logical, Frame replaceAt, float result) const noexcept {
+    const auto& b = *binding;
+    const auto& quantum = *q;
+    if (b.role == MusicVoiceRole::Gain && (logical < b.beginFrame || logical >= b.endFrame ||
+        logical >= quantum.undo || (quantum.separateRecovery && logical >= replaceAt))) return result;
+    for (std::size_t j = 0; j < b.gains.size();) {
+        const auto& head = b.gains[j];
+        const bool undo = head.reversible && logical >= quantum.undo;
+        const auto first = j++;
+        while (j < b.gains.size() && b.gains[j].curveId == head.curveId) ++j;
+        if (undo && logical >= replaceAt) continue;
+        const auto end = b.gains[j - 1].endFrame;
+        const auto when = undo ? Subtract(std::min(quantum.undo, end), logical - quantum.undo) : logical;
+        if (handoff && handoff->ramp.endFrame && handoff->ramp.curveId == head.curveId) {
+            if (undo && when < handoff->first) {
+                const auto elapsed = ReversibleElapsed(head, end, quantum.undo);
+                result *= handoff->PrefixGain(Subtract(elapsed, logical - quantum.undo));
+                continue;
+            }
+            if (when < handoff->ramp.endFrame) {
+                result *= handoff->Gain(when);
+                continue;
+            }
+        }
+        if (undo && head.elapsedBefore) {
+            // The first part of this curve belonged to a prior operation.
+            // Reverse through it even if its virtual start predates frame zero.
+            const auto elapsed = ReversibleElapsed(head, end, quantum.undo);
+            const double left = elapsed ? static_cast<double>(Subtract(elapsed, logical - quantum.undo)) / elapsed : 0;
+            result *= LevelAtPhase(head, Phase(head, quantum.undo) * left);
+            continue;
+        }
+        auto k = first;
+        while (k + 1 < j && b.gains[k + 1].beginFrame <= when) ++k;
+        result *= LevelAtPhase(b.gains[k], Phase(b.gains[k], when));
+    }
+    return result;
+}
+
 float MusicVoiceView::Gain(Frame mix) const noexcept {
     float result = 1.0f;
     for (std::uint32_t i = 0; i < count; ++i) {
@@ -665,31 +845,10 @@ float MusicVoiceView::Gain(Frame mix) const noexcept {
         const auto& q = *parts[i].q;
         if (q.holdingTarget && b.role == MusicVoiceRole::Target) continue;
         const Frame logical = Subtract(mix, q.offset);
-        if (b.role == MusicVoiceRole::Gain && (logical < b.beginFrame || logical >= b.endFrame ||
-            logical >= q.undo)) continue;
         if (b.role == MusicVoiceRole::Source && (logical < b.beginFrame ||
             (q.op->desc_.sourceFrame != none && logical < q.op->desc_.sourceFrame))) continue;
-        for (std::size_t j = 0; j < b.gains.size();) {
-            const auto& head = b.gains[j];
-            const bool undo = head.reversible && logical >= q.undo;
-            const auto first = j++;
-            while (j < b.gains.size() && b.gains[j].curveId == head.curveId) ++j;
-            if (undo && logical >= q.replaceAt) continue;
-            if (undo && head.elapsedBefore) {
-                // The first part of this curve belonged to a prior operation.
-                // Reverse through it even if its virtual start predates frame zero.
-                const auto elapsed = Add(head.elapsedBefore, Subtract(std::min(q.undo, head.endFrame), head.beginFrame));
-                const double left = static_cast<double>(Subtract(elapsed, logical - q.undo)) / elapsed;
-                result *= LevelAtPhase(head, Phase(head, q.undo) * left);
-                continue;
-            }
-            const auto when = undo
-                ? Subtract(std::min(q.undo, b.gains[j - 1].endFrame), logical - q.undo)
-                : logical;
-            auto k = first;
-            while (k + 1 < j && b.gains[k + 1].beginFrame <= when) ++k;
-            result *= LevelAtPhase(b.gains[k], Phase(b.gains[k], when));
-        }
+        if (parts[i].handoff && logical < parts[i].handoff->requested) continue;
+        result = parts[i].CurveGain(logical, q.replaceAt, result);
     }
     return result;
 }
@@ -770,6 +929,9 @@ void MusicAudioQueue::EndQuantum() noexcept {
         }
         current_->inUse.store(false);
     }
+    // Only this mixer advances claimedThrough_. Publish the completed
+    // interval after all leaf and operation receipts, including silent starts.
+    completedThrough_.store(claimedThrough_.load(std::memory_order_relaxed), std::memory_order_release);
     current_ = nullptr;
 }
 

@@ -582,10 +582,10 @@ struct EnginePageOwner {
 
     std::unique_ptr<ActionTimelineWorker> timelineWorker;
 
-    ~EnginePageOwner() {
-        timelineWorker.reset();
-        if (instance != nullptr) std::destroy_at(instance);
-    }
+    bool monitorStarted = false;
+
+    void RevokeAdmission() noexcept;
+    ~EnginePageOwner();
 };
 
 // Public detachment leaves this owner alive until the existing teardown epilogue.
@@ -603,15 +603,13 @@ namespace {
 // Survives Term/Init so checked tokens cannot revive after reloading the same Packs.
 std::uint64_t g_lastPackGeneration = 0;
 EngineHandleGenerationFloors g_lastHandleGenerations{};
-#if !defined(HARKEN_RT_QUALIFICATION)
+#if defined(HARKEN_TEST_CORE_INJECTION)
 thread_local std::uint32_t g_testPlayableCapacity = 0;
 thread_local std::uint32_t g_testModeCapacity = 0;
 #endif
-// In-callback termination state. Depth counts the user-callback frames the
-// update pump has open on this (externally synchronized) thread. A Vn_Term
-// issued at depth > 0 detaches g_engine immediately but leaves the object
-// alive and this flag set; the outer Vn_Update runs the teardown once the
-// callback frame has returned.
+// Reinitialization is blocked from detachment through the last owner release,
+// including rollback before publication. A callback can request Term, but
+// only the outer Update may finish it once every callback frame has returned.
 int g_callbackDepth = 0;
 bool g_termPending = false;
 bool g_callbackExceptionPending = false;
@@ -685,6 +683,21 @@ bool DispatchRuntimeFault(Engine& engine) {
     return true;
 }
 
+VnResult StopOutput(Engine& engine) noexcept {
+    engine.hostBackend.Revoke();
+    if (engine.gameOutputStartup.OwnsDevice()) return engine.gameOutputStartup.Stop();
+    // Revoke the public render transaction first. A callback already admitted
+    // may finish, while any later callback writes silence. Disable then closes
+    // worker batch admission; StopCallback synchronously joins callback exit
+    // before workers leave and the context is released.
+    engine.device.RevokeRenderAdmission();
+    engine.voices.DisableRenderWorkers();
+    const VnResult stopResult = engine.device.StopCallback();
+    const bool unbound = engine.voices.UnbindRealtimeWorkerDomain();
+    engine.device.ReleasePrepared();
+    return stopResult == VN_OK && unbound ? VN_OK : VN_DEVICE_ERROR;
+}
+
 VnResult StartRealDevice(Engine& engine,
                          const DeviceQueryResult* endpointObservation,
                          std::uint64_t* admissionGeneration) {
@@ -709,11 +722,6 @@ VnResult StartRealDevice(Engine& engine,
     result = engine.device.StartPrepared(&preparedGeneration);
     if (result != VN_OK ||
         !engine.device.CallbackRealtimeDomainReady()) {
-        engine.device.RevokeRenderAdmission();
-        engine.voices.DisableRenderWorkers();
-        (void)engine.device.StopCallback();
-        (void)engine.voices.UnbindRealtimeWorkerDomain();
-        engine.device.ReleasePrepared();
         return VN_DEVICE_ERROR;
     }
 
@@ -721,11 +729,6 @@ VnResult StartRealDevice(Engine& engine,
         const RealtimeWorkerDomain domain = engine.device.WorkerDomain();
         if (!engine.voices.BindRealtimeWorkerDomain(domain) ||
             !engine.voices.EnableRealtimeRenderWorkers()) {
-            engine.device.RevokeRenderAdmission();
-            engine.voices.DisableRenderWorkers();
-            (void)engine.device.StopCallback();
-            (void)engine.voices.UnbindRealtimeWorkerDomain();
-            engine.device.ReleasePrepared();
             return VN_DEVICE_ERROR;
         }
     }
@@ -737,47 +740,65 @@ VnResult StartRealDevice(Engine& engine,
     return VN_OK;
 }
 
-VnResult StopRealDevice(Engine& engine) {
-    if (engine.gameOutputStartup.OwnsDevice()) return engine.gameOutputStartup.Stop();
-    // Revoke the public render transaction first. A callback already admitted
-    // may finish, while any later callback writes silence. Disable then closes
-    // worker batch admission; StopCallback synchronously joins callback exit
-    // before workers leave and the context is released.
-    engine.device.RevokeRenderAdmission();
-    engine.voices.DisableRenderWorkers();
-    const VnResult stopResult = engine.device.StopCallback();
-    const bool unbound = engine.voices.UnbindRealtimeWorkerDomain();
-    engine.device.ReleasePrepared();
-    return stopResult == VN_OK && unbound ? VN_OK : VN_DEVICE_ERROR;
+// Detach now even if a user callback still owns the Update stack. Keep the
+// worker and its wake target alive until the final audio callback has left.
+void EnginePageOwner::RevokeAdmission() noexcept {
+    if (g_termPending) return;
+    assert(g_engine == nullptr || g_engine == instance);
+    g_termPending = true;
+    g_engine = nullptr;
+    if (!instance) return;
+    instance->InvalidateProjectGenerationReservations();
+    if (timelineWorker) timelineWorker->RequestStop();
+    if (instance->config.hostDevice) instance->hostBackend.Revoke();
+    // A background open has not committed admission and owns its device until
+    // the startup thread finishes. Do not race its construction of the backend.
+    if (!instance->gameOutputStartup.Opening()) instance->device.RevokeRenderAdmission();
 }
 
-// Single teardown epilogue, shared by the direct Vn_Term path and the
-// deferred in-callback path. The device callback stops first so no audio
-// thread runs inside the mixer — or appends trace journal blocks — while
-// the session trace finalizes (the implicit Vn_TraceStop) and the engine
-// is destroyed.
-void TeardownEngine(Engine* engine) {
-    engine->InvalidateProjectGenerationReservations();
-    harken::remote::Shutdown(true);
-    if (!engine->config.nullDevice) {
-        (void)StopRealDevice(*engine);
-    } else {
-        engine->hostBackend.Revoke();
-        engine->voices.DisableRenderWorkers();
+EnginePageOwner::~EnginePageOwner() {
+    const bool published = g_engineOwner == this;
+    assert(published || !g_engineOwner);
+    RevokeAdmission();
+    g_engineOwner = nullptr;
+
+    // Init rollback and the Term epilogue both own the control gate here.
+    // The pending flag excludes reinitialization, and no control borrower
+    // can reach this owner. Join and release host resources outside the gate.
+    g_timelineControl.unlock();
+    if (published) harken::remote::Shutdown(true);
+    if (instance) {
+        (void)StopOutput(*instance);
+        timelineWorker.reset();
+        instance->streamSeekHandoffs.CancelAllAfterAudioJoin();
+        instance->actionSeeks.CancelAllAfterAudioJoin(VN_NOT_INITIALIZED);
+        if (monitorStarted) harken::monitor::OnEngineTeardown(instance);
+        instance->voices.DiscardAllStreamParkMailboxes();
+        instance->voices.ServiceStreamWaits(instance->streams, true);
+        if (instance->trace) tracing::RecordSessionTerminate(instance->trace.get());
+        instance->variables.ReleaseOrdinaryReservations(*instance);
+        instance->variables.TerminateSession();
+        instance->CompleteVariableOperation();
+        if (instance->trace) {
+            tracing::Stop(instance->trace.get());
+            instance->trace.reset();
+        }
+        std::destroy_at(instance);
     }
-    engine->streamSeekHandoffs.CancelAllAfterAudioJoin();
-    engine->actionSeeks.CancelAllAfterAudioJoin(VN_NOT_INITIALIZED);
-    harken::monitor::OnEngineTeardown(engine);
-    engine->voices.DiscardAllStreamParkMailboxes();
-    engine->voices.ServiceStreamWaits(engine->streams, true);
-    if (engine->trace != nullptr) harken::tracing::RecordSessionTerminate(engine->trace.get());
-    engine->variables.ReleaseOrdinaryReservations(*engine);
-    engine->variables.TerminateSession();
-    engine->CompleteVariableOperation();
-    if (engine->trace != nullptr) {
-        harken::tracing::Stop(engine->trace.get());
-        engine->trace.reset();
+    openingOutput.reset();
+    g_timelineControl.lock();
+    if (published) {
+        ++g_engineLifetime;
+        if (g_engineLifetime == 0) ++g_engineLifetime;
     }
+    g_termPending = false;
+    memguard::Uninstall();
+}
+
+void TeardownEngine(Engine* engine) noexcept {
+    assert(g_engineOwner && g_engineOwner->instance == engine && g_callbackDepth == 0);
+    // Only a published session can have issued handles. Its worker has
+    // already relinquished mutation rights, so snapshot the floors under control.
     g_lastPackGeneration = std::max(g_lastPackGeneration,
         engine->packComposition.CompositeGeneration());
     g_lastHandleGenerations.voice = std::max(g_lastHandleGenerations.voice,
@@ -788,13 +809,7 @@ void TeardownEngine(Engine* engine) {
         engine->packs.GenerationHighWater());
     g_lastHandleGenerations.playable = std::max(g_lastHandleGenerations.playable,
         engine->playableInstances.GenerationHighWater());
-    assert(g_engineOwner != nullptr && g_engineOwner->instance == engine);
     delete g_engineOwner;
-    g_engineOwner = nullptr;
-    g_engine = nullptr;
-    if (++g_engineLifetime == 0) ++g_engineLifetime;
-    g_termPending = false;
-    memguard::Uninstall();
 }
 } // namespace
 
@@ -804,10 +819,16 @@ MonitorRequestContext BeginMonitorRequest(
                                : MakeMonitorRequestContext(origin, operation);
 }
 
+std::uint64_t PackPreparationSession(const Engine& engine) noexcept {
+    if (!g_apiCall || !g_apiCall->TopLevel() || g_engine != &engine || g_callbackDepth ||
+        engine.trace || engine.callerOwnsTimeline || !TimelineWorkerFor(engine)) return 0;
+    return g_engineLifetime;
+}
+
 TimelineControlScope::TimelineControlScope() noexcept {
     g_timelineControl.lock();
-    if (g_engineOwner && g_engineOwner->timelineWorker)
-        g_engineOwner->timelineWorker->InvalidateOffer();
+    if (g_engine && g_engine->timelineService)
+        g_engine->timelineService->InvalidatePublication();
 }
 TimelineControlScope::~TimelineControlScope() {
     if (g_engineOwner && g_engineOwner->timelineWorker) g_engineOwner->timelineWorker->PruneOpens();
@@ -822,7 +843,7 @@ Engine* ActiveEngine() {
     std::lock_guard lock(g_timelineControl);
     if (g_engine && !g_engine->callerOwnsTimeline) {
         g_engine->callerOwnsTimeline = true;
-        if (auto* worker = TimelineWorkerFor(*g_engine)) worker->TransferToCaller();
+        if (auto* worker = TimelineWorkerFor(*g_engine)) worker->RequestStop();
     }
     return g_engine;
 }
@@ -903,7 +924,7 @@ TimelineCapacityOverrideReadForTest ReadTimelineCapacityOverrideForTest(
 }
 #endif
 
-#if !defined(HARKEN_RT_QUALIFICATION)
+#if defined(HARKEN_TEST_CORE_INJECTION)
 void SetPlayableCapacitiesForTests(std::uint32_t playable, std::uint32_t modes) noexcept {
     g_testPlayableCapacity = playable;
     g_testModeCapacity = modes;
@@ -1153,8 +1174,210 @@ VnResult PlayVoiceRaw(const VnPlayDesc* desc, VnVoiceHandle* outHandle,
 }
 
 namespace harken {
-namespace {
 
+Engine::~Engine() {
+    (void)detail::StopOutput(*this);
+    timelineGroupCapturePreparation.Detach();
+    timelinePool.DetachImmediateLaneRowStoragePreparation();
+    timelinePool.SetImmediateLaneGroupDisposalObserver(nullptr, nullptr);
+    InvalidateProjectGenerationReservations();
+    for (auto& row : playableServices) {
+        for (auto& held : row.sourceStartLanes) {
+            held->original.Return();
+            const bool returned = !held->sourceArm.Valid() || ReturnSourceStartLane(held->sourceArm, held->source);
+            assert(returned);
+            (void)returned;
+        }
+        row.sourceStartLanes.clear();
+    }
+    for (auto& revision : logicPacks.pending) revision.dynamicBusTapBacking.Release();
+    // Private readers are unread loans, distinct from completed audio fences.
+    for (std::uint32_t index = 0; index < immediateEntryAttempts.size(); ++index) {
+        auto& attempt = immediateEntryAttempts[index];
+        attempt.plainLayout = {};
+        // This is the Engine's own original structural output. Real joined
+        // teardown does not fabricate a capture/ACK or clear foreign loans.
+        attempt.originalLaneLifetime.Return();
+        attempt.originalLaneFactoryRoot = 0;
+        attempt.originalLaneFactoryAttemptGeneration = 0;
+        // Owner teardown is joined and foreign caps must already be returned.
+        // This clears only the certificate, never a native count or receipt.
+        if (attempt.originalC0Factory != nullptr)
+            attempt.originalC0Factory->ClearCertificateAfterNativeDisposition();
+        for (auto& source : attempt.plainSources) {
+            if (!source.bindingReader.Valid()) continue;
+            const bool released = source.bindingReader.Release(0);
+            assert(released);
+            (void)released;
+        }
+    }
+    // Original caps and tables are still alive after callback quiescence.
+    ReturnPreparedActionDeferredLoansAfterQuiescence();
+    // Child cancellation needs the original unpublished command reservation.
+    for (auto& group : acceptedPendingVariableGroups) {
+        const bool returned = CancelPendingVariableGroupChildren(group);
+        assert(returned);
+        (void)returned;
+    }
+    for (auto& scratch : actionPlayScratch) {
+        scratch.privateInitialVcPageCohort.ReleasePageTransferProofs();
+        scratch.privateInitialVcPageCohort.ReleaseLaneTransferProofs();
+        scratch.variableControlOwnerContext.serviceCommitProof.Release();
+        scratch.playableTreeExecutor.ReleaseCommitProofs();
+        for (const auto side : scratch.VoiceOwnerContextSides())
+            for (auto& owner : side) owner.ReleaseCommitProofs();
+        scratch.variableControlDiscreteDecisionOwnerContext.ticketCommitProof.Release();
+        scratch.variableControlContinuousDecisionOwnerContext.ticketCommitProof.Release();
+        scratch.variableControlOwnerContext.commitProof.Release();
+    }
+    preparedVoiceCommandBatchProof.Release();
+    if (originalQueueReplacementBatch != nullptr) {
+        const bool closed = originalQueueReplacementBatch->Close();
+        assert(closed);
+        (void)closed;
+    }
+    for (auto& replacement : actionQueueReplacementScratch) {
+        if (!replacement.nativeReplacement.Valid()) continue;
+        const auto* holder = OriginalQueueReplacementFor(replacement);
+        if (holder != nullptr && holder->phase >= OriginalQueueReplacementHolder::Phase::Selected) continue;
+        const bool returned = CancelOriginalQueueReplacementBody(replacement);
+        assert(returned);
+        (void)returned;
+    }
+    for (auto& resource : authoredStopResources) {
+        resource.nativeControlCommit.Release();
+        resource.nativeStopLaneOwner.Return();
+    }
+    originalSourceSubmissions.ReturnContinuationPublicationsAfterQuiescence();
+    queueInstances.EndOriginalConditionalAssociationsAfterQuiescence();
+    for (auto& bank : queueProgramBanks) {
+        bank.continuationLane.ReturnAfterQuiescence();
+        bank.chain.original.Release();
+        const bool sourceReturned = bank.chain.sourceReader.Release(UINT64_MAX);
+        assert(sourceReturned);
+        (void)sourceReturned;
+        bank.chain.following = nullptr;
+    }
+    if (originalQueueReplacementHolders.size() != 0)
+        for (std::uint32_t i = 0; i < originalQueueReplacementHolders.size(); ++i) {
+            auto& holder = originalQueueReplacementHolders[i];
+            if (holder.phase == OriginalQueueReplacementHolder::Phase::Empty) continue;
+            holder.sourceArmCommit.Release();
+            holder.sourceVoiceCommit.Release();
+            for (auto& proof : holder.sourceEffectCommits) proof.Release();
+            holder.calendar.ReturnOwnStorageAfterQuiescence();
+            const bool returned = holder.conditionalReader.Release();
+            assert(returned);
+            (void)returned;
+            holder.selected.Release();
+            holder.domain.ReturnOwnStorageAfterQuiescence();
+            holder.clock.Release();
+            holder.current.Release();
+            holder.serviceRetention.Return();
+            holder.bankRetention.Release();
+            holder.oldBankRetention.Release();
+        }
+    // Joined shutdown withdraws Engine associations before their native
+    // baselines. Every foreign borrower must return before Engine death.
+    for (auto& current : originalSingleCurrentHolders) {
+        current.Dispose();
+        current.retirementHold.Release();
+    }
+    // Callback and workers are joined. Voices still playing keep timeline and
+    // entry uses on the group cuts; drop them so each group can close its cut.
+    variables.ReleaseReadCutUsesAfterQuiescence();
+    // Joined owner teardown ends this observer ledger without claiming native disposal.
+    for (auto& original : pendingVariableQueueNativeOrigins) original = {};
+    for (auto& original : pendingVariableFutureNodes) original = {};
+    for (auto& group : preparedPendingVariableGroups) group.futureNodeCount = 0;
+    for (auto& group : acceptedPendingVariableGroups) group.futureNodeCount = 0;
+    for (auto& group : preparedPendingVariableGroups) group.queueNativeOriginCount = 0;
+    for (auto& group : acceptedPendingVariableGroups) group.queueNativeOriginCount = 0;
+    for (auto& group : preparedPendingVariableGroups) {
+        const bool closed = group.Close(*this);
+        assert(closed);
+        (void)closed;
+    }
+    for (auto& group : acceptedPendingVariableGroups) {
+        const bool closed = group.Close(*this);
+        assert(closed);
+        (void)closed;
+    }
+    for (auto& source : pendingVariableLeafSources) {
+        assert(source.group == nullptr);
+        ReturnPendingVariableLeafSource(source);
+    }
+    for (auto& storage : actionPlayStorage) {
+        const bool cancelled = storage.initialSelectionBatch.Cancel();
+        assert(cancelled);
+        (void)cancelled;
+    }
+    for (auto& ordinary : pendingOrdinarySelections) {
+        const bool closed = ClosePendingOrdinarySelection(ordinary);
+        assert(closed);
+        (void)closed;
+    }
+    for (auto& original : originalPlayableLifetimeHolders) original.Release();
+    // Actual callback/worker join has completed. Return structural own
+    // factory outputs before their Source/Body receivers are shut down.
+    for (auto& proof : originalSingleOccurrenceCommitProofs) proof.Release();
+    compositeCompletionOwners.ReleaseOriginalPreparedLeafCommitProofsForQuiescentOwnerTeardown();
+    originalQueueSourcePreparationHolders.ForEachConstructed([](auto& original) { original.ReturnAfterJoinedTerm(); });
+    originalSinglePreparationHolders.ForEachConstructed([](auto& original) { original.ReturnAfterJoinedTerm(); });
+    for (auto& original : originalSingleOccurrenceBaselines) original.Release();
+    for (auto& original : originalSingleDecisionBaselines) original.Release();
+    // Actual callback/worker join permits own structural Return, never a
+    // fabricated leaf completion or a forced foreign Return.
+    for (auto& original : originalCompositeCompletionPreparations) original.original_.Release();
+    for (auto& original : originalOccurrencePreparations) original.original_.Release();
+    // Pool backing outlives the genuine conditional group-loan returns.
+    queueInstances.EndOriginalConditionalsForQuiescentOwnerTeardown();
+    if (originalQueueConditionalHolders.size() != 0)
+        for (std::uint32_t index = 0; index < originalQueueConditionalHolders.size(); ++index)
+            assert(queueInstances.OriginalConditionalOwnerEmpty(
+                originalQueueConditionalHolders[index].baseline,
+                originalQueueConditionalHolders[index].clock));
+    // These are storage baselines, not fabricated audio completion fences.
+    // Every external loan must have returned before the owning Engine dies.
+    for (std::size_t index = 0; index < originalQueueGroupHolders.size(); ++index)
+        originalQueueGroupHolders[index].Release();
+    for (auto& holder : originalQueueLifetimeHolders) holder.Release();
+    for (auto& holder : originalQueueBankHolders) {
+        holder.baseline.Release();
+        holder.reservation.Release();
+    }
+    // Join every offline/real-time worker before Source registry destruction.
+    // Disposed Source records can still have a physical installed Slot loan.
+    voices.ShutdownOriginalSourceBodiesAfterQuiescence();
+    variables.ShutdownReadCutsAfterQuiescence();
+    originalSourceSubmissions.ShutdownAfterQuiescence();
+    ReturnScheduleCohortSourceLoansAfterQuiescence();
+    mixer.FinishControlHeaderAckAfterQuiescence();
+    for (auto& resource : authoredStopResources) {
+        auto& range = resource.originalControlHeader;
+        if (range.State() == CommandQueue::OriginalRangeState::Published) {
+            const bool completed = commands.CompleteOriginalControlHeaderRange(
+                range, CommandQueue::OriginalControlDisposition::QuiescedDiscard);
+            assert(completed);
+            (void)completed;
+        }
+        // Workers and deferred native ACK have already joined/returned.
+        // External origins must return before their owning Engine dies.
+        const bool released = resource.ReturnOriginalControlHeaderAfterDisposition();
+        assert(released);
+        (void)released;
+    }
+    // Joined Source/Body/control exit precedes our service storage Return.
+    for (auto& bank : queueProgramBanks) {
+        const bool returned = ReleaseQueueProgramMembers(bank);
+        assert(returned);
+        (void)returned;
+        bank.scheduleStorageLoan.Reset();
+    }
+    ReturnOriginalPlayableServiceStorageAfterQuiescence();
+    ShutdownOriginalPackIdentityLeasesAfterQuiescence();
+    // Executors borrow scratch tokens, whose sparse backing is destroyed first.
+    for (auto& storage : actionPlayStorage) storage.playableTreeExecutor.reset();
 }
 
 void Engine::CompleteVariableOperation() noexcept {
@@ -1428,7 +1651,7 @@ static VnResult InitEngine(const VnConfig* config, uint64_t ticket) {
         return result;
     }
 
-#if !defined(HARKEN_RT_QUALIFICATION)
+#if defined(HARKEN_TEST_CORE_INJECTION)
     if (resolved.nullDevice) {
         if (harken::detail::g_testPlayableCapacity != 0) {
             resolved.maxPlayableInstances = std::min(resolved.maxPlayableInstances,
@@ -1447,7 +1670,6 @@ static VnResult InitEngine(const VnConfig* config, uint64_t ticket) {
     // Once validated, the local owner closes the reservation on every failed construction path.
     auto preparedOutput = ticket ? harken::detail::TakeOutputReservation() : nullptr;
 #endif
-    harken::memguard::Install();
     std::unique_ptr<harken::detail::EnginePageOwner> engineOwner;
     harken::Engine* engine = nullptr;
     try {
@@ -1469,6 +1691,7 @@ static VnResult InitEngine(const VnConfig* config, uint64_t ticket) {
             originalConditionalRows = originalCapacity.originalConditionalRows;
 #endif
         engineOwner = std::make_unique<harken::detail::EnginePageOwner>();
+        harken::memguard::Install();
 #if defined(_WIN32)
         if (preparedOutput) {
             engineOwner->openingOutput = std::move(preparedOutput);
@@ -1478,8 +1701,6 @@ static VnResult InitEngine(const VnConfig* config, uint64_t ticket) {
                 opening->startup.Begin(opening->device, resolved, initialEndpointObservation);
                 engineOwner->openingOutput = std::move(opening);
             } catch (...) {
-                engineOwner.reset();
-                harken::memguard::Uninstall();
                 return VN_DEVICE_ERROR;
             }
         }
@@ -1497,8 +1718,6 @@ static VnResult InitEngine(const VnConfig* config, uint64_t ticket) {
             engineOwner->timelineWorker = std::make_unique<harken::detail::ActionTimelineWorker>(*engine);
     } catch (...) {
         harken::detail::RecordCurrentLogicAllocFailure(harken::detail::LogicAllocSite::EngineStorage);
-        engineOwner.reset();
-        harken::memguard::Uninstall();
         return VN_INVALID_CONFIG;
     }
     // Store the caller's config at its declared vintage for a later
@@ -1518,8 +1737,6 @@ static VnResult InitEngine(const VnConfig* config, uint64_t ticket) {
         engine->suspended = config->deviceMode == VN_DEVICE_REAL_BACKGROUND;
         engine->gameOutputStartup.Attach(engine->mixer);
         if (!engine->suspended && engine->gameOutputStartup.Finish(engine->device, true) != VN_OK) {
-            engineOwner.reset();
-            harken::memguard::Uninstall();
             return VN_DEVICE_ERROR;
         }
     } else
@@ -1537,24 +1754,17 @@ static VnResult InitEngine(const VnConfig* config, uint64_t ticket) {
         } catch (...) { harken::detail::RecordCurrentLogicAllocFailure(harken::detail::LogicAllocSite::ApiEntry);}
         if (device == VN_OK &&
             !engine->device.CommitRenderAdmission(admissionGeneration)) {
-            (void)harken::detail::StopRealDevice(*engine);
             device = VN_DEVICE_ERROR;
         }
         if (device != VN_OK) {
-            engineOwner.reset();
-            harken::memguard::Uninstall();
             return VN_DEVICE_ERROR;
         }
     }
     // Background output publishes a suspended engine for content preparation.
-    harken::Engine* published = engine;
-    const VnResult monitorInit = harken::monitor::OnEngineInit(published);
-    if (monitorInit != VN_OK) {
-        harken::monitor::OnEngineTeardown(published);
-        engineOwner.reset();
-        harken::memguard::Uninstall();
-        return monitorInit;
-    }
+    // Even a refused monitor start may have attached the session to its hub.
+    engineOwner->monitorStarted = true;
+    const VnResult monitorInit = harken::monitor::OnEngineInit(engine);
+    if (monitorInit != VN_OK) return monitorInit;
     harken::detail::g_engineOwner = engineOwner.release();
     harken::detail::g_engine = engine;
     if (resolved.hostDevice) {
@@ -1602,7 +1812,7 @@ VnResult Suspend(void) {
         engine->nullBackend.SetSuspended(true);
         return VN_OK;
     }
-    return harken::detail::StopRealDevice(*engine);
+    return harken::detail::StopOutput(*engine);
 }
 
 VnResult Resume(void) {
@@ -1633,7 +1843,7 @@ VnResult Resume(void) {
         // Vn_Suspend. Convert that observable stopped state into the ordinary
         // retryable lifecycle before rebuilding.
         engine->suspended = true;
-        (void)harken::detail::StopRealDevice(*engine);
+        (void)harken::detail::StopOutput(*engine);
     }
     if (engine->config.nullDevice) {
         if (!engine->voices.EnsureRenderWorkersReady() ||
@@ -1660,6 +1870,8 @@ VnResult Resume(void) {
             *engine, endpointObservation, &admissionGeneration);
     } catch (...) { harken::detail::RecordCurrentLogicAllocFailure(harken::detail::LogicAllocSite::ApiEntry);}
     if (result != VN_OK) {
+        // Init rollback has a page owner. Resume retains its suspended session.
+        (void)harken::detail::StopOutput(*engine);
         return VN_DEVICE_ERROR;
     }
     // This assignment and the following release-store are the Resume
@@ -1669,7 +1881,7 @@ VnResult Resume(void) {
     engine->suspended = false;
     if (!engine->device.CommitRenderAdmission(admissionGeneration)) {
         engine->suspended = true;
-        (void)harken::detail::StopRealDevice(*engine);
+        (void)harken::detail::StopOutput(*engine);
         return VN_DEVICE_ERROR;
     }
     return VN_OK;
@@ -1720,20 +1932,9 @@ VnResult Term(void) {
     if (harken::detail::g_engine == nullptr) {
         return VN_NOT_INITIALIZED;
     }
-    harken::detail::g_engine->InvalidateProjectGenerationReservations();
-    if (harken::detail::g_callbackDepth > 0) {
-        // Term issued from inside a user callback: the outer Vn_Update is
-        // still running over the engine, so destroying it here would free
-        // the memory under that stack. Detach the engine now — every later
-        // call from the same callback reports the not-initialized state —
-        // and let the outer update run the teardown once the callback
-        // returns.
-        harken::detail::g_engine->hostBackend.Revoke();
-        harken::detail::g_engine = nullptr;
-        harken::detail::g_termPending = true;
-        return VN_OK;
-    }
-    harken::detail::TeardownEngine(harken::detail::g_engine);
+    auto* engine = harken::detail::g_engine;
+    harken::detail::g_engineOwner->RevokeAdmission();
+    if (!harken::detail::g_callbackDepth) harken::detail::TeardownEngine(engine);
     return VN_OK;
 }
 
@@ -1803,19 +2004,8 @@ std::optional<VnResult> DrainRenderNotifications(harken::Engine* engine) {
                 harken::detail::g_callbackExceptionPending = true;
             }
         }
-        if (harken::detail::g_callbackExceptionPending) {
-            if (harken::detail::g_termPending) {
-                harken::detail::TeardownEngine(engine);
-            }
-            return VN_DEVICE_ERROR;
-        }
-        // The callback may have issued Vn_Term: the engine is detached and
-        // nothing of this update — the rest of this drain included — may
-        // touch it again. Run the deferred teardown and end the update.
-        if (harken::detail::g_termPending) {
-            harken::detail::TeardownEngine(engine);
-            return VN_OK;
-        }
+        if (harken::detail::g_callbackExceptionPending) return VN_DEVICE_ERROR;
+        if (harken::detail::g_termPending) return VN_OK;
         // Any terminal outcome (including a rewritten STOLEN) ends the ledger
         // entry so its slot and handle are reclaimed.
         if (renderHandle != 0 &&
@@ -1858,16 +2048,8 @@ std::optional<VnResult> DrainLogicNotifications(harken::Engine* engine, VnNotifi
                 harken::detail::g_callbackExceptionPending = true;
             }
         }
-        if (harken::detail::g_callbackExceptionPending) {
-            if (harken::detail::g_termPending) {
-                harken::detail::TeardownEngine(engine);
-            }
-            return VN_DEVICE_ERROR;
-        }
-        if (harken::detail::g_termPending) {
-            harken::detail::TeardownEngine(engine);
-            return VN_OK;
-        }
+        if (harken::detail::g_callbackExceptionPending) return VN_DEVICE_ERROR;
+        if (harken::detail::g_termPending) return VN_OK;
     }
     return std::nullopt;
 }
@@ -2020,6 +2202,14 @@ VnResult Update(void) {
         // re-enter the drains mid-iteration.
         return VN_OK;
     }
+    // Only the outer Update owns deferred destruction, including callback
+    // exceptions and early returns from either notification or log delivery.
+    struct FinishPendingTerm {
+        harken::Engine* engine;
+        ~FinishPendingTerm() {
+            if (harken::detail::g_termPending) harken::detail::TeardownEngine(engine);
+        }
+    } finishPendingTerm{engine};
     const std::uint64_t updateBeginTicks = harken::CpuClockTicks();
     engine->commands.ReclaimGroupStops();
 
@@ -2030,9 +2220,7 @@ VnResult Update(void) {
         engine->mixer.DrainQueuedCommands(1);
     harken::detail::g_callbackExceptionPending = false;
     if (!harken::detail::DispatchRuntimeFault(*engine)) {
-        const bool failed = harken::detail::g_callbackExceptionPending;
-        if (harken::detail::g_termPending) harken::detail::TeardownEngine(engine);
-        return failed ? VN_DEVICE_ERROR : VN_OK;
+        return harken::detail::g_callbackExceptionPending ? VN_DEVICE_ERROR : VN_OK;
     }
     harken::VariableOperationScope variableOperation(engine, false);
     struct OrdinaryVariableReservationScope {
@@ -2203,10 +2391,7 @@ VnResult Update(void) {
     engine->effectBank.DrainRetire();
     engine->voices.DrainEffectChainUpdates();
     engine->voices.DrainVoiceSendSets();
-    if (engine->voiceSendActive != 0) {
-        for (std::uint32_t slot = 0; slot < engine->voiceSendConfig.size(); ++slot)
-            ResetFreeVoiceSendMirror(*engine, slot);
-    }
+    engine->voiceMirror.ReleaseFreeSends(engine->voices);
     engine->buses.DrainPreviewEffectChains();
     if (engine->buses.PendingSleep() != nullptr) {
         harken::detail::LogicAllocCallScope sleepAllocation;
@@ -2285,14 +2470,14 @@ VnResult Update(void) {
             if (scope == harken::EffectParamTargetStore::Scope::Voice) {
                 const std::uint32_t voiceSlot =
                     static_cast<std::uint32_t>(objectId);
-                if (voiceSlot < engine->effectSlotTypes.size()) {
-                    effectType = engine->effectSlotTypes[voiceSlot][slot];
+                if (voiceSlot < engine->voiceMirror.Size()) {
+                    effectType = engine->voiceMirror.Effects(voiceSlot).refs[slot].type;
                 }
             } else {
                 const std::uint32_t busIndex =
                     static_cast<std::uint32_t>(objectId);
-                if (busIndex < engine->busOwnerCookies.size()) {
-                    effectType = engine->busEffects.Get(busIndex, slot).type;
+                if (busIndex < engine->busControl.Cookies().size()) {
+                    effectType = engine->busControl.Effects().Get(busIndex, slot).type;
                 }
             }
             harken::CommandRecord command{};
@@ -2350,7 +2535,7 @@ VnResult Update(void) {
     engine->voiceStolenCount += engine->voices.TakeTerminalDisplacements();
     engine->voices.CollectResidentTransitions(engine->voiceParkedCount, engine->voiceReturnedCount);
     RunAudibilityPass(*engine);
-    engine->variables.PublishPreparedPlaybackPages();
+    engine->timelineService->PublishRequestedPages();
     /* Second logic-notification drain. The pass above is itself a
      * logic-notification producer (PARKED/RETURNED/ENDED) and runs after the
      * primary drain, so its notifications are delivered here — in the same
@@ -2385,16 +2570,8 @@ VnResult Update(void) {
                 harken::detail::g_callbackExceptionPending = true;
             }
         }
-        if (harken::detail::g_callbackExceptionPending) {
-            if (harken::detail::g_termPending) {
-                harken::detail::TeardownEngine(engine);
-            }
-            return VN_DEVICE_ERROR;
-        }
-        if (harken::detail::g_termPending) {
-            harken::detail::TeardownEngine(engine);
-            return VN_OK;
-        }
+        if (harken::detail::g_callbackExceptionPending) return VN_DEVICE_ERROR;
+        if (harken::detail::g_termPending) return VN_OK;
     }
     harken::monitor::CompleteLogTranscription(3, engine->logRing.ConsumedCount());
     /* Logic-originated records (container resolution outcomes) drain after the
@@ -2410,9 +2587,7 @@ VnResult Update(void) {
     engine->variables.ReleaseUnusedReadCutBacking();
     harken::ServiceBusActivity(*engine);
     if (!harken::detail::DispatchRuntimeFault(*engine)) {
-        const bool failed = harken::detail::g_callbackExceptionPending;
-        if (harken::detail::g_termPending) harken::detail::TeardownEngine(engine);
-        return failed ? VN_DEVICE_ERROR : VN_OK;
+        return harken::detail::g_callbackExceptionPending ? VN_DEVICE_ERROR : VN_OK;
     }
     while (engine->logicLogRing.TryPop(record, &monitorLogTicket)) {
         if (engine->config.logCallback == nullptr && !harken::monitor::EventCatalogEnabled()) {
@@ -2432,16 +2607,8 @@ VnResult Update(void) {
                 harken::detail::g_callbackExceptionPending = true;
             }
         }
-        if (harken::detail::g_callbackExceptionPending) {
-            if (harken::detail::g_termPending) {
-                harken::detail::TeardownEngine(engine);
-            }
-            return VN_DEVICE_ERROR;
-        }
-        if (harken::detail::g_termPending) {
-            harken::detail::TeardownEngine(engine);
-            return VN_OK;
-        }
+        if (harken::detail::g_callbackExceptionPending) return VN_DEVICE_ERROR;
+        if (harken::detail::g_termPending) return VN_OK;
     }
     harken::monitor::CompleteLogTranscription(4, engine->logicLogRing.ConsumedCount());
     if (engine->trace != nullptr) {

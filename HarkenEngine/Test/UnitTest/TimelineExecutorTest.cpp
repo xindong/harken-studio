@@ -2,6 +2,7 @@
 #include "Engine.h"
 #include "DeviceBackend.h"
 #include "Common/TestUtil.h"
+#include "Common/HostPacing.h"
 #include "harken/core/TimelineArmTable.h"
 #include "harken/core/TimelineExecutor.h"
 #include "harken/core/LogicAllocCheckpoint.h"
@@ -2334,6 +2335,9 @@ TEST(TimelineExecutor, DeferredBudgetDoesNotResetWithinSameQuantum) {
     EXPECT_EQ(engine->timelineService->MaterializationHighWater(), 32u);
     EXPECT_EQ(engine->timelineService->MaterializationsPacedByBudget(), 1u);
 
+    engine->variables.PublishPreparedPlaybackPages(dueFrame + config.blockFrames);
+    EXPECT_EQ(engine->timelinePool.PublishCutoffFrame(), dueFrame);
+    EXPECT_EQ(engine->timelineDeferred.Count(), 1u);
     engine->timelineService->Service();
     EXPECT_EQ(engine->timelineDeferred.Count(), 1u);
     EXPECT_EQ(engine->timelineService->MaterializationsPacedByBudget(), 1u);
@@ -2621,6 +2625,10 @@ TEST(TimelineExecutor, ReplaceAfterDeferredGenerationMaxCleansProductionState) {
         harken::InstallTimelineProgram(install);
     ASSERT_EQ(replacement.status,
               harken::TimelineRuntimeInstallStatus::Installed);
+    ASSERT_EQ(harken::InstallTimelineProgram(install).status,
+              harken::TimelineRuntimeInstallStatus::ProgramCapacity);
+    EXPECT_EQ(engine->timelinePrograms.Current(), replacement.generation);
+    EXPECT_EQ(engine->timelinePrograms.RetainedCount(), 2u);
 
     constexpr std::uint32_t kMaxDrainBlocks = 96;
     std::uint32_t drainedBlocks = 0;
@@ -2737,6 +2745,12 @@ TEST(TimelineExecutor,
     harken::RuntimeTransportResetStatus reset =
         harken::BeginRuntimeTransportReset(*engine, resetFrame);
     ASSERT_EQ(reset, harken::RuntimeTransportResetStatus::Backpressure);
+    // The program is already superseded even though the transport has not advanced.
+    ASSERT_EQ(engine->timelinePrograms.Current(), 0u);
+    const auto beforeDrain = engine->timelinePool.PublishCutoffFrame();
+    ASSERT_LT(beforeDrain + config.blockFrames, engine->timelinePool.WindowEndFrame());
+    engine->variables.PublishPreparedPlaybackPages(beforeDrain + config.blockFrames);
+    EXPECT_EQ(engine->timelinePool.PublishCutoffFrame(), beforeDrain);
     for (std::uint32_t block = 0;
          block < 128 &&
          reset == harken::RuntimeTransportResetStatus::Backpressure;
@@ -4037,16 +4051,7 @@ TEST(TimelineExecutor, ReserveRetryPastDeadlineCancelsWithoutPostingAgain) {
     EXPECT_EQ(engine->timelinePool.LiveTransactionCount(), 0u);
 }
 
-TEST(TimelineExecutor, AckClosesBlockerAndRestoresDesiredLeadInOneService) {
-    VnConfig config = TimelineConfig(1, 256, 48000);
-    harkentest::EngineSession session(config);
-    ASSERT_EQ(session.InitResult(), VN_OK);
-    harken::Engine* engine = session.Engine();
-    ASSERT_NE(engine, nullptr);
-    const std::vector<float> dc(2048, 0.25f);
-    const VnPCMDesc desc = harkentest::MonoDesc(dc, 48000);
-    ASSERT_EQ(Vn_RegisterPCM(harkentest::ObjectId(1), &desc), VN_OK);
-
+harken::TimelineRuntimeInstallResult InstallPublicationProgram(std::int64_t start, std::int64_t stop) {
     harken::TimelineSemanticTarget target{};
     target.programSemanticFingerprint = 88;
     std::array<harken::TimelineEventPayload, 2> payloads{};
@@ -4055,8 +4060,8 @@ TEST(TimelineExecutor, AckClosesBlockerAndRestoresDesiredLeadInOneService) {
     payloads[1].kind = harken::TimelineEventKind::Stop;
     payloads[1].target = target;
     std::array<harken::EventTemplate, 2> events{{
-        {512, 1, 0, 0, 20, 0},
-        {1024, 1, 1, 0, 50, 1},
+        {start, 1, 0, 0, 20, 0},
+        {stop, 1, 1, 0, 50, 1},
     }};
     harken::ProgramView schedule{};
     schedule.transactionId = 1;
@@ -4071,8 +4076,491 @@ TEST(TimelineExecutor, AckClosesBlockerAndRestoresDesiredLeadInOneService) {
     occurrence.voice.outputBusId = VN_BUS_MASTER;
     occurrence.voice.target = target;
     const harken::TimelineProgramInstallView install{&program, &occurrence, 1};
-    const harken::TimelineRuntimeInstallResult installed =
-        harken::InstallTimelineProgram(install);
+    return harken::InstallTimelineProgram(install);
+}
+
+TEST(TimelineExecutor, VariablePublicationPreservesFiledOccurrenceAndOutput) {
+    constexpr std::uint32_t quantum = 256;
+    std::vector<float> reference;
+    enum class Source { None, Variable, Probe };
+    for (const auto source : {Source::None, Source::Variable, Source::Probe}) {
+        SCOPED_TRACE(static_cast<int>(source));
+        const bool write = source != Source::None;
+        VnConfig config = TimelineConfig(1, quantum, 48000);
+        config.scheduleLeadBlocks = 4;
+        harkentest::EngineSession session(config);
+        ASSERT_EQ(session.InitResult(), VN_OK);
+        harken::Engine* engine = session.Engine();
+        ASSERT_NE(engine, nullptr);
+        constexpr auto variable = harkentest::ObjectId(7001);
+        ASSERT_EQ(harkentest::InstallSmoothDefinitions(engine, {variable}).status,
+                  harken::WorldInstallStatus::Ok);
+        constexpr auto probe = harkentest::ObjectId(8001);
+        std::uint32_t generation = 0;
+        if (source == Source::Probe) {
+            constexpr auto input = harkentest::ObjectId(21);
+            constexpr auto output = harkentest::ObjectId(22);
+            constexpr auto binding = harkentest::ObjectId(8002);
+            ASSERT_EQ(Vn_CreateBus(input, VN_BUS_MASTER), VN_OK);
+            ASSERT_EQ(Vn_CreateBus(output, VN_BUS_MASTER), VN_OK);
+            ASSERT_EQ(harken::InstallMeterProbe(*engine, probe, input,
+                VN_BUS_METER_TAP_POST_EFFECTS, 0, 0, &generation), VN_OK);
+            const harken::CurvePoint points[2] = {{-96, -6}, {0, -6}};
+            const harken::CurveHandlePair handles[1] = {{-96, -6, 0, -6}};
+            ASSERT_EQ(harken::DefineMeterProbeBinding(*engine, binding, probe,
+                generation, VN_TARGET_SCOPE_BUS, harken::kBusTargetBusVolume, points, handles, 2, 0), VN_OK);
+            ASSERT_EQ(harken::AttachMeterProbeBinding(*engine, binding, VN_TARGET_SCOPE_BUS,
+                output, 0, engine->buses.GenerationAt(engine->buses.FindIndex(output))), VN_OK);
+        }
+        const std::vector<float> dc(2048, 0.25f);
+        const VnPCMDesc desc = harkentest::MonoDesc(dc, 48000);
+        ASSERT_EQ(Vn_RegisterPCM(harkentest::ObjectId(1), &desc), VN_OK);
+
+        const auto installed = InstallPublicationProgram(5 * quantum, 8 * quantum);
+        ASSERT_EQ(installed.status,
+                  harken::TimelineRuntimeInstallStatus::Installed);
+        ASSERT_EQ(Vn_Update(), VN_OK);
+        harken::EngineTimelineOccurrence& live =
+            engine->timelineProgramSets[installed.generation & 1u]
+                ->occurrences[0];
+        auto& pool = engine->timelinePool;
+        engine->nullBackend.Pump(1);
+        ASSERT_EQ(Vn_Update(), VN_OK);
+        ASSERT_EQ(pool.WindowStartFrame(), quantum);
+        ASSERT_EQ(pool.PublishCutoffFrame(), 5 * quantum);
+        ASSERT_TRUE(live.schedule.occurrence.present);
+        harken::ArmState state{};
+        ASSERT_TRUE(engine->timelineArms.State(live.arm, &state));
+        ASSERT_EQ(state, harken::ArmState::Published);
+        std::uint32_t page = 0;
+        ASSERT_TRUE(pool.PageForFrame(5 * quantum, &page));
+        ASSERT_FALSE(pool.IsFrozen(page));
+        ASSERT_EQ(pool.Page(page)->committedTransactionCount, 1u);
+        const auto stale = engine->timelineExecutor.Stats().staleSkippedTransactions;
+        if (source == Source::Variable) {
+            ASSERT_EQ(Vn_SetValue(variable, 1.0f), VN_OK);
+        } else if (source == Source::Probe) {
+            ASSERT_EQ(harken::UninstallMeterProbe(*engine, probe, generation), VN_OK);
+        }
+        ASSERT_EQ(Vn_Update(), VN_OK);
+        if (source == Source::Probe) {
+            ASSERT_NE(engine->meterDetectors.Find(probe), nullptr);
+            ASSERT_TRUE(engine->meterDetectors.Find(probe)->withdrawalPageCommitted);
+        }
+        EXPECT_EQ(pool.PublishCutoffFrame(), (write ? 6 : 5) * quantum);
+        EXPECT_EQ(pool.PageStamp(5), write ? 5u : harken::kUnpublishedQuantumStamp);
+        if (write) {
+            harken::ConsumedEvent event{};
+            ASSERT_EQ(pool.ConsumePageRt(5, &event, 1), 1u);
+            ASSERT_EQ(event.armToken.slot, live.arm.slot);
+            ASSERT_EQ(event.armToken.generation, live.arm.generation);
+            EXPECT_TRUE(event.frozenTxnValid);
+        }
+
+        std::vector<float> output;
+        unsigned terminalTransitions = 0;
+        for (unsigned block = 1; block < 13; ++block) {
+            const auto before = live.phase;
+            engine->nullBackend.Pump(1);
+            ASSERT_EQ(engine->mixer.BlocksRendered(), block + 1);
+            const auto* pcm = engine->nullBackend.LastBlock();
+            output.insert(output.end(), pcm, pcm + quantum * 2);
+            ASSERT_EQ(Vn_Update(), VN_OK);
+            if (before != live.phase && live.phase == harken::EngineTimelineOccurrencePhase::Terminal)
+                ++terminalTransitions;
+        }
+        EXPECT_EQ(stale, engine->timelineExecutor.Stats().staleSkippedTransactions);
+        EXPECT_NE(output[4 * quantum * 2], 0.0f);
+        EXPECT_NE(output[7 * quantum * 2 - 1], 0.0f);
+        EXPECT_EQ(output[8 * quantum * 2], 0.0f);
+        if (write) EXPECT_TRUE(reference == output);
+        else reference = std::move(output);
+        EXPECT_EQ(terminalTransitions, 1u);
+        EXPECT_EQ(engine->timelineArms.LiveCount(), 0u);
+        EXPECT_EQ(engine->voices.ActiveCount(), 0u);
+        EXPECT_EQ(pool.LiveTransactionCount(), 0u);
+    }
+}
+
+TEST(TimelineExecutor, ExtendedPublicationChecksOwnersAndRetainsTheBlockedSuffix) {
+    constexpr std::uint32_t q = 256;
+    auto config = TimelineConfig(2, q, 48000);
+    config.scheduleLeadBlocks = 4;
+    harkentest::EngineSession session(config);
+    ASSERT_EQ(session.InitResult(), VN_OK);
+    auto& engine = *session.Engine();
+    auto& pool = engine.timelinePool;
+    const auto owner = engine.playableInstances.Acquire(harken::PlayableKind::Segment, 0);
+    std::array<harken::TimelineArmToken, 2> arms{};
+    for (std::uint32_t i = 0; i < arms.size(); ++i) {
+        ASSERT_TRUE(engine.timelineArms.Reserve(i, 1, 5 * q, 5 * q, 1, {}, &arms[i]));
+        ASSERT_TRUE(engine.timelineArms.AcknowledgeApplied(arms[i], 1));
+        ASSERT_TRUE(engine.timelineArms.Publish(arms[i]));
+    }
+    std::array<harken::ScheduledEventInput, 2> events{};
+    for (auto& event : events) {
+        event.executeFrame = 5 * q;
+        event.logicCommitSequence = 1;
+    }
+    events[1].eventIndex = 1;
+    events[1].armToken = arms[1];
+    harken::TransactionRequest request{};
+    request.transactionId = 1;
+    request.transportEpoch = pool.Epoch();
+    request.ownerInstanceHandle = owner;
+    request.ownerInstanceScheduleEpoch = engine.playableInstances.Classify(owner).scheduleEpoch;
+    request.armToken = arms[0];
+    request.events = events.data();
+    request.eventCount = events.size();
+    ASSERT_EQ(pool.Reserve(request, harken::PrePublishLatePolicy::Refuse).status,
+              harken::ReserveStatus::Committed);
+    harken::ScheduledCurrentSliceInput slice{};
+    slice.executeFrame = 6 * q;
+    slice.logicCommitSequence = 2;
+    slice.slice = {0, 1};
+    harken::HeldCurrentSliceToken held;
+    ASSERT_EQ(pool.ReserveHeldCurrentSlice(slice, harken::PrePublishLatePolicy::Refuse, 0, &held).status,
+              harken::ReserveStatus::Committed);
+    engine.timelineService->Service();
+    ASSERT_EQ(pool.PublishCutoffFrame(), 4 * q);
+    ASSERT_NE(engine.playableInstances.BumpScheduleEpoch(owner), 0u);
+    engine.variables.PublishPreparedPlaybackPages(8 * q);
+    EXPECT_EQ(pool.PageStamp(5), 5u);
+    EXPECT_EQ(pool.PageStamp(6), harken::kUnpublishedQuantumStamp);
+    std::array<harken::ConsumedEvent, 2> captured{};
+    ASSERT_EQ(pool.ConsumePageRt(5, captured.data(), captured.size()), 2u);
+    for (const auto& event : captured) EXPECT_FALSE(event.frozenTxnValid);
+    for (const auto& arm : arms) {
+        harken::ArmState state{};
+        ASSERT_TRUE(engine.timelineArms.State(arm, &state));
+        EXPECT_EQ(state, harken::ArmState::CancelRequested);
+    }
+    ASSERT_TRUE(pool.CancelHeldCurrentSlice(&held));
+    engine.timelineService->Service();
+    EXPECT_EQ(pool.PageStamp(7), 7u);
+    EXPECT_EQ(pool.PageStamp(8), harken::kUnpublishedQuantumStamp);
+}
+
+TEST(TimelineExecutor, PublicationExtensionStopsAtUnreadyStartThenAtNewDeferredWork) {
+    constexpr std::uint32_t q = 256;
+    auto config = TimelineConfig(1, q, 48000);
+    config.scheduleLeadBlocks = 4;
+    harkentest::EngineSession session(config);
+    ASSERT_EQ(session.InitResult(), VN_OK);
+    auto& engine = *session.Engine();
+    auto& pool = engine.timelinePool;
+    const std::vector<float> dc(2048, 0.25f);
+    const auto desc = harkentest::MonoDesc(dc, 48000);
+    ASSERT_EQ(Vn_RegisterPCM(harkentest::ObjectId(1), &desc), VN_OK);
+    const auto installed = InstallPublicationProgram(5 * q, 8 * q);
+    ASSERT_EQ(installed.status, harken::TimelineRuntimeInstallStatus::Installed);
+    ASSERT_EQ(Vn_Update(), VN_OK);
+    const auto& live = engine.timelineProgramSets[installed.generation & 1u]->occurrences[0];
+    ASSERT_EQ(live.phase, harken::EngineTimelineOccurrencePhase::AwaitingArmAck);
+    engine.variables.PublishPreparedPlaybackPages(9 * q);
+    EXPECT_EQ(pool.PageStamp(4), 4u);
+    EXPECT_EQ(pool.PageStamp(5), harken::kUnpublishedQuantumStamp);
+
+    engine.nullBackend.Pump(1);
+    ASSERT_EQ(Vn_Update(), VN_OK);
+    ASSERT_EQ(live.phase, harken::EngineTimelineOccurrencePhase::Filed);
+    ASSERT_EQ(pool.PageStamp(8), 8u);
+    harken::ConsumedEvent stop{};
+    ASSERT_EQ(pool.ConsumePageRt(8, &stop, 1), 1u);
+    EXPECT_TRUE(stop.frozenTxnValid);
+
+    harken::DeferredIntent intent{};
+    intent.ownerHandle = live.ownerInstance;
+    intent.ownerEpoch = live.schedule.ownerInstanceScheduleEpoch;
+    intent.dueFrame = 10 * q + 7;
+    intent.commitSequence = 2;
+    const auto added = engine.timelineDeferred.AddClaimable(intent);
+    ASSERT_EQ(added.status, harken::DeferredIntentRefusal::None);
+    engine.variables.PublishPreparedPlaybackPages(12 * q);
+    EXPECT_EQ(pool.PageStamp(9), 9u);
+    EXPECT_EQ(pool.PageStamp(10), harken::kUnpublishedQuantumStamp);
+    ASSERT_TRUE(engine.timelineDeferred.Cancel(added.token));
+    ASSERT_EQ(Vn_Update(), VN_OK);
+    EXPECT_EQ(pool.PageStamp(11), 11u);
+}
+
+void CheckDirectProgramPublication(bool host) {
+    constexpr std::uint32_t q = 256;
+    using namespace harken::detail;
+    auto config = harkentest::MakeNullConfigLayout(1, q, 48000, VN_CHANNEL_LAYOUT_STEREO, VN_CHANNEL_LAYOUT_STEREO);
+    config.maxTriggerDepth = 2;
+    config.scheduleLeadBlocks = 4;
+    if (host) config.deviceMode = VN_DEVICE_HOST;
+    harkentest::EngineSession session(config);
+    ASSERT_EQ(session.InitResult(), VN_OK);
+    auto* engine = host ? EngineForCurrentOperation() : session.Engine();
+    ASSERT_NE(engine, nullptr);
+    const std::vector<float> dc(2048, 0.25f);
+    const auto desc = harkentest::MonoDesc(dc, 48000);
+    ASSERT_EQ(Vn_RegisterPCM(harkentest::ObjectId(1), &desc), VN_OK);
+    std::unique_lock lock(TimelineControlMutex());
+    if (host) {
+        auto* worker = TimelineWorkerFor(*engine);
+        ASSERT_NE(worker, nullptr);
+        worker->Arm();
+    }
+    ASSERT_EQ(Vn_Update(), VN_OK);
+    auto& pool = engine->timelinePool;
+    const auto epoch = pool.Epoch();
+    const auto window = pool.WindowStartFrame();
+    const unsigned start = host ? 20 : 5;
+    const unsigned stop = start + 3;
+    if (host) {
+        engine->timelineService->PublishRequestedPages(10 * q);
+        engine->timelineService->PublishRequestedPages(50 * q);
+    }
+    ASSERT_EQ(pool.PublishCutoffFrame(), (host ? 10u : 4u) * q);
+    const auto installed = InstallPublicationProgram(start * q, stop * q);
+    ASSERT_EQ(installed.status, harken::TimelineRuntimeInstallStatus::Installed);
+    auto& live = engine->timelineProgramSets[installed.generation & 1u]->occurrences[0];
+    ASSERT_EQ(live.phase, harken::EngineTimelineOccurrencePhase::Unprepared);
+    ASSERT_EQ(pool.Epoch(), epoch);
+    ASSERT_EQ(pool.WindowStartFrame(), window);
+    const auto stale = engine->timelineExecutor.Stats().staleSkippedTransactions;
+    std::array<float, q * 2> output{};
+    const auto pull = [&]() {
+        if (host) {
+            ASSERT_EQ(VN_OK, Vn_RenderHostOutput(output.data(), q, 2));
+        } else {
+            engine->nullBackend.Pump(1);
+            std::copy_n(engine->nullBackend.LastBlock(), output.size(), output.begin());
+        }
+    };
+    if (host) {
+        // Pull beyond the burst threshold without any new control or offer.
+        // Let the worker finish the burst and prepare the newly installed arm.
+        HostPacingTestAccess::Elapse(-std::chrono::milliseconds(100));
+        for (unsigned i = 0; i < 7; ++i) ASSERT_NO_FATAL_FAILURE(pull());
+        lock.unlock();
+        ASSERT_TRUE(harkentest::WaitFor(HostPacingTestAccess::TimelineSettled));
+        lock.lock();
+        ASSERT_EQ(engine->scheduleSourceObservedAudioSequence, 7u);
+    } else {
+        engine->variables.PublishPreparedPlaybackPages(6 * q);
+        ASSERT_EQ(pool.PageStamp(start), harken::kUnpublishedQuantumStamp);
+        ASSERT_EQ(pool.PublishCutoffFrame(), 4 * q);
+        ASSERT_EQ(Vn_Update(), VN_OK);
+    }
+    ASSERT_EQ(pool.PageStamp(start), harken::kUnpublishedQuantumStamp);
+    ASSERT_EQ(live.phase, harken::EngineTimelineOccurrencePhase::AwaitingArmAck);
+    ASSERT_NO_FATAL_FAILURE(pull());
+    ASSERT_EQ(Vn_Update(), VN_OK);
+    ASSERT_EQ(live.phase, harken::EngineTimelineOccurrencePhase::Filed);
+    if (host) {
+        // Only the original 50Q request can supply this newly checked offer.
+        HostPacingTestAccess::Elapse(-std::chrono::seconds(20));
+        for (unsigned i = 0; i < 7; ++i) ASSERT_NO_FATAL_FAILURE(pull());
+        lock.unlock();
+        ASSERT_TRUE(harkentest::WaitFor([&] {
+            std::lock_guard guard(TimelineControlMutex());
+            return pool.PublishCutoffFrame() >= 50 * q;
+        }));
+        lock.lock();
+        EXPECT_EQ(engine->scheduleSourceObservedAudioSequence, 8u);
+    }
+    EXPECT_EQ(pool.PublishCutoffFrame(), (host ? 50u : 6u) * q);
+    ASSERT_EQ(pool.PageStamp(start), start);
+    harken::ConsumedEvent event{};
+    ASSERT_EQ(pool.ConsumePageRt(start, &event, 1), 1u);
+    ASSERT_TRUE(event.frozenTxnValid);
+    EXPECT_EQ(event.armToken.slot, live.arm.slot);
+    EXPECT_EQ(event.armToken.generation, live.arm.generation);
+    unsigned terminals = 0;
+    for (auto block = engine->mixer.BlocksRendered(); block < stop + 5; ++block) {
+        const auto before = live.phase;
+        ASSERT_NO_FATAL_FAILURE(pull());
+        ASSERT_EQ(engine->mixer.BlocksRendered(), block + 1);
+        if (block == stop) {
+            constexpr auto fade = harken::kTimelineStopDeclickMs * 48u;
+            static_assert(fade < q);
+            EXPECT_GT(output.front(), output[fade]);
+            EXPECT_GT(output[fade], 0.0f);
+            EXPECT_EQ(harkentest::Peak(output.data() + 2 * fade, 2 * (q - fade)), 0.0f);
+        } else if (block >= start && block < stop) {
+            EXPECT_GT(output.front(), 0.0f);
+            EXPECT_GT(output.back(), 0.0f);
+        } else {
+            EXPECT_EQ(harkentest::Peak(output.data(), 2 * q), 0.0f) << block;
+        }
+        ASSERT_EQ(Vn_Update(), VN_OK);
+        if (live.phase != before && live.phase == harken::EngineTimelineOccurrencePhase::Terminal)
+            ++terminals;
+    }
+    EXPECT_EQ(terminals, 1u);
+    EXPECT_EQ(stale, engine->timelineExecutor.Stats().staleSkippedTransactions);
+    EXPECT_EQ(engine->timelineArms.LiveCount(), 0u);
+    EXPECT_EQ(engine->voices.ActiveCount(), 0u);
+    EXPECT_EQ(pool.LiveTransactionCount(), 0u);
+    EXPECT_EQ(engine->timelineOccurrences.OccupiedCount(), 0u);
+    EXPECT_EQ(engine->playableInstances.LiveCount(), 0u);
+}
+
+TEST(TimelineExecutor, DirectProgramInstallSurvivesTransportResetOnEitherSlot) {
+    constexpr std::uint32_t q = 256;
+    harkentest::EngineSession session(TimelineConfig(2, q, 48000));
+    ASSERT_EQ(session.InitResult(), VN_OK);
+    auto* engine = session.Engine();
+    ASSERT_NE(engine, nullptr);
+    const std::vector<float> dc(2048, 0.25f);
+    const auto desc = harkentest::MonoDesc(dc, 48000);
+    ASSERT_EQ(Vn_RegisterPCM(harkentest::ObjectId(1), &desc), VN_OK);
+    harken::ProgramGeneration previous = 0;
+    for (unsigned cycle = 0; cycle < 2; ++cycle) {
+        SCOPED_TRACE(cycle);
+        const auto frame = engine->mixer.BlocksRendered() * q;
+        const auto install = [&] { return InstallPublicationProgram(frame + 5 * q, frame + 8 * q); };
+        const auto installed = install();
+        ASSERT_EQ(installed.status, harken::TimelineRuntimeInstallStatus::Installed)
+            << "Registry current " << engine->timelinePrograms.Current();
+        ASSERT_GT(installed.generation, previous);
+        previous = installed.generation;
+        const auto& set = engine->timelineProgramSets[installed.generation & 1u];
+        ASSERT_NE(set, nullptr);
+        ASSERT_EQ(set->generation, installed.generation);
+        std::uint64_t payload = 0;
+        ASSERT_TRUE(engine->timelinePrograms.PayloadOf(installed.generation, &payload));
+        EXPECT_EQ(payload, reinterpret_cast<std::uint64_t>(set.get()));
+        ASSERT_EQ(harken::BeginRuntimeTransportReset(*engine, frame),
+            harken::RuntimeTransportResetStatus::Backpressure);
+        ASSERT_EQ(install().status, harken::TimelineRuntimeInstallStatus::ProgramCapacity);
+        ASSERT_EQ(engine->timelinePrograms.Current(), 0u);
+        ASSERT_EQ(engine->timelinePrograms.RetainedCount(), 1u);
+        ASSERT_EQ(Vn_Update(), VN_OK);
+        engine->nullBackend.Pump(1);
+        ASSERT_EQ(Vn_Update(), VN_OK);
+        ASSERT_EQ(harken::BeginRuntimeTransportReset(*engine, frame),
+            harken::RuntimeTransportResetStatus::Complete);
+        EXPECT_EQ(engine->timelinePrograms.RetainedCount(), 0u);
+        EXPECT_EQ(engine->timelineProgramSets[0], nullptr);
+        EXPECT_EQ(engine->timelineProgramSets[1], nullptr);
+        EXPECT_EQ(engine->timelineOccurrences.OccupiedCount(), 0u);
+        EXPECT_EQ(engine->playableInstances.LiveCount(), 0u);
+    }
+}
+
+TEST(TimelineExecutor, DirectProgramInstallRevokesSameWindowPass) {
+    CheckDirectProgramPublication(false);
+}
+
+TEST(TimelineExecutor, DirectProgramInstallRevokesOutstandingHostOffer) {
+    CheckDirectProgramPublication(true);
+}
+
+TEST(TimelineExecutor, HostBurstReleasesOnlyTheLatestApprovedPrefix) {
+    constexpr std::uint32_t q = 256;
+    auto config = harkentest::MakeNullConfigLayout(1, q, 48000, VN_CHANNEL_LAYOUT_STEREO, VN_CHANNEL_LAYOUT_STEREO);
+    config.deviceMode = VN_DEVICE_HOST;
+    config.scheduleLeadBlocks = 4;
+    config.maxTriggerDepth = 2;
+    harkentest::EngineSession session(config);
+    ASSERT_EQ(session.InitResult(), VN_OK);
+    using namespace harken::detail;
+    auto* engine = EngineForCurrentOperation();
+    ASSERT_NE(engine, nullptr);
+    auto& pool = engine->timelinePool;
+    {
+        std::lock_guard lock(TimelineControlMutex());
+        auto* worker = TimelineWorkerFor(*engine);
+        ASSERT_NE(worker, nullptr);
+        worker->Arm();
+        ASSERT_EQ(Vn_Update(), VN_OK);
+        engine->timelineService->PublishRequestedPages(10 * q);
+        ASSERT_EQ(pool.PublishCutoffFrame(), 10 * q);
+        ASSERT_GT(pool.WindowEndFrame(), 50 * q);
+        engine->timelineService->PublishRequestedPages(50 * q);
+        ASSERT_EQ(pool.PublishCutoffFrame(), 10 * q);
+        const auto owner = engine->playableInstances.Acquire(harken::PlayableKind::Segment, 0);
+        harken::DeferredIntent intent{};
+        intent.ownerHandle = owner;
+        intent.ownerEpoch = engine->playableInstances.Classify(owner).scheduleEpoch;
+        intent.dueFrame = 36 * q + 7;
+        intent.commitSequence = 1;
+        const auto added = engine->timelineDeferred.AddClaimable(intent);
+        ASSERT_EQ(added.status, harken::DeferredIntentRefusal::None);
+        engine->timelineService->PublishRequestedPages(50 * q);
+        ASSERT_EQ(pool.PublishCutoffFrame(), 10 * q);
+        // Rejection must leave the current pass and its checked offer intact.
+        ASSERT_EQ(harken::InstallTimelineProgram({}).status, harken::TimelineRuntimeInstallStatus::InvalidProgram);
+        // Hold the burst interval open until the worker handles the pull.
+        HostPacingTestAccess::Elapse(-std::chrono::seconds(20));
+        std::array<float, q * 2> output{};
+        for (unsigned i = 0; i < 7; ++i) ASSERT_EQ(VN_OK, Vn_RenderHostOutput(output.data(), q, 2));
+        ASSERT_EQ(engine->mixer.BlocksRendered(), 7u);
+    }
+    ASSERT_TRUE(harkentest::WaitFor([&] {
+        std::lock_guard lock(TimelineControlMutex());
+        return pool.PublishCutoffFrame() > 10 * q;
+    }));
+    std::lock_guard lock(TimelineControlMutex());
+    EXPECT_EQ(engine->scheduleSourceObservedAudioSequence, 0u);
+    EXPECT_EQ(pool.PageStamp(35), 35u);
+    EXPECT_EQ(pool.PageStamp(36), harken::kUnpublishedQuantumStamp);
+}
+
+TEST(TimelineExecutor, ReentrantControlDefersTheRequestAndResetDropsOnlyTheOldEpoch) {
+    constexpr std::uint32_t q = 256;
+    struct Callback {
+        harken::Engine* engine = nullptr;
+        unsigned calls = 0;
+    } callback;
+    auto config = TimelineConfig(1, q, 48000);
+    config.scheduleLeadBlocks = 4;
+    config.notificationUserData = &callback;
+    config.onNotification = [](const VnNotification*, void* context) {
+        auto& state = *static_cast<Callback*>(context);
+        ++state.calls;
+        EXPECT_EQ(Vn_Update(), VN_OK);
+        state.engine->variables.PublishPreparedPlaybackPages(9 * q);
+    };
+    harkentest::EngineSession session(config);
+    ASSERT_EQ(session.InitResult(), VN_OK);
+    callback.engine = session.Engine();
+    auto& engine = *callback.engine;
+    auto& pool = engine.timelinePool;
+    VnNotification notification{};
+    notification.type = VN_NOTIFY_DEGRADATION_OCCURRED;
+    ASSERT_TRUE(engine.logicNotifications.Push(notification));
+    ASSERT_EQ(Vn_Update(), VN_OK);
+    ASSERT_EQ(callback.calls, 1u);
+    ASSERT_EQ(pool.PublishCutoffFrame(), 4 * q);
+    ASSERT_EQ(Vn_Update(), VN_OK);
+    EXPECT_EQ(pool.PageStamp(8), 8u);
+
+    const auto epoch = pool.Epoch();
+    engine.timelineService->RequestPublication(12 * q);
+    ASSERT_EQ(harken::BeginRuntimeTransportReset(engine, 0),
+              harken::RuntimeTransportResetStatus::Complete);
+    ASSERT_NE(pool.Epoch(), epoch);
+    EXPECT_EQ(pool.PublishCutoffFrame(), q);
+    ASSERT_EQ(Vn_Update(), VN_OK);
+    EXPECT_EQ(pool.PublishCutoffFrame(), 4 * q);
+    EXPECT_EQ(pool.PageStamp(4), harken::kUnpublishedQuantumStamp);
+
+    const auto current = pool.Epoch();
+    engine.timelineService->RequestPublication(11 * q);
+    ASSERT_FALSE(engine.variables.ResetTransport(UINT64_MAX - UINT64_MAX % q));
+    ASSERT_EQ(pool.Epoch(), current);
+    engine.timelineService->Service();
+    EXPECT_EQ(pool.PageStamp(10), 10u);
+    EXPECT_EQ(pool.PageStamp(11), harken::kUnpublishedQuantumStamp);
+}
+
+TEST(TimelineExecutor, AckClosesBlockerAndRestoresDesiredLeadInOneService) {
+    VnConfig config = TimelineConfig(1, 256, 48000);
+    harkentest::EngineSession session(config);
+    ASSERT_EQ(session.InitResult(), VN_OK);
+    harken::Engine* engine = session.Engine();
+    ASSERT_NE(engine, nullptr);
+    const std::vector<float> dc(2048, 0.25f);
+    const VnPCMDesc desc = harkentest::MonoDesc(dc, 48000);
+    ASSERT_EQ(Vn_RegisterPCM(harkentest::ObjectId(1), &desc), VN_OK);
+
+    const auto installed = InstallPublicationProgram(512, 1024);
     ASSERT_EQ(installed.status,
               harken::TimelineRuntimeInstallStatus::Installed);
     ASSERT_EQ(Vn_Update(), VN_OK);

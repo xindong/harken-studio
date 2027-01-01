@@ -76,6 +76,9 @@ harken::PackTable::AlignedBuffer ReadPackFileAligned(const char* utf8Path,
     if (!in) {
         return harken::PackTable::AlignedBuffer();
     }
+#if defined(HARKEN_TEST_PACK_RESOURCE_OBSERVATION)
+    if (harken::packFileReadProbe.beforeRead) harken::packFileReadProbe.beforeRead(harken::packFileReadProbe.context);
+#endif
     std::uint8_t* buffer = static_cast<std::uint8_t*>(::operator new[](
         static_cast<std::size_t>(size), std::align_val_t{HK_PACK_BLOB_ALIGN},
         std::nothrow));
@@ -275,10 +278,10 @@ void BuildPackLedgerContent(const harken::PackLogicImage& image,
 VnPackHandle OwnerPackOfBus(const harken::Engine& engine, VnBusId id) {
     const std::uint32_t index = engine.buses.FindIndex(id);
     if (index == harken::kInvalidBusIndex ||
-        index >= engine.busOwnerCookies.size()) {
+        index >= engine.busControl.Cookies().size()) {
         return 0;
     }
-    return engine.busOwnerCookies[index];
+    return engine.busControl.Cookies()[index];
 }
 
 VnPackHandle OwnerPackOfBinding(const harken::Engine& engine, VnBindingId id) {

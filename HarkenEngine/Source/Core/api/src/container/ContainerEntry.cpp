@@ -1227,8 +1227,10 @@ bool PrepareStaticScheduleExecution(
         context.result = VN_BACKPRESSURE;
         return false;
     }
-    bool allocationRefused = materialized.leafCount != 0 &&
-        engine.forcePreparedScheduleAllocationFailureForTest;
+    bool allocationRefused = false;
+#if defined(HARKEN_TEST_CORE_INJECTION)
+    allocationRefused = materialized.leafCount != 0 && engine.forcePreparedScheduleAllocationFailureForTest;
+#endif
     if (!allocationRefused) {
         try {
             harken::detail::CheckedGrow(captures, materialized.leafCount,

@@ -22,7 +22,9 @@ namespace harken {
 
 namespace {
 
+#if defined(HARKEN_TEST_CORE_INJECTION)
 TraceRecorderFault g_traceRecorderFault = TraceRecorderFault::None;
+#endif
 
 constexpr std::size_t kFlushThresholdBytes = 256 * 1024;
 
@@ -54,6 +56,7 @@ std::uint16_t LoadLe16(const std::uint8_t* in) noexcept {
 
 } // namespace
 
+#if defined(HARKEN_TEST_CORE_INJECTION)
 void SetTraceRecorderFaultForTests(TraceRecorderFault fault) noexcept {
     g_traceRecorderFault = fault;
 }
@@ -61,6 +64,7 @@ void SetTraceRecorderFaultForTests(TraceRecorderFault fault) noexcept {
 TraceRecorderFault TraceRecorderFaultForTests() noexcept {
     return g_traceRecorderFault;
 }
+#endif
 
 bool HashFileContents(const char* utf8Path, std::uint64_t* outHash) {
     // A nullptr or ill-formed-UTF-8 path is content that cannot be hashed:
@@ -359,9 +363,11 @@ bool TraceRecorder::PrepareProjectGenerationTraceV1(
         return false;
     }
     try {
-        if (TraceRecorderFaultForTests() == TraceRecorderFault::Append) throw std::bad_alloc{};
+#if defined(HARKEN_TEST_CORE_INJECTION)
+        if (TraceRecorderFaultForTests() == TraceRecorderFault::Append ||
+            TraceRecorderFaultForTests() == TraceRecorderFault::ProjectWorldEncode) throw std::bad_alloc{};
+#endif
         std::vector<std::uint8_t> body;
-        if (TraceRecorderFaultForTests() == TraceRecorderFault::ProjectWorldEncode) throw std::bad_alloc{};
         // Only a paired Preview publication can carry a V22 partition.
         const bool encoded = world.sourceBodyVintage == kCurrentWorldBodyVintageV22
             ? EncodeCurrentWorldBodyV22(world, body) : EncodeTraceCurrentWorldBody(world, body);
@@ -439,7 +445,9 @@ bool TraceRecorder::PrepareProjectGenerationTraceV1(
         u32(publicationVintage);
         assert(cursor == out->bytes_.data() + out->bytes_.size());
         out->requiredEnd_ = out->bufferSize_ + out->bytes_.size();
+#if defined(HARKEN_TEST_CORE_INJECTION)
         if (TraceRecorderFaultForTests() == TraceRecorderFault::ProjectBufferReserve) throw std::bad_alloc{};
+#endif
         recorder->m_buffer.reserve(out->requiredEnd_);
         out->prepared_ = true;
         return true;
@@ -645,9 +653,11 @@ void TraceRecorder::RememberEmitterHandle(VnEmitterHandle handle) noexcept {
     detail::LogicAllocCallScope recordingAllocation;
     if (!m_active || handle == 0) return;
     try {
+#if defined(HARKEN_TEST_CORE_INJECTION)
         if (TraceRecorderFaultForTests() == TraceRecorderFault::HandleStorage) {
             throw std::bad_alloc{};
         }
+#endif
         m_emitterHandles.push_back(handle);
     } catch (...) {
         FailTrace();
@@ -697,9 +707,11 @@ void TraceRecorder::RecordPreviewPlayPlayable(
             return;
         }
         try {
+#if defined(HARKEN_TEST_CORE_INJECTION)
             if (TraceRecorderFaultForTests() == TraceRecorderFault::HandleStorage) {
                 throw std::bad_alloc{};
             }
+#endif
             m_previewHandles.push_back(handle);
         } catch (...) {
             FailTrace();
@@ -1092,9 +1104,11 @@ void TraceRecorder::Append(const void* bytes, std::size_t count) noexcept {
     }
     const std::uint8_t* p = static_cast<const std::uint8_t*>(bytes);
     try {
+#if defined(HARKEN_TEST_CORE_INJECTION)
         if (TraceRecorderFaultForTests() == TraceRecorderFault::Append) {
             throw std::bad_alloc{};
         }
+#endif
         m_buffer.insert(m_buffer.end(), p, p + count);
     } catch (...) {
         m_appendFailed = true;
@@ -1131,6 +1145,7 @@ void TraceRecorder::FlushBuffer() noexcept {
     if (m_buffer.empty()) {
         return;
     }
+#if defined(HARKEN_TEST_CORE_INJECTION)
     if (m_injectWriteFailure) {
         m_injectWriteFailure = false;
         if (m_active) {
@@ -1142,6 +1157,7 @@ void TraceRecorder::FlushBuffer() noexcept {
         }
         return;
     }
+#endif
     m_file.write(reinterpret_cast<const char*>(m_buffer.data()),
                  static_cast<std::streamsize>(m_buffer.size()));
     if (m_file.fail() && m_active) {
@@ -1308,8 +1324,10 @@ TraceCallScribe& TraceCallScribe::FiringOutput(VnActionFiringHandle firing) noex
     if (!m_recorder || !m_recorder->Active() || !firing) return *this;
     detail::LogicAllocCallScope recordingAllocation;
     try {
+#if defined(HARKEN_TEST_CORE_INJECTION)
         if (TraceRecorderFaultForTests() == TraceRecorderFault::HandleStorage)
             throw std::bad_alloc{};
+#endif
         m_recorder->m_firingOutputs.insert(firing);
     } catch (...) {
         m_recorder->FailTrace();

@@ -46,7 +46,7 @@ std::uint32_t VorbisStatePool::ActiveCount() const noexcept {
 
 std::shared_ptr<VorbisResident> VorbisResident::Prepare(VorbisCodec& codec,
     std::vector<std::uint8_t> bytes, std::size_t budget, VorbisPrepareResult& result, bool packFormat,
-    const std::uint64_t* verifiedChecksum) {
+    const std::uint64_t* verifiedChecksum, VorbisPackPreparation* preparation) {
     result = VorbisPrepareResult::OutOfMemory;
     if (sizeof(VorbisResident) > budget || bytes.capacity() > budget - sizeof(VorbisResident)) return {};
     auto source = std::make_shared<VorbisResident>();
@@ -66,12 +66,22 @@ std::shared_ptr<VorbisResident> VorbisResident::Prepare(VorbisCodec& codec,
     const auto overhead = source->ResidentBytes();
     result = VorbisPrepareResult::OutOfMemory;
     if (overhead > budget) return {};
-    if (!PrepareCodec(codec)) return {};
-    source->settings_ = codec.settings.Prepare(source->media_, budget - overhead, result);
+    if (preparation) {
+        std::lock_guard lock(preparation->control);
+        if (!PrepareCodec(codec)) return {};
+        VorbisSettingsCache::CodebookScope mode(codec.settings, preparation->compact);
+        preparation->wideRequested |= !preparation->compact;
+        source->settings_ = codec.settings.Prepare(source->media_, budget - overhead, result);
+    } else {
+        if (!PrepareCodec(codec)) return {};
+        source->settings_ = codec.settings.Prepare(source->media_, budget - overhead, result);
+    }
     if (!source->settings_) return {};
     result = VorbisPrepareResult::Invalid;
     if (!source->settings_->ValidateResident(source->media_)) return {};
     source->codec_ = &codec;
+    std::unique_lock<std::recursive_mutex> lock;
+    if (preparation) lock = std::unique_lock(preparation->control);
     if (codec.nextGeneration) source->generation_ = codec.nextGeneration++;
     result = VorbisPrepareResult::Ok;
     return source;

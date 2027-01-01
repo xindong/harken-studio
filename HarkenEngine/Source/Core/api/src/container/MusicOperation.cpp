@@ -227,6 +227,9 @@ bool RetainedTarget(const mu::TreePlan& plan, const mu::Change& change) noexcept
 VnResult StageTransition(Tree& tree, const mu::Change& change, U64 now) {
     const auto lock = LockFrame(change);
     if (change.stage == mu::ChangeStage::Cancelled || change.stage == mu::ChangeStage::Complete) return VN_OK;
+    for (const auto& prior : tree.operations)
+        if (prior->withdrawnFromCurrentPlan && prior->purpose == Purpose::Transition &&
+            prior->attempt == change.attempt && prior->anchor == lock) return VN_OK;
     Op* group = nullptr;
     if (!change.targetReleased && lock >= now && RetainedTarget(tree.plan, change)) {
         auto& op = Operation(tree, change.attempt, Purpose::Transition, lock);
@@ -429,8 +432,10 @@ void AttachEvent(Tree& tree, const mu::Event& event, U64 now, U64 through) {
     bool associated = change && change->attempt == event.attempt &&
         std::min(change->firstExecution, LockFrame(*change)) < through;
     for (const auto& op : tree.operations) {
-        if (op->cancelled || op->retired) continue;
-        if (op->replaces && change && op->attempt == event.attempt && change->attempt == event.attempt)
+        // A partial withdrawal leaves the old plan visible until the
+        // competing claim joins. Do not recreate one of its removed events.
+        if (op->retired || (op->cancelled && !op->withdrawnFromCurrentPlan)) continue;
+        if (!op->cancelled && op->replaces && change && op->attempt == event.attempt && change->attempt == event.attempt)
             associated = true;
         if (std::any_of(op->events.begin(), op->events.end(),
                 [&](const auto& known) { return SameEvent(event, known); })) return;
@@ -560,9 +565,71 @@ VnResult ReserveMusicHistory(const mu::TreePlan& plan, mu::SelectionHistory& his
     return mu::ReserveSelections(plan, history);
 }
 
+// A failed or closing tree can still own an unacknowledged physical Start.
+// Open gates can also win after this sample, so retain their exact rows.
+std::vector<mu::detail::PublishedStart> PublishedMusicStarts(harken::EngineMusicSession& session) {
+    std::vector<mu::detail::PublishedStart> starts;
+    for (const auto& owner : session.trees) {
+        if (!owner->activated) continue;
+        for (const auto& op : owner->operations) {
+            if (!op->published || op->cancelled || op->retired || op->targetDisarmed) continue;
+            const auto receipt = op->audio.Receipt();
+            if (receipt.key != op->desc.key || (!receipt.locked &&
+                (receipt.invalidated != mu::forever || receipt.stopped != mu::forever))) continue;
+            for (std::size_t i = 0; i < op->events.size(); ++i) {
+                const auto& event = op->events[i];
+                if (!op->acknowledged[i] && event.kind == mu::EventKind::Start && !event.leaf)
+                    starts.push_back({&owner->plan, &event, receipt.locked});
+            }
+        }
+    }
+    return starts;
+}
+
+bool HasPendingMusicDraw(const mu::Event& event, const mu::SelectionHistory& history) noexcept {
+    return event.kind == mu::EventKind::Start && !event.leaf &&
+        std::any_of(history.pending.begin(), history.pending.end(),
+            [&](const auto& draw) { return MatchesMusicDraw(event, draw); });
+}
+
+bool HasPendingMusicStart(Tree& tree, const mu::SelectionHistory& history, bool closing) noexcept {
+    bool pending = false;
+    for (const auto& op : tree.operations) {
+        if (!op->published || op->retired || (op->cancelled && !op->withdrawnFromCurrentPlan)) continue;
+        // A successful Cancel or Disarm already owns the gate. Its reservation
+        // may still need repair even after the service has detached.
+        bool checked = op->withdrawnFromCurrentPlan;
+        for (std::size_t i = 0; i < op->events.size(); ++i) {
+            const auto& event = op->events[i];
+            if (op->acknowledged[i] || event.kind != mu::EventKind::Start || event.leaf) continue;
+            if (!checked) {
+                // Race the target CAS only once. An unclaimed gate can already
+                // be blocked while its invalidation is awaiting EndQuantum.
+                if (closing && op->audio.DisarmTarget(op->desc.key) == VN_OK) op->targetDisarmed = true;
+                const auto receipt = op->audio.Receipt();
+                if (receipt.key != op->desc.key) break;
+                if (receipt.locked) {
+                    if (!tree.replacedAt || receipt.targetStarted < tree.replacedAt || receipt.targetStarted == mu::forever)
+                        pending = true;
+                    break;
+                }
+                checked = true;
+            }
+            // Releasing this ticket directly could also erase a later claim
+            // on another root. Let the receipt pass withdraw it by instance.
+            if ((closing || tree.cancelled || op->withdrawnFromCurrentPlan) && HasPendingMusicDraw(event, history)) {
+                pending = true;
+                break;
+            }
+        }
+    }
+    return pending;
+}
+
 void ReleaseMusicHistory(Tree& tree, mu::SelectionHistory& history) noexcept {
     if (!tree.selectionsReserved) return;
-    for (const auto& ticket : tree.plan.selections) mu::AbandonSelections(ticket.attempt, history);
+    for (const auto& ticket : tree.plan.selections)
+        mu::AbandonSelection({mu::EventKind::Start, ticket.attempt, ticket.instance, 0, ticket.start}, history);
     tree.selectionsReserved = false;
 }
 

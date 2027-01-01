@@ -7,18 +7,25 @@
 # build never depends on Python. After editing the table, build the
 # harken_host_control_regen utility target below.
 
-add_library(harken_host_control STATIC
-    src/WireFormat.cpp
-    src/WireDispatch.cpp
-    src/RemoteServer.cpp
-    src/PipeTransportWin.cpp
-)
-target_include_directories(harken_host_control
-    PUBLIC
-        ${CMAKE_CURRENT_SOURCE_DIR}/include
-        ${CMAKE_CURRENT_SOURCE_DIR}/generated
-)
-target_link_libraries(harken_host_control PUBLIC harken_core)
+function(harken_add_host_control target runtime)
+    add_library(${target} STATIC
+        src/WireFormat.cpp
+        src/WireDispatch.cpp
+        src/RemoteServer.cpp
+        src/PipeTransportWin.cpp
+    )
+    target_include_directories(${target}
+        PUBLIC
+            ${CMAKE_CURRENT_SOURCE_DIR}/include
+            ${CMAKE_CURRENT_SOURCE_DIR}/generated
+    )
+    target_link_libraries(${target} PUBLIC ${runtime})
+endfunction()
+
+harken_add_host_control(harken_host_control harken_core)
+if(HARKEN_BUILD_RUNTIME_UNIT_TESTS)
+    harken_add_host_control(harken_host_control_test harken_core_test)
+endif()
 
 # Convenience regeneration target; never part of ALL (the products are
 # checked in and the build must stay Python-free).

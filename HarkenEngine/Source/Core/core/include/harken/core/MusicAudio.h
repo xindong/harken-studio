@@ -145,6 +145,7 @@ public:
     // even if that source is an infinite loop and the voice itself stays live.
     bool RecoveryComplete() const noexcept { return recovered_.load(); }
     bool Reusable() const noexcept;
+    bool TargetHeld() const noexcept;
 private:
     friend class MusicAudioQueue;
     friend struct MusicVoiceView;
@@ -181,6 +182,15 @@ struct MusicAudioStop {
     std::uint64_t mixFrame{};
 };
 
+// A logical cutoff belongs to the same snapshot as its incoming binding.
+struct MusicAudioTakeover {
+    MusicAudioOperation* previous{};
+    MusicPlaybackKey previousKey{};
+    MusicAudioOperation* incoming{};
+    MusicPlaybackKey incomingKey{};
+    std::uint64_t frame{};
+};
+
 class MusicAudioQueue;
 class MusicAudioPublication {
 public:
@@ -207,12 +217,17 @@ public:
     VnResult PreparePublish(std::span<MusicAudioOperation* const> operations,
                             MusicAudioPublication& ticket,
                             std::span<const MusicAudioStop> stops = {},
-                            std::span<MusicAudioOperation* const> remove = {}) noexcept;
+                            std::span<MusicAudioOperation* const> remove = {},
+                            std::span<const MusicAudioTakeover> takeovers = {}) noexcept;
     bool IsCurrent(const MusicAudioPublication& ticket) const noexcept;
     void Commit(MusicAudioPublication&& ticket) noexcept;
     void Cancel(MusicAudioPublication& ticket) noexcept;
     VnResult Retire(MusicAudioOperation& operation) noexcept;
     void Collect() noexcept;
+    // Exclusive mix-frame limit shared by all receipts in one control pass.
+    std::uint64_t CompletedThrough() const noexcept {
+        return completedThrough_.load(std::memory_order_acquire);
+    }
     // After disarming future entries, a claimed target owns a voice fade
     // even if its first quantum has not yet published a receipt.
     bool TargetClaimed(VnVoiceHandle render) const noexcept;
@@ -236,6 +251,7 @@ private:
     // Exclusive physical end of the last claimed quantum. The sentinel also
     // protects the short publication pointer acquisition against reclamation.
     std::atomic<std::uint64_t> claimedThrough_{0};
+    std::atomic<std::uint64_t> completedThrough_{0};
     Snapshot* current_{};
 };
 

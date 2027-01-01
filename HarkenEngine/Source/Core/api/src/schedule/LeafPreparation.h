@@ -251,14 +251,17 @@ bool CancelPreparedVariableControlInitial(harken::Engine& engine,
 struct UnpublishedFrontierAttemptScope {
     harken::Engine& engine;
     harken::EngineActionPlayScratch& scratch;
+    const std::uint64_t generation = scratch.storage.generation;
     ~UnpublishedFrontierAttemptScope() {
-        if (scratch.storage.phase != harken::EngineFrontierAttemptPhase::Free &&
-            scratch.storage.phase != harken::EngineFrontierAttemptPhase::Published &&
-            scratch.storage.phase != harken::EngineFrontierAttemptPhase::PublishedGroupReclaim &&
-            scratch.storage.phase != harken::EngineFrontierAttemptPhase::CancelPending)
-            (void)(scratch.variableControl
-                ? CancelPreparedVariableControlInitial(engine, &scratch, nullptr)
-                : CancelDirectFrontierAttempt(engine, scratch));
+        // An early handoff can free this slot and reuse it before scope exit.
+        using Phase = harken::EngineFrontierAttemptPhase;
+        const auto phase = scratch.storage.phase;
+        if (scratch.storage.generation != generation || phase == Phase::Free ||
+            phase == Phase::Quarantined || phase == Phase::Published || phase == Phase::PublishedStopping ||
+            phase == Phase::PublishedGroupReclaim || phase == Phase::CancelPending) return;
+        (void)(scratch.variableControl
+            ? CancelPreparedVariableControlInitial(engine, &scratch, nullptr)
+            : CancelDirectFrontierAttempt(engine, scratch));
     }
 };
 

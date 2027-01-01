@@ -27,6 +27,19 @@ bool StreamManager::AdoptByteSource(std::shared_ptr<const StreamByteSource> sour
     } catch (...) { return false; }
 }
 
+bool StreamManager::AdoptNewByteSources(
+    std::span<const std::shared_ptr<const StreamByteSource>> sources) noexcept {
+    if (sources.empty()) return true;
+    try {
+        std::lock_guard lock(m_mutex);
+        if (sources.size() > m_adoptedSources.max_size() - m_adoptedSources.size()) return false;
+        detail::LogicAllocCheckpoint(detail::LogicAllocSite::StreamStorage);
+        m_adoptedSources.reserve(m_adoptedSources.size() + sources.size());
+        for (const auto& source : sources) m_adoptedSources.push_back(source);
+        return true;
+    } catch (...) { return false; }
+}
+
 void StreamManager::QueueDrainedAdoptedSources() noexcept {
     // Only this list can hand out new references to a source it alone holds,
     // and it never does, so a count of one is final.

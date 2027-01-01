@@ -423,9 +423,11 @@ bool CapturePendingPrivateVcLaneEntryMapping(harken::Engine& engine,
                 if (!engine.immediateActionLane.CapturePrivatePinGroup(attempt.lane, mapping.groups[index], &actual) ||
                     !(actual == outer[index])) return false;
             }
+#if defined(HARKEN_TEST_CORE_INJECTION)
             if (engine.privateInitialVcLaneTransferHookForTest != nullptr)
                 engine.privateInitialVcLaneTransferHookForTest(engine, scratch, 4,
                     engine.privateInitialVcLaneTransferContextForTest);
+#endif
             return true;
         }
         if (scratch.initialFrontierSideCount != originalEntry.descriptors.size()) return false;
@@ -451,9 +453,11 @@ bool CapturePendingPrivateVcLaneEntryMapping(harken::Engine& engine,
         harken::ScheduleGroupSliceIdentity actualPrimary{};
         if (!engine.immediateActionLane.CapturePrivatePinGroup(attempt.lane,
                 mapping.groups[2], &actualPrimary) || !(actualPrimary == descriptor.primary)) return false;
+#if defined(HARKEN_TEST_CORE_INJECTION)
         if (engine.privateInitialVcLaneTransferHookForTest != nullptr)
             engine.privateInitialVcLaneTransferHookForTest(engine, scratch, 4,
                 engine.privateInitialVcLaneTransferContextForTest);
+#endif
     }
     return true;
 }
@@ -462,11 +466,13 @@ bool PublishPendingVariableControlInitialArms(harken::Engine& engine,
     harken::EnginePlayableServiceRow& row, std::uint32_t& publishIndex,
     bool& successorMirrorExposed) noexcept {
     const auto publishArm = [&](harken::TimelineArmToken token) {
-        if (engine.forceImmediateQueueArmPublishFailureAtForTest ==
-                publishIndex++) {
+        [[maybe_unused]] const auto index = publishIndex++;
+#if defined(HARKEN_TEST_CORE_INJECTION)
+        if (engine.forceImmediateQueueArmPublishFailureAtForTest == index) {
             engine.forceImmediateQueueArmPublishFailureAtForTest = UINT32_MAX;
             return false;
         }
+#endif
         return engine.timelineArms.Publish(token);
     };
     for (std::uint32_t leaf = 0; leaf < row.scheduleLeafCount; ++leaf) {
@@ -1819,9 +1825,11 @@ bool PreparePrivateInitialVcPageBatch(harken::Engine& engine,
     for (std::uint32_t index = 0; index < held.pageBatchOriginalEvents.size(); ++index)
         if (!engine.timelinePool.CapturePreparedTransactionEvent(scratch.queueTransactions, index, 0,
                 &held.pageBatchOriginalEvents[index])) return false;
+#if defined(HARKEN_TEST_CORE_INJECTION)
     if (engine.privateInitialVcPageBatchHookForTest != nullptr)
         engine.privateInitialVcPageBatchHookForTest(engine, scratch, 0,
             engine.privateInitialVcPageBatchContextForTest);
+#endif
     return engine.timelinePool.MatchesFrozenPreparedTransactionEvents(scratch.queueTransactions,
         held.sequence, held.pageBatchTransport, held.pageBatchOriginalEvents.data(),
         held.pageBatchOriginalEvents.size());
@@ -2162,10 +2170,15 @@ bool DeclareAcceptedPrivateInitialVcCohort(ImmediateActionPlan& plan,
     }
     if (head == nullptr) return true;
     const auto observe = [&](const harken::EngineActionPlayScratch& producer, std::uint32_t stage) noexcept {
+#if defined(HARKEN_TEST_CORE_INJECTION)
         if (engine.privateInitialVcLaneTransferHookForTest != nullptr)
             engine.privateInitialVcLaneTransferHookForTest(engine,
                 const_cast<harken::EngineActionPlayScratch&>(producer), stage,
                 engine.privateInitialVcLaneTransferContextForTest);
+#else
+        (void)producer;
+        (void)stage;
+#endif
     };
     observe(*head, 80);
     auto* attempt = plan.reservedCohortAttempt;
@@ -2394,7 +2407,9 @@ bool PrepareOriginalSingleNonVariableOwners(harken::Engine& engine,
             &engine.queueInstances,
             &scratch.queueInstance,
             &scratch.queueInstanceCommitted,
+#if defined(HARKEN_TEST_CORE_INJECTION)
             &engine.actionQueueInstanceOwnerCancelAttemptsForTest,
+#endif
             false};
         scratch.queueInstanceOwnerContext.engine = &engine;
         scratch.queueInstanceOwnerContext.service = &row;
@@ -2411,7 +2426,9 @@ bool PrepareOriginalSingleNonVariableOwners(harken::Engine& engine,
             &engine.queueInstances,
             &scratch.queueParentInstance,
             &scratch.queueParentInstanceCommitted,
+#if defined(HARKEN_TEST_CORE_INJECTION)
             &engine.actionQueueInstanceOwnerCancelAttemptsForTest,
+#endif
             false};
         scratch.queueParentInstanceOwnerContext.engine = &engine;
         ok = RegisterFrontierPreparedOwner(scratch,
@@ -3039,10 +3056,12 @@ bool CommitInitialPlayableAttempt(
                 scratch.privateInitialVcPageCohort.pageTransferRequired;
         const bool committed = CommitPreparedVariableControlInitial(
             engine, &scratch, sequence, nullptr, publishLinks);
+#if defined(HARKEN_TEST_CORE_INJECTION)
         if (engine.privateInitialVcLaneTransferHookForTest != nullptr &&
             scratch.privateInitialVcPageCohort.laneAcceptedOriginals)
             engine.privateInitialVcLaneTransferHookForTest(engine, scratch, committed ? 78u : 79u,
                 engine.privateInitialVcLaneTransferContextForTest);
+#endif
         if (committed && row.pendingImmediateEntry)
             row.phase = harken::EnginePlayableStartPhase::PendingImmediateEntry;
         return committed;
@@ -3117,10 +3136,12 @@ bool CommitInitialPlayableAttempt(
         scratch.queueSuccessorCompletionOwnerPinned = false;
         scratch.queueSuccessorCompletionMutationCount = 0;
       }
+#if defined(HARKEN_TEST_CORE_INJECTION)
       if (scratch.directExecution && engine.forceDirectPlayablePostFailureForTest) {
           engine.forceDirectPlayablePostFailureForTest = false;
           return false;
       }
+#endif
       row.ticket = sequence;
       if (row.pendingImmediateEntry) {
           engine.SetPlayableServiceCohortRoot(row, cohortRoot);
@@ -3217,10 +3238,12 @@ bool CommitInitialPlayableAttempt(
             runtime->payloads != nullptr && runtime->payloads[0].kind == harken::TimelineEventKind::Start)
             row.ordinaryStartTransaction = posted.committed;
       }
+#if defined(HARKEN_TEST_CORE_INJECTION)
       if (engine.forceActionPlayPostTransferCommitFailureForTest) {
         engine.forceActionPlayPostTransferCommitFailureForTest = false;
         postedAll = false;
       }
+#endif
       ok = postedAll && ok;
       if (!row.pendingDirectStartBinding && !IsInitialRootQueueTimingOnlyCurrent(row)) PublishInitialQueuePrograms(row);
       if (row.HasFeatureArrays() && row.QueueFiling().queueSuccessorProgramBank != nullptr) {
@@ -3325,13 +3348,16 @@ void CommitImmediateActionPlays(
     harken::Engine& engine = *plan->engine;
     auto preparedEntries = plan->privateLaneEntryBacking.Use();
     plan->playCommitSucceeded = false;
-    if (engine.forceActionPlayCommitFailureForTest ||
-        ((plan->nativeFixedSelection || plan->nativeMusicSelection) && !plan->fixedSelectionCommitReady)) {
-        engine.forceActionPlayCommitFailureForTest = false;
-engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
+    bool commitRejected = (plan->nativeFixedSelection || plan->nativeMusicSelection) &&
+        !plan->fixedSelectionCommitReady;
+#if defined(HARKEN_TEST_CORE_INJECTION)
+    if (std::exchange(engine.forceActionPlayCommitFailureForTest, false)) commitRejected = true;
+#endif
+    if (commitRejected) {
+        engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
         ReleaseImmediateActionPlays(plan, count);
         if (!FailCommittedImmediateActionPlaySteps(*plan)) {
-engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
+            engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
         }
         return;
     }
@@ -3373,11 +3399,13 @@ engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
                 ok = false;
                 break;
             }
+#if defined(HARKEN_TEST_CORE_INJECTION)
             if (engine.forceInitialQueueEntryTransferFailureAfterForTest ==
                 index + 1u) {
                 engine.forceInitialQueueEntryTransferFailureAfterForTest = 0;
                 ok = false;
             }
+#endif
         }
     }
     if (ok && plan->reservedCohortAttempt != nullptr &&
@@ -3958,7 +3986,11 @@ void CommitImmediateActionCommandHead(void* opaque, std::uint32_t count,
             }
         }
     }
-    if (!engine.deferPendingImmediateEntriesForTest && ownersCommitted && plan->playCommandsReserved &&
+    if (
+#if defined(HARKEN_TEST_CORE_INJECTION)
+        !engine.deferPendingImmediateEntriesForTest &&
+#endif
+        ownersCommitted && plan->playCommandsReserved &&
         plan->firingCount == 1 && plan->preparedPlayCount != 0 && !plan->materializingDeferred &&
         (plan->stepCount == 1 || (plan->delayOriginFrame != 0 && plan->relativeSoundTreeBatch &&
             plan->preparedPlayCount + plan->deferredCount == plan->stepCount))) {

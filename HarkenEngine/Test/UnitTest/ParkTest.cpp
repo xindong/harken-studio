@@ -1665,6 +1665,9 @@ TEST(Park, ReturnRestoresEffectConfig) {
                                             harken::kToneParamPeakGainDb, -9.0f));
     ASSERT_EQ(VN_OK, Vn_SetVoiceEffectBypass(handle, 0, 1));
 
+    const auto prior = RenderHandle(engine, handle);
+    ASSERT_EQ(VN_OK, Vn_SetVoiceSend(handle, 9, VN_BUS_MASTER, -12));
+
     // Park via distance; the effect config is captured into the park record.
     SetListenerX(0.0f);
     engine->nullBackend.Pump(1);
@@ -1674,13 +1677,27 @@ TEST(Park, ReturnRestoresEffectConfig) {
     ASSERT_TRUE(engine->parkRecords[ledgerSlot].active);
     ASSERT_EQ(1u, engine->parkRecords[ledgerSlot].effects.size());
 
+    ASSERT_NE(nullptr, engine->parkRecords[ledgerSlot].voiceSends.Find(9));
+
     // Return, then let the audio thread install the re-staged effect.
     SetListenerX(99.0f);
     ASSERT_EQ(VN_OK, Vn_Update());
     engine->nullBackend.Pump(1);
-    harken::VoiceRenderContext* ctx =
-        engine->voices.Resolve(RenderHandle(engine, handle));
+    const auto returned = RenderHandle(engine, handle);
+    ASSERT_NE(prior, returned);
+    harken::VoiceRenderContext* ctx = engine->voices.Resolve(returned);
     ASSERT_NE(nullptr, ctx);
+    const auto row = static_cast<std::uint32_t>(returned);
+    const auto& chain = engine->voiceMirror.Effects(row);
+    EXPECT_EQ(ctx->fxSlotEffectRef[0].type, chain.refs[0].type);
+    EXPECT_EQ(ctx->fxSlotEffectRef[0].poolIndex, chain.refs[0].poolIndex);
+    EXPECT_EQ(ctx->fxSlotEffectRef[0].generation, chain.refs[0].generation);
+    EXPECT_TRUE(chain.config[0].bypass);
+    EXPECT_FLOAT_EQ(-9.0f, chain.config[0].params[harken::kToneParamPeakGainDb]);
+    const auto* restoredSend = engine->voiceMirror.Sends(row).Find(9);
+    ASSERT_NE(nullptr, restoredSend);
+    EXPECT_FLOAT_EQ(-12.0f, restoredSend->levelDb);
+    EXPECT_EQ(1u, ctx->voiceSendActiveCount);
     // The slot is populated with the same effect type...
     ASSERT_NE(nullptr, ctx->fxSlots[0].process);
     EXPECT_EQ(static_cast<std::uint32_t>(VN_EFFECT_THREE_BAND_TONE),

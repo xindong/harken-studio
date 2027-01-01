@@ -26,6 +26,7 @@
 #include <deque>
 #include <memory>
 #include <mutex>
+#include <span>
 #include <thread>
 #include <vector>
 #include "harken/core/GrowingRowStorage.h"
@@ -289,6 +290,8 @@ public:
     // held at shutdown are destroyed with the other cleanup after the lanes
     // join. False only when the list cannot grow.
     bool AdoptByteSource(std::shared_ptr<const StreamByteSource> source) noexcept;
+    // A transaction supplies unique, newly created wrappers. All or none enter the list.
+    bool AdoptNewByteSources(std::span<const std::shared_ptr<const StreamByteSource>> sources) noexcept;
 
     // Actual private storage for prefetch and the selected verified chunk.
     std::uint64_t ReadWindowBytes() const noexcept;

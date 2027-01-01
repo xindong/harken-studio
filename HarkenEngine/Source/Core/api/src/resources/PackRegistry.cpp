@@ -17,6 +17,7 @@
 #include "../playback/VoiceInstallPlan.h"
 #include "../topology/BusEffectConflict.h"
 #include "../topology/CombinedBusGraph.h"
+#include "../topology/BusAudibility.h"
 #include "../topology/TopologyPlan.h"
 #include "../topology/TopologyPublication.h"
 #include "PackAdmission.h"
@@ -177,23 +178,32 @@ bool PeekPackHeader(const char* utf8Path, std::uint32_t* outVersion,
     return true;
 }
 
-VnResult LoadPackV2(Engine& engine, const char* utf8Path,
-                    VnPackHandle* outHandle) {
+static VnResult ReadLogicPack(const char* path, PackTable::AlignedBuffer& bytes,
+                              PackLogicImage& image) {
     std::uint64_t fileBytes = 0;
-    PackTable::AlignedBuffer bytes = ReadPackFileAligned(utf8Path, &fileBytes);
-    if (bytes == nullptr) {
-        return VN_BAD_PACK;
-    }
+    bytes = ReadPackFileAligned(path, &fileBytes);
+    if (!bytes) return VN_BAD_PACK;
+    const auto parsed = ParsePackV2Image(bytes.get(), fileBytes, &image);
+    if (parsed != VN_OK) return parsed;
+    return image.containers.empty() ? VN_OK : VN_BAD_PACK;
+}
+
+VnResult LoadPackFile(Engine& engine, const char* utf8Path,
+                      VnPackHandle* outHandle) {
     PackStaging staging;
-    const VnResult parsed =
-        ParsePackV2Image(bytes.get(), fileBytes, &staging.image);
-    if (parsed != VN_OK) {
-        return parsed;
-    }
-    if (!staging.image.containers.empty()) {
-        return VN_BAD_PACK;
-    }
-    staging.bytes = std::move(bytes);
+    PackTable::MediaFile media;
+    const auto read = PrepareSinglePackInput(engine, [&]() -> VnResult {
+        std::uint32_t version = 0, headerBytes = 0;
+        if (!PeekPackHeader(utf8Path, &version, &headerBytes) ||
+            !SupportedPackFormatVersion(version)) return VN_BAD_PACK;
+        if (headerBytes == kPackBytes<HkPackMediaFileHeader>)
+            return PackTable::ReadMediaFile(utf8Path, media);
+        if (headerBytes != kPackBytes<HkPackFileHeader>) return VN_BAD_PACK;
+        return ReadLogicPack(utf8Path, staging.bytes, staging.image);
+    });
+    if (read != VN_OK) return read;
+    VariableOperationScope variableOperation(&engine);
+    if (media.IsReady()) return engine.packs.Load(std::move(media), engine.registry, outHandle);
     const VnResult closureResult = CheckPackClosureAgainstLoadedState(
         engine, staging.image, 0, staging.providers);
     if (closureResult != VN_OK) {
@@ -243,6 +253,19 @@ const PackBusEffectEntry* FindOwnedPackEffect(
     return nullptr;
 }
 
+// Pack removal cannot withdraw a probe owned by a different caller.
+// A requested withdrawal still reads its source until it has retired.
+bool HasSourceProbe(const Engine& engine, BusSlotRef ref) {
+    for (std::uint32_t i = 0; i < engine.meterDetectors.Capacity(); ++i) {
+        const auto* probe = engine.meterDetectors.RowAt(i);
+        if ((probe->state == MeterSystem::State::Installed ||
+             probe->state == MeterSystem::State::Withdrawing) &&
+            probe->sourceBusIndex == ref.index &&
+            probe->identity.sourceBusGeneration == ref.generation) return true;
+    }
+    return false;
+}
+
 VnResult UnloadReversibleResident(Engine& engine,
                                   PackLogicRecord& record) {
     const VnPackHandle handle = record.handle;
@@ -273,6 +296,8 @@ VnResult UnloadReversibleResident(Engine& engine,
         return result;
     }
 
+    if (engine.acceptedBusTopologyRevision == UINT64_MAX) return VN_DEVICE_ERROR;
+    const auto removalRevision = engine.acceptedBusTopologyRevision + 1;
     const std::uint32_t busCount = engine.buses.BusCount();
     std::vector<std::uint8_t> dead;
     std::vector<std::uint8_t> removedSendSlots;
@@ -304,8 +329,8 @@ VnResult UnloadReversibleResident(Engine& engine,
         const std::uint32_t parent =
             engine.buses.FindIndex(authored.parentBusId);
         if (index == kInvalidBusIndex || parent == kInvalidBusIndex ||
-            index >= engine.busOwnerCookies.size() ||
-            engine.busOwnerCookies[index] != handle ||
+            index >= engine.busControl.Cookies().size() ||
+            engine.busControl.Cookies()[index] != handle ||
             engine.buses.ParentOf(index) != parent || dead[index] != 0) {
             return VN_IN_USE;
         }
@@ -354,8 +379,8 @@ VnResult UnloadReversibleResident(Engine& engine,
         const std::uint32_t bus = engine.buses.FindIndex(effect.busId);
         if (bus == kInvalidBusIndex ||
             effect.slot >= engine.config.fxSlotsPerBus ||
-            engine.busEffects.Get(bus, effect.slot).owner != handle ||
-            engine.busEffects.Get(bus, effect.slot).type !=
+            engine.busControl.Effects().Get(bus, effect.slot).owner != handle ||
+            engine.busControl.Effects().Get(bus, effect.slot).type !=
                 effect.effectType) {
             return VN_IN_USE;
         }
@@ -376,14 +401,14 @@ VnResult UnloadReversibleResident(Engine& engine,
         for (std::uint32_t slot = 0;
              slot < engine.config.fxSlotsPerBus; ++slot) {
             const std::uint32_t type =
-                engine.busEffects.Get(bus, slot).type;
+                engine.busControl.Effects().Get(bus, slot).type;
             if (type == kEffectTypeNone) {
                 continue;
             }
             const PackBusEffectEntry* authored =
                 FindOwnedPackEffect(record, busId, slot);
             if (authored == nullptr || authored->effectType != type ||
-                engine.busEffects.Get(bus, slot).owner != handle) {
+                engine.busControl.Effects().Get(bus, slot).owner != handle) {
                 return VN_IN_USE;
             }
         }
@@ -443,7 +468,8 @@ VnResult UnloadReversibleResident(Engine& engine,
 
     // Meter and Binding state is outside the reversible four-kind set, so any
     // live reference into a removed Bus/Effect is necessarily foreign.
-    for (std::uint32_t bus = 0; bus < busCount; ++bus) {
+    for (const auto bus : childFirst) {
+        if (HasSourceProbe(engine, engine.buses.RefAt(bus))) return VN_IN_USE;
     }
     bool foreignBinding = false;
     engine.bindings.ForEachAttachment(
@@ -496,14 +522,14 @@ VnResult UnloadReversibleResident(Engine& engine,
             const std::uint32_t slot =
                 static_cast<std::uint32_t>(render);
             if (slot >= engine.voicePlayFacts.size() ||
-                slot >= engine.voiceSendConfig.size()) {
+                slot >= engine.voiceMirror.Size()) {
                 foreignLiveVoice = true;
                 return;
             }
             const VoicePlayFacts& facts = engine.voicePlayFacts[slot];
             if ((facts.valid && facts.busIndex < busCount &&
                  dead[facts.busIndex] != 0) ||
-                sendsTouchDead(engine.voiceSendConfig[slot])) {
+                sendsTouchDead(engine.voiceMirror.Sends(slot))) {
                 foreignLiveVoice = true;
             }
         });
@@ -559,37 +585,8 @@ VnResult UnloadReversibleResident(Engine& engine,
             if (engine.busMuted[index] != 0) {
                 return false;
             }
-            if (newSoloActive == 0) {
-                return true;
-            }
-            for (std::uint32_t cursor = index;;) {
-                if (soloedAfter(cursor)) {
-                    return true;
-                }
-                const std::uint32_t parent =
-                    engine.buses.ParentOf(cursor);
-                if (parent == cursor) {
-                    break;
-                }
-                cursor = parent;
-            }
-            for (std::uint32_t solo = 0; solo < busCount; ++solo) {
-                if (!soloedAfter(solo)) {
-                    continue;
-                }
-                for (std::uint32_t cursor = solo;;) {
-                    const std::uint32_t parent =
-                        engine.buses.ParentOf(cursor);
-                    if (parent == cursor) {
-                        break;
-                    }
-                    cursor = parent;
-                    if (cursor == index) {
-                        return true;
-                    }
-                }
-            }
-            return false;
+            return newSoloActive == 0 || OnSoloPath(index, busCount,
+                [&](std::uint32_t i) { return engine.buses.ParentOf(i); }, soloedAfter);
         };
         for (std::uint32_t bus = 0; bus < busCount; ++bus) {
             if (!engine.buses.AliveAt(bus) || dead[bus] != 0) {
@@ -696,26 +693,24 @@ VnResult UnloadReversibleResident(Engine& engine,
     swap.payload.setBusTopologyPlan.planIndex = topologyPlan;
     swap.payload.setBusTopologyPlan.dynamicRoutePlanIndex = dynamicPlan;
     swap.payload.setBusTopologyPlan.connectFrom = kInvalidBusIndex;
-    swap.payload.setBusTopologyPlan.acceptedGraphRevision =
-        engine.acceptedBusTopologyRevision + 1;
+    swap.payload.setBusTopologyPlan.acceptedGraphRevision = removalRevision;
     swap.payload.setBusTopologyPlan.batchCommandCount =
         static_cast<std::uint32_t>(commands.size() + 1);
     commands.insert(commands.begin(), swap); // capacity was reserved above
 
     CommandQueue::BatchReservation reservation{};
     CommandQueue::PreparedBatchProof proof;
-    if (!engine.commands.ReserveBatch(static_cast<std::uint32_t>(commands.size()), &reservation) ||
+    if (!engine.busControl.PrepareRetirements(childFirst.size()) ||
+        !std::all_of(childFirst.begin(), childFirst.end(), [&](auto slot) {
+            return engine.busControl.CanRetire(engine.buses.RefAt(slot), removalRevision);
+        }) ||
+        !engine.commands.ReserveBatch(static_cast<std::uint32_t>(commands.size()), &reservation) ||
         !PrepareTopologyActivity(engine, engine.topologyPlans.View(topologyPlan), reservation, commands, proof)) {
         engine.commands.CancelReservedBatch(&reservation);
         engine.dynamicRoutes.AbandonPlan(dynamicPlan);
         engine.topologyPlans.Recycle(topologyPlan);
         return VN_BACKPRESSURE;
     }
-    const auto published = engine.commands.ConsumePreparedBatch(std::move(proof));
-    assert(published.Count() == commands.size());
-    (void)published;
-    for (const auto& command : commands) engine.NoteBusSettingCommand(command);
-    ++engine.acceptedBusTopologyRevision;
     const std::uint64_t dynamicPlanRevision =
         engine.dynamicRoutes.PlanRevision(dynamicPlan);
 
@@ -727,8 +722,7 @@ VnResult UnloadReversibleResident(Engine& engine,
     }
     for (const PackBusEffectEntry& effect : record.busEffects) {
         const std::uint32_t bus = engine.buses.FindIndex(effect.busId);
-        engine.busEffects.Set(bus, effect.slot, {});
-        engine.SetBusEffectRef(bus, effect.slot, EffectInstanceRef{});
+        engine.busControl.PublishEffect(engine.buses.RefAt(bus), effect.slot, {}, {});
         engine.effectParamTargets.ClearSlot(
             EffectParamTargetStore::Scope::Bus,
             static_cast<std::uint64_t>(bus),
@@ -737,12 +731,16 @@ VnResult UnloadReversibleResident(Engine& engine,
     engine.busSends.Swap(candidateSends);
     engine.busSendActive = engine.busSends.Count();
     for (std::uint32_t bus : childFirst) {
-        ResetBusLogicSlot(engine, bus, engine.buses.GenerationAt(bus), 0);
-        engine.buses.MarkLogicDead(bus);
+        const auto ref = engine.buses.RefAt(bus);
+        engine.busControl.Retire(ref, removalRevision);
+        ClearRetiredBusPropertiesV1(engine, ref);
     }
     engine.busSoloActiveCount = newSoloActive;
-    if (!record.busSends.empty()) {
-    }
+    engine.acceptedBusTopologyRevision = removalRevision;
+    const auto published = engine.commands.ConsumePreparedBatch(std::move(proof));
+    assert(published.Count() == commands.size());
+    (void)published;
+    for (const auto& command : commands) engine.NoteBusSettingCommand(command);
     ++engine.topologyPlanCount;
     engine.packs.CommitUnloadEmptyResident(handle);
     engine.logicPacks.Release(handle);
@@ -994,6 +992,10 @@ VnResult ScreenPackBindingRemoval(Engine& engine,
 VnResult ScreenPackRevisionRemovals(Engine& engine,
                                     const PackLogicRecord& record,
                                     const PackPendingRevision& revision) {
+    for (const auto& bus : revision.removeBuses) {
+        const auto ref = engine.buses.FindRef(bus.busId);
+        if (ref.Valid() && HasSourceProbe(engine, ref)) return VN_IN_USE;
+    }
     for (std::size_t i = 0;
          i < revision.removeBindingDefs.size(); ++i) {
         const VnBindingId id = revision.removeBindingDefs[i];
@@ -1063,8 +1065,8 @@ VnResult ScreenPackRevision(Engine& engine, const PackLogicRecord& record,
         const std::uint32_t busIndex =
             engine.buses.FindIndex(oldBus.busId);
         if (busIndex == kInvalidBusIndex ||
-            busIndex >= engine.busOwnerCookies.size() ||
-            engine.busOwnerCookies[busIndex] != revision.handle) {
+            busIndex >= engine.busControl.Cookies().size() ||
+            engine.busControl.Cookies()[busIndex] != revision.handle) {
             return VN_IN_USE;
         }
         const std::uint32_t parentIndex =
@@ -1107,7 +1109,7 @@ VnResult ScreenPackRevision(Engine& engine, const PackLogicRecord& record,
         const std::uint32_t busIndex =
             engine.buses.FindIndex(oldEffect.busId);
         if (busIndex == kInvalidBusIndex ||
-            engine.busEffects.Get(busIndex, oldEffect.slot).owner !=
+            engine.busControl.Effects().Get(busIndex, oldEffect.slot).owner !=
                 revision.handle) {
             return VN_BAD_PACK;
         }
@@ -1146,11 +1148,11 @@ VnResult ScreenPackRevision(Engine& engine, const PackLogicRecord& record,
             if (engine.busFaderAfterSlots[busIndex] !=
                     effect.faderPointGuard ||
                 (oldIdentity
-                     ? engine.busEffects.Get(busIndex, effect.slot).owner !=
+                     ? engine.busControl.Effects().Get(busIndex, effect.slot).owner !=
                            revision.handle
-                     : engine.busEffects.Get(busIndex, effect.slot).type !=
+                     : engine.busControl.Effects().Get(busIndex, effect.slot).type !=
                                kEffectTypeNone ||
-                           engine.busEffects.Get(busIndex, effect.slot).owner != 0)) {
+                           engine.busControl.Effects().Get(busIndex, effect.slot).owner != 0)) {
                 return VN_BAD_PACK;
             }
         } else if (effect.faderPointGuard !=
@@ -1925,7 +1927,7 @@ bool PrepareRevisionProspectiveTopology(
     for (const PackBusEntry& removed : revision.removeBuses) {
         const std::uint32_t index = engine.buses.FindIndex(removed.busId);
         if (index == kInvalidBusIndex ||
-            engine.busOwnerCookies[index] != revision.handle) {
+            engine.busControl.Cookies()[index] != revision.handle) {
             return false;
         }
         revision.prospectiveBusIds[index] = {};
@@ -1935,7 +1937,7 @@ bool PrepareRevisionProspectiveTopology(
     for (const PackBusEntry& bus : revision.image.buses) {
         std::uint32_t index = engine.buses.FindIndex(bus.busId);
         if (index != kInvalidBusIndex &&
-            engine.busOwnerCookies[index] != revision.handle) {
+            engine.busControl.Cookies()[index] != revision.handle) {
             return false;
         }
         if (index != kInvalidBusIndex &&
@@ -2027,7 +2029,7 @@ bool PrepareRevisionProspectiveTopology(
             engine.buses.IdAt(index) == bus.busId &&
             engine.buses.GenerationAt(index) ==
                 revision.prospectiveBusGenerations[index] &&
-            engine.busOwnerCookies[index] == revision.handle;
+            engine.busControl.Cookies()[index] == revision.handle;
         const float prospective = retained
             ? engine.busTargets.ReduceWithSlot(
                   index, kBusTargetBusVolume,
@@ -2159,7 +2161,9 @@ void StampRevisionPreparedBusVolumes(
         if (apply == 0) {
             continue;
         }
-        applyPlan[index] = apply;
+        // A solo-path change may already require a mix update on a row
+        // whose authored edit only changes the output gain.
+        applyPlan[index] |= apply;
         outputPlan[index] = outputDb;
         volumePlan[index] = WireBusVolumeDb(engine, index, reduced);
         rampPlan[index] = 0;
@@ -2206,8 +2210,16 @@ bool PrepareRevisionEffectParamSeeds(
     return true;
 }
 
-bool PackRevisionEffectClaimsBlocked(
+CandidateBusAudibility RevisionAudibility(
+    const Engine& engine, const PackPendingRevision& revision) {
+    return {engine, revision.prospectiveBusCount, revision.prospectiveAlive.data(),
+            revision.prospectiveBusGenerations.data(), revision.prospectiveParents.data()};
+}
+
+bool PackRevisionClaimsBlocked(
     const Engine& engine, const PackPendingRevision& revision) noexcept {
+    if (revision.needsPlan && engine.busSoloActiveCount != 0 &&
+        RevisionAudibility(engine, revision).ClaimedChange() != kInvalidBusIndex) return true;
     const auto prospectiveClaimed = [&](const PackBusEffectEntry& effect) {
         const std::uint32_t busIndex = ProspectiveRevisionBusIndex(
             engine, revision, effect.busId);
@@ -2949,7 +2961,23 @@ VnResult ApplyPreparedPackTransaction(
             return VN_DEVICE_ERROR;
         }
     }
+    // Pure removals keep their claims until audio has adopted the new plan.
+    // An in-place replacement transfers the slot to the next generation in this plan.
+    const auto removed = [&](std::uint32_t index) {
+        return index >= revision.prospectiveBusCount || revision.prospectiveAlive[index] == 0;
+    };
     bool settingsReady = true;
+    if (revision.needsPlan) {
+        std::size_t retirements = 0;
+        for (std::uint32_t index = 1; index < engine.buses.BusCount(); ++index) {
+            if (!engine.buses.AliveAt(index) || engine.busControl.Cookies()[index] != revision.handle ||
+                !removed(index)) continue;
+            ++retirements;
+            settingsReady &= engine.busControl.CanRetire(engine.buses.RefAt(index),
+                engine.acceptedBusTopologyRevision + 1);
+        }
+        settingsReady &= engine.busControl.PrepareRetirements(retirements);
+    }
     for (std::uint32_t bus = 0; revision.needsPlan && bus < revision.prospectiveBusCount; ++bus) {
         if ((revision.prospectiveBusVolumeApply[bus] & kApplyBusVolume) != 0)
             settingsReady &= engine.busTargets.PrepareSettings(bus, kBusTargetBusVolume);
@@ -2964,7 +2992,7 @@ VnResult ApplyPreparedPackTransaction(
             effectWrites.push_back({ProspectiveRevisionBusIndex(engine, revision, effect.busId), effect.slot,
                 {effect.effectType, engine.effectBank.ObjectIdentity(reservation.ref), revision.handle}});
         }
-        settingsReady &= engine.busEffects.Prepare(effectWrites);
+        settingsReady &= engine.busControl.PrepareEffects(effectWrites);
     } catch (...) { harken::detail::RecordCurrentLogicAllocFailure(harken::detail::LogicAllocSite::EngineStorage); settingsReady = false; }
     if (!settingsReady) {
         if (commandCount != 0) queueGuard.Cancel();
@@ -3031,23 +3059,20 @@ VnResult ApplyPreparedPackTransaction(
     // These operations touch only preallocated state and cannot refuse.
     CommitVoiceSendMirrorMigrationV1(engine, sendMirrorMigration);
     if (revision.needsPlan) {
+        // Snapshot the old generations before retirement clears their flags.
+        const auto audibility = RevisionAudibility(engine, revision);
+        audibility.Stamp(engine, revision.planIndex);
+        engine.busSoloActiveCount = audibility.SoloCount();
         const std::uint32_t oldBusCount = engine.buses.BusCount();
         for (std::uint32_t index = 1; index < oldBusCount; ++index) {
             if (!engine.buses.AliveAt(index) ||
-                engine.busOwnerCookies[index] != revision.handle) {
+                engine.busControl.Cookies()[index] != revision.handle) {
                 continue;
             }
-            const bool retained =
-                index < revision.prospectiveBusCount &&
-                revision.prospectiveAlive[index] != 0 &&
-                revision.prospectiveBusIds[index] ==
-                    engine.buses.IdAt(index) &&
-                revision.prospectiveBusGenerations[index] ==
-                    engine.buses.GenerationAt(index);
-            if (!retained) {
-                ResetBusLogicSlot(engine, index,
-                                  engine.buses.GenerationAt(index), 0);
-                engine.buses.MarkLogicDead(index);
+            if (removed(index)) {
+                const auto ref = engine.buses.RefAt(index);
+                engine.busControl.Retire(ref, engine.acceptedBusTopologyRevision + 1);
+                ClearRetiredBusPropertiesV1(engine, ref);
             }
         }
         for (std::uint32_t index = 1;
@@ -3075,19 +3100,14 @@ VnResult ApplyPreparedPackTransaction(
                 engine.buses.SetLogicParent(
                     index, revision.prospectiveParents[index]);
             } else {
-                ResetBusLogicSlot(
-                    engine, index,
-                    engine.buses.AliveAt(index)
-                        ? engine.buses.GenerationAt(index)
-                        : 0,
-                    revision.prospectiveBusGenerations[index]);
+                ResetBusLogicSlot(engine, index, engine.buses.GenerationAt(index),
+                                  revision.prospectiveBusGenerations[index]);
                 engine.buses.CommitLogicSlot(
                     index, revision.prospectiveBusIds[index],
                     revision.prospectiveParents[index],
                     revision.prospectiveBusGenerations[index]);
             }
-            engine.busOwnerCookies[index] = revision.handle;
-            engine.busTopologyOwnerIds[index] = 0;
+            engine.busControl.Assign({index, revision.prospectiveBusGenerations[index]}, 0, revision.handle);
             if ((revision.prospectiveBusVolumeApply[index] & kApplyBusVolume) != 0) {
                 const float mixDb =
                     revision.prospectiveBusVolumeDb[index];
@@ -3153,8 +3173,7 @@ VnResult ApplyPreparedPackTransaction(
         if (busIndex == kInvalidBusIndex) {
             continue;
         }
-        engine.busEffects.Set(busIndex, effect.slot, {});
-        engine.SetBusEffectRef(busIndex, effect.slot, EffectInstanceRef{});
+        engine.busControl.PublishEffect(engine.buses.RefAt(busIndex), effect.slot, {}, {});
         engine.effectParamTargets.ClearSlot(
             EffectParamTargetStore::Scope::Bus,
             static_cast<std::uint64_t>(busIndex),
@@ -3169,9 +3188,8 @@ VnResult ApplyPreparedPackTransaction(
             image.busEffects[reservation.imageIndex];
         const std::uint32_t busIndex =
             engine.buses.FindIndex(effect.busId);
-        engine.busEffects.Set(busIndex, effect.slot, {effect.effectType,
-            engine.effectBank.ObjectIdentity(reservation.ref), revision.handle});
-        engine.SetBusEffectRef(busIndex, effect.slot, reservation.ref);
+        engine.busControl.PublishEffect(engine.buses.RefAt(busIndex), effect.slot,
+            {effect.effectType, engine.effectBank.ObjectIdentity(reservation.ref), revision.handle}, reservation.ref);
         engine.effectBank.PublishInstalled(reservation.ref);
         engine.effectParamTargets.CommitPreparedInstalledEffectSeed(
             &revision.effectParamSeedTokens[reservationIndex]);
@@ -3530,7 +3548,7 @@ VnResult PrepareAndApplyInitialPackLogic(
     if (!PrepareRevisionProspectiveTopology(engine, revision)) {
         return VN_BAD_PACK;
     }
-    if (PackRevisionEffectClaimsBlocked(engine, revision)) {
+    if (PackRevisionClaimsBlocked(engine, revision)) {
         engine.commands.NoteBackpressure();
         return VN_BACKPRESSURE;
     }
@@ -3707,35 +3725,24 @@ VnResult PrepareAndApplyInitialPackLogic(
 
 VnResult ReplacePackV2(Engine& engine, VnPackHandle handle,
                        const char* utf8Path) {
-    PackLogicRecord* record = engine.logicPacks.RecordFor(handle);
-    if (record == nullptr) {
-        return VN_STALE_HANDLE; // caller checked; defensive
-    }
-    // One staged revision per pack: the previous one must activate (or
-    // discard) before the next stages — the media class's one-retiring-
-    // generation bound, extended to the revision gap.
-    if (engine.logicPacks.PendingFor(handle) != nullptr) {
-        return VN_IN_USE;
-    }
-    std::uint64_t fileBytes = 0;
-    PackTable::AlignedBuffer bytes = ReadPackFileAligned(utf8Path, &fileBytes);
-    if (bytes == nullptr) {
-        return VN_BAD_PACK;
-    }
+    if (!engine.logicPacks.RecordFor(handle)) return VN_STALE_HANDLE;
+    if (engine.logicPacks.PendingFor(handle)) return VN_IN_USE;
     PackPendingRevision revision;
-    VnResult r = ParsePackV2Image(bytes.get(), fileBytes, &revision.image);
-    if (r != VN_OK) {
-        return r; // a logic-bearing pack never regresses to a v1 container
-    }
-    if (!revision.image.containers.empty()) {
-        return VN_BAD_PACK;
-    }
+    VnResult r = PrepareSinglePackInput(engine, [&] {
+        return ReadLogicPack(utf8Path, revision.bytes, revision.image);
+    });
+    if (r != VN_OK) return r;
+
+    // Never carry a ledger borrow or a topology reservation through file I/O.
+    VariableOperationScope variableOperation(&engine);
+    auto* record = engine.logicPacks.RecordFor(handle);
+    if (!record) return VN_STALE_HANDLE;
+    if (engine.logicPacks.PendingFor(handle)) return VN_IN_USE;
     if (revision.image.packKind != record->packKind) {
         return VN_INVALID_ARG; // the pack kind is identity, never flipped
     }
     revision.handle = handle;
     revision.packKind = record->packKind;
-    revision.bytes = std::move(bytes);
     if (PackFaultHit(PackStagingFault::AfterParse)) {
         return VN_BAD_PACK;
     }
@@ -3864,7 +3871,7 @@ VnResult ReplacePackV2(Engine& engine, VnPackHandle handle,
     if (!PrepareRevisionProspectiveTopology(engine, revision)) {
         return VN_BAD_PACK;
     }
-    if (PackRevisionEffectClaimsBlocked(engine, revision)) {
+    if (PackRevisionClaimsBlocked(engine, revision)) {
         engine.commands.NoteBackpressure();
         return VN_BACKPRESSURE;
     }
@@ -4153,7 +4160,7 @@ void ActivatePendingPackRevisions(Engine& engine) {
                 r = VN_OUT_OF_MEMORY;
             }
         }
-        if (r == VN_OK && PackRevisionEffectClaimsBlocked(engine, revision)) {
+        if (r == VN_OK && PackRevisionClaimsBlocked(engine, revision)) {
             engine.commands.NoteBackpressure();
             deferActivation = true;
         }

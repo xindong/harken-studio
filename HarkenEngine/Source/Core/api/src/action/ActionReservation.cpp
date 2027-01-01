@@ -56,6 +56,10 @@
 #include <utility>
 #include <vector>
 
+bool harken::Engine::DeferredTreeBacking::AddCompletionWidths(const native_backing::Profile& profile) {
+    return !heldRenderScratch && native_backing::AppendCompositeWidths(profile, completionWidths);
+}
+
 namespace harken_api {
 
 bool ReleaseImmediateActionPlayableLease(
@@ -393,7 +397,7 @@ VnResult CountDeferredInstanceRows(const ImmediateActionPlan& plan,
                 const auto width = 2ull * result.profile.instanceRows + 1u;
                 if (width > UINT32_MAX) return VN_OUT_OF_MEMORY;
                 if (!trees) trees = std::make_unique<harken::Engine::DeferredTreeBacking>();
-                if (!backing::AppendCompositeWidths(result.profile, trees->completionWidths)) return VN_OUT_OF_MEMORY;
+                if (!trees->AddCompletionWidths(result.profile)) return VN_OUT_OF_MEMORY;
                 if (!trees->Include(result.profile.preparationTrees, static_cast<std::uint32_t>(width),
                         result.profile.variableControls, result.profile.queueRows, result.profile.conditionalRows,
                         backing::DeferredArmGroups(result.profile), backing::DeferredArmMembers(result.profile)))
@@ -2225,20 +2229,6 @@ bool IsDeferredMusicPlay(const ImmediateActionPlan& plan, const harken::EngineAc
 
 // Music builds its own initial voices. Other steps' tree reservations must
 // neither limit this preparation nor follow the music into later segments.
-struct DeferredMusicSlots {
-    harken::Engine& engine;
-    decltype(engine.actionPlayScratch)::SuspendedPreparedUse suspended;
-    const std::uint32_t width;
-    const harken::ActionFiringHandle owner;
-
-    explicit DeferredMusicSlots(harken::Engine& e) noexcept
-        : engine(e), suspended(e.actionPlayScratch), width(std::exchange(e.borrowedTreeWidth, 0u)),
-          owner(std::exchange(e.preparingDeferredTreeOwner, 0)) {}
-    ~DeferredMusicSlots() {
-        engine.preparingDeferredTreeOwner = owner;
-        engine.borrowedTreeWidth = width;
-    }
-};
 } // namespace
 
 bool ReserveImmediateActionPlaysImpl(void* opaque,
@@ -2339,7 +2329,7 @@ bool ReserveImmediateActionPlaysImpl(void* opaque,
             continue;
         }
         harken::EngineFrontierAttemptToken attemptToken{};
-        std::optional<DeferredMusicSlots> musicSlots;
+        std::optional<harken::Engine::SuspendedDeferredMusicSlots> musicSlots;
         VnResult failure = VN_BACKPRESSURE;
         harken::EngineActionPlayScratch* attempt = nullptr;
         if (preparedCount < engine.actionPlayAttemptTokens.size()) {
@@ -3364,9 +3354,11 @@ bool ProvePrivateInitialVcLaneTransfer(harken::Engine& engine,
             held.cohortRoot, held.originalLaneDemand, held.laneFirstMemberOrdinal,
             held.laneMemberManifests.data(), held.laneMemberCount)) return refuse();
     for (std::uint32_t position = 0; position < held.laneTransferProofs.size(); ++position) {
+#if defined(HARKEN_TEST_CORE_INJECTION)
         if (engine.privateInitialVcLaneTransferHookForTest != nullptr)
             engine.privateInitialVcLaneTransferHookForTest(engine, scratch, position,
                 engine.privateInitialVcLaneTransferContextForTest);
+#endif
         harken::ScheduleGroupSliceInput primary{};
         primary.executeFrame = held.frame;
         primary.decision = held.coordinator;
@@ -3387,9 +3379,11 @@ bool ProvePrivateInitialVcLaneTransfer(harken::Engine& engine,
             engine.timelinePool, engine.timelineArms, engine.decisions,
             held.laneOriginals, held.laneTransferProofs)) return refuse();
     held.laneEntry = entryScope.entry;
+#if defined(HARKEN_TEST_CORE_INJECTION)
     if (engine.privateInitialVcLaneTransferHookForTest != nullptr)
         engine.privateInitialVcLaneTransferHookForTest(engine, scratch, 3,
             engine.privateInitialVcLaneTransferContextForTest);
+#endif
     if (!ValidatePrivateInitialVcLaneTransfer(engine, scratch)) return refuse();
     return true;
 }
@@ -3491,9 +3485,11 @@ bool ProvePrivateInitialVcPageBatchTransfer(harken::Engine& engine,
     if (!engine.timelinePool.ProvePreparedPageBatchTransfer(scratch.queueTransactions,
             held.pageTransferScope, held.pageBatchOriginalEvents, held.pageBatchPlannedBindings,
             &held.pageBatchTransferProof)) return refuse();
+#if defined(HARKEN_TEST_CORE_INJECTION)
     if (engine.privateInitialVcPageBatchHookForTest != nullptr)
         engine.privateInitialVcPageBatchHookForTest(engine, scratch, 2,
             engine.privateInitialVcPageBatchContextForTest);
+#endif
     return ValidatePrivateInitialVcPageBatch(engine, scratch) || refuse();
 }
 

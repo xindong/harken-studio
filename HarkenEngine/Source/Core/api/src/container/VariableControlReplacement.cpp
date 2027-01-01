@@ -66,6 +66,16 @@
 
 namespace harken_api {
 
+void RestorePreparedVariableSide(harken::Engine& engine, harken::EnginePlayableServiceRow& row,
+    harken::VariableControlSide side, harken::DecisionToken attempted, harken::DecisionToken prior,
+    bool& prepared) noexcept {
+    if (!prepared) return;
+    if (!engine.variableControlInstances.CancelPreparedSideAndRestoreCommitted(
+            row.variableControlInstance, side, attempted, prior))
+        engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
+    prepared = false;
+}
+
 VariableRetargetPrepareStatus FatalRetarget(VnRuntimeFaultCategory category) noexcept {
     if (category == VN_RUNTIME_FAULT_CAPACITY) return VariableRetargetPrepareStatus::FatalCapacity;
     if (category == VN_RUNTIME_FAULT_GENERATION_EXHAUSTED)
@@ -331,20 +341,10 @@ VariableRetargetPrepareStatus PrepareVariableControlDiscreteExit(
     std::uint32_t exitingArmCount = 0;
     harken::ArmGroupToken group{};
     bool sidePrepared = false;
-    const auto restorePreparedSide = [&]() noexcept {
-        if (!sidePrepared) return;
-        if (!engine.variableControlInstances.CancelPreparedSideAndRestoreCommitted(
-                row.variableControlInstance,
-                harken::VariableControlSide::Discrete,
-                decision,
-                control.discrete.decision)) {
-engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
-        }
-        sidePrepared = false;
-    };
     const auto rollback = [&]() {
         starts.Cancel();
-        restorePreparedSide();
+        RestorePreparedVariableSide(engine, row, harken::VariableControlSide::Discrete,
+            decision, control.discrete.decision, sidePrepared);
         if (decision.Valid()) {
             (void)engine.decisions.Cancel(decision);
             (void)engine.decisions.ReclaimCancelled(decision);
@@ -810,17 +810,6 @@ VariableRetargetPrepareStatus PrepareVariableControlDiscreteEntry(
     std::array<harken::EnginePlayableMemberReference, harken::kMaxKnownScheduleLeaves> priorReferences{};
     std::array<harken::ProgramView*, harken::kMaxKnownScheduleLeaves> targetPrograms{};
     std::uint32_t targetStorageCount = 0;
-    const auto restorePreparedSide = [&]() noexcept {
-        if (!sidePrepared) return;
-        if (!engine.variableControlInstances.CancelPreparedSideAndRestoreCommitted(
-                row.variableControlInstance,
-                harken::VariableControlSide::Discrete,
-                decision,
-                control.discrete.decision)) {
-engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
-        }
-        sidePrepared = false;
-    };
     const auto cancelIncomingPrepared = [&]() noexcept {
         starts.Cancel();
         if (!CancelPreparedMemberStorage(engine, row.scheduleStorageBase, targetStorageCount,
@@ -867,7 +856,8 @@ engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
             (void)engine.playableInstances.CancelPrepared(
                 &incomingChildPrepared);
         }
-        restorePreparedSide();
+        RestorePreparedVariableSide(engine, row, harken::VariableControlSide::Discrete,
+            decision, control.discrete.decision, sidePrepared);
     };
     std::array<TimelineVoiceInstallResult,
                harken::kMaxKnownScheduleLeaves> installedTargets{};
@@ -2004,17 +1994,6 @@ engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
         transition = {};
     };
     bool sidePrepared = false;
-    const auto restorePreparedSide = [&]() noexcept {
-        if (!sidePrepared) return;
-        if (!engine.variableControlInstances.CancelPreparedSideAndRestoreCommitted(
-                row.variableControlInstance,
-                harken::VariableControlSide::Discrete,
-                decision,
-                supersededDecision)) {
-engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
-        }
-        sidePrepared = false;
-    };
     PreparedTimelineStarts starts(engine);
     if (nativeTargets) starts.AttachNativeSchedule(native);
     const auto rollbackBeforeInstall = [&]() {
@@ -2077,7 +2056,8 @@ engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
         }
         incomingChild = 0;
         incomingLeafCount = 0;
-        restorePreparedSide();
+        RestorePreparedVariableSide(engine, row, harken::VariableControlSide::Discrete,
+            decision, supersededDecision, sidePrepared);
     };
     if (needsTransition && !transition.Valid() &&
         !engine.transitionInstances.Acquire(

@@ -274,6 +274,31 @@ bool ActionFiringTable::SetPreparedProgramFingerprint(
     return true;
 }
 
+ActionTreeBacking::Borrow::Borrow(const ActionTreeBacking* backing) noexcept : backing_(backing) {
+    if (backing_) {
+        next_ = backing_->borrowers_;
+        backing_->borrowers_ = this;
+    }
+}
+
+ActionTreeBacking::Borrow::~Borrow() {
+    if (!backing_) return;
+    auto** link = &backing_->borrowers_;
+    while (*link != this) link = &(*link)->next_;
+    *link = next_;
+    if (retired_ && backing_->borrowers_)
+        backing_->borrowers_->retired_ = std::move(retired_);
+}
+
+void ActionTreeBacking::Retire(std::unique_ptr<ActionTreeBacking>& owner) noexcept {
+    if (owner && owner->borrowers_) {
+        auto* borrower = owner->borrowers_;
+        borrower->retired_ = std::move(owner);
+    } else {
+        owner.reset();
+    }
+}
+
 bool ActionFiringTable::AdoptPreparedPlayableBacking(
     const PreparedActionFiring& prepared, StableStoragePreparation&& backing,
     std::unique_ptr<ActionTreeBacking> trees) noexcept {
@@ -910,7 +935,7 @@ bool ActionFiringTable::TryFinalize(Row& row) noexcept {
     const bool stopping = row.state == SlotState::Stopping;
     row.state = SlotState::TerminalRetained;
     row.playableBacking.Release();
-    row.treeBacking.reset();
+    ActionTreeBacking::Retire(row.treeBacking);
     row.variableResultBacking.reset();
     if (stopping || hasCancellation) {
         row.outcome = ActionFiringOutcome::Cancelled;
@@ -1167,7 +1192,7 @@ bool ActionFiringTable::Recycle(std::uint32_t slot, Row& row) noexcept {
     row.ownedDeferredCount = 0;
     std::vector<ActionFiringStepResult>{}.swap(row.results);
     row.playableBacking.Release();
-    row.treeBacking.reset();
+    ActionTreeBacking::Retire(row.treeBacking);
     row.variableResultBacking.reset();
     if (row.generation == kMaxActionFiringGeneration) {
         row.state = SlotState::Quarantined;
@@ -1381,7 +1406,7 @@ bool ActionFiringTable::MarkTerminal(
     }
     row->state = SlotState::TerminalRetained;
     row->playableBacking.Release();
-    row->treeBacking.reset();
+    ActionTreeBacking::Retire(row->treeBacking);
     row->variableResultBacking.reset();
     row->outcome = outcome;
     row->terminalReason = reason;

@@ -2,6 +2,7 @@
 #include "harken/param/MeterProbe.h"
 
 #include "Engine.h"
+#include "control/ParameterTargets.h"
 #include "SignalPublication.h"
 #include "harken/param/EffectParamLocator.h"
 #include "harken/param/ParamTargetTable.h"
@@ -50,11 +51,9 @@ void DetachProbeAttachment(Engine& engine,
                 attachment.busIndex, attachment.targetGeneration,
                 def.targetId, def.transitionMs);
         } else if (attachment.scopeKind == VN_TARGET_SCOPE_VOICE) {
-            const VnVoiceHandle render =
-                engine.ledger.ToRender(attachment.instanceHandle);
-            if (render != 0 &&
-                static_cast<std::uint32_t>(render >> 32) ==
-                    attachment.targetGeneration) {
+            const auto render = ParameterTargetView(engine).ProbeVoice(
+                attachment.instanceHandle, attachment.targetGeneration);
+            if (render != 0) {
                 engine.params.ClearMeterProbeContribution(
                     render, def.id, def.targetId, def.transitionMs);
             }
@@ -110,68 +109,8 @@ bool MeterProbeSystem::ResolveWithdrawalTarget(
         return false;
     }
     WithdrawalTarget target{};
-    if (attachment.scopeKind == VN_TARGET_SCOPE_BUS) {
-        if (engine.busTargets.ActiveGeneration(attachment.busIndex) !=
-            attachment.targetGeneration) {
-            return false;
-        }
-        target.locator.scope = VariableTargetScope::Bus;
-        target.locator.object = attachment.busIndex;
-        target.locator.objectGeneration = attachment.targetGeneration;
-        target.locator.targetId = definition.targetId;
-        target.revision = engine.busTargets.TargetRevision(
-            attachment.busIndex, attachment.targetGeneration,
-            definition.targetId);
-    } else if (attachment.scopeKind == VN_TARGET_SCOPE_VOICE) {
-        const VnVoiceHandle render =
-            engine.ledger.ToRender(attachment.instanceHandle);
-        if (render == 0 ||
-            static_cast<std::uint32_t>(render >> 32) !=
-                attachment.targetGeneration) {
-            return false;
-        }
-        target.locator.scope = VariableTargetScope::Voice;
-        target.locator.object = render;
-        target.locator.objectGeneration = attachment.targetGeneration;
-        target.locator.targetId = definition.targetId;
-        target.revision =
-            engine.params.TargetRevision(render, definition.targetId);
-    } else {
-        const EffectParamLocator effect =
-            UnpackEffectParamLocator(definition.targetId);
-        const bool voice =
-            attachment.scopeKind == VN_TARGET_SCOPE_VOICE_EFFECT_PARAM;
-        const std::uint64_t object =
-            voice ? engine.ledger.ToRender(attachment.instanceHandle)
-                  : attachment.busIndex;
-        if ((voice &&
-             (object == 0 ||
-              static_cast<std::uint32_t>(object >> 32) !=
-                  attachment.targetGeneration)) ||
-            (!voice &&
-             engine.busTargets.ActiveGeneration(attachment.busIndex) !=
-                 attachment.targetGeneration)) {
-            return false;
-        }
-        target.locator.scope = voice ? VariableTargetScope::VoiceEffect
-                                     : VariableTargetScope::BusEffect;
-        target.locator.object = object;
-        target.locator.objectGeneration = attachment.targetGeneration;
-        target.locator.effectSlot = effect.slot;
-        target.locator.paramIndex = effect.paramIndex;
-        target.locator.effectType = effect.effectType;
-        const EffectParamTargetStore::Scope scope =
-            voice ? EffectParamTargetStore::Scope::Voice
-                  : EffectParamTargetStore::Scope::Bus;
-        if (!engine.effectParamTargets.ExactTargetRevision(
-                scope, object, attachment.targetGeneration, effect.slot,
-                effect.paramIndex, effect.effectType, &target.revision)) {
-            return false;
-        }
-    }
-    if (target.revision == 0) {
+    if (!ParameterTargetView(engine).ResolveProbe(attachment, definition, target.locator, target.revision))
         return false;
-    }
     *out = target;
     return true;
 }
@@ -552,7 +491,7 @@ bool MeterProbeSystem::CaptureAndScheduleWithdrawalChunk(
     if (!engine.timelinePool.ReleaseHeldCurrentSlice(&held)) std::terminate();
     probe.withdrawalPageCommitted = true;
     ReleaseWithdrawalChunkRows(engine, probe);
-    engine.variables.PublishPreparedPlaybackPages(
+    engine.timelineService->PublishRequestedPages(
         reserved.firstFrame > UINT64_MAX - quantum
             ? UINT64_MAX
             : reserved.firstFrame + quantum);
@@ -728,13 +667,13 @@ VnResult MeterProbeSystem::Install(Engine& engine,
         engine.meterDetectors.NoteRefusal();
         return VN_IN_USE;
     }
-    const std::uint32_t busIndex = engine.buses.FindIndex(busId);
-    if (busIndex == kInvalidBusIndex) {
+    const auto bus = ParameterTargetView(engine).FindBus(busId);
+    if (!bus.Valid()) {
         engine.meterDetectors.NoteRefusal();
         return VN_UNKNOWN_ID;
     }
     const VnResult result = engine.meterDetectors.Install(
-        probeStableId, busId, busIndex, engine.buses.GenerationAt(busIndex),
+        probeStableId, busId, bus.index, bus.generation,
         tap, attackMs, releaseMs, engine.meterRing.WriteCursor(),
         installedGeneration);
     if (result == VN_OK) {
@@ -837,26 +776,11 @@ VnResult MeterProbeSystem::Attach(Engine& engine, VnObjectId bindingId,
                                                   : VN_IN_USE;
     }
     std::uint32_t busIndex = 0;
-    if (targetScope == VN_TARGET_SCOPE_BUS ||
-        targetScope == VN_TARGET_SCOPE_BUS_EFFECT_PARAM) {
-        busIndex = engine.buses.FindIndex(targetStableId);
-        if (busIndex == kInvalidBusIndex) {
-            engine.meterDetectors.NoteRefusal();
-            return VN_UNKNOWN_ID;
-        }
-        if (engine.buses.GenerationAt(busIndex) != targetGeneration) {
-            engine.meterDetectors.NoteRefusal();
-            return VN_STALE_HANDLE;
-        }
-        if (targetScope == VN_TARGET_SCOPE_BUS_EFFECT_PARAM &&
-            engine.buses.PreviewEffectOwned({busIndex, targetGeneration})) return VN_IN_USE;
-    } else {
-        const VnVoiceHandle render = engine.ledger.ToRender(targetInstanceHandle);
-        if (render == 0 ||
-            static_cast<std::uint32_t>(render >> 32) != targetGeneration) {
-            engine.meterDetectors.NoteRefusal();
-            return VN_STALE_HANDLE;
-        }
+    const auto checked = ParameterTargetView(engine).CheckProbeAttachment(
+        targetScope, targetStableId, targetInstanceHandle, targetGeneration, busIndex);
+    if (checked != VN_OK) {
+        if (checked != VN_IN_USE) engine.meterDetectors.NoteRefusal();
+        return checked;
     }
     if ((targetScope == VN_TARGET_SCOPE_VOICE &&
          !engine.params.PrepareRetiringTargetStorage()) ||
@@ -1013,11 +937,9 @@ void MeterProbeSystem::Evaluate(Engine& engine) {
                 } else if (attachment.lastHadValue &&
                            attachment.scopeKind ==
                                VN_TARGET_SCOPE_VOICE) {
-                    const VnVoiceHandle render =
-                        engine.ledger.ToRender(attachment.instanceHandle);
-                    if (render != 0 &&
-                        static_cast<std::uint32_t>(render >> 32) ==
-                            attachment.targetGeneration) {
+                    const auto render = ParameterTargetView(engine).ProbeVoice(
+                        attachment.instanceHandle, attachment.targetGeneration);
+                    if (render != 0) {
                         engine.params.ClearMeterProbeContribution(
                             render, def.id, def.targetId,
                             def.transitionMs);
@@ -1337,10 +1259,8 @@ void MeterProbeSystem::NoteBusDestroyed(Engine& engine,
             probe->identity.sourceBusGeneration != busGeneration) {
             continue;
         }
-        const std::uint32_t currentIndex = engine.buses.FindIndex(
-            probe->identity.sourceBusStableId);
-        if (probe->sourceBusIndex == busIndex ||
-            currentIndex == kInvalidBusIndex) {
+        const auto current = ParameterTargetView(engine).FindBus(probe->identity.sourceBusStableId);
+        if (probe->sourceBusIndex == busIndex || !current.Valid()) {
             std::uint64_t logicSequence = 0;
             if (engine.logicCommits.TryIssue(&logicSequence) !=
                 LogicCommitCoordinator::IssueStatus::Issued) {

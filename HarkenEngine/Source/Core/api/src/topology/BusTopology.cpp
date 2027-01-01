@@ -14,6 +14,7 @@
 #include "../control/DiagnosticsSupport.h"
 #include "../control/VoiceControl.h"
 #include "../playback/VoiceInstallPlan.h"
+#include "BusAudibility.h"
 #include "TopologyPlan.h"
 #include "TopologyPublication.h"
 
@@ -209,10 +210,10 @@ VnResult ApplyBusTopology(const VnBusTopologyDesc* topology) {
         }
         return false;
     };
-    harken::BusTopologyOwnerRecord* ownerRecord = nullptr;
-    harken::BusTopologyOwnerRecord* freeOwnerRecord = nullptr;
-    for (std::uint32_t i = 0; i < engine->busTopologyOwners.size(); ++i) {
-        auto& record = engine->busTopologyOwners[i];
+    const harken::BusTopologyOwnerRecord* ownerRecord = nullptr;
+    const harken::BusTopologyOwnerRecord* freeOwnerRecord = nullptr;
+    for (std::uint32_t i = 0; i < engine->busControl.Owners().size(); ++i) {
+        auto& record = engine->busControl.Owners()[i];
         if (record.live && record.ownerId == topology->ownerId) {
             ownerRecord = &record;
             break;
@@ -229,16 +230,16 @@ VnResult ApplyBusTopology(const VnBusTopologyDesc* topology) {
     if (disposition == harken::TopologyOwnerRevisionDispositionV1::Conflict)
         return refuse(VN_REVISION_CONFLICT, kTopologyRefusalRevision);
     if (ownerRecord == nullptr && freeOwnerRecord == nullptr) {
-        const auto next = engine->busTopologyOwners.size();
+        const auto next = engine->busControl.Owners().size();
         if (!engine->PrepareBusOwnerCapacity(next + 1))
             return refuse(VN_BACKPRESSURE, kTopologyRefusalCapacity);
-        freeOwnerRecord = &engine->busTopologyOwners[next];
+        freeOwnerRecord = &engine->busControl.Owners()[next];
     }
     auto* ownerDestination = ownerRecord != nullptr ? ownerRecord : freeOwnerRecord;
-    const auto ownerSlot = static_cast<std::uint32_t>(ownerDestination - engine->busTopologyOwners.data());
+    const auto ownerSlot = static_cast<std::uint32_t>(ownerDestination - engine->busControl.Owners().data());
     if (destinationReserved(ownerSlot)) return refuse(VN_IN_USE, kTopologyRefusalOwnership);
     const auto expectedOwner = *ownerDestination;
-    const auto expectedHolder = engine->previewMasterHolders[ownerSlot];
+    const auto expectedHolder = engine->busControl.Holders()[ownerSlot];
     if (expectedHolder.occupied && (expectedHolder.ownerId != topology->ownerId ||
         expectedHolder.revision != currentRevision)) return refuse(VN_IN_USE, kTopologyRefusalOwnership);
     const bool dropHolder = expectedHolder.occupied && desiredBuses.empty() && desiredSends.empty();
@@ -282,7 +283,7 @@ VnResult ApplyBusTopology(const VnBusTopologyDesc* topology) {
     };
     for (std::uint32_t i = 1; i < oldCount; ++i) {
         if (!engine->buses.AliveAt(i) ||
-            engine->busTopologyOwnerIds[i] != topology->ownerId) {
+            engine->busControl.OwnerIds()[i] != topology->ownerId) {
             continue;
         }
         const auto found = desiredBusById(engine->buses.IdAt(i));
@@ -309,8 +310,8 @@ VnResult ApplyBusTopology(const VnBusTopologyDesc* topology) {
     for (const CanonicalBus& row : desiredBuses) {
         const std::uint32_t liveIndex = engine->buses.FindIndex(row.busId);
         if (liveIndex != harken::kInvalidBusIndex) {
-            if (engine->busOwnerCookies[liveIndex] != 0 ||
-                engine->busTopologyOwnerIds[liveIndex] !=
+            if (engine->busControl.Cookies()[liveIndex] != 0 ||
+                engine->busControl.OwnerIds()[liveIndex] !=
                     topology->ownerId) {
                 return refuse(VN_IN_USE, kTopologyRefusalOwnership,
                               row.busId);
@@ -361,7 +362,7 @@ VnResult ApplyBusTopology(const VnBusTopologyDesc* topology) {
         if (parent >= candidateCount || alive[parent] == 0 ||
             (parent < oldCount &&
              generations[parent] != engine->buses.GenerationAt(parent))) {
-            if (engine->busTopologyOwnerIds[i] != topology->ownerId) {
+            if (engine->busControl.OwnerIds()[i] != topology->ownerId) {
                 return refuse(VN_IN_USE, kTopologyRefusalOwnership,
                               engine->buses.IdAt(i),
                               engine->buses.IdAt(parent));
@@ -484,7 +485,7 @@ VnResult ApplyBusTopology(const VnBusTopologyDesc* topology) {
         if (removedOld[i] == 0) {
             continue;
         }
-        if (engine->busEffects.HasOwner(i))
+        if (engine->busControl.Effects().HasOwner(i))
             return refuse(VN_IN_USE, kTopologyRefusalOwnership, engine->buses.IdAt(i));
     }
     std::vector<std::uint32_t> routeRemovals;
@@ -572,57 +573,13 @@ VnResult ApplyBusTopology(const VnBusTopologyDesc* topology) {
         return refuse(VN_SEND_CYCLE, kTopologyRefusalCycle);
     }
 
-    std::uint32_t newSoloActive = engine->busSoloActiveCount;
-    for (std::uint32_t i = 1; i < oldCount; ++i) {
-        if (removedOld[i] != 0 && engine->busSoloed[i] != 0 &&
-            newSoloActive != 0) {
-            --newSoloActive;
-        }
-    }
-    const auto audibleAfter = [&](std::uint32_t bus) {
-        if (engine->busMuted[bus] != 0) {
-            return false;
-        }
-        if (newSoloActive == 0) {
-            return true;
-        }
-        for (std::uint32_t cursor = bus;;) {
-            if (cursor < oldCount && alive[cursor] != 0 &&
-                engine->busSoloed[cursor] != 0) {
-                return true;
-            }
-            const std::uint32_t parent = parents[cursor];
-            if (parent == cursor) {
-                break;
-            }
-            cursor = parent;
-        }
-        for (std::uint32_t solo = 1; solo < candidateCount; ++solo) {
-            if (alive[solo] == 0 || solo >= oldCount ||
-                engine->busSoloed[solo] == 0) {
-                continue;
-            }
-            for (std::uint32_t cursor = solo; cursor != 0;) {
-                cursor = parents[cursor];
-                if (cursor == bus) {
-                    return true;
-                }
-            }
-        }
-        return false;
-    };
-
-    for (std::uint32_t i = 0; i < candidateCount; ++i) {
-        const bool sameGeneration =
-            i < oldCount && alive[i] != 0 && engine->buses.AliveAt(i) &&
-            generations[i] == engine->buses.GenerationAt(i);
-        if (sameGeneration &&
-            audibleAfter(i) != BusEffectivelyAudible(*engine, i) &&
-            BusVolumeClaimed(*engine, i)) {
-            engine->commands.NoteBackpressure();
-            return refuse(VN_BACKPRESSURE, kTopologyRefusalBackpressure,
-                          engine->buses.IdAt(i));
-        }
+    const CandidateBusAudibility audibility(*engine, candidateCount, alive.data(),
+                                             generations.data(), parents.data());
+    const auto claimed = audibility.ClaimedChange();
+    if (claimed != harken::kInvalidBusIndex) {
+        engine->commands.NoteBackpressure();
+        return refuse(VN_BACKPRESSURE, kTopologyRefusalBackpressure,
+                      engine->buses.IdAt(claimed));
     }
 
     engine->topologyPlans.DrainRetire();
@@ -679,25 +636,8 @@ VnResult ApplyBusTopology(const VnBusTopologyDesc* topology) {
             outputLayouts[i] = engine->config.mixChannelLayout;
             engine->topologyPlans.SetCustomDownmix(planIndex, i, {});
         }
-        if (alive[i] == 0) {
-            continue;
-        }
-        const bool after = audibleAfter(i);
-        const bool before =
-            i < oldCount && engine->buses.AliveAt(i) &&
-                    generations[i] == engine->buses.GenerationAt(i)
-                ? BusEffectivelyAudible(*engine, i)
-                : true;
-        if (after != before) {
-            busVolumeApplyPlan[i] = harken::kApplyBusVolume;
-            busVolumePlan[i] =
-                after
-                    ? engine->busTargets.Reduce(
-                          i, harken::kBusTargetBusVolume)
-                    : kBusMuteFloorDb;
-            busVolumeRampPlan[i] = 0;
-        }
     }
+    audibility.Stamp(*engine, planIndex);
     if (neutralMaster) {
         busVolumeApplyPlan[0] = harken::kApplyBusNeutralProperties |
             harken::kApplyBusVolume | harken::kApplyBusOutputVolume;
@@ -745,16 +685,9 @@ VnResult ApplyBusTopology(const VnBusTopologyDesc* topology) {
         acceptedRevision;
     command.payload.setBusTopologyPlan.batchCommandCount = 1;
 
-    const auto& holderNow = engine->previewMasterHolders[ownerSlot];
     bool snapshotsValid = harken::CanCommitUnpublishedTimelineRoutingV1(*engine, routingCandidate, unpublishedRouting) &&
         engine->meterProbes.CanCommitBusRemovalV1(*engine, preparedMeterRemoval) &&
-        !destinationReserved(ownerSlot) && ownerDestination->live == expectedOwner.live &&
-        ownerDestination->ownerId == expectedOwner.ownerId &&
-        ownerDestination->currentRevision == expectedOwner.currentRevision &&
-        ownerDestination->predecessorRevision == expectedOwner.predecessorRevision &&
-        ownerDestination->digestLow == expectedOwner.digestLow && ownerDestination->digestHigh == expectedOwner.digestHigh &&
-        holderNow.occupied == expectedHolder.occupied && holderNow.ownerId == expectedHolder.ownerId &&
-        holderNow.revision == expectedHolder.revision && holderNow.fingerprint == expectedHolder.fingerprint &&
+        !destinationReserved(ownerSlot) && engine->busControl.MatchesOwner(ownerSlot, expectedOwner, expectedHolder) &&
         (!neutralMaster || (harken::PreviewOwnsSoleMasterV1(*engine, topology->ownerId) &&
             harken::CanResetNeutralBusPropertiesV1(*engine, 0)));
     for (std::uint32_t i = 1; i < oldCount; ++i) {
@@ -778,7 +711,7 @@ VnResult ApplyBusTopology(const VnBusTopologyDesc* topology) {
     std::size_t retirements = 0;
     for (std::uint32_t i = 1; i < oldCount; ++i)
         retirements += removedOld[i] != 0 && newSlot[i] == 0;
-    if (!engine->PrepareBusRetirements(retirements) ||
+    if (!engine->busControl.PrepareRetirements(retirements) ||
         !harken::PrepareTopologyActivity(*engine, engine->topologyPlans.View(planIndex),
             reservation, {&command, 1}, proof)) {
         engine->commands.CancelReservedBatch(&reservation);
@@ -799,15 +732,8 @@ VnResult ApplyBusTopology(const VnBusTopologyDesc* topology) {
     engine->propertyPublisher.ShrinkWorstCase(bindingTargetsBefore - harken::BusPublicationUnionCount(*engine));
     engine->meterProbes.CommitBusRemovalV1(*engine, preparedMeterRemoval);
     for (std::uint32_t i = 1; i < oldCount; ++i) {
-        if (removedOld[i] == 0) {
-            continue;
-        }
-        if (newSlot[i] == 0) {
+        if (removedOld[i] != 0 && newSlot[i] == 0)
             harken::ClearRetiredBusPropertiesV1(*engine, {i, generations[i]});
-        } else {
-            ResetBusLogicSlot(*engine, i, engine->buses.GenerationAt(i), 0);
-            engine->buses.MarkLogicDead(i);
-        }
     }
     for (std::uint32_t i = 1; i < candidateCount; ++i) {
         if (alive[i] == 0) {
@@ -821,11 +747,9 @@ VnResult ApplyBusTopology(const VnBusTopologyDesc* topology) {
         } else {
             engine->buses.SetLogicParent(i, parents[i]);
         }
-        engine->busTopologyOwnerIds[i] =
-            desiredBusById(busIds[i]) != desiredBuses.end() &&
-                    desiredBusById(busIds[i])->busId == busIds[i]
-                ? topology->ownerId
-                : engine->busTopologyOwnerIds[i];
+        const auto desired = desiredBusById(busIds[i]);
+        if (desired != desiredBuses.end() && desired->busId == busIds[i])
+            engine->busControl.Assign({i, generations[i]}, topology->ownerId, 0);
     }
     candidateSends.ClearActions();
     engine->busSends.Swap(candidateSends);
@@ -833,21 +757,18 @@ VnResult ApplyBusTopology(const VnBusTopologyDesc* topology) {
     UpdateSendHighWater(*engine);
     harken::CommitMigratedLogicVoiceMirrorsV1(*engine, migrationTargets.data(), generations.data(),
         alive.data(), candidateCount);
-    engine->busSoloActiveCount = newSoloActive;
+    engine->busSoloActiveCount = audibility.SoloCount();
     if (!routeRemovals.empty()) {
         engine->dynamicRoutes.CommitClearBusSet(
             removedOld.data(), oldCount);
     }
-    auto& committedHolder = engine->previewMasterHolders[ownerSlot];
-    if (dropHolder) committedHolder = {};
-    else if (committedHolder.occupied) committedHolder.revision = topology->revision;
-    harken::BusTopologyOwnerRecord* committedOwner = ownerDestination;
-    committedOwner->live = true;
-    committedOwner->ownerId = topology->ownerId;
-    committedOwner->predecessorRevision = currentRevision;
-    committedOwner->currentRevision = topology->revision;
-    committedOwner->digestLow = digestLow;
-    committedOwner->digestHigh = digestHigh;
+    auto holder = expectedHolder;
+    if (dropHolder) holder = {};
+    else if (holder.occupied) holder.revision = topology->revision;
+    const bool committed = engine->busControl.PublishOwner(ownerSlot, expectedOwner, expectedHolder,
+        {true, topology->ownerId, topology->revision, currentRevision, digestLow, digestHigh}, holder);
+    assert(committed);
+    (void)committed;
     engine->acceptedBusTopologyRevision = acceptedRevision;
     ++engine->topologyPlanCount;
     harken::ClearPairedInstallAckIdentity(*engine, planIndex);
@@ -936,8 +857,8 @@ VnResult CreateBus(VnBusId busId, VnBusId parentId) {
     engine->topologyPlans.OutputLayoutData(planIndex)[newBusIndex] = engine->config.mixChannelLayout;
     engine->topologyPlans.SetCustomDownmix(planIndex, newBusIndex, {});
     if (!publication.Prepare()) return VN_BACKPRESSURE;
+    ResetBusLogicSlot(*engine, newBusIndex, engine->buses.GenerationAt(newBusIndex), generation);
     engine->buses.CommitLogicSlot(newBusIndex, busId, parents[newBusIndex], generation);
-    ResetBusLogicSlot(*engine, newBusIndex, 0, generation);
 
 #if HARKEN_ENGINE_DEV
     {
@@ -973,8 +894,8 @@ VnResult ReparentBus(VnBusId busId, VnBusId newParentId) {
     if (busIndex == 0) {
         return VN_INVALID_ARG; // the master is the fixed root
     }
-    if (engine->busOwnerCookies[busIndex] != 0 ||
-        engine->busTopologyOwnerIds[busIndex] != 0) {
+    if (engine->busControl.Cookies()[busIndex] != 0 ||
+        engine->busControl.OwnerIds()[busIndex] != 0) {
         return VN_IN_USE;
     }
     try {
@@ -1077,8 +998,8 @@ VnResult DestroyBus(VnBusId busId) {
     if (busIndex == 0) {
         return VN_INVALID_ARG; // the master is the fixed root
     }
-    if (engine->busOwnerCookies[busIndex] != 0 ||
-        engine->busTopologyOwnerIds[busIndex] != 0) {
+    if (engine->busControl.Cookies()[busIndex] != 0 ||
+        engine->busControl.OwnerIds()[busIndex] != 0) {
         return VN_IN_USE;
     }
     try {
@@ -1106,8 +1027,8 @@ VnResult DestroyBus(VnBusId busId) {
     }
     for (std::uint32_t i = 1; i < count; ++i) {
         if (dead[i] != 0 &&
-            (engine->busOwnerCookies[i] != 0 ||
-             engine->busTopologyOwnerIds[i] != 0)) {
+            (engine->busControl.Cookies()[i] != 0 ||
+             engine->busControl.OwnerIds()[i] != 0)) {
             return VN_IN_USE;
         }
     }
@@ -1227,8 +1148,8 @@ VnResult DestroyBus(VnBusId busId) {
     std::vector<std::uint8_t> emitted(count);
     std::vector<harken::BusSlotRef> removedRefs;
     removedRefs.reserve(count);
-    const auto sourceCookies = engine->busOwnerCookies;
-    const auto sourceOwners = engine->busTopologyOwnerIds;
+    const auto sourceCookies = engine->busControl.Cookies();
+    const auto sourceOwners = engine->busControl.OwnerIds();
     const auto sourceSends = engine->busSends;
     auto candidateSends = sourceSends;
     candidateSends.EraseIf([&](const auto& edge) {
@@ -1357,7 +1278,7 @@ VnResult DestroyBus(VnBusId busId) {
         return VN_BACKPRESSURE;
     }
     bool valid = engine->acceptedBusTopologyRevision == sourceRevision && engine->buses.BusCount() == count &&
-        engine->busOwnerCookies == sourceCookies && engine->busTopologyOwnerIds == sourceOwners &&
+        engine->busControl.Cookies() == sourceCookies && engine->busControl.OwnerIds() == sourceOwners &&
         engine->busSends == sourceSends && engine->busMuted == sourceMuted &&
         engine->busSoloed == sourceSoloed && engine->busSoloActiveCount == sourceSoloActive &&
         !AnyBusVolumeClaimed(*engine, soloFlips) &&
@@ -1382,7 +1303,7 @@ VnResult DestroyBus(VnBusId busId) {
         return VN_IN_USE;
     }
     harken::CommandQueue::PreparedBatchProof proof;
-    if (!engine->PrepareBusRetirements(removedRefs.size()) ||
+    if (!engine->busControl.PrepareRetirements(removedRefs.size()) ||
         !harken::PrepareTopologyActivity(*engine, engine->topologyPlans.View(planIndex), reservation, commands, proof)) {
         engine->commands.CancelReservedBatch(&reservation);
         abandonPlans();
@@ -1659,7 +1580,7 @@ VnResult ClearVoiceSend(VnVoiceHandle handle, uint32_t sendSlot) {
         return VN_BACKPRESSURE;
     }
     const auto slot = static_cast<std::uint32_t>(render);
-    const auto& current = engine->voiceSendConfig[slot];
+    const auto& current = engine->voiceMirror.Sends(slot);
     const auto* removed = current.Find(sendSlot);
     if (removed == nullptr) return VN_OK;
     const auto incarnation = removed->incarnation;
@@ -1725,8 +1646,8 @@ VnResult SetVoiceSendLevel(VnVoiceHandle handle, uint32_t sendSlot,
         return live;
     }
     const std::uint32_t slot = static_cast<std::uint32_t>(render);
-    const auto* existing = slot < engine->voiceSendConfig.size()
-        ? engine->voiceSendConfig[slot].Find(sendSlot) : nullptr;
+    const auto* existing = slot < engine->voiceMirror.Size()
+        ? engine->voiceMirror.Sends(slot).Find(sendSlot) : nullptr;
     if (existing == nullptr) {
         return VN_INVALID_ARG; // no active send in this slot
     }
@@ -1736,7 +1657,7 @@ VnResult SetVoiceSendLevel(VnVoiceHandle handle, uint32_t sendSlot,
     }
     auto replacement = *existing;
     replacement.levelDb = levelDb;
-    auto candidate = engine->voiceSendConfig[slot].WithSet(replacement);
+    auto candidate = engine->voiceMirror.Sends(slot).WithSet(replacement);
     harken::CommandRecord cmd{};
     cmd.opcode = harken::kOpcodeSetVoiceSendLevel;
     cmd.payload.setVoiceSendLevel.handle = render;
@@ -1745,7 +1666,7 @@ VnResult SetVoiceSendLevel(VnVoiceHandle handle, uint32_t sendSlot,
     cmd.payload.setVoiceSendLevel.rampMs = rampMs;
     cmd.payload.setVoiceSendLevel.incarnation = replacement.incarnation;
     if (!engine->commands.TryPush(cmd)) return VN_BACKPRESSURE;
-    engine->voiceSendConfig[slot] = std::move(candidate);
+    engine->voiceMirror.SetSends(render, candidate);
     return VN_OK;
 }
 

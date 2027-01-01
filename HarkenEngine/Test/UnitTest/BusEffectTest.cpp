@@ -946,7 +946,7 @@ TEST(BusEffect, VariableOwnerBlocksBusReplaceAndClearWithoutMutation) {
         engine->effectParamTargets.LiveRecordCount();
     const harken::EffectInstanceRef instanceBefore =
         engine->BusEffectRefs(busIndex)[0];
-    const VnPackHandle ownerBefore = engine->busEffects.Get(busIndex, 0).owner;
+    const VnPackHandle ownerBefore = engine->busControl.Effects().Get(busIndex, 0).owner;
     const std::uint32_t demandBefore =
         engine->effectParamTargets.DemandCount();
     const std::uint32_t reservedBefore =
@@ -1005,13 +1005,13 @@ TEST(BusEffect, VariableOwnerBlocksBusReplaceAndClearWithoutMutation) {
     EXPECT_EQ(retiringBefore,
               engine->effectParamTargets.RetiringRecordCountForTests());
     EXPECT_EQ(VN_EFFECT_FEEDBACK_DELAY,
-              engine->busEffects.Get(busIndex, 0).type);
+              engine->busControl.Effects().Get(busIndex, 0).type);
     const harken::EffectInstanceRef instanceAfter =
         engine->BusEffectRefs(busIndex)[0];
     EXPECT_EQ(instanceBefore.type, instanceAfter.type);
     EXPECT_EQ(instanceBefore.poolIndex, instanceAfter.poolIndex);
     EXPECT_EQ(instanceBefore.generation, instanceAfter.generation);
-    EXPECT_EQ(ownerBefore, engine->busEffects.Get(busIndex, 0).owner);
+    EXPECT_EQ(ownerBefore, engine->busControl.Effects().Get(busIndex, 0).owner);
     std::uint32_t observedRevision = 0;
     ASSERT_TRUE(engine->effectParamTargets.ExactTargetRevision(
         harken::EffectParamTargetStore::Scope::Bus,
@@ -1294,7 +1294,8 @@ TEST(BusSettings, ColdReconstructionPreservesSettingsAndFirstSound) {
             engine.effectBank.DrainRetire();
             ASSERT_TRUE(engine.effectBank.CommitPrepared(prepared.row.fxSlotEffectRef[0]));
             engine.effectBank.PublishInstalled(prepared.row.fxSlotEffectRef[0]);
-            engine.SetBusEffectRef(index, 0, prepared.row.fxSlotEffectRef[0]);
+        engine.busControl.PublishEffect(engine.buses.RefAt(index), 0,
+            engine.busControl.Effects().Get(index, 0), prepared.row.fxSlotEffectRef[0]);
             *live = prepared.row;
             prepared.row = {};
         } else engine.CancelBusWorkState(prepared.row);

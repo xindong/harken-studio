@@ -272,9 +272,11 @@ void ReapFirings() {
         g_remoteFirings.end());
 }
 
+#if defined(HARKEN_TEST_CORE_INJECTION)
 void (*g_beforeCommandDispatchForTests)(void*) = nullptr;
 void* g_beforeCommandDispatchContextForTests = nullptr;
 std::atomic<void (*)()> g_beforeBusyReplyForTests{nullptr};
+#endif
 
 class Server {
   public:
@@ -732,8 +734,10 @@ class Server {
                             CloseSocket(accepted);
                         else {
                             rejecting = accepted;
+#if defined(HARKEN_TEST_CORE_INJECTION)
                             if (const auto hook = g_beforeBusyReplyForTests.exchange(nullptr, std::memory_order_acq_rel))
                                 hook();
+#endif
                             Writer busy;
                             busy.I32(VN_IN_USE);
                             rejectionBytes =
@@ -1086,8 +1090,10 @@ class Server {
         }
         if (currentEpoch == 0)
             return;
+#if defined(HARKEN_TEST_CORE_INJECTION)
         if (auto hook = std::exchange(g_beforeCommandDispatchForTests, nullptr))
             hook(g_beforeCommandDispatchContextForTests);
+#endif
         const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(2);
         for (std::uint32_t i = 0; i < config.maxCommandsPerUpdate; ++i) {
             if (i != 0 && std::chrono::steady_clock::now() >= deadline)
@@ -1306,6 +1312,7 @@ void Pump() {
     }
 }
 
+#if defined(HARKEN_TEST_CORE_INJECTION)
 void SetBeforeCommandDispatchForTests(void (*hook)(void*), void* context) {
     g_beforeCommandDispatchForTests = hook;
     g_beforeCommandDispatchContextForTests = context;
@@ -1320,10 +1327,13 @@ unsigned PendingCommandsForTests() {
     std::lock_guard<std::mutex> lock(g_server->mutex);
     return static_cast<unsigned>(g_server->inbound.size());
 }
+#endif
 
 void Shutdown(bool engineTerminating) {
+#if defined(HARKEN_TEST_CORE_INJECTION)
     g_beforeCommandDispatchForTests = nullptr;
     g_beforeCommandDispatchContextForTests = nullptr;
+#endif
     if (g_server) {
         g_server->Stop();
         g_server->CloseMonitor();

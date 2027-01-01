@@ -514,9 +514,11 @@ void DetachQueueFollowingChain(harken::EnginePlayableServiceRow& row) noexcept {
     auto* head = row.QueueFiling().queueSuccessorProgramBank;
     if (head == nullptr || head->chain.following == nullptr) return;
     auto* suffix = std::exchange(head->chain.following, nullptr);
-    // The first detached node owns this same decision as its actual Start.
-    row.queueSuccessorDecision = {};
-    row.QueuePayload().queueSuccessorTicket = 0;
+    // Drop only the alias of the first detached Start. A replacement owns its own generation.
+    if (SameCanonicalDecision(row.queueSuccessorDecision, suffix->chain.decision)) {
+        row.queueSuccessorDecision = {};
+        row.QueuePayload().queueSuccessorTicket = 0;
+    }
     auto* tail = suffix;
     while (tail->chain.following != nullptr) tail = tail->chain.following;
     tail->chain.following = row.QueuePayload().queueRetiringChain;
@@ -553,8 +555,15 @@ bool ServiceRetiringQueueChain(harken::Engine& engine, harken::EnginePlayableSer
         // belongs here. Committed decisions are retired by their own bank above.
         const bool followingOwnsDecision = future.following != nullptr &&
             SameCanonicalDecision(future.successorDecision, future.following->chain.decision);
-        if (!followingOwnsDecision && future.successorDecision.Valid() && engine.decisions.IsOpen(future.successorDecision))
-            (void)TransferDecisionRetirement(engine, future.successorDecision, true);
+        bool terminalTransferred = true;
+        if (!followingOwnsDecision && future.successorDecision.Valid() &&
+            (engine.decisions.IsOpen(future.successorDecision) || engine.decisions.IsCancelled(future.successorDecision))) {
+            terminalTransferred = TransferDecisionRetirement(engine, future.successorDecision, true);
+            if (terminalTransferred) {
+                future.successorDecision = {};
+                future.successorTicket = 0;
+            }
+        }
         bank.continuationLane.Collect(observed);
         harken::TimelineArmObservation member{};
         if (engine.timelineArms.Observe(future.arm, &member))
@@ -565,7 +574,8 @@ bool ServiceRetiringQueueChain(harken::Engine& engine, harken::EnginePlayableSer
             (void)TryReleaseOccurrenceAfterFence(engine, future.occurrence, observed);
         harken::ArmGroupSnapshot group{};
         harken::ArmState arm{};
-        const bool finished = !future.original.Valid() && !future.sourceReader.Valid() && !bank.continuationLane.Active() &&
+        const bool finished = terminalTransferred && !future.original.Valid() &&
+            !future.sourceReader.Valid() && !bank.continuationLane.Active() &&
             !engine.decisions.Contains(future.decision) &&
             !engine.armGroups.Capture(future.group, &group) &&
             !engine.timelineArms.State(future.arm, &arm) && future.occurrence.generation == 0 &&

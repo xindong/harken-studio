@@ -2,7 +2,7 @@
 #include "DeviceBackend.h"
 #include "Engine.h"
 #include "Common/TestUtil.h"
-#include "harken/core/AllocGuard.h"
+#include "AudioAllocationReport.h"
 #include "harken/core/TimelineRuntimeInstall.h"
 
 #include <gtest/gtest.h>
@@ -42,9 +42,7 @@ struct DriverResult {
     std::vector<float> samples;
     std::uint32_t digestCount = 0;
     std::uint64_t sinkDigest = 0;
-    bool memguardArmed = false;
-    std::uint64_t allocationHitsBefore = 0;
-    std::uint64_t allocationHitsAfter = 0;
+    harkenhost::AudioAllocationReport allocations{};
     std::vector<std::uint32_t> armTrace;
     std::vector<std::uint64_t> pageTrace;
 };
@@ -157,8 +155,7 @@ DriverResult RunTimeline(TimelineDriverMode mode) {
             engine->timelinePool.PublishCutoffFrame());
     };
     recordTrace();
-    result.memguardArmed = harken::memguard::IsArmed();
-    result.allocationHitsBefore = harken::memguard::HitCount();
+    const harkenhost::AudioAllocationWindow window(engine);
     constexpr std::uint32_t kMaxBlocks = 12;
     constexpr std::uint32_t kChannels = 2;
     if (realtime) {
@@ -198,7 +195,7 @@ DriverResult RunTimeline(TimelineDriverMode mode) {
     result.digest = result.counters.digest;
     result.digestCount = digestSink.count;
     result.sinkDigest = digestSink.hash;
-    result.allocationHitsAfter = harken::memguard::HitCount();
+    result.allocations = window.Finish(result.digestCount != 0);
 
     EXPECT_EQ(ledgerRows, engine->ledger.ConstructedEntryCount());
     EXPECT_EQ(ledgerBytes, engine->ledger.EntryStorageBytes());
@@ -282,10 +279,11 @@ TEST(TimelineConvergence, FixedProductionSequenceRendersTimelineEventsAndAudio) 
 TEST(TimelineConvergence, ProductionTimelinePathAllocatesNothingOnAudioThread) {
     const DriverResult offline = RunTimeline(TimelineDriverMode::Offline);
     EXPECT_GT(offline.digestCount, 0u);
-#ifdef _DEBUG
-    EXPECT_TRUE(offline.memguardArmed);
-#endif
-    EXPECT_EQ(offline.allocationHitsBefore, offline.allocationHitsAfter);
+    if (!offline.allocations.begin.supported) {
+        GTEST_SKIP() << "MSVC Debug CRT alloc/realloc hook unavailable";
+    }
+    EXPECT_TRUE(offline.allocations.Covered());
+    EXPECT_FALSE(offline.allocations.Hit());
 }
 
 TEST(TimelineConvergence, SimulatorOfflineAndRealtimeShareExecutionFacts) {

@@ -12,6 +12,7 @@
 #include "harken/dsp/DownmixSum.h"
 #include "harken/dsp/BiquadDormancy.h"
 #include "harken/render/BuiltinEffects.h"
+#include "harken/render/PreparedEffectParam.h"
 #include "harken/render/EffectChain.h"
 
 #include <algorithm>
@@ -807,10 +808,7 @@ void BusTree::ApplyTopologyPlan(std::uint32_t planIndex,
     }
     if (previousIndex != kInvalidTopologyPlanIndex && previousIndex != planIndex)
         m_plans.Retire(previousIndex);
-    if (acceptedGraphRevision != 0) {
-        m_installedGraphRevision.store(acceptedGraphRevision,
-                                       std::memory_order_release);
-    }
+    AcknowledgeInstalledGraphRevision(acceptedGraphRevision);
 }
 
 void BusTree::ApplySetBusSendLevel(std::uint32_t fromBus, std::uint32_t toBus,
@@ -1702,24 +1700,8 @@ void BusTree::ApplySetBusEffectParam(std::uint32_t busIndex, std::uint32_t slot,
         return; // empty slot: nothing to parameterize
     }
     NoteWorkMutation(bus);
-    if (effectType == VN_EFFECT_THREE_BAND_TONE) {
-        ToneApplyPreparedParam(fx.state, paramIndex, value, coeffs,
-                               tailFrames);
-    } else if (effectType == VN_EFFECT_FEEDBACK_DELAY) {
-        DelayApplyPreparedParam(fx.state, paramIndex, value,
-                                transitionFrames);
-    } else if (effectType == VN_EFFECT_GAIN) {
-        GainApplyPreparedParam(fx.state, coeffs.b0, transitionFrames);
-    } else if (effectType == VN_EFFECT_LIMITER) {
-        LimiterRequestPreparedParam(fx.state, paramIndex, coeffs.b0,
-                                    transitionFrames);
-    } else if (effectType == VN_EFFECT_COMPRESSOR) {
-        // Compressor vectors require their dedicated nine-float transport.
-        // A generic command is incomplete and therefore fails closed.
-        return;
-    } else if (fx.setParam != nullptr) {
-        fx.setParam(fx.state, paramIndex, value);
-    }
+    ApplyPreparedEffectParam(fx, effectType, paramIndex, value, coeffs,
+                             tailFrames, transitionFrames, [] {});
 }
 
 void BusTree::ApplySetBusCompressorParameters(
@@ -1744,9 +1726,7 @@ void BusTree::ApplySetBusCompressorParameters(
         return;
     }
     NoteWorkMutation(bus);
-    CompressorRequestPreparedParameters(
-        static_cast<CompressorState*>(fx.state), prepared,
-        transitionFrames);
+    ApplyPreparedEffectParam(fx, prepared, transitionFrames);
 }
 
 void BusTree::ApplySetBusEffectBypass(std::uint32_t busIndex, std::uint32_t slot,

@@ -42,7 +42,87 @@ using namespace harken_api;
 
 namespace harken {
 
+void TimelineServiceCoordinator::InvalidatePublication() noexcept {
+    ++publicationRevision_;
+    pass_ = {};
+    if (engine_.callbackDispatchDepth != 0) needsService_ = true;
+    if (auto* worker = detail::TimelineWorkerFor(engine_)) worker->InvalidateOffer();
+}
+
+void TimelineServiceCoordinator::ResetPublication() noexcept {
+    InvalidatePublication();
+    requestedThrough_ = 0;
+    needsService_ = true;
+    if (auto* worker = detail::TimelineWorkerFor(engine_)) worker->ResetPublication();
+}
+
+void TimelineServiceCoordinator::RequestPublication(std::uint64_t through) noexcept {
+    requestedThrough_ = std::max(requestedThrough_, through);
+}
+
+void TimelineServiceCoordinator::PublishRequestedPages(std::uint64_t through) noexcept {
+    RequestPublication(through);
+    if (requestedThrough_ == 0 || needsService_) return;
+    if (requestedThrough_ <= engine_.timelinePool.PublishCutoffFrame()) {
+        requestedThrough_ = 0;
+        return;
+    }
+    if (!pass_.epoch) {
+        // A standalone variable flush has no playback pass to extend. It can
+        // only proceed independently while there are no playback owners.
+        if (engine_.playableInstances.LiveCount() || engine_.actionDeferredRecords.LiveCount() ||
+            engine_.activeImmediateEntryAttemptCount || engine_.authoredStopRootPrefixCount ||
+            engine_.timelineProgramSets[0] || engine_.timelineProgramSets[1] ||
+            engine_.runtimeTransportResetActive || engine_.timelineStartScratch.retryCleanup.active) return;
+        pass_ = {engine_.timelinePool.Epoch(), engine_.timelinePool.WindowStartFrame(),
+                 engine_.mixer.BlocksRendered()};
+    }
+    PublishPrefix();
+}
+
+bool TimelineServiceCoordinator::PublicationCurrent() const noexcept {
+    const auto& pool = engine_.timelinePool;
+    return !needsService_ && pool.Valid() &&
+        pass_.epoch == pool.Epoch() && pass_.window == pool.WindowStartFrame();
+}
+
+void TimelineServiceCoordinator::PublishOffer(std::uint64_t through) noexcept {
+    if (!PublicationCurrent()) return;
+    engine_.timelinePlanner.PublishThrough(through);
+    if (engine_.timelinePool.PublishCutoffFrame() >= requestedThrough_) requestedThrough_ = 0;
+}
+
+void TimelineServiceCoordinator::PublishPrefix() noexcept {
+    if (!PublicationCurrent()) return;
+    const auto& pool = engine_.timelinePool;
+    auto desired = pass_.desired;
+    if (!engine_.runtimeRecreateRequired && requestedThrough_ > std::max(desired, pool.PublishCutoffFrame())) {
+        const auto request = std::min(requestedThrough_, pool.WindowEndFrame());
+        // The normal service pass already checks installation and group readiness.
+        // Only the extra pages need the independent fixed-read guard.
+        const auto extension = MusicPublicationCutoff(engine_, pass_.observed, request);
+        desired = std::max(desired, engine_.variables.LimitPlaybackPublication(extension));
+    }
+    auto blocker = pass_.blocker;
+    Engine::PlayableServiceWorkIdentity pendingAggregate{};
+    RuntimeDueTime<RuntimeFrameClock> pendingPass{};
+    if (engine_.scheduleAggregateDue.Peek(&pendingAggregate, &pendingPass))
+        blocker = std::min(blocker, pendingPass.value);
+    if (!engine_.runtimeTransportResetActive && engine_.timelinePlanner.HasDeferredMaintenance())
+        blocker = std::min(blocker, engine_.timelinePlanner.DeferredBlockerBefore(desired));
+    desired = LimitMusicStartPublication(engine_, desired);
+    if (blocker != UINT64_MAX)
+        desired = std::min(desired, blocker - blocker % pool.QuantumFrames());
+    auto* worker = detail::TimelineWorkerFor(engine_);
+    const auto block = pool.QuantumFrames();
+    const auto frame = pass_.observed > UINT64_MAX / block ? UINT64_MAX : pass_.observed * block;
+    PublishOffer(worker ? worker->Offer(desired, frame) : desired);
+}
+
 void TimelineServiceCoordinator::Service() {
+    InvalidatePublication();
+    needsService_ = true;
+    const auto revision = publicationRevision_;
     // Background retries are independent of the API request that pumps them.
     harken::detail::LogicAllocCallScope backgroundAllocation;
     const auto exitObservation = engine_.mixer.BlocksRendered();
@@ -79,6 +159,8 @@ void TimelineServiceCoordinator::Service() {
         return;
     }
 
+    const auto epoch = engine_.timelinePool.Epoch();
+    const auto window = engine_.timelinePool.WindowStartFrame();
     std::uint64_t blockingFrame = UINT64_MAX;
     std::uint64_t requiredPublicationFrame = 0;
     if (engine_.authoredStopRootPrefixCount != 0)
@@ -103,7 +185,10 @@ void TimelineServiceCoordinator::Service() {
     }
     if (engine_.activeImmediateEntryAttemptCount != 0 || engine_.timelinePool.HasImmediateLaneGroups())
         ServiceImmediateLaneReceipts(engine_, observedAudioSequence);
-    if (!engine_.deferPendingImmediateEntriesForTest &&
+    if (
+#if defined(HARKEN_TEST_CORE_INJECTION)
+        !engine_.deferPendingImmediateEntriesForTest &&
+#endif
         engine_.playableServiceWork.Any(harken::RuntimeActivitySet::Ready))
         ServicePendingImmediateEntries(engine_, &requiredPublicationFrame, &blockingFrame);
     if (engine_.timelineStartScratch.retryCleanup.active) return;
@@ -158,19 +243,10 @@ void TimelineServiceCoordinator::Service() {
         return MusicPublicationCutoff(engine_, observedAudioSequence, desiredCutoff);
     };
     const auto publish = [&](std::uint64_t desiredCutoff) {
-        harken::Engine::PlayableServiceWorkIdentity pendingAggregate{};
-        harken::RuntimeDueTime<harken::RuntimeFrameClock> pendingPass{};
-        if (engine_.scheduleAggregateDue.Peek(&pendingAggregate, &pendingPass))
-            blockingFrame = std::min(blockingFrame, pendingPass.value);
-        desiredCutoff = LimitMusicStartPublication(engine_, desiredCutoff);
-        const std::uint64_t safeCutoff =
-            blockingFrame == UINT64_MAX
-                ? desiredCutoff
-                : std::min(desiredCutoff,
-                           blockingFrame -
-                               blockingFrame % engine_.timelinePool.QuantumFrames());
-        engine_.timelinePlanner.PublishThrough(
-            worker ? worker->Offer(safeCutoff, observedAudioFrame) : safeCutoff);
+        if (revision != publicationRevision_ || engine_.callbackDispatchDepth != 0) return;
+        pass_ = {epoch, window, observedAudioSequence, blockingFrame, desiredCutoff};
+        needsService_ = false;
+        PublishPrefix();
         if (engine_.immediateEntryAfterPublishHookForTest != nullptr)
             engine_.immediateEntryAfterPublishHookForTest(
                 engine_, engine_.immediateEntryAfterPublishContextForTest);
@@ -701,11 +777,6 @@ void TimelineServiceCoordinator::Service() {
     }
     if (!engine_.runtimeTransportResetActive && !checkedCompletions) refreshOpeningPlays();
     desiredCutoff = IncludeCommittedMusicStart(engine_, desiredCutoff);
-    const std::uint64_t rollingBlocker =
-        engine_.runtimeTransportResetActive
-            ? UINT64_MAX
-            : engine_.timelinePlanner.DeferredBlockerBefore(desiredCutoff);
-    blockingFrame = std::min(blockingFrame, rollingBlocker);
     for (const std::unique_ptr<harken::EngineTimelineProgramSet>& set :
          engine_.timelineProgramSets) {
         if (set == nullptr) {

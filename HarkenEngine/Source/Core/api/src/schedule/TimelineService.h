@@ -23,6 +23,8 @@
 #include "harken/render/OriginalSourceSubmission.h"
 
 namespace harken {
+namespace detail { class ActionTimelineWorker; }
+
 class TimelineServiceCoordinator {
 public:
     using AfterFreshPrepareHook = void (*)(void*);
@@ -30,6 +32,10 @@ public:
     explicit TimelineServiceCoordinator(Engine& engine) : engine_(engine) {}
 
     void Service();
+    void InvalidatePublication() noexcept;
+    void ResetPublication() noexcept;
+    void RequestPublication(std::uint64_t through) noexcept;
+    void PublishRequestedPages(std::uint64_t through = 0) noexcept;
     void SetAfterFreshPrepareHookForTests(AfterFreshPrepareHook hook,
                                           void* context) {
         afterFreshPrepareHook_.store(hook, std::memory_order_release);
@@ -46,7 +52,24 @@ public:
     }
 
 private:
+    friend class detail::ActionTimelineWorker;
+    bool PublicationCurrent() const noexcept;
+    void PublishPrefix() noexcept;
+    void PublishOffer(std::uint64_t through) noexcept;
+
     Engine& engine_;
+    // A request survives a blocked pass. Only the control operation that
+    // collected the owners' blockers can extend its checked prefix.
+    struct PublicationPass {
+        TransportEpoch epoch = 0;
+        std::uint64_t window = 0;
+        std::uint64_t observed = 0;
+        std::uint64_t blocker = UINT64_MAX;
+        std::uint64_t desired = 0;
+    } pass_;
+    std::uint64_t publicationRevision_ = 0;
+    std::uint64_t requestedThrough_ = 0;
+    bool needsService_ = false;
     std::atomic<AfterFreshPrepareHook> afterFreshPrepareHook_{nullptr};
     std::atomic<void*> afterFreshPrepareHookContext_{nullptr};
     std::uint64_t budgetQuantumStamp_ = UINT64_MAX;

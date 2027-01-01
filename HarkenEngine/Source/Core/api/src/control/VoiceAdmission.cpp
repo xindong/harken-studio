@@ -251,7 +251,7 @@ void DrainStreamParkMailboxes(harken::Engine& engine) {
 // pressure waiting. Written at every start, including a return; an active
 // remaining-loop count never replaces the authored count. Logic thread only.
 void RecordPlayFacts(harken::Engine& engine, VnVoiceHandle renderHandle,
-                     VnSoundId originPlayable, VnSoundId leaf, bool isStream,
+                     VnSoundId originPlayable, VnSoundId leaf, bool isStream, bool hasEffects,
                      const harken::PCMView& view,
                      const harken::StreamManager::StreamFacts& streamFacts,
                      std::uint32_t busIndex, std::uint64_t loopStart,
@@ -304,9 +304,7 @@ void RecordPlayFacts(harken::Engine& engine, VnVoiceHandle renderHandle,
         facts.sourceSampleRate = view.sampleRate;
         facts.sourceFrameCount = view.frames;
     }
-    facts.SetElapsedPolicy(engine.config, isStream, facts.sourceFrameCount, false, false,
-        std::any_of(engine.effectSlotTypes[renderSlot].begin(), engine.effectSlotTypes[renderSlot].end(),
-            [](auto type) { return type != harken::kEffectTypeNone; }));
+    facts.SetElapsedPolicy(engine.config, isStream, facts.sourceFrameCount, false, false, hasEffects);
     if (facts.AllowsElapsedPark() &&
         engine.params.ResolvedValue(renderHandle, harken::kTargetVoiceVolume) < engine.config.parkThresholdDb &&
         engine.HasVirtualCapacity() && engine.voices.ParkElapsed(renderHandle, true)) {
@@ -710,14 +708,6 @@ PendingStartOutcome StartDeferredVoice(
             engine.effectParamTargets.ClearObject(harken::EffectParamTargetStore::Scope::Voice,
                 render, static_cast<std::uint32_t>(render >> 32));
             CancelPendingEffectSeeds(engine, rec);
-            const auto slot = static_cast<std::uint32_t>(render);
-            if (slot < engine.effectSlotTypes.size()) {
-                engine.effectSlotTypes[slot].fill(harken::kEffectTypeNone);
-                engine.voiceEffectInstanceRefs[slot].fill(harken::EffectInstanceRef{});
-            }
-            if (slot < engine.effectSlotConfig.size())
-                engine.effectSlotConfig[slot].fill(harken::Engine::VoiceEffectSlotConfig{});
-            ResetVoiceSendMirror(engine, slot);
             const bool cancelled = engine.voices.CancelPreparedVoice(render);
             assert(cancelled);
             (void)cancelled;
@@ -844,18 +834,6 @@ PendingStartOutcome StartDeferredVoice(
                                   rec.source.posZ, engine.emitters.Context(startEmitter).spatialEmitter);
     engine.spatial.RestoreVoiceSource(render, rec.source);
     const std::uint32_t renderSlot = static_cast<std::uint32_t>(render);
-    if (renderSlot < engine.effectSlotTypes.size()) {
-        engine.effectSlotTypes[renderSlot].fill(harken::kEffectTypeNone);
-        engine.voiceEffectInstanceRefs[renderSlot].fill(
-            harken::EffectInstanceRef{});
-    }
-    if (renderSlot < engine.effectSlotConfig.size()) {
-        engine.effectSlotConfig[renderSlot].fill(
-            harken::Engine::VoiceEffectSlotConfig{});
-    }
-    // Release any prior voice's send mirror on this reused slot before the
-    // staged sends repopulate it below.
-    ResetVoiceSendMirror(engine, renderSlot);
     // Replay staged per-voice state through the same paths the live setters
     // use, so a deferred voice ends up identical to one set after a normal
     // start.
@@ -981,9 +959,6 @@ PendingStartOutcome StartDeferredVoice(
         cmd.payload.setVoiceEffectBypass.slot = slot;
         cmd.payload.setVoiceEffectBypass.bypass = 1u;
         (void)commands.Push(cmd);
-        if (renderSlot < engine.effectSlotConfig.size()) {
-            engine.effectSlotConfig[renderSlot][slot].bypass = true;
-        }
     }
     for (std::uint32_t slot = 0; slot < rec.effects.size(); ++slot) {
         harken::PendingStartRecord::StagedEffect& staged =
@@ -1000,16 +975,6 @@ PendingStartOutcome StartDeferredVoice(
         cmd.payload.setVoiceEffect.poolIndex = staged.poolIndex;
         cmd.payload.setVoiceEffect.poolGeneration = staged.poolGeneration;
         (void)commands.Push(cmd);
-        if (renderSlot < engine.effectSlotTypes.size()) {
-            engine.effectSlotTypes[renderSlot][slot] = staged.type;
-            engine.voiceEffectInstanceRefs[renderSlot][slot] = {
-                staged.type, staged.poolIndex, staged.poolGeneration};
-        }
-        // Mirror the installed config so a later park captures it (the command
-        // path above bypasses the live setters' mirroring).
-        if (renderSlot < engine.effectSlotConfig.size()) {
-            engine.effectSlotConfig[renderSlot][slot].params = staged.params;
-        }
         // Seed the effect-parameter binding store from the applied values, like
         // the live install path — a deferred-start install must not leave the
         // store without a base for a parameter a binding may later drive.
@@ -1056,6 +1021,8 @@ PendingStartOutcome StartDeferredVoice(
     engine.params.CommitStagedVoiceBindings(render);
     variableCut.Commit();
     engine.ledger.StartPending(ledgerSlot, render);
+    engine.voiceMirror.PublishStart(render, rec.effects, rec.effectBypass, rec.voiceSends);
+    harken::UpdateSendHighWater(engine);
     engine.voiceManager.ReleaseClaim(rec.publicHandle);
     if (rec.heldStreamRef) engine.streams.ReleasePendingRef(rec.streamFileIndex);
     if (rec.heldStreamReservation) --engine.pendingStreamReservations;
@@ -1063,13 +1030,14 @@ PendingStartOutcome StartDeferredVoice(
         rec.view.useCount->fetch_sub(1, std::memory_order_release);
     if (renderSlot < engine.voiceOriginPlayable.size()) engine.voiceOriginPlayable[renderSlot] = rec.originPlayable;
     RecordPlayFacts(engine, render, rec.originPlayable, rec.soundId,
-                    rec.isStream, rec.view, rec.streamFacts, rec.busIndex, rec.loopStartFrame,
+                    rec.isStream, engine.voiceMirror.HasEffects(renderSlot),
+                    rec.view, rec.streamFacts, rec.busIndex, rec.loopStartFrame,
                     rec.loopEndFrame, rec.loopCount, rec.baseVolumeDb, rec.ratio,
                     rec.resampleProfile, rec.priority, rec.recipeBindingStorage,
                     rec.recipeBindingCount, rec.hasTonePreset ? &rec.tonePreset : nullptr,
                     rec.outputBusVolumeDb);
     for (std::uint32_t slot = 0; slot < rec.effects.size(); ++slot)
-        if (rec.effects[slot].set) engine.effectBank.PublishInstalled(engine.voiceEffectInstanceRefs[renderSlot][slot]);
+        if (rec.effects[slot].set) engine.effectBank.PublishInstalled(engine.voiceMirror.Effects(renderSlot).refs[slot]);
     commands.Publish();
     variableCut.ReleaseCalendar();
     preparationGuard.armed = false;
@@ -2051,14 +2019,6 @@ VnResult PlayImpl(const VnPlayDesc* desc, VnVoiceHandle* outHandle,
             engine->effectParamTargets.ClearObject(
                 harken::EffectParamTargetStore::Scope::Voice, *render,
                 static_cast<std::uint32_t>(*render >> 32));
-            const auto index = static_cast<std::uint32_t>(*render);
-            if (index < engine->effectSlotTypes.size()) {
-                engine->effectSlotTypes[index].fill(harken::kEffectTypeNone);
-                engine->voiceEffectInstanceRefs[index].fill(harken::EffectInstanceRef{});
-            }
-            if (index < engine->effectSlotConfig.size())
-                engine->effectSlotConfig[index].fill(harken::Engine::VoiceEffectSlotConfig{});
-            ResetVoiceSendMirror(*engine, index);
             const bool cancelled = engine->voices.CancelPreparedVoice(*render);
             assert(cancelled);
             (void)cancelled;
@@ -2185,18 +2145,7 @@ VnResult PlayImpl(const VnPlayDesc* desc, VnVoiceHandle* outHandle,
         engine->spatial.SetVoiceDistanceScale(
             renderHandle, voiceRecipe->spatial.distanceScale);
     }
-    // Reset this render slot's effect-type mirror: reusing a slot must not
-    // inherit the previous voice's installed effect types (param validation).
     const std::uint32_t slotIndex = static_cast<std::uint32_t>(renderHandle);
-    if (slotIndex < engine->effectSlotTypes.size()) {
-        engine->effectSlotTypes[slotIndex].fill(harken::kEffectTypeNone);
-        engine->voiceEffectInstanceRefs[slotIndex].fill(
-            harken::EffectInstanceRef{});
-    }
-    if (slotIndex < engine->effectSlotConfig.size()) {
-        engine->effectSlotConfig[slotIndex].fill(
-            harken::Engine::VoiceEffectSlotConfig{});
-    }
     for (std::uint32_t slot = 0; slot < recipeEffects.size(); ++slot) {
         if (recipeBypass[slot]) {
             harken::CommandRecord bypass{};
@@ -2205,9 +2154,6 @@ VnResult PlayImpl(const VnPlayDesc* desc, VnVoiceHandle* outHandle,
             bypass.payload.setVoiceEffectBypass.slot = slot;
             bypass.payload.setVoiceEffectBypass.bypass = 1u;
             (void)writer.Push(bypass);
-            if (slotIndex < engine->effectSlotConfig.size()) {
-                engine->effectSlotConfig[slotIndex][slot].bypass = true;
-            }
         }
         const harken::PendingStartRecord::StagedEffect& staged =
             recipeEffects[slot];
@@ -2223,14 +2169,6 @@ VnResult PlayImpl(const VnPlayDesc* desc, VnVoiceHandle* outHandle,
         install.payload.setVoiceEffect.poolGeneration =
             staged.poolGeneration;
         (void)writer.Push(install);
-        if (slotIndex < engine->effectSlotTypes.size()) {
-            engine->effectSlotTypes[slotIndex][slot] = staged.type;
-            engine->voiceEffectInstanceRefs[slotIndex][slot] = {
-                staged.type, staged.poolIndex, staged.poolGeneration};
-        }
-        if (slotIndex < engine->effectSlotConfig.size()) {
-            engine->effectSlotConfig[slotIndex][slot].params = staged.params;
-        }
         engine->effectParamTargets.CommitPreparedInstalledEffectSeed(
             &recipeSeedTokens[slot]);
     }
@@ -2242,9 +2180,6 @@ VnResult PlayImpl(const VnPlayDesc* desc, VnVoiceHandle* outHandle,
         if (!recipePrimed) return writer.Overflowed() ? VN_INVALID_CONFIG : VN_INVALID_ARG;
         recipeBindingGuard.armed = false;
     }
-    // Release any prior voice's send mirror on this reused render slot: a fresh
-    // voice starts with no sends (matching the render context's fresh state).
-    ResetVoiceSendMirror(*engine, slotIndex);
     // Instantiate the activated attachments and publish their resolved
     // initial values into this same admitted batch (headroom verified
     // above): the voice's first block renders with bound initial values.
@@ -2268,9 +2203,11 @@ VnResult PlayImpl(const VnPlayDesc* desc, VnVoiceHandle* outHandle,
         return VN_INVALID_CONFIG;
     std::array<harken::EffectPoolBank::PreparedCommitProof, harken::kMaxFxSlotsPerVoice> recipeProofs;
     for (std::uint32_t slot = 0; slot < recipeEffects.size(); ++slot) {
-        if (!recipeEffects[slot].set) continue;
-        if (!engine->effectBank.ProvePreparedCommit(engine->voiceEffectInstanceRefs[slotIndex][slot],
-                recipeEffects[slot].identity, &recipeProofs[slot])) return VN_DEVICE_ERROR;
+        const auto& effect = recipeEffects[slot];
+        if (!effect.set) continue;
+        const harken::EffectInstanceRef ref{effect.type, effect.poolIndex, effect.poolGeneration};
+        if (!engine->effectBank.ProvePreparedCommit(ref, effect.identity, &recipeProofs[slot]))
+            return VN_DEVICE_ERROR;
     }
     if (!AdmitCommandBatch(*engine, writer.Count())) {
         engine->commands.NoteBackpressure();
@@ -2284,16 +2221,18 @@ VnResult PlayImpl(const VnPlayDesc* desc, VnVoiceHandle* outHandle,
     variableCut.Commit();
     for (auto& proof : recipeProofs) if (proof.Valid()) std::move(proof).Consume();
     engine->ledger.BindRender(ledgerSlot, renderHandle, priority);
+    engine->voiceMirror.PublishStart(renderHandle, recipeEffects, recipeBypass, {});
     if (slotIndex < engine->voiceOriginPlayable.size())
         engine->voiceOriginPlayable[slotIndex] = originPlayable;
     RecordPlayFacts(*engine, renderHandle, originPlayable, playableId,
-                    isStream, view, streamFacts, busIndex, loopStart, loopEnd, loopCount,
+                    isStream, engine->voiceMirror.HasEffects(slotIndex),
+                    view, streamFacts, busIndex, loopStart, loopEnd, loopCount,
                     desc->volumeDb, ratio, resampleProfile, priority,
                     recipeBindingStorage,
                     recipeBindingCount, hasRecipeTonePreset ? &recipeTonePreset : nullptr);
     for (std::uint32_t slot = 0; slot < recipeEffects.size(); ++slot)
         if (recipeEffects[slot].set)
-            engine->effectBank.PublishInstalled(engine->voiceEffectInstanceRefs[slotIndex][slot]);
+            engine->effectBank.PublishInstalled(engine->voiceMirror.Effects(slotIndex).refs[slot]);
     writer.Publish();
     variableCut.ReleaseCalendar();
     directPreparationGuard.armed = false;

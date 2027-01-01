@@ -658,8 +658,11 @@ bool ValidateTimelineEffectMirror(const harken::Engine& engine,
     const harken::CommandRecord& header) noexcept {
     const auto render = header.payload.play.handle;
     const auto row = static_cast<std::uint32_t>(render);
-    if (render == 0 || row >= engine.effectSlotTypes.size() ||
-        row >= engine.voiceEffectInstanceRefs.size() || row >= engine.effectSlotConfig.size()) return false;
+    if (render == 0 || row >= engine.voiceMirror.Size() ||
+        row >= engine.timelineVoiceInstallIdentities.size()) return false;
+    const auto& identity = engine.timelineVoiceInstallIdentities[row];
+    const auto arm = (static_cast<std::uint64_t>(identity.startArm.generation) << 32) | identity.startArm.slot;
+    if (identity.renderHandle != render || arm != header.payload.play.batch.armToken) return false;
     const auto validSlot = [&](std::uint32_t slot) { return slot < engine.config.fxSlotsPerVoice; };
     for (std::uint32_t index = 1; index < header.payload.play.batch.batchCommandCount; ++index) {
         harken::CommandRecord command{};
@@ -711,15 +714,8 @@ bool ValidateTimelineEffectMirror(const harken::Engine& engine,
 void BuildTimelineEffectMirror(const harken::Engine& engine,
     const harken::CommandQueue::PreparedBatchProof& proof, std::uint32_t offset,
     const harken::CommandRecord& header,
-    std::array<std::uint32_t, harken::kMaxFxSlotsPerVoice>& types,
-    std::array<harken::EffectInstanceRef, harken::kMaxFxSlotsPerVoice>& refs,
-    std::array<harken::Engine::VoiceEffectSlotConfig, harken::kMaxFxSlotsPerVoice>& config) noexcept {
+    harken::VoiceControlMirror::Chain& chain) noexcept {
     const auto render = header.payload.play.handle;
-    // This non-owning accepted-config mirror changes only at final publication,
-    // including empty InitialSource children and reused render slots.
-    types.fill(harken::kEffectTypeNone);
-    refs = {};
-    config = {};
     for (std::uint32_t index = 1; index < header.payload.play.batch.batchCommandCount; ++index) {
         harken::CommandRecord command{};
         const bool read = engine.commands.ReadPreparedAt(proof, offset + index, &command);
@@ -728,32 +724,27 @@ void BuildTimelineEffectMirror(const harken::Engine& engine,
         switch (command.opcode) {
         case harken::kOpcodeSetVoiceEffect: {
             const auto& effect = command.payload.setVoiceEffect;
-            types[effect.slot] = effect.effectType;
-            refs[effect.slot] = {effect.effectType, effect.poolIndex, effect.poolGeneration};
-            std::copy_n(effect.initialParams, harken::kMaxEffectParamCount, config[effect.slot].params.begin());
+            chain.refs[effect.slot] = {effect.effectType, effect.poolIndex, effect.poolGeneration};
+            std::copy_n(effect.initialParams, harken::kMaxEffectParamCount, chain.config[effect.slot].params.begin());
             break;
         }
         case harken::kOpcodeSetVoiceEffectBypass: {
             const auto& effect = command.payload.setVoiceEffectBypass;
             if (effect.handle == render && effect.action == harken::kEffectActionBypass)
-                config[effect.slot].bypass = effect.bypass != 0;
+                chain.config[effect.slot].bypass = effect.bypass != 0;
             break;
         }
         case harken::kOpcodeClearVoiceEffect: {
             const auto& effect = command.payload.clearVoiceEffect;
-            if (effect.handle == render) {
-                types[effect.slot] = harken::kEffectTypeNone;
-                refs[effect.slot] = {};
-                config[effect.slot].params.fill(0.0f);
-            }
+            if (effect.handle == render) chain.Clear(effect.slot);
             break;
         }
         case harken::kOpcodeSetVoiceEffectParam: {
             if (command.flags == harken::kCommandFlagPreparedCompressor) break;
             const auto& effect = command.payload.setVoiceEffectParam;
-            if (effect.handle == render && types[effect.slot] == effect.effectType &&
+            if (effect.handle == render && chain.refs[effect.slot].type == effect.effectType &&
                 effect.effectType != VN_EFFECT_COMPRESSOR)
-                config[effect.slot].params[effect.paramIndex] = effect.value;
+                chain.config[effect.slot].params[effect.paramIndex] = effect.value;
             break;
         }
         default: break;
@@ -771,18 +762,17 @@ void CancelVoiceEffectSeeds(void* context) noexcept {
 bool PrepareTimelineEffectSeeds(harken::Engine& engine,
     const harken::CommandQueue::PreparedBatchProof& proof, std::uint32_t offset,
     const harken::CommandRecord& header) {
-    std::array<std::uint32_t, harken::kMaxFxSlotsPerVoice> types{};
-    std::array<harken::EffectInstanceRef, harken::kMaxFxSlotsPerVoice> refs{};
-    std::array<harken::Engine::VoiceEffectSlotConfig, harken::kMaxFxSlotsPerVoice> config{};
-    BuildTimelineEffectMirror(engine, proof, offset, header, types, refs, config);
+    harken::VoiceControlMirror::Chain chain;
+    BuildTimelineEffectMirror(engine, proof, offset, header, chain);
     const auto render = header.payload.play.handle;
     for (std::uint32_t slot = 0; slot < engine.config.fxSlotsPerVoice; ++slot) {
-        if (types[slot] == harken::kEffectTypeNone) continue;
+        const auto type = chain.refs[slot].type;
+        if (type == harken::kEffectTypeNone) continue;
         engine.preparedVoiceEffectSeeds.emplace_back();
         if (!engine.effectParamTargets.PrepareInstalledEffectSeed(
                 harken::EffectParamTargetStore::Scope::Voice, render,
-                static_cast<std::uint32_t>(render >> 32), slot, types[slot],
-                config[slot].params.data(), harken::EffectParamCount(types[slot]),
+                static_cast<std::uint32_t>(render >> 32), slot, type,
+                chain.config[slot].params.data(), harken::EffectParamCount(type),
                 &engine.preparedVoiceEffectSeeds.back())) return false;
     }
     return true;
@@ -793,10 +783,13 @@ void PublishTimelineEffectMirror(harken::Engine& engine,
     const harken::CommandRecord& header) noexcept {
     const auto render = header.payload.play.handle;
     const auto row = static_cast<std::uint32_t>(render);
-    BuildTimelineEffectMirror(engine, proof, offset, header,
-        engine.effectSlotTypes[row], engine.voiceEffectInstanceRefs[row], engine.effectSlotConfig[row]);
+    harken::VoiceControlMirror::Chain chain;
+    BuildTimelineEffectMirror(engine, proof, offset, header, chain);
+    const auto& identity = engine.timelineVoiceInstallIdentities[row];
+    engine.voiceMirror.PublishStart(render, chain, identity.voiceSends);
+    harken::UpdateSendHighWater(engine);
     for (std::uint32_t slot = 0; slot < engine.config.fxSlotsPerVoice; ++slot)
-        if (engine.effectSlotTypes[row][slot] == harken::kEffectTypeNone)
+        if (chain.refs[slot].type == harken::kEffectTypeNone)
             engine.effectParamTargets.ClearSlot(harken::EffectParamTargetStore::Scope::Voice,
                 render, static_cast<std::uint32_t>(render >> 32), slot);
 }
@@ -910,15 +903,17 @@ void PublishVoiceCommandBatch(harken::Engine& engine,
         const harken::EffectInstanceRef ref{
             effect.effectType, effect.poolIndex, effect.poolGeneration};
         if (offset >= timelineEnd) {
-            const auto renderSlot = static_cast<std::uint32_t>(effect.handle);
-            engine.effectSlotTypes[renderSlot][effect.slot] = effect.effectType;
-            engine.voiceEffectInstanceRefs[renderSlot][effect.slot] = ref;
+            harken::VoiceControlMirror::Params values{};
+            std::copy_n(effect.initialParams, values.size(), values.begin());
+            engine.voiceMirror.Install(effect.handle, effect.slot, ref, values);
         }
         engine.effectBank.PublishInstalled(ref);
     }
+#if defined(HARKEN_TEST_CORE_INJECTION)
     if (engine.voiceCommandBatchPublishHookForTest != nullptr)
         engine.voiceCommandBatchPublishHookForTest(engine,
             engine.voiceCommandBatchPublishHookContextForTest);
+#endif
     (void)engine.commands.ConsumePreparedBatch(std::move(proof));
 }
 

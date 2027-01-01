@@ -113,6 +113,22 @@ public:
             PrepareStorage(count_ + 1u);
     }
 
+    bool PrepareNextOwner(std::uint64_t generation, FrontierOwnerKind kind) noexcept {
+        return NextContextSlot(kind) < DomainCapacity(kind) && PrepareNextOwner(generation);
+    }
+
+    bool Registered(const void* context) const noexcept {
+        // Cancelled entries still belong to this generation. A later retry
+        // must not treat their contexts as unregistered factory outputs.
+        for (std::uint32_t i = 0; i < count_; ++i)
+            if (entries_[i].context == context) return true;
+        return false;
+    }
+
+    bool CancellationPending() const noexcept {
+        return phase_ == Phase::CancelPending && unresolved_ != 0;
+    }
+
     bool Add(std::uint64_t generation, FrontierOwnerRef identity, void* context,
              FrontierOwnerCommitPhase commitPhase,
              FrontierOwnerCancelPhase cancelPhase,

@@ -18,4 +18,4 @@ target_include_directories(harken_program_registration
         ${HARKEN_DEVELOPMENT_PRIVATE_INCLUDES}
         ${HARKEN_CORE_DIR}/dsp/include
 )
-target_link_libraries(harken_program_registration PUBLIC harken_core)
+target_link_libraries(harken_program_registration PUBLIC harken_core_test)

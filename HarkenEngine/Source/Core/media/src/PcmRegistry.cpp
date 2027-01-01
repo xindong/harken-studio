@@ -566,7 +566,8 @@ VnResult PCMRegistry::PrepareVorbisSamples(VnSoundId soundId, VorbisCodec& codec
     const std::uint64_t* verifiedChecksum) {
     if (!out || out->IsPrepared()) return VN_INVALID_ARG;
     VorbisPrepareResult result;
-    auto source = VorbisResident::Prepare(codec, std::move(bytes), budget, result, packFormat, verifiedChecksum);
+    auto source = VorbisResident::Prepare(codec, std::move(bytes), budget, result, packFormat,
+                                          verifiedChecksum, preparation_);
     if (!source) return result == VorbisPrepareResult::OutOfMemory ? VN_PACK_RESIDENT_CAPACITY :
         result == VorbisPrepareResult::Unsupported && !packFormat ? VN_CAPABILITY_UNAVAILABLE : VN_BAD_PACK;
     auto entry = std::make_shared<Entry>();

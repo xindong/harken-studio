@@ -1075,7 +1075,6 @@ TimelineVoiceInstallResult InstallTimelineVoiceStart(
             (void)engine.originalSourceSubmissions.DisposeUnpublishedVoice(arm);
         else if (!engine.voices.CancelPreparedVoice(render))
             (void)engine.voices.AbortClaimedVoice(render);
-        ResetFreeVoiceSendMirror(engine, static_cast<std::uint32_t>(render));
         const bool queueReturned = engine.ReturnOriginalQueueSourcePreparationAfterPhysicalRelease(arm);
         const bool singleReturned = engine.ReturnOriginalSingleSourcePreparationAfterPhysicalRelease(arm);
         const bool pendingReturned = engine.ReturnPendingVariableLeafSourceAfterPhysicalRelease(arm);
@@ -1823,7 +1822,6 @@ bool CancelPreparedTimelineVoiceStart(
               engine.voices.AbortClaimedVoice(prepared->renderHandle) ||
               !engine.voices.IsAlive(prepared->renderHandle);
         if (disposed) {
-            ResetFreeVoiceSendMirror(engine, static_cast<std::uint32_t>(prepared->renderHandle));
             prepared->voiceOwnershipHeld = false;
         } else {
             ok = false;
@@ -2112,7 +2110,6 @@ bool RollbackCommittedTimelineVoiceStart(
         if (!disposed) {
             return false;
         }
-        ResetFreeVoiceSendMirror(engine, static_cast<std::uint32_t>(prepared->renderHandle));
         prepared->voiceOwnershipHeld = false;
     }
     if (prepared->ledgerOwnershipHeld) {

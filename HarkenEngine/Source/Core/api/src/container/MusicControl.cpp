@@ -81,6 +81,8 @@ VnResult ChangePause(harken::Engine& engine, VnActionFiringHandle firing,
     for (auto* tree : trees) {
         if (tree->controlState != (pause ? VN_MUSIC_ACTION_PLAYING : VN_MUSIC_ACTION_PAUSED) ||
             tree->plan.paused == pause || tree->transport.Frozen() == pause) return VN_IN_USE;
+        // Resume rebases every unacknowledged draw to the new mix clock.
+        if (!pause && tree->startDeferred) return VN_IN_USE;
         clocks.push_back(&tree->transport);
     }
     if (at > INT64_MAX) return VN_BACKPRESSURE;
@@ -147,6 +149,10 @@ VnResult SeekAll(harken::Engine& engine, harken::MusicSeekAction& action, bool& 
     for (auto& root : action.roots) {
         auto old = root.old.lock();
         if (!old || !old->activated || old->failed || old->cancelled) return VN_STALE_HANDLE;
+        if (old->startDeferred) {
+            waiting = true;
+            return VN_OK;
+        }
         auto* row = engine.ResolvePlayableService(old->service);
         if (!row) return VN_STALE_HANDLE;
         rows.push_back(row);
@@ -209,6 +215,8 @@ VnResult SeekAll(harken::Engine& engine, harken::MusicSeekAction& action, bool& 
         auto& state = *rows[i]->scheduleAggregate->musicTree;
         auto& old = *state.tree;
         old.cancelled = true;
+        old.claim.reset();
+        old.takeovers.clear();
         old.replacedAt = old.plan.paused ? 0 : at;
         if (!old.replacedAt) old.selectionsReserved = false;
         music_log::End(session, old, at, music_log::Cause::Seek);

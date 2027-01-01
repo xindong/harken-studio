@@ -44,6 +44,15 @@
 #if !defined(HARKEN_RT_QUALIFICATION)
 namespace harken::detail {
 struct ScheduledTransactionPoolCancelTestAccess {
+    static void ForceConsumeWrap(ScheduledTransactionPool& pool) {
+        pool.consumeTick_ = UINT64_MAX;
+    }
+    static std::uint64_t CachedPass(const ScheduledTransactionPool& pool, std::uint32_t slot) {
+        return pool.transactions_[slot].cacheTick;
+    }
+    static bool CacheCold(const ScheduledTransactionPool& pool, std::uint32_t slot) {
+        return CachedPass(pool, slot) == 0 && !pool.transactions_[slot].cacheValid;
+    }
     static void SetNativeEventCommitPageLimit(ScheduledTransactionPool& pool, std::size_t pages) {
         pool.nativeEventRows_.SetCommitPageLimitForTests(pages);
     }
@@ -6974,6 +6983,68 @@ TEST(ScheduledTransactionPool, PublishedPageIsNotRewritten) {
     EXPECT_EQ(pool.Page(0)->committedTransactionCount, committed);
     EXPECT_EQ(ConsumeDigest(pool, 0, kEpoch, h), before);
 }
+
+#if !defined(HARKEN_RT_QUALIFICATION)
+TEST(ScheduledTransactionPool, ConsumeWrapKeepsColdRowsAndClearsOtherPages) {
+    using Access = harken::detail::ScheduledTransactionPoolCancelTestAccess;
+    Harness h;
+    ScheduledTransactionPool pool;
+    ASSERT_TRUE(pool.Reset(MakeConfig(), 0, kEpoch));
+    ASSERT_EQ(ReserveFrames(pool, h, 1, {10, 11}).status, ReserveStatus::Committed);
+    ASSERT_EQ(ReserveFrames(pool, h, 2, {110}).status, ReserveStatus::Committed);
+    std::array<ConsumedEvent, 2> rows{};
+    auto consume = [&](unsigned page) {
+        return pool.ConsumePage(page, kEpoch, h.instances, h.occurrences, rows.data(), rows.size());
+    };
+    ASSERT_EQ(1u, consume(1));
+    const auto other = rows[0].txnSlot;
+    ASSERT_EQ(1u, Access::CachedPass(pool, other));
+    Access::ForceConsumeWrap(pool);
+    ASSERT_EQ(2u, consume(0));
+    EXPECT_EQ(10u, rows[0].executeFrame);
+    EXPECT_EQ(11u, rows[1].executeFrame);
+    const auto slot = rows[0].txnSlot;
+    EXPECT_NE(slot, other);
+    EXPECT_EQ(slot, rows[1].txnSlot);
+    EXPECT_EQ(1u, Access::CachedPass(pool, slot));
+    EXPECT_TRUE(Access::CacheCold(pool, other));
+
+    pool.Publish(200, &h.instances, &h.occurrences);
+    ASSERT_EQ(2u, pool.Advance());
+    ASSERT_EQ(ReserveFrames(pool, h, 1, {220}).status, ReserveStatus::Committed);
+    EXPECT_TRUE(Access::CacheCold(pool, slot));
+    ASSERT_EQ(1u, consume(1));
+    EXPECT_EQ(slot, rows[0].txnSlot);
+    EXPECT_EQ(220u, rows[0].executeFrame);
+    ASSERT_EQ(1u, consume(0));
+    ASSERT_TRUE(pool.ResetForEpoch(0, kEpoch + 1));
+    EXPECT_TRUE(Access::CacheCold(pool, slot));
+    EXPECT_TRUE(Access::CacheCold(pool, other));
+}
+
+TEST(ScheduledTransactionPool, ConsumeWrapRechecksAnOldFirstPassWithoutRewritingFrozenRows) {
+    using Access = harken::detail::ScheduledTransactionPoolCancelTestAccess;
+    Harness h;
+    ScheduledTransactionPool pool;
+    ASSERT_TRUE(pool.Reset(MakeConfig(), 0, kEpoch));
+    ASSERT_EQ(ReserveFrames(pool, h, 1, {10, 110}).status, ReserveStatus::Committed);
+    pool.Publish(200, &h.instances, &h.occurrences);
+    ConsumedEvent row{};
+    ASSERT_EQ(1u, pool.ConsumePage(0, kEpoch, h.instances, h.occurrences, &row, 1));
+    const auto slot = row.txnSlot;
+    ASSERT_EQ(1u, Access::CachedPass(pool, slot));
+    ASSERT_TRUE(row.frozenTxnValid);
+
+    // Skipping zero alone would reuse the first page's positive verdict.
+    ASSERT_NE(0u, h.instances.BumpScheduleEpoch(h.owner));
+    Access::ForceConsumeWrap(pool);
+    EXPECT_EQ(0u, pool.ConsumePage(1, kEpoch, h.instances, h.occurrences, &row, 1));
+    ASSERT_EQ(1u, pool.ConsumePageRt(1, &row, 1));
+    EXPECT_EQ(110u, row.executeFrame);
+    EXPECT_EQ(slot, row.txnSlot);
+    EXPECT_TRUE(row.frozenTxnValid);
+}
+#endif
 
 // A transport-epoch mismatch fails every transaction in one check: consuming with
 // a different current epoch skips the whole page.

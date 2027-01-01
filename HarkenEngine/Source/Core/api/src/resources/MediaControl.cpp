@@ -9,6 +9,7 @@
 #include "../Engine.h"
 #include "../HarkenApiInternal.h"
 #include "../MonitorSeam.h"
+#include "../SignalPublication.h"
 #include "../control/Audibility.h"
 #include "../control/DiagnosticsSupport.h"
 #include "../control/VoiceAdmission.h"
@@ -27,6 +28,7 @@
 
 #include <array>
 #include <atomic>
+#include <cassert>
 #include <cstddef>
 #include <cstring>
 #include <filesystem>
@@ -39,6 +41,117 @@
 #include <vector>
 
 using namespace harken_api;
+
+namespace harken {
+
+WorldInstallResult InstallContainerWorldV1(
+    Engine& engine, const ContainerWorldInstallViewV1& install,
+    CurrentWorldTraceOwnerV1 traceOwner) noexcept {
+    VariableOperationScope variableOperation(
+        traceOwner == CurrentWorldTraceOwnerV1::Internal ? &engine : nullptr);
+    harken::monitor::IdentityMutationScope identityMutation;
+    try {
+        const bool valid = ValidateCurrentWorldV1(install) == WorldInstallStatus::Ok;
+        if (valid && (!engine.params.PrepareVariableStorage(install.variableCount) ||
+                      !engine.PrepareQueueSelectionStorage(install))) {
+            throw harken::detail::LogicPreparationFailure{};
+        }
+        const bool signalOnly = valid && engine.variables.SignalOnlyWorld(install);
+        const auto attemptInstall = [&](bool admitted) {
+            // Validation, idempotence and refusal must not reserve a topology command.
+            if (!valid || (!admitted && !signalOnly) || engine.variables.SemanticIdenticalWorld(install))
+                return engine.variables.InstallWithReplacementAdmission(install, admitted);
+
+            WorldInstallResult failed{};
+            failed.priorGeneration = engine.variables.CurrentWorldGeneration();
+            failed.status = WorldInstallStatus::GenerationExhausted;
+            if (failed.priorGeneration == UINT64_MAX && !signalOnly) return failed;
+            const auto generation = failed.priorGeneration + (signalOnly ? 0 : 1);
+            PreparedSignalPublication signals;
+            failed.status = PrepareWorldSignals(engine, install, generation, nullptr, signals);
+            if (failed.status != WorldInstallStatus::Ok) return failed;
+            PrivateSignalTopology topology(engine);
+            if (!topology.Prepare(signals)) {
+                failed.status = WorldInstallStatus::Backpressure;
+                return failed;
+            }
+
+            // The bank is the final fallible step. No drain or callback may run
+            // between accepting it and publishing the matching signal topology.
+            auto installed = engine.variables.InstallWithReplacementAdmission(install, true);
+            if (installed.status == WorldInstallStatus::Ok && !installed.idempotent) {
+                assert(installed.resultGeneration == generation);
+                CommitSignals(engine, signals);
+                topology.Commit();
+            }
+            return installed;
+        };
+
+        const bool hasConsumers = HasCurrentWorldPlayableConsumers(engine);
+        auto result = attemptInstall(!hasConsumers);
+        const bool drainConsumers = hasConsumers && !signalOnly && result.status == WorldInstallStatus::Backpressure;
+        bool stillDraining = false;
+        if (drainConsumers) {
+            AdvanceCurrentWorldReplacementDrain(engine);
+            (void)CancelActionDeferredForWorldReplacement(engine, result.priorGeneration);
+            stillDraining = HasCurrentWorldPlayableConsumers(engine);
+            if (!stillDraining) result = attemptInstall(true);
+        }
+
+        const bool replaced = result.status == WorldInstallStatus::Ok &&
+            result.resultGeneration != result.priorGeneration;
+        if (replaced) {
+            (void)CancelActionDeferredForWorldReplacement(engine, result.priorGeneration);
+            engine.queueCheckpoints.ClearWorld(result.priorGeneration);
+        }
+        // Idempotent and signal-only calls leave a prior closure intact. The
+        // variable bank independently fences slices that have not retired yet.
+        if (drainConsumers || replaced) {
+            engine.currentWorldReplacementAdmissionClosed = stillDraining;
+            engine.variables.SetEngineAdmissionClosed(stillDraining);
+        }
+        if (replaced) {
+            ObserveMonitorCurrentWorld(result.resultGeneration);
+            ReclaimRetiredSelectionMemory(engine);
+            engine.variables.ProjectCurrentWorld(engine.params, engine.emitters, engine.bindings, engine.busTargets);
+        }
+        engine.statefulCallSeen = true;
+        if (engine.trace == nullptr || !harken::tracing::Active(engine.trace.get())) {
+            engine.traceOriginWorldProbeOnly =
+                engine.traceOriginWorldProbeOnly &&
+                result.status == WorldInstallStatus::Ok;
+        }
+        if (traceOwner == CurrentWorldTraceOwnerV1::Internal &&
+            engine.trace != nullptr && harken::tracing::Active(engine.trace.get())) {
+            const std::uint32_t encoding =
+                result.status == WorldInstallStatus::Ok ? 0u : 1u;
+            harken::tracing::RecordCurrentWorldInstall(engine.trace.get(), install, result, encoding);
+        }
+        return result;
+    } catch (...) { harken::detail::RecordCurrentLogicAllocFailure(harken::detail::LogicAllocSite::VariableValueStorage);
+        WorldInstallResult result{};
+        result.status = WorldInstallStatus::Capacity;
+        result.priorGeneration = engine.variables.CurrentWorldGeneration();
+        if (traceOwner == CurrentWorldTraceOwnerV1::Internal &&
+            engine.trace != nullptr && harken::tracing::Active(engine.trace.get())) {
+            harken::tracing::RecordCurrentWorldInstall(engine.trace.get(), install, result, 1);
+        }
+        return result;
+    }
+}
+
+WorldInstallResult InstallContainerWorldV1(
+    const ContainerWorldInstallViewV1& install) noexcept {
+    Engine* engine = detail::ActiveEngine();
+    if (engine == nullptr) {
+        WorldInstallResult result{};
+        result.status = WorldInstallStatus::Backpressure;
+        return result;
+    }
+    return InstallContainerWorldV1(*engine, install);
+}
+
+} // namespace harken
 
 namespace harken_api::MediaControl {
 
@@ -443,10 +556,8 @@ static VnResult LoadPackObserved(const VnPackDesc* desc,
         TraceStateful(engine, harken::kTraceCallLoadPack).MarkUnreplayable();
         return VN_INVALID_ARG;
     }
-    harken::VariableOperationScope variableOperation(engine);
+    harken::CanonicalSetScope scope(*engine);
     if (desc != nullptr && desc->structSize == sizeof(VnPackLoadDesc)) {
-        // Provider acquire/release may reenter the API while engine state is borrowed.
-        harken::CanonicalSetScope scope(*engine);
         const auto* load = reinterpret_cast<const VnPackLoadDesc*>(desc);
         harken::TraceCallScribe trace =
             TraceStateful(engine, harken::kTraceCallLoadPack);
@@ -464,15 +575,10 @@ static VnResult LoadPackObserved(const VnPackDesc* desc,
         std::uint64_t contentRevision = 0;
         const std::vector<harken::PackDependencyEdge>* incomingEdges = nullptr;
         if (result == VN_OK && handle != 0) {
-            if (const auto* published = engine->packComposition.Published()) {
-                for (const auto& owner : published->owners) {
-                    if (owner.handle == handle) {
-                        packStableId = owner.packStableId;
-                        contentRevision = owner.contentRevision;
-                        incomingEdges = &owner.dependencyEdges;
-                        break;
-                    }
-                }
+            if (const auto* owner = harken::FindPublishedOwner(engine->packComposition.Published(), handle)) {
+                packStableId = owner->packStableId;
+                contentRevision = owner->contentRevision;
+                incomingEdges = &owner->dependencyEdges;
             }
         }
         JournalCanonicalPackVintage2(
@@ -481,29 +587,22 @@ static VnResult LoadPackObserved(const VnPackDesc* desc,
             handle, true);
         return result;
     }
-    TraceStateful(engine, harken::kTraceCallLoadPack).PackDesc(desc);
+    auto trace = TraceStateful(engine, harken::kTraceCallLoadPack);
+    trace.PackDesc(desc);
+    if (desc == nullptr || desc->structSize != sizeof(VnPackDesc) || desc->utf8Path == nullptr)
+        return VN_INVALID_ARG;
+    VnResult result = VN_DEVICE_ERROR;
     try {
-        if (desc == nullptr || desc->structSize != sizeof(VnPackDesc) ||
-            desc->utf8Path == nullptr) {
-            return VN_INVALID_ARG;
-        }
-        std::uint32_t packFormatVersion = 0;
-        std::uint32_t packHeaderBytes = 0;
-        if (!harken::PeekPackHeader(desc->utf8Path, &packFormatVersion,
-                                    &packHeaderBytes) ||
-            !harken::SupportedPackFormatVersion(packFormatVersion)) {
-            return VN_BAD_PACK;
-        }
-        if (packHeaderBytes == harken::kPackBytes<HkPackFileHeader>) {
-            return harken::LoadPackV2(*engine, desc->utf8Path, outHandle);
-        }
-        if (packHeaderBytes != harken::kPackBytes<HkPackMediaFileHeader>) {
-            return VN_BAD_PACK;
-        }
-        return engine->packs.Load(desc->utf8Path, engine->registry, outHandle);
-    } catch (...) { harken::detail::RecordCurrentLogicAllocFailure(harken::detail::LogicAllocSite::EngineStorage);
-        return VN_DEVICE_ERROR;
+        result = harken::LoadPackFile(*engine, desc->utf8Path, outHandle);
+    } catch (...) {
+        harken::detail::RecordCurrentLogicAllocFailure(harken::detail::LogicAllocSite::EngineStorage);
     }
+    if (engine->trace != nullptr && harken::tracing::Active(engine->trace.get())) {
+        const auto reported = harken::detail::NormalizeApiResult(result);
+        trace.U32(harken::kTraceCompactPackLoadFeature).U32(harken::kTraceCompactPackLoadVintage)
+            .U32(static_cast<std::uint32_t>(reported)).U64(reported == VN_OK ? *outHandle : 0);
+    }
+    return result;
 
     } catch (...) { harken::detail::RecordCurrentLogicAllocFailure(harken::detail::LogicAllocSite::EngineStorage);
         return VN_DEVICE_ERROR;
@@ -521,8 +620,10 @@ static VnResult UnloadPackWithFlags(VnPackHandle handle,
         return VN_NOT_INITIALIZED;
     }
     harken::VariableOperationScope variableOperation(engine);
+    // A published set can coexist with independent compatibility handles.
     const auto* published = engine->packComposition.Published();
-    if (published != nullptr && published->setActivated) {
+    const auto* owner = harken::FindPublishedOwner(published, handle);
+    if (owner && published->setActivated) {
         const auto revision = published->ledger.setRevision;
         const auto result = harken::UnloadCanonicalPack(*engine, handle, flags);
         auto trace = TraceStateful(engine, harken::kTraceCallUnloadPackV2);
@@ -543,20 +644,9 @@ static VnResult UnloadPackWithFlags(VnPackHandle handle,
          * foreign references or loaded consumers remain; content packs unwind
          * symmetrically. Compact media providers share the consumer gate
          * before their synchronous media-only unload. */
-        if (engine->packComposition.Authority() ==
-                harken::PackAuthorityMode::Pack &&
-            engine->packComposition.Published() != nullptr) {
-            std::uint64_t packStableId = 0;
-            std::uint64_t contentRevision = 0;
-            if (const auto* published = engine->packComposition.Published()) {
-                for (const auto& owner : published->owners) {
-                    if (owner.handle == handle) {
-                        packStableId = owner.packStableId;
-                        contentRevision = owner.contentRevision;
-                        break;
-                    }
-                }
-            }
+        if (owner) {
+            const auto packStableId = owner->packStableId;
+            const auto contentRevision = owner->contentRevision;
             const VnResult result =
                 harken::UnloadCanonicalPack(*engine, handle, flags);
             JournalCanonicalPackVintage2(unloadTrace, *engine, packStableId,
@@ -696,14 +786,12 @@ VnResult ReplacePack(VnPackHandle handle, const VnPackDesc* desc) {
     if (engine->callbackFatalSticky) {
         return VN_NOT_INITIALIZED;
     }
-    harken::VariableOperationScope variableOperation(engine);
+    harken::CanonicalSetScope scope(*engine);
     harken::TraceCallScribe replaceTrace =
         TraceStateful(engine, harken::kTraceCallReplacePack);
     replaceTrace.U64(handle);
     try {
         if (desc != nullptr && desc->structSize == sizeof(VnPackLoadDesc)) {
-            // Provider acquire/release may reenter the API while engine state is borrowed.
-            harken::CanonicalSetScope scope(*engine);
             const auto* load = reinterpret_cast<const VnPackLoadDesc*>(desc);
             const bool provider =
                 (load->flags & VN_PACK_LOAD_FLAG_PROVIDER) != 0;
@@ -718,15 +806,10 @@ VnResult ReplacePack(VnPackHandle handle, const VnPackDesc* desc) {
             std::uint64_t packStableId = load->packStableId;
             std::uint64_t contentRevision = 0;
             const std::vector<harken::PackDependencyEdge>* incomingEdges = nullptr;
-            if (const auto* published = engine->packComposition.Published()) {
-                for (const auto& owner : published->owners) {
-                    if (owner.handle == handle) {
-                        packStableId = owner.packStableId;
-                        contentRevision = owner.contentRevision;
-                        incomingEdges = &owner.dependencyEdges;
-                        break;
-                    }
-                }
+            if (const auto* owner = harken::FindPublishedOwner(engine->packComposition.Published(), handle)) {
+                packStableId = owner->packStableId;
+                contentRevision = owner->contentRevision;
+                incomingEdges = &owner->dependencyEdges;
             }
             JournalCanonicalPackVintage2(
                 replaceTrace, *engine, packStableId, contentRevision,
@@ -753,9 +836,19 @@ VnResult ReplacePack(VnPackHandle handle, const VnPackDesc* desc) {
                                                       desc->utf8Path),
                                  harken::kHotReloadClassPack, handle);
         }
+        const auto check = engine->packs.CheckReplace(handle);
+        if (check != VN_OK)
+            return NoteHotReload(*engine, check, harken::kHotReloadClassPack, handle);
+        harken::PackTable::MediaFile media;
+        const auto read = harken::PrepareSinglePackInput(*engine, [&] {
+            return harken::PackTable::ReadMediaFile(desc->utf8Path, media);
+        });
+        if (read != VN_OK)
+            return NoteHotReload(*engine, read, harken::kHotReloadClassPack, handle);
+        harken::VariableOperationScope variableOperation(engine);
         harken::PackTable::PreparedReplaceToken prepared;
         const VnResult valid = engine->packs.PrepareReplace(
-            handle, desc->utf8Path, engine->registry, nullptr, nullptr, &prepared);
+            handle, std::move(media), engine->registry, nullptr, nullptr, &prepared);
         if (valid != VN_OK) {
             return NoteHotReload(*engine, valid,
                                  harken::kHotReloadClassPack, handle);
@@ -797,7 +890,7 @@ VnResult SetMediaSourceResolverV1(const VnMediaSourceResolverV1* resolver) {
         };
         auto registration = std::make_shared<Registration>();
         registration->callbacks = *resolver;
-        auto root = ExternalMediaRoot::FromResolver([registration, engine](VnObjectId id, const char* language,
+        auto root = ExternalMediaRoot::FromResolver([registration, streams = &engine->streams](VnObjectId id, const char* language,
             std::shared_ptr<const StreamByteSource>* out) -> VnResult {
             // A host resolver was previously serialized by the control gate.
             // Never wait under that gate for an in-flight background callback.
@@ -808,7 +901,7 @@ VnResult SetMediaSourceResolverV1(const VnMediaSourceResolverV1* resolver) {
             auto source = std::make_shared<detail::CallbackByteSource>(VnByteSourceDescV1{});
             source->owner = registration;
             source->desc.structSize = sizeof(source->desc);
-            if (!engine->streams.AdoptByteSource(source)) return VN_BACKPRESSURE;
+            if (!streams->AdoptByteSource(source)) return VN_BACKPRESSURE;
             const auto result = callbacks.resolve(callbacks.userData, id, language, &source->desc);
             if (result != VN_OK) return result;
             if (!source->desc.release) return VN_INVALID_ARG;

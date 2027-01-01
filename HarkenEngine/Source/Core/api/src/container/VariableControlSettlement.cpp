@@ -29,10 +29,41 @@
 #include <array>
 #include <cassert>
 #include <cstddef>
+#include <span>
 #include <utility>
 #include <vector>
 
 namespace harken_api {
+
+namespace {
+
+// A previous visit may already have recorded members whose render slots
+// have since been reused. Only the original group can retire this decision.
+template<class MemberAt>
+bool RecordCancelledVariableGroup(harken::Engine& engine, harken::DecisionToken decision,
+    harken::ArmGroupToken group, std::span<const harken::TimelineArmObservation> observations,
+    std::uint32_t audioCount, MemberAt memberAt, std::uint64_t& lastReader) noexcept {
+    harken::ArmGroupSnapshot snapshot{};
+    if (!engine.armGroups.Capture(group, &snapshot) ||
+        snapshot.parent.slot != decision.slot || snapshot.parent.generation != decision.generation ||
+        snapshot.memberCount != audioCount ||
+        (snapshot.state != harken::ArmGroupState::Retiring && !engine.armGroups.BeginRetire(group))) return false;
+    for (std::size_t index = 0; index < observations.size(); ++index) {
+        const auto member = memberAt(index);
+        const auto sequence = observations[index].tombstoneAudioSequence;
+        if (!member.Valid() || sequence == 0) continue;
+        if (!engine.armGroups.Tombstone(group, member, sequence)) {
+            std::uint64_t recorded = 0;
+            if (!CaptureRecordedMemberTombstone(engine, decision, group, member, &recorded)) return false;
+        }
+    }
+    if (!engine.armGroups.Capture(group, &snapshot) || snapshot.state != harken::ArmGroupState::Retiring ||
+        snapshot.tombstonedCount != audioCount) return false;
+    lastReader = std::max(lastReader, snapshot.maxTombstoneSequence);
+    return lastReader != 0;
+}
+
+} // namespace
 
 bool BeginVariableSideCleanup(PlaybackVisit& visit,
         harken::DecisionToken decision,
@@ -675,22 +706,13 @@ RowStep ServiceDiscreteRetarget(PlaybackVisit& visit) noexcept {
                 if (!row.variableControlDiscreteRetargetDecisionCommitted &&
                     !ReleaseServiceFutureBindings(engine, row.VariablePayload().variableControlDiscreteRetargetDecision,
                         observedAudioSequence, row.VariablePayload().variableControlDiscreteRetargetTransition)) return RowStep::Next;
-                (void)engine.armGroups.BeginRetire(
-                    row.VariablePayload().variableControlDiscreteRetargetArmGroup);
-                for (std::uint32_t index = 0;
-                     index < memberCount; ++index) {
-                    if (observations[index].tombstoneAudioSequence == 0) continue;
-                    (void)engine.armGroups.Tombstone(
-                        row.VariablePayload().variableControlDiscreteRetargetArmGroup,
-                        row.DiscreteRetargetStorage().groupArms[index],
-                        observations[index].tombstoneAudioSequence);
+                if (!RecordCancelledVariableGroup(engine, row.VariablePayload().variableControlDiscreteRetargetDecision,
+                        row.VariablePayload().variableControlDiscreteRetargetArmGroup, {observations.data(), memberCount},
+                        memberCount, [&](std::size_t index) { return row.DiscreteRetargetStorage().groupArms[index]; },
+                        maxTombstoneSequence)) {
+                    engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
+                    return RowStep::Next;
                 }
-                harken::ArmGroupSnapshot retiringGroup{};
-                bool retired = engine.armGroups.Capture(
-                    row.VariablePayload().variableControlDiscreteRetargetArmGroup,
-                    &retiringGroup) &&
-                    retiringGroup.state == harken::ArmGroupState::Retiring &&
-                    retiringGroup.tombstonedCount == memberCount;
                 bool sideCancelled =
                     row.variableControlDiscreteRetargetSuperseded
                         ? engine.variableControlInstances.
@@ -739,10 +761,8 @@ RowStep ServiceDiscreteRetarget(PlaybackVisit& visit) noexcept {
                             row.VariablePayload().variableControlDiscreteRetargetTransition,
                             maxTombstoneSequence);
                 }
-                retired = retired && sideCancelled && decisionStopped &&
-                    transitionStopped;
-                if (!retired || maxTombstoneSequence == 0) {
-                engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
+                if (!sideCancelled || !decisionStopped || !transitionStopped) {
+                    engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
                 } else {
                     row.variableControlDiscreteRetargetCleanupStarted =
                         true;
@@ -1477,31 +1497,13 @@ RowStep ServiceContinuousRetarget(PlaybackVisit& visit) noexcept {
                 if (!row.variableControlRetargetDecisionCommitted &&
                     !ReleaseServiceFutureBindings(engine, row.VariablePayload().variableControlRetargetDecision,
                         observedAudioSequence, {})) return RowStep::Next;
-                harken::ArmGroupSnapshot cancellationGroup{};
-                bool retiring = engine.armGroups.Capture(row.VariablePayload().variableControlRetargetArmGroup, &cancellationGroup) &&
-                    cancellationGroup.parent.slot == row.VariablePayload().variableControlRetargetDecision.slot &&
-                    cancellationGroup.parent.generation == row.VariablePayload().variableControlRetargetDecision.generation &&
-                    (cancellationGroup.state == harken::ArmGroupState::Retiring ||
-                     engine.armGroups.BeginRetire(row.VariablePayload().variableControlRetargetArmGroup));
-                for (std::uint32_t index = 0;
-                     index < memberCount && retiring; ++index) {
-                    if (!retargetMembers[index].arm.Valid() ||
-                        observations[index].tombstoneAudioSequence == 0) continue;
-                    std::uint64_t recordedSequence = 0;
-                    if (CaptureRecordedMemberTombstone(engine, row.VariablePayload().variableControlRetargetDecision,
-                            row.VariablePayload().variableControlRetargetArmGroup, retargetMembers[index].arm,
-                            &recordedSequence)) continue;
-                    retiring = engine.armGroups.Tombstone(
-                        row.VariablePayload().variableControlRetargetArmGroup,
-                        retargetMembers[index].arm,
-                        observations[index].tombstoneAudioSequence);
+                if (!RecordCancelledVariableGroup(engine, row.VariablePayload().variableControlRetargetDecision,
+                        row.VariablePayload().variableControlRetargetArmGroup, {observations.data(), memberCount},
+                        audioMemberCount, [&](std::size_t index) { return retargetMembers[index].arm; },
+                        maxTombstoneSequence)) {
+                    engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
+                    return RowStep::Next;
                 }
-                harken::ArmGroupSnapshot retiringGroup{};
-                bool retired = retiring && engine.armGroups.Capture(
-                    row.VariablePayload().variableControlRetargetArmGroup,
-                    &retiringGroup) &&
-                    retiringGroup.state == harken::ArmGroupState::Retiring &&
-                    retiringGroup.tombstonedCount == audioMemberCount;
                 bool sideRestored =
                     engine.variableControlInstances.
                         CancelPreparedSideAndRestoreCommitted(
@@ -1526,9 +1528,8 @@ RowStep ServiceContinuousRetarget(PlaybackVisit& visit) noexcept {
                               maxTombstoneSequence)
                         : engine.decisions.Cancel(
                               row.VariablePayload().variableControlRetargetDecision);
-                retired = retired && sideRestored && decisionStopped;
-                if (!retired || maxTombstoneSequence == 0) {
-                engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
+                if (!sideRestored || !decisionStopped) {
+                    engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
                 } else {
                     row.variableControlRetargetCleanupStarted = true;
                     row.variableControlRetargetExitsIssued = true;

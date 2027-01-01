@@ -1054,19 +1054,23 @@ void ServicePendingImmediateEntries(
                 producer->row == &row && producer->variableControlCommitted &&
                 attempt->lane.Valid();
             bool registeredSourceWaiting = false;
+#if defined(HARKEN_TEST_CORE_INJECTION)
             const auto traceRegistered = [&](std::uint32_t stage) {
                 if (validProducer && attempt->privateVcProducerCount != 0 && engine.privateInitialVcLaneTransferHookForTest != nullptr)
                     engine.privateInitialVcLaneTransferHookForTest(engine, *producer, stage,
                         engine.privateInitialVcLaneTransferContextForTest);
             };
             traceRegistered(90);
+#endif
             bool prepared = validProducer && queueManifestReady &&
                 (attempt->privateVcProducerCount != 0
                     ? FileRegisteredPrivateVcRoot(engine, *attempt, startFrame, &startFrame, &registeredSourceWaiting)
                     : FilePendingVariableControlLane(engine, row, *producer, *attempt, startFrame,
                         &startFrame, queueMemberCount, queueProgramCount, queueEventCount, queueGroupCount,
                         &registeredSourceWaiting));
+#if defined(HARKEN_TEST_CORE_INJECTION)
             traceRegistered(prepared ? 91u : registeredSourceWaiting ? 92u : 93u);
+#endif
             if (!prepared && registeredSourceWaiting) continue;
             if (prepared && validProducer && (row.identity.slot < engine.acceptedPendingVariableGroups.size()) &&
                 engine.acceptedPendingVariableGroups[row.identity.slot].leafRetirement !=
@@ -1084,7 +1088,9 @@ void ServicePendingImmediateEntries(
                 BindPendingVariableControlLane(engine, row, *producer,
                     *attempt, startFrame, queueMemberCount,
                     queueProgramCount, queueGroupCount);
+#if defined(HARKEN_TEST_CORE_INJECTION)
             traceRegistered(filed ? 94u : 95u);
+#endif
             if (!filed) {
                 attempt->producerAbortPending = true;
                 attempt->producerFailureCapacity = !prepared;
@@ -2296,13 +2302,17 @@ void ServicePendingImmediateEntries(
         if (!filingFailed) filingFailed = !bindOriginalCurrentStarts();
         bool successorMirrorsApplied = false;
         bool successorMirrorsExposed = false;
+#if defined(HARKEN_TEST_CORE_INJECTION)
         std::uint32_t armPublishIndexForTest = 0;
+#endif
         const auto publishOriginalArm = [&](harken::TimelineArmToken token) {
+#if defined(HARKEN_TEST_CORE_INJECTION)
             if (engine.forceImmediateQueueArmPublishFailureAtForTest ==
                     armPublishIndexForTest++) {
                 engine.forceImmediateQueueArmPublishFailureAtForTest = UINT32_MAX;
                 return false;
             }
+#endif
             return preparedSound != nullptr || engine.timelineArms.Publish(token);
         };
         if (!filingFailed) {

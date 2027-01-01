@@ -86,12 +86,16 @@ harken::PlayableStartResult PrepareVariableControlInitialImpl(
         MaterializedScheduleSet current;
         std::array<MaterializedScheduleLeaf, harken::kMaxKnownScheduleLeaves> continuous;
     };
-    auto materialization = engine.forcePreparedScheduleAllocationFailureForTest
-        ? std::unique_ptr<MaterializationWorkspace>{}
-        : std::unique_ptr<MaterializationWorkspace>(new (std::nothrow) MaterializationWorkspace{});
+#if defined(HARKEN_TEST_CORE_INJECTION)
+    if (engine.forcePreparedScheduleAllocationFailureForTest) {
+        result.status = harken::PlayableStartStatus::Capacity;
+        return result;
+    }
+#endif
+    auto materialization = std::unique_ptr<MaterializationWorkspace>(
+        new (std::nothrow) MaterializationWorkspace{});
     if (!materialization) {
-        if (!engine.forcePreparedScheduleAllocationFailureForTest)
-            harken::detail::RecordLogicAllocFailure(harken::detail::LogicAllocSite::CapturedScheduleVoices);
+        harken::detail::RecordLogicAllocFailure(harken::detail::LogicAllocSite::CapturedScheduleVoices);
         result.status = harken::PlayableStartStatus::Capacity;
         return result;
     }
