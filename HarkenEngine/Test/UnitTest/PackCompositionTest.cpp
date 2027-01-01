@@ -23816,7 +23816,8 @@ void ExpectNestedQueueAction(ContainerMatrixEntry entry, std::uint32_t frames,
         EXPECT_TRUE(stopped);
         EXPECT_EQ(VN_ACTION_OUTCOME_CANCELLED, info.outcome);
         EXPECT_EQ(VN_ACTION_TERMINAL_STOP_REQUESTED, info.terminalReason);
-        EXPECT_EQ(stop == NestedQueueStop::AfterFirstAudio ? 256u : 0u, audible);
+        constexpr auto ramp = 48u * harken::kTimelineStopDeclickMs;
+        EXPECT_EQ(stop == NestedQueueStop::AfterFirstAudio ? 256u + ramp - 1u : 0u, audible);
     }
     EXPECT_EQ(0u, engine.playableInstances.LiveCount());
     EXPECT_EQ(0u, engine.playablePartitions.OccupiedCount());
@@ -25712,10 +25713,11 @@ void ExpectMultiLeafContainerLoopCompletesAndReclaims(
                 renderedMono->push_back(output[2 * frame]);
         }
         if (authoredStop && stopped && !authoredStopRenderChecked &&
-            engine->mixer.BlocksRendered() > authoredStopSequence) {
+            (engine->mixer.BlocksRendered() - authoredStopSequence) * engine->config.blockFrames >=
+                48u * harken::kTimelineStopDeclickMs) {
             for (const auto render : authoredStoppedRenders) {
                 EXPECT_EQ(nullptr, engine->voices.Resolve(render))
-                    << "authored Stop left render " << render << " live after the next block";
+                    << "authored Stop left render " << render << " live after the declick";
             }
             EXPECT_EQ(voiceBaseline, engine->voices.ActiveCount());
             authoredStopRenderChecked = true;

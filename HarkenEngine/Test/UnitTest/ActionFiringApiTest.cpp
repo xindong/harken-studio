@@ -20366,28 +20366,24 @@ static void ExpectAuthoredVariableControlStopReclaims(
             }
             ASSERT_EQ(VN_OK, Vn_PostAction(&desc, &stop));
             if (!beforeUpdate) {
-                // Immediate Stop must affect the next audio block, without
-                // waiting for the scheduling publication lead.
-                engine->nullBackend.Pump(1);
-                const auto* block = engine->nullBackend.LastBlock();
-                if (fade) {
-                    EXPECT_GT(block[0], block[63]);
-                    EXPECT_GT(block[63], 0.01f);
-                } else {
-                    EXPECT_NEAR(0.0f, block[0], 1.0e-6f);
-                    EXPECT_NEAR(0.0f, block[63], 1.0e-6f);
-                }
+                // The first block starts the fade even before another control update.
+                const auto frames = 48u * (fade ? 10u : harken::kTimelineStopDeclickMs);
+                const auto level = mixed ? 0.5f : 0.25f;
+                const auto checkBlock = [&](unsigned base) {
+                    engine->nullBackend.Pump(1);
+                    for (unsigned frame = 0; frame < 64; ++frame) {
+                        const auto remaining = frames - std::min(frames, base + frame + 1);
+                        EXPECT_NEAR(level * remaining / frames, engine->nullBackend.LastBlock()[2 * frame], 1e-6f);
+                    }
+                };
+                checkBlock(0);
                 ASSERT_EQ(VN_OK, Vn_PostAction(&desc, &repeat));
                 VnActionStepResult repeated{};
                 repeated.structSize = sizeof(repeated);
                 ASSERT_EQ(VN_OK, Vn_QueryActionStep(repeat, 0, &repeated));
                 EXPECT_EQ(VN_ACTION_STEP_NO_OP, repeated.state);
-                if (fade) {
-                    // 10 ms at 48 kHz ends within eight 64-frame blocks;
-                    // a repeated Stop must not restart or extend that fade.
-                    engine->nullBackend.Pump(7);
-                    EXPECT_NEAR(0.0f, engine->nullBackend.LastBlock()[63], 1.0e-6f);
-                }
+                // A repeated Stop must not restart or extend either ramp.
+                for (unsigned base = 64; base < frames; base += 64) checkBlock(base);
             }
         }
         for (unsigned block = 0; block < 96; ++block) {
@@ -25909,7 +25905,7 @@ void ExpectImmediateVariableControlNestedQueueInitialTreeStopsAndReclaims(
             if (command.opcode == harken::kOpcodeStop &&
                 command.payload.stop.handle == audibleSuccessor) {
                 ++stopCount;
-                EXPECT_EQ(stopFadeMs, command.payload.stop.fadeMs);
+                EXPECT_EQ(stopFadeMs ? stopFadeMs : harken::kTimelineStopDeclickMs, command.payload.stop.fadeMs);
             }
         }
         EXPECT_EQ(1u, stopCount);
@@ -38207,14 +38203,13 @@ TEST(ActionFiringApi, AuthoredStopMatchesAllPlayableRootDefinitionKinds) {
     struct KindCase {
         harken::ActionTargetKindV1 targetKind;
         harken::PlayableKind instanceKind;
-        std::uint32_t stopCommandCount;
+        bool waitsForEntry;
     };
     constexpr KindCase cases[] = {
-        {harken::ActionTargetKindV1::Sound, harken::PlayableKind::Sound, 1},
-        {harken::ActionTargetKindV1::Container,
-         harken::PlayableKind::Container, 1},
-        {harken::ActionTargetKindV1::Track, harken::PlayableKind::Track, 2},
-        {harken::ActionTargetKindV1::Segment, harken::PlayableKind::Segment, 2},
+        {harken::ActionTargetKindV1::Sound, harken::PlayableKind::Sound, false},
+        {harken::ActionTargetKindV1::Container, harken::PlayableKind::Container, true},
+        {harken::ActionTargetKindV1::Track, harken::PlayableKind::Track, true},
+        {harken::ActionTargetKindV1::Segment, harken::PlayableKind::Segment, true},
     };
 
     for (const KindCase& test : cases) {
@@ -38263,13 +38258,14 @@ TEST(ActionFiringApi, AuthoredStopMatchesAllPlayableRootDefinitionKinds) {
         VnActionStepResult stop{};
         stop.structSize = sizeof(stop);
         ASSERT_EQ(VN_OK, Vn_QueryActionStep(firing, 1, &stop));
-        EXPECT_EQ(VN_ACTION_STEP_ACTIVE, stop.state);
+        EXPECT_EQ(test.waitsForEntry ? VN_ACTION_STEP_AWAITING_MATERIALIZATION : VN_ACTION_STEP_ACTIVE, stop.state);
+        EXPECT_EQ(test.waitsForEntry ? 1u : 0u, engine->actionFirings.OwnedDeferredCount(firing));
         EXPECT_EQ(1u, stop.capturedPlayableCount);
         EXPECT_EQ(1u, stop.remainingPlayableCount);
         const auto stopCommands = StopCommandsSince(*engine, commandHead);
-        ASSERT_EQ(test.stopCommandCount, stopCommands.size());
+        ASSERT_EQ(test.waitsForEntry ? 0u : 1u, stopCommands.size());
         for (const harken::CommandRecord& command : stopCommands) {
-            EXPECT_EQ(0u, command.payload.stop.fadeMs);
+            EXPECT_EQ(harken::kTimelineStopDeclickMs, command.payload.stop.fadeMs);
             EXPECT_EQ(60u, command.payload.stop.fadeFrames);
         }
 
@@ -38278,6 +38274,7 @@ TEST(ActionFiringApi, AuthoredStopMatchesAllPlayableRootDefinitionKinds) {
         for (std::uint32_t block = 0; block < 32; ++block) {
             ASSERT_EQ(VN_OK, Vn_Update());
             engine->nullBackend.Pump(1);
+            EXPECT_FLOAT_EQ(0.0f, harkentest::Peak(engine->nullBackend.LastBlock(), 128));
             ASSERT_EQ(VN_OK, Vn_Update());
             ASSERT_EQ(VN_OK, Vn_QueryActionFiring(firing, &info));
             if (info.state == VN_ACTION_FIRING_TERMINAL_RETAINED) {
@@ -38286,6 +38283,8 @@ TEST(ActionFiringApi, AuthoredStopMatchesAllPlayableRootDefinitionKinds) {
         }
         ASSERT_EQ(VN_ACTION_FIRING_TERMINAL_RETAINED, info.state);
         EXPECT_EQ(VN_ACTION_OUTCOME_SUCCEEDED, info.outcome);
+        EXPECT_EQ(0u, engine->actionFirings.OwnedDeferredCount(firing));
+        EXPECT_EQ(0u, engine->voices.ActiveCount());
         ASSERT_EQ(VN_OK, Vn_QueryActionStep(firing, 1, &stop));
         EXPECT_EQ(VN_ACTION_STEP_SUCCEEDED, stop.state);
         EXPECT_EQ(0u, stop.remainingPlayableCount);
@@ -38523,7 +38522,7 @@ TEST(ActionFiringApi, AuthoredStopFadeUsesCheckedNanosecondCeiling) {
         ASSERT_NE(0u, stopFiring);
         const auto commands = StopCommandsSince(*engine, commandHead);
         ASSERT_EQ(1u, commands.size());
-        EXPECT_EQ(0u, commands[0].payload.stop.fadeMs);
+        EXPECT_EQ(harken::kTimelineStopDeclickMs, commands[0].payload.stop.fadeMs);
         EXPECT_EQ(test.frames, commands[0].payload.stop.fadeFrames);
         ASSERT_TRUE(engine->playableInstances.CaptureRetirementObserver(
             play.producedPlayableInstance, &observer));
@@ -49016,6 +49015,7 @@ static void CheckOrderedSelectedLeafFirstPcm(bool nested, bool sameAction,
         const auto gainB = std::pow(10.0f, -12.0f / 20.0f);
         bool captured = false;
         bool stopped = false;
+        std::uint64_t stopFrame = UINT64_MAX;
         bool checkedWaiting = false;
         std::uint64_t lastOnset = 0;
         std::array<std::uint32_t, 2> lastDiscreteCounts{};
@@ -49147,6 +49147,7 @@ static void CheckOrderedSelectedLeafFirstPcm(bool nested, bool sameAction,
                     ASSERT_EQ(VN_OK, Vn_StopActionFiring(firings[0], 0));
                     if (!sameAction) ASSERT_EQ(VN_OK, Vn_StopActionFiring(firings[1], 0));
                     stopped = true;
+                    stopFrame = frameBase;
                     ASSERT_EQ(VN_OK, Vn_Update());
                 }
             }
@@ -49179,15 +49180,17 @@ static void CheckOrderedSelectedLeafFirstPcm(bool nested, bool sameAction,
                         if (stallSource && startedSequences[playIndex][leaf] == 0)
                             continue;
                         const auto onset = onsets[playIndex][leaf];
-                        if (frameBase + frame < onset) continue;
+                        if (frameBase + frame < onset || onset >= stopFrame) continue;
                         expected += sourceAmplitude * (playIndex == 0u ?
                             GainAfterInitialBlock(frameBase + frame, onset, block, gainB) : gainB);
                     }
-                if (!stopWaiting || !stopped)
-                    EXPECT_NEAR(expected * masterGain, engine.nullBackend.LastBlock()[2 * frame], 1e-6f)
-                        << "absolute frame " << frameBase + frame;
-                else if (frameBase >= lastOnset)
-                    EXPECT_NEAR(0, engine.nullBackend.LastBlock()[2 * frame], 1e-7f);
+                if (stopped) {
+                    constexpr auto ramp = rate / 1000u * harken::kTimelineStopDeclickMs;
+                    const auto elapsed = frameBase + frame + 1 - stopFrame;
+                    expected *= 1.0f - static_cast<float>(std::min<std::uint64_t>(elapsed, ramp)) / ramp;
+                }
+                EXPECT_NEAR(expected * masterGain, engine.nullBackend.LastBlock()[2 * frame], 1e-6f)
+                    << "absolute frame " << frameBase + frame;
             }
             if (!stopped) {
                 for (std::uint32_t playIndex = 0; playIndex < firings.size(); ++playIndex)
@@ -73012,12 +73015,31 @@ static void CheckOriginalBoundActionStopObserverOnWorldOrTransport(bool worldRep
     const auto originalWorld = engine->variables.CurrentWorldGeneration();
     VnActionFiringHandle firing = 0;
     ASSERT_EQ(VN_OK, Vn_PostAction(&desc, &firing));
+    VnActionStepResult play{sizeof(play)}, stop{sizeof(stop)};
+    ASSERT_EQ(VN_OK, Vn_QueryActionStep(firing, 0, &play));
+    ASSERT_EQ(VN_OK, Vn_QueryActionStep(firing, 1, &stop));
+    ASSERT_NE(0u, play.producedPlayableInstance);
+    ASSERT_EQ(VN_ACTION_STEP_AWAITING_MATERIALIZATION, stop.state);
+    ASSERT_EQ(1u, stop.capturedPlayableCount);
+    ASSERT_EQ(1u, engine->actionFirings.OwnedDeferredCount(firing));
     bool capturedStop = false, currentAuthority = false;
-    for (const auto& root : engine->authoredStopRoots)
-        capturedStop |= root.committed && root.operation && root.cancellation.Handle() != 0 &&
-            root.operation->Identity().actionFiring == firing;
+    for (std::uint32_t slot = 0; slot < engine->actionDeferredRecords.Capacity(); ++slot) {
+        harken::ActionDeferredRecordToken token{};
+        harken::ActionDeferredRecord record{};
+        harken::ActionDeferredRecordState state{};
+        if (!engine->actionDeferredRecords.CaptureAt(slot, &token, &record, &state) ||
+            record.firing != firing) continue;
+        EXPECT_EQ(harken::ActionDeferredRecordState::Held, state);
+        EXPECT_EQ(harken::ActionOpcodeV1::Stop, record.step.opcode);
+        EXPECT_EQ(1u, record.stepIndex);
+        EXPECT_EQ(originalWorld, record.owner.worldGeneration);
+        EXPECT_EQ(play.producedPlayableInstance, record.rootPlayable);
+        EXPECT_EQ(engine->playableInstances.Classify(play.producedPlayableInstance).scheduleEpoch,
+                  record.rootScheduleEpoch);
+        capturedStop = true;
+    }
     for (const auto& row : engine->playableServices)
-        currentAuthority |= row.InvocationValid() && row.Invocation().actionFiring == firing &&
+        currentAuthority |= row.rootInstance == play.producedPlayableInstance && row.InvocationValid() && row.Invocation().actionFiring == firing &&
             row.variableControlInstance.Valid() && row.variableControlWorldUsesCurrentAuthority;
     ASSERT_TRUE(capturedStop);
     ASSERT_TRUE(currentAuthority);
@@ -73052,6 +73074,7 @@ static void CheckOriginalBoundActionStopObserverOnWorldOrTransport(bool worldRep
     EXPECT_EQ(worldReplacement ? VN_ACTION_TERMINAL_WORLD_REPLACED : VN_ACTION_TERMINAL_TRANSPORT_RESET,
         info.terminalReason);
     EXPECT_EQ(0u, info.livePlayableCount);
+    EXPECT_EQ(0u, engine->actionFirings.OwnedDeferredCount(firing));
     for (std::uint32_t index = 0; index < 2u; ++index) {
         VnActionStepResult result{}; result.structSize = sizeof(result);
         ASSERT_EQ(VN_OK, Vn_QueryActionStep(firing, index, &result));
@@ -78684,11 +78707,10 @@ void CheckNestedStop(NestedStopCase scenario) {
         const auto end = std::find_if(output.rbegin(), output.rend(), audible).base();
         const auto onset = tree == StopTree::RandomQueue ? 2048 : tree == StopTree::RandomVariable ? 1280 : 1024;
         EXPECT_EQ(onset, start - output.begin());
-        // The last ramp sample is zero. Scheduled cuts without an authored
-        // fade still apply the timeline declick.
+        // The last ramp sample is zero for immediate and scheduled stops.
         const auto fadeStart = before + (delayMs ? 1024 + delayMs * 48 : 0);
-        const auto ramp = 48 * (fadeMs ? fadeMs : delayMs ? harken::kTimelineStopDeclickMs : 0u);
-        const auto silence = fadeStart + (ramp ? ramp - 1 : 0);
+        const auto ramp = 48u * (fadeMs ? fadeMs : harken::kTimelineStopDeclickMs);
+        const auto silence = fadeStart + ramp - 1;
         EXPECT_EQ(silence, end - output.begin());
         EXPECT_NEAR(0.125f * roots, output[onset], 0.0001f);
         if (stopSuccessor) {
@@ -78696,10 +78718,13 @@ void CheckNestedStop(NestedStopCase scenario) {
         } else {
             EXPECT_GE(*std::min_element(output.begin(), output.end()), 0.0f);
         }
-        if (ramp) {
-            const float mid = output[fadeStart + ramp / 2];
-            EXPECT_GT(mid, 0.0f);
-            EXPECT_LT(mid, output[before - 1]);
+        ASSERT_LT(silence, output.size());
+        // A scheduled authored envelope includes both endpoints. A voice ramp
+        // advances one step before mixing the first sample.
+        const auto intervals = delayMs && fadeMs ? ramp - 1u : ramp;
+        for (unsigned i = 0; i < ramp; ++i) {
+            const auto gain = static_cast<float>(ramp - i - 1) / intervals;
+            EXPECT_NEAR(output[fadeStart - 1] * gain, output[fadeStart + i], 0.0001f);
         }
         VnActionStepResult step{};
         step.structSize = sizeof(step);
