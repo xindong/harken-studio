@@ -101,12 +101,27 @@ struct ScheduledTransactionPoolCancelTestAccess {
         return true;
     }
     static bool SetFreeBatchGenerations(ScheduledTransactionPool& pool, std::uint32_t generation) {
-        if (generation == 0) return false;
+        // Reset leaves the claim table empty. Construct the real slots and free list before seeding.
+        const auto count = pool.config_.maxScheduledTransactions;
+        if (generation == 0 || count == 0 || !pool.PrepareTransactionSlots(0, count) ||
+            pool.preparedTransactionClaims_.size() != count || pool.freePreparedTransactionClaims_.size() != count)
+            return false;
         for (const auto& claim : pool.preparedTransactionClaims_)
             if (claim.used || claim.transactionCount != 0 || claim.transferOriginal != nullptr ||
                 claim.transferProof != nullptr) return false;
         for (auto& claim : pool.preparedTransactionClaims_) claim.generation = generation;
         return true;
+    }
+    static std::pair<std::uint32_t, std::uint32_t> BatchClaim(
+        const ScheduledTransactionPool& pool, const PreparedTransactionBatch& batch) {
+        for (std::uint32_t slot = 0; slot < pool.preparedTransactionClaims_.size(); ++slot) {
+            const auto& claim = pool.preparedTransactionClaims_[slot];
+            if (claim.used && claim.transferOriginal == &batch) return {slot, claim.generation};
+        }
+        return {UINT32_MAX, 0};
+    }
+    static std::size_t FreeBatchClaims(const ScheduledTransactionPool& pool) {
+        return pool.freePreparedTransactionClaims_.size();
     }
     static bool SetFreePageGroupGeneration(ScheduledTransactionPool& pool,
         std::size_t index, std::uint32_t generation) {
@@ -8362,14 +8377,25 @@ TEST(ScheduledTransactionPool, PrivatePageBatchTransferUnheldLegacyCompletionAnd
     }
     PrivatePageBatchTransferHarness h;
     ASSERT_NO_FATAL_FAILURE(h.Prepare(false, 16, true));
-    for (unsigned claim = 0; claim < 5; ++claim) {
+    using Access = harken::detail::ScheduledTransactionPoolCancelTestAccess;
+    std::array<bool, 5> retired{};
+    for (unsigned claim = 0; claim < retired.size(); ++claim) {
+        SCOPED_TRACE(claim);
         if (claim != 0) ASSERT_NO_FATAL_FAILURE(h.PrepareBatch());
+        const auto [slot, generation] = Access::BatchClaim(h.pool, h.original);
+        ASSERT_LT(slot, retired.size());
+        EXPECT_FALSE(retired[slot]);
+        EXPECT_EQ(UINT32_MAX, generation);
         ASSERT_TRUE(h.Prove());
         h.proof.Release();
         ASSERT_TRUE(h.pool.CancelPreparedTransactionBatch(&h.original));
         EXPECT_FALSE(h.Prove());
+        EXPECT_FALSE(h.original.Valid());
+        EXPECT_EQ(retired.size() - claim - 1u, Access::FreeBatchClaims(h.pool));
+        EXPECT_EQ(0u, h.pool.CapturePrivateMaterializationSnapshotForTest().preparedEvents);
+        retired[slot] = true;
     }
-    EXPECT_NE(ReserveRefusal::None, h.pool.PrepareTransactionBatch(
+    EXPECT_EQ(ReserveRefusal::PoolFull, h.pool.PrepareTransactionBatch(
         h.requests.data(), h.requests.size(), 0, &h.original, &h.scope));
     EXPECT_FALSE(h.original.Valid());
     EXPECT_EQ(0u, h.pool.LiveTransactionCount());

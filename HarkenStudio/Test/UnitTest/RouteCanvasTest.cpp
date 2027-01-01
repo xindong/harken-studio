@@ -24,6 +24,7 @@
 #include <QMimeData>
 #include <QMouseEvent>
 #include <QScopeGuard>
+#include <QSettings>
 #include <QTemporaryDir>
 
 #include <memory>
@@ -66,6 +67,12 @@ protected:
     void TearDown() override
     {
         panel.reset();
+        // setMode persists the selection for every subsequent Blueprint panel.
+        QSettings settings;
+        if (originalMode.isValid())
+            settings.setValue(QStringLiteral("Blueprint/Mode"), originalMode);
+        else
+            settings.remove(QStringLiteral("Blueprint/Mode"));
         if (manager.isProjectOpen()) manager.closeProject();
         UndoRedoManager::instance().clear();
     }
@@ -161,6 +168,7 @@ protected:
 
     ProjectManager& manager = ProjectManager::instance();
     QTemporaryDir directory;
+    const QVariant originalMode = QSettings().value(QStringLiteral("Blueprint/Mode"));
     std::unique_ptr<BlueprintPanel> panel;
     ProjectItem* effects = nullptr;
     ProjectItem* reverb = nullptr;

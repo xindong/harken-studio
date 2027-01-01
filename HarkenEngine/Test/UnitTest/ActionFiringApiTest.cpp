@@ -70404,7 +70404,8 @@ static void RunP100FullLoadFixture(P100FullLoadArenaTrial* arenaTrial) {
     }
     const std::uint64_t sliceQuantum = 69;
     const std::uint64_t sliceFrame = sliceQuantum * kFrames;
-    const auto freeSliceRowsReclaimed = engine->variableSlices.FreeRowCount();
+    const auto sliceRowsInUse = engine->variableSlices.UsedRowCount();
+    const auto slicePayloadsInUse = engine->variableSlices.UsedPayloadCount();
     std::array<VnVariableTicketV1, 4> selectorTickets{};
     std::array<harken::VariableSliceSource, 4> selectorSources{};
     harken::VariableSliceRef oldCurrentSlice{};
@@ -70577,6 +70578,8 @@ static void RunP100FullLoadFixture(P100FullLoadArenaTrial* arenaTrial) {
     }
     ASSERT_TRUE(allPrepared) << "one or more real Future groups did not prepare";
     ASSERT_EQ(63u, engine->mixer.BlocksRendered());
+    // The selector writes grow the table. All added rows must be free after reclaim.
+    const auto freeSliceRowsReclaimed = engine->variableSlices.Capacity() - sliceRowsInUse;
     std::fprintf(stderr, "C U63 cutoff=%llu frontier=%llu stamp69=%llu stamp70=%llu\n",
         static_cast<unsigned long long>(engine->timelinePool.PublishCutoffFrame()),
         static_cast<unsigned long long>(engine->timelinePool.ConsumerFrontier().load(std::memory_order_acquire)),
@@ -70594,7 +70597,12 @@ static void RunP100FullLoadFixture(P100FullLoadArenaTrial* arenaTrial) {
                 auto post = ValidPostDesc();
                 post.actionId = combinedActions[10u + index].actionStableId;
                 post.emitter = laneEmitters[index];
+                // A resident Sound can publish during Post and drain in the Q65 pump.
+                // Keep both Sounds pending for the same Q66 placement pass as the Queue.
+                ASSERT_FALSE(engine->deferPendingImmediateEntriesForTest);
+                engine->deferPendingImmediateEntriesForTest = index != 0u;
                 const auto result = Vn_PostAction(&post, &laneFirings[index]);
+                engine->deferPendingImmediateEntriesForTest = false;
                 std::fprintf(stderr,
                     "C post lane=%zu result=%d rendered=%llu cutoff=%llu firing=%llu\n",
                     index, result,
@@ -70617,6 +70625,9 @@ static void RunP100FullLoadFixture(P100FullLoadArenaTrial* arenaTrial) {
                 laneHandles[index] = entry->lane;
                 laneGenerations[index] = entry->generation;
                 ASSERT_TRUE(laneHandles[index].Valid());
+                harken::ImmediateLaneObservation pending{};
+                ASSERT_TRUE(engine->immediateActionLane.Observe(laneHandles[index], &pending));
+                ASSERT_FALSE(pending.committed);
             }
             lanePosted = true;
         }
@@ -71340,6 +71351,8 @@ static void RunP100FullLoadFixture(P100FullLoadArenaTrial* arenaTrial) {
         ASSERT_EQ(harken::VariableSliceState::Free,
             engine->variableSlices.State(oldCurrentSlice));
         ASSERT_EQ(freeSliceRowsReclaimed, engine->variableSlices.FreeRowCount());
+        ASSERT_EQ(sliceRowsInUse, engine->variableSlices.UsedRowCount());
+        ASSERT_EQ(slicePayloadsInUse, engine->variableSlices.UsedPayloadCount());
         ASSERT_EQ(freeSliceTargetsBefore,
             engine->variableSlices.FreeTargetCapacity());
         ASSERT_EQ(playableBaseline, engine->playableInstances.LiveCount());
@@ -71550,6 +71563,8 @@ static void RunP100FullLoadFixture(P100FullLoadArenaTrial* arenaTrial) {
     ASSERT_EQ(harken::VariableSliceState::Free,
         engine->variableSlices.State(oldCurrentSlice));
     ASSERT_EQ(freeSliceRowsReclaimed, engine->variableSlices.FreeRowCount());
+    ASSERT_EQ(sliceRowsInUse, engine->variableSlices.UsedRowCount());
+    ASSERT_EQ(slicePayloadsInUse, engine->variableSlices.UsedPayloadCount());
     ASSERT_EQ(freeSliceTargetsBefore,
         engine->variableSlices.FreeTargetCapacity());
     for (const auto& graph : graphs) {
