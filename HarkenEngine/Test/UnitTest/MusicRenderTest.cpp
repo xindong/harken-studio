@@ -71,6 +71,56 @@ struct RenderVoice {
     }
 };
 
+TEST(MusicRender, RetimedHandoffSamplesTheReversalRegardlessOfBlockSize) {
+    for (const auto frames : {32u, 128u, 256u}) {
+        SCOPED_TRACE(frames);
+        auto config = harkentest::MakeNullConfig(4, frames, 48000);
+        config.maxTriggerDepth = 2;
+        config.renderWorkerCount = 0;
+        harkentest::EngineSession session(config);
+        ASSERT_EQ(VN_OK, session.InitResult());
+        auto& engine = *session.Engine();
+        auto& queue = engine.voices.MusicAudio();
+        std::array<float, 1024> pcm{};
+        pcm.fill(.25f);
+        RenderVoice voice;
+        ASSERT_NO_FATAL_FAILURE(voice.Install(engine, pcm));
+        MusicTransport clock;
+        MusicGainSegment fade{0, 1024, 1, 0, 0, 1, {}, true};
+        MusicGainSegment next{384, 640, .875f, 0, 0, 1, {}, true};
+        MusicAudioBinding old{voice.handle, MusicVoiceRole::Source, 0, 1024, {&fade, 1}};
+        MusicAudioBinding incoming{voice.handle, MusicVoiceRole::Source, 384, 640, {&next, 1}};
+        MusicAudioOperation a, b;
+        ASSERT_EQ(VN_OK, a.Prepare({Identity(1), 0, 896, noFrame, noFrame, {&old, 1}, &clock}));
+        ASSERT_EQ(VN_OK, b.Prepare({Identity(2), 384, 576, noFrame, noFrame, {&incoming, 1}, &clock}));
+        ASSERT_EQ(VN_OK, queue.Publish(a));
+        harkentest::Capture output;
+        harkentest::PumpAndCapture(&engine, 256 / frames, output);
+        ASSERT_EQ(VN_OK, a.Cancel(Identity(1), 256));
+        MusicAudioPublication ticket;
+        MusicAudioOperation* add[] = {&b};
+        MusicAudioTakeover cut{&a, Identity(1), &b, Identity(2), 416};
+        ASSERT_EQ(VN_OK, queue.PreparePublish(add, ticket, {}, {}, {&cut, 1}));
+        queue.Commit(std::move(ticket));
+        bool retired = false;
+        for (unsigned end = 256 + frames; end <= 512; end += frames) {
+            harkentest::PumpAndCapture(&engine, 1, output);
+            if (!retired && a.RecoveryComplete()) {
+                ASSERT_EQ(VN_OK, queue.Retire(a));
+                retired = true;
+            }
+            EXPECT_EQ(end > 416, retired) << end;
+        }
+        ASSERT_EQ(512u, output.left.size());
+        ASSERT_GT(output.left[0], 0.f);
+        for (unsigned i = 256; i < 512; ++i) {
+            const float gain = i < 416 ? .75f + (i - 256) / 1024.f : .90625f * (640 - i) / 224.f;
+            ASSERT_NEAR(gain * output.left[0], output.left[i], 1e-6f) << i;
+        }
+        ASSERT_EQ(VN_OK, queue.Retire(b));
+    }
+}
+
 TEST(MusicRender, PartialFreezeHoldsSourcePhaseAndGainsAcrossTheRealMixer) {
     for (const auto workers : {0u, 2u}) {
         SCOPED_TRACE(workers);

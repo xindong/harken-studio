@@ -485,6 +485,47 @@ TEST(MusicAudio, RecoveryCutRequiresTheMatchingPublishedBindingAndSurvivesLaterS
     }
 }
 
+TEST(MusicAudio, PartialTakeoverKeepsTheOtherBindingRecoveringUntilItsOwnEnd) {
+    for (const bool separate : {false, true}) {
+        SCOPED_TRACE(separate);
+        MusicTransport clock;
+        MusicGainSegment fade{0, 32, 1, 0, 0, 1, {}, true};
+        MusicGainSegment restore{8, 16, .75f, 1};
+        MusicGainSegment next{12, 20, .875f, 0};
+        const auto oldBinding = [&](VnVoiceHandle render) {
+            return separate ? MusicAudioBinding{render, MusicVoiceRole::Gain, 8, 16, {&restore, 1}}
+                            : MusicAudioBinding{render, MusicVoiceRole::Source, 0, 32, {&fade, 1}};
+        };
+        MusicAudioBinding old[] = {oldBinding(source), oldBinding(target)};
+        MusicAudioBinding incoming{source, MusicVoiceRole::Source, 12, 20, {&next, 1}};
+        MusicAudioOperation a, b;
+        MusicAudioQueue queue;
+        ASSERT_EQ(VN_OK, a.Prepare({Key(1), separate ? never : 0, separate ? never : 28, never, never, old, &clock}));
+        ASSERT_EQ(VN_OK, b.Prepare({Key(2), 12, 18, never, never, {&incoming, 1}, &clock}));
+        ASSERT_EQ(VN_OK, queue.Publish(a));
+        if (!separate) ASSERT_EQ(VN_OK, a.Cancel(Key(1), 8));
+        queue.BeginQuantum(0, 12);
+        queue.EndQuantum();
+        MusicAudioPublication ticket;
+        MusicAudioOperation* add[] = {&b};
+        MusicAudioTakeover cut{&a, Key(1), &b, Key(2), 12};
+        ASSERT_EQ(VN_OK, queue.PreparePublish(add, ticket, {}, {}, {&cut, 1}));
+        queue.Commit(std::move(ticket));
+        queue.BeginQuantum(12, 2);
+        EXPECT_FLOAT_EQ(.765625f, queue.View(source).Gain(13));
+        EXPECT_FLOAT_EQ(.90625f, queue.View(target).Gain(13));
+        queue.EndQuantum();
+        EXPECT_FALSE(a.RecoveryComplete());
+        ASSERT_EQ(VN_OK, queue.Retire(b));
+        queue.BeginQuantum(14, 2);
+        EXPECT_FLOAT_EQ(1.f, queue.View(source).Gain(14));
+        EXPECT_FLOAT_EQ(.96875f, queue.View(target).Gain(15));
+        queue.EndQuantum();
+        EXPECT_TRUE(a.RecoveryComplete());
+        EXPECT_EQ(separate ? 12u : 8u, a.Receipt().invalidated);
+    }
+}
+
 TEST(MusicAudio, PausingAReversalKeepsItsInheritedProgressAndTheEnclosingGain) {
     MusicTransport transport;
     MusicGainSegment segment{5, 20, 1, 0, .25, 1, {}, true};
