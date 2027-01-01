@@ -1223,6 +1223,7 @@ harken::PlayableStartResult PrepareVariableControlInitialImpl(
         return result;
     }
 
+#if defined(HARKEN_TEST_CORE_INJECTION)
     if (engine.forceActionVariableControlBeforeMemberFailureForTest &&
         (scratch->variableControlNestedVariableControlCount != 0 ||
          scratch->storage.deferredContainerOwner.active)) {
@@ -1234,6 +1235,7 @@ harken::PlayableStartResult PrepareVariableControlInitialImpl(
         result.status = harken::PlayableStartStatus::RuntimeRecreateRequired;
         return result;
     }
+#endif
     if (!engine.PrepareVariableControlOwners(row, scratch->variableControlNestedVariableControlCount,
             scratch->variableControlContainerRowCount)) {
         scratch->row = &row;

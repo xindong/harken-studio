@@ -2087,8 +2087,10 @@ bool RetirePlayableRoot(harken::Engine& engine,
                             : harken::PlayableTerminalKind::NaturalCompletion;
         (void)RetirePlayableInstanceTree(engine, treeRoot, terminalKind);
         retired = !engine.playableInstances.Classify(treeRoot).live;
+#if defined(HARKEN_TEST_CORE_INJECTION)
         if (retired && publicOwner && engine.playableRetirementHookForTest != nullptr)
             engine.playableRetirementHookForTest(row, treeRoot, terminalKind, engine.playableRetirementContextForTest);
+#endif
     }
     if (!retired) {
         return false;

@@ -1523,10 +1523,12 @@ public:
         PrivateMaterializationTransaction* out,
         ReserveRefusal* transactionRefusal,
         ScheduleGroupReserveStatus* groupStatus) noexcept;
+#if defined(HARKEN_TEST_CORE_INJECTION)
     void SetPrivateMaterializationFaultStepForTest(
         std::uint32_t step) noexcept {
         privateMaterializationFaultStepForTest_ = step;
     }
+#endif
     struct PrivateMaterializationSnapshotForTest {
         std::uint64_t preparedEvents = 0;
         std::uint64_t preparedGroups = 0;
@@ -2713,7 +2715,9 @@ private:
     std::uint64_t unplacedFrameBatches_ = 0;
     std::uint64_t unplacedGroupHeaders_ = 0;
     std::uint32_t unplacedIngressThisQuantum_ = 0;
+#if defined(HARKEN_TEST_CORE_INJECTION)
     std::uint32_t privateMaterializationFaultStepForTest_ = 0;
+#endif
 
     // Reserve-time scratch (sized at Reset to maxTransactionEvents), so the write
     // path allocates nothing.

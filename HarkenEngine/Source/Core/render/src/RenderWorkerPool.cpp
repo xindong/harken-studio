@@ -1284,10 +1284,12 @@ RenderWorkerPool::RunResult RenderWorkerPool::RunImpl(std::uint32_t jobCount,
         result.accepted = false;
         return result;
     }
+#if defined(HARKEN_TEST_CORE_INJECTION) || defined(HARKEN_RENDER_WORKER_POOL_TEST_HOOKS)
     if (m_deadlineTicksOverride != 0) {
         deadlineTicks = m_deadlineTicksOverride;
         deadlineAt = 0;
     }
+#endif
     // The generation this call will publish as, and therefore which of the two
     // copies of the batch state it owns. Fixed here because the probe helper
     // below closes over it; only the publication further down makes it live.

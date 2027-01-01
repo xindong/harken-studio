@@ -135,12 +135,14 @@ bool CancelPreparedActionResourceOwnerImpl(void* opaque, bool preserveCanonicalR
 
 bool CancelPreparedActionResourceOwner(void* opaque) noexcept;
 
+#if defined(HARKEN_TEST_CORE_INJECTION)
 bool ValidatePreparedActionFinalOwnerFault(void* opaque) noexcept;
 
 bool CommitPreparedActionFinalOwnerFault(void* opaque,
                                          std::uint64_t) noexcept;
 
 bool CancelPreparedActionFinalOwnerFault(void*) noexcept;
+#endif
 
 bool MatchesPendingScheduleEntryRecord(harken::Engine& engine,
     const harken::EnginePlayableServiceRow& parent,

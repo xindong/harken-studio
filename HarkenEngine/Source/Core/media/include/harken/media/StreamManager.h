@@ -36,6 +36,7 @@ namespace harken {
 namespace detail { struct StreamManagerTestAccess; struct HostPacingTestAccess; }
 class VorbisCodec;
 
+#if defined(HARKEN_TEST_CORE_INJECTION)
 // Deterministic streaming-thread failures for internal boundary tests.
 // Enqueue fails the request handoff itself; WorkerStartup makes the streaming
 // thread die before it can serve anything; WorkerLoop makes it die after it has
@@ -61,6 +62,7 @@ void SetStreamWorkerStallReleaseForTests(bool release) noexcept;
 // Counts how many times the streaming thread has entered the stall, so a test
 // can wait for the window to actually open instead of sleeping and hoping.
 std::uint32_t StreamWorkerStallEntriesForTests() noexcept;
+#endif
 
 // Streaming-thread lifecycle, published by that thread and read by the logic
 // thread. The audio thread never reads it: its only contact with streaming is

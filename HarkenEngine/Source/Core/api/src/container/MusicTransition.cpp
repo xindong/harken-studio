@@ -1120,8 +1120,10 @@ QueueContinuationPrepareStatus PrepareQueueScheduleSuccessor(
     auto& entry = *scratch.row;
     if (!PrepareInitialSourceGroups(engine, scratch) ||
         !PrepareQueueSignalNativeGroup(engine, scratch)) return Status::Failed;
+#if defined(HARKEN_TEST_CORE_INJECTION)
     if (engine.queueContinuationFinalOnsetHookForTest != nullptr)
         engine.queueContinuationFinalOnsetHookForTest(engine, parent.rootInstance);
+#endif
     const auto finalOnset = QueueEarliestContinuationFrame(engine);
     const auto stopSlot = FindAuthoredStopOperation(engine, parent.rootInstance);
     if (stopSlot != UINT32_MAX && finalOnset >=

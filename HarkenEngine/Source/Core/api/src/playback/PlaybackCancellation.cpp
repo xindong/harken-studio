@@ -69,8 +69,9 @@ void RecordDecisionMemberTombstone(
             exactMember.token.renderSlot != token.renderSlot ||
             exactMember.token.renderGeneration != token.renderGeneration) return;
         (void)engine.armGroups.BeginRetire(group);
-        const bool recorded = engine.armGroups.Tombstone(
+        [[maybe_unused]] const bool recorded = engine.armGroups.Tombstone(
             group, token, member.tombstoneAudioSequence);
+#if defined(HARKEN_TEST_CORE_INJECTION)
         if (recorded && engine.armGroupTombstoneObservationHookForTest != nullptr) {
             harken::ArmGroupSnapshot snapshot{};
             harken::ArmGroupMemberSnapshot exact{};
@@ -88,6 +89,7 @@ void RecordDecisionMemberTombstone(
                     member.tombstoneAudioSequence,
                     engine.armGroupTombstoneObservationContextForTest);
         }
+#endif
     };
     harken::DecisionCommittedSnapshot committed{};
     if (engine.decisions.CaptureCommitted(decision, &committed)) record(decision, committed.armGroup);
@@ -397,8 +399,10 @@ engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
         return std::tie(a.identity.decision.slot, a.identity.decision.generation, a.identity.sliceIndex) <
             std::tie(b.identity.decision.slot, b.identity.decision.generation, b.identity.sliceIndex);
     });
+#if defined(HARKEN_TEST_CORE_INJECTION)
     if (engine.cancellationPrescanHookForTest != nullptr)
         engine.cancellationPrescanHookForTest(engine, engine.cancellationPrescanContextForTest);
+#endif
     for (std::size_t index = 0; index < captured; ++index) {
         const auto& group = groups[index];
         if (ownedOnly && !ownsDecision(group.identity.decision)) continue;
@@ -2412,6 +2416,7 @@ bool ServiceFullyPrivateAbortVoices(harken::Engine& engine,
             voice.stopQueuedAudioSequence = observedAudioSequence;
             continue;
         }
+#if defined(HARKEN_TEST_CORE_INJECTION)
         if (engine.forceInitialQueuePrivateStopPushFailureAtForTest == index) {
             harken::CommandRecord filler{};
             filler.opcode = harken::kOpcodeStop;
@@ -2430,6 +2435,7 @@ bool ServiceFullyPrivateAbortVoices(harken::Engine& engine,
                 return false;
             engine.forceInitialQueuePrivateStopPushFailureAtForTest = UINT32_MAX;
         }
+#endif
         harken::CommandRecord stop{};
         stop.opcode = harken::kOpcodeStop;
         stop.payload.stop.handle = voice.render;
@@ -3364,10 +3370,12 @@ bool ServiceAbortingVariableControlProducer(harken::Engine& engine,
             : CaptureFullyPrivateAbortVoices(engine, attempt))) return false;
     if (attempt.producerAbortPartialArmPublished &&
         !CaptureFullyPrivateAbortVoices(engine, attempt, true)) return false;
+#if defined(HARKEN_TEST_CORE_INJECTION)
     if (attempt.producerAbortPartialArmPublished &&
         engine.initialQueuePartialPublishAbortHookForTest != nullptr)
         engine.initialQueuePartialPublishAbortHookForTest(engine, attempt,
             engine.initialQueuePartialPublishAbortContextForTest);
+#endif
     if (attempt.lane.Valid()) {
         if (!engine.immediateActionLane.Cancel(attempt.lane)) return false;
         if (attempt.producerAbortPartialArmPublished) {

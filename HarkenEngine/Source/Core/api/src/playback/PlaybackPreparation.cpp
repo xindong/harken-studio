@@ -86,12 +86,14 @@ void PublishPlayableServiceOwnership(harken::Engine& engine,
         if (&child == row || !child.actionPrepared || !child.parentService.Valid() || !child.InvocationValid() ||
             child.invocation != row->invocation || child.invocationGeneration != row->invocationGeneration)
             continue;
+#if defined(HARKEN_TEST_CORE_INJECTION)
         if (engine.forceDeferredFrontierChildPublishFailureForTest) {
             engine.forceDeferredFrontierChildPublishFailureForTest = false;
             engine.deferredFrontierRejectedChildForTest = child.identity;
             engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
             continue;
         }
+#endif
         if (!engine.playablePartitions.Publish(child.partition, child.identity)) {
 engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
             continue;
@@ -456,12 +458,14 @@ bool CommitPreparedTimelineVoiceOwner(void* opaque,
         context->ReleaseCommitProofs();
         return false;
     }
+#if defined(HARKEN_TEST_CORE_INJECTION)
     if (context->engine->forceActionTimelineVoiceOwnerCommitFailureForTest) {
         context->engine->forceActionTimelineVoiceOwnerCommitFailureForTest =
             false;
         context->ReleaseCommitProofs();
         return false;
     }
+#endif
 #if defined(HARKEN_TEST_TIMELINE_CAPACITY_OVERRIDE)
     if (harken::detail::RefuseTimelineVoiceOwnerCommitForTest(*context->engine, *context->token)) {
         context->ReleaseCommitProofs();
@@ -489,6 +493,7 @@ bool CancelPreparedTimelineVoiceOwnerImpl(void* opaque,
     }
     if (!context->engine->CanCancelPendingVariableReplacementVoiceOwner(*context)) return false;
     if (context->committed) {
+#if defined(HARKEN_TEST_CORE_INJECTION)
         ++context->engine->actionTimelineVoiceOwnerRollbackAttemptsForTest;
         if (context->engine->
                 forceActionTimelineVoiceOwnerRollbackFailureForTest) {
@@ -499,6 +504,7 @@ bool CancelPreparedTimelineVoiceOwnerImpl(void* opaque,
 #endif
             return false;
         }
+#endif
         const bool rolledBack = RollbackCommittedTimelineVoiceStart(
             *context->engine, context->token, jointCancellation);
         if (rolledBack && jointCancellation == nullptr) context->committed = false;
@@ -1807,6 +1813,7 @@ bool CancelPreparedActionResourceOwner(void* opaque) noexcept {
     return CancelPreparedActionResourceOwnerImpl(opaque, false);
 }
 
+#if defined(HARKEN_TEST_CORE_INJECTION)
 bool ValidatePreparedActionFinalOwnerFault(void* opaque) noexcept {
     return opaque != nullptr;
 }
@@ -1827,6 +1834,7 @@ bool CommitPreparedActionFinalOwnerFault(void* opaque,
 }
 
 bool CancelPreparedActionFinalOwnerFault(void*) noexcept { return true; }
+#endif
 
 bool ValidatePreparedDirectSelectionOwner(void* opaque) noexcept {
     const auto* context = static_cast<harken::EngineActionPlayScratch::

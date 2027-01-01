@@ -814,17 +814,24 @@ bool ServiceOrdinaryUnpublishedStartExit(
     identity.startFrame = row.startFrame;
     identity.serviceSlot = row.identity.slot;
     identity.serviceGeneration = row.identity.generation;
+#if defined(HARKEN_TEST_CORE_INJECTION)
     if (row.privateOrdinaryDeferredRollbackGeneration != 0 &&
         engine.holdOrdinaryDeferredPageCancellationForTest)
         return false;
+#endif
     const auto result = engine.timelinePool.CancelUnpublishedOrdinaryStartExact(
         row.ordinaryStartTransaction, identity);
     if (result == harken::OrdinaryStartCancelResult::Removed) {
         row.ordinaryStartPageRemoved = true;
+#if defined(HARKEN_TEST_CORE_INJECTION)
         const bool forcedPostcheckFailure =
             engine.forceOrdinaryStartPostRemoveVerificationFailureForTest;
         engine.forceOrdinaryStartPostRemoveVerificationFailureForTest = false;
-        if (forcedPostcheckFailure ||
+#endif
+        if (
+#if defined(HARKEN_TEST_CORE_INJECTION)
+            forcedPostcheckFailure ||
+#endif
             engine.timelinePool.HasProgramReference(program) ||
             engine.timelinePlanner.HasProgramReference(program)) {
             row.ordinaryStartCancelFault = true;
@@ -1096,11 +1103,13 @@ bool ObserveActiveArrivalMembers(
                 member.token.renderSlot != expectedToken.renderSlot ||
                 member.token.renderGeneration != expectedToken.renderGeneration)
                 return false;
+#if defined(HARKEN_TEST_CORE_INJECTION)
             if (engine.armGroupTombstoneObservationHookForTest != nullptr)
                 engine.armGroupTombstoneObservationHookForTest(
                     engine, record.decision, record.group, expectedToken, index,
                     arm.tombstoneAudioSequence,
                     engine.armGroupTombstoneObservationContextForTest);
+#endif
         }
     }
     return engine.armGroups.Capture(record.group, snapshot);

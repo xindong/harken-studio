@@ -566,10 +566,12 @@ bool Engine::SealOriginalQueueReplacementSource(EngineActionQueueReplacementScra
         return true;
     }
     if (scratch.successorLeafCount != 1 || scratch.programBank == nullptr) return false;
+#if defined(HARKEN_TEST_CORE_INJECTION)
     if (forceTimelineVoiceCommitRollbackForTest) {
         forceTimelineVoiceCommitRollbackForTest = false;
         return false;
     }
+#endif
     auto& source = scratch.successorStarts[0];
     auto* bank = OriginalQueueBankHolderFor(scratch.programBank);
     if (!source.prepared || !HasOriginalSingleLedgerCommit(source) ||

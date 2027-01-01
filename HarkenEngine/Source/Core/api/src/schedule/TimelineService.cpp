@@ -247,9 +247,11 @@ void TimelineServiceCoordinator::Service() {
         pass_ = {epoch, window, observedAudioSequence, blockingFrame, desiredCutoff};
         needsService_ = false;
         PublishPrefix();
+#if defined(HARKEN_TEST_CORE_INJECTION)
         if (engine_.immediateEntryAfterPublishHookForTest != nullptr)
             engine_.immediateEntryAfterPublishHookForTest(
                 engine_, engine_.immediateEntryAfterPublishContextForTest);
+#endif
     };
     const std::uint64_t budgetQuantumStamp =
         engine_.timelinePool.WindowStartQuantum();
@@ -268,7 +270,11 @@ void TimelineServiceCoordinator::Service() {
     // supplied all blockers. Publish on the same clock as the general route.
     if (engine_.timelineProgramSets[0] == nullptr && engine_.timelineProgramSets[1] == nullptr &&
         !engine_.timelinePlanner.HasDeferredMaintenance() && engine_.actionDeferredRecords.LiveCount() == 0 &&
-        !engine_.runtimeTransportResetActive && !engine_.forceRetainedPagePublicationPressureForTest) {
+        !engine_.runtimeTransportResetActive
+#if defined(HARKEN_TEST_CORE_INJECTION)
+        && !engine_.forceRetainedPagePublicationPressureForTest
+#endif
+    ) {
         publish(std::min(engine_.timelinePool.WindowEndFrame(),
                          std::max(publicationCutoff(), observedAudioFrame)));
         return;
@@ -392,12 +398,14 @@ void TimelineServiceCoordinator::Service() {
                     occurrence.completionPredicate =
                         voice.completionPredicate;
                     occurrence.schedule.armToken = voice.armToken;
+#if defined(HARKEN_TEST_CORE_INJECTION)
                     const AfterFreshPrepareHook afterFreshPrepare =
                         afterFreshPrepareHook_.load(std::memory_order_acquire);
                     if (afterFreshPrepare != nullptr) {
                         afterFreshPrepare(afterFreshPrepareHookContext_.load(
                             std::memory_order_acquire));
                     }
+#endif
                     harken::ArmState state = harken::ArmState::Free;
                     std::uint64_t armedCompletionSequence = 0;
                     const bool armReadable = engine_.timelineArms.AckSnapshot(
@@ -486,13 +494,15 @@ void TimelineServiceCoordinator::Service() {
                     input.logicCommitSequence =
                         occurrence.schedule.events[0].logicCommitSequence;
                     harken::PostResult posted{};
+#if defined(HARKEN_TEST_CORE_INJECTION)
                     if (occurrence.forceReserveRetryForTest) {
                         occurrence.forceReserveRetryForTest = false;
                         posted.status = harken::PostStatus::Refused;
                         posted.refusal = harken::ReserveRefusal::PoolFull;
-                    } else {
-                        posted = engine_.timelinePlanner.PostPlay(
-                            occurrence.schedule, input);
+                    } else
+#endif
+                    {
+                        posted = engine_.timelinePlanner.PostPlay(occurrence.schedule, input);
                     }
                     const bool reserved =
                         posted.status == harken::PostStatus::Reserved ||
@@ -599,9 +609,11 @@ void TimelineServiceCoordinator::Service() {
         }
     }
     const std::uint32_t ordinaryBudget =
+#if defined(HARKEN_TEST_CORE_INJECTION)
         deferredMaterializationBudgetForTests_ != 0
-            ? deferredMaterializationBudgetForTests_
-            : engine_.config.maxDeferredMaterializationsPerQuantum;
+            ? deferredMaterializationBudgetForTests_ :
+#endif
+        engine_.config.maxDeferredMaterializationsPerQuantum;
     const std::uint32_t materializationBudget =
         materializationsUsed_ >= ordinaryBudget
             ? 0
@@ -766,6 +778,7 @@ void TimelineServiceCoordinator::Service() {
             budgetPacedForStamp_ = true;
         }
     }
+#if defined(HARKEN_TEST_CORE_INJECTION)
     if (engine_.forceRetainedPagePublicationPressureForTest) {
         for (const auto& attempt : engine_.actionPlayStorage) {
             const auto& owner = attempt.ordinaryDeferredRollback;
@@ -775,6 +788,7 @@ void TimelineServiceCoordinator::Service() {
             desiredCutoff = std::min(windowEnd, std::max(desiredCutoff, target));
         }
     }
+#endif
     if (!engine_.runtimeTransportResetActive && !checkedCompletions) refreshOpeningPlays();
     desiredCutoff = IncludeCommittedMusicStart(engine_, desiredCutoff);
     for (const std::unique_ptr<harken::EngineTimelineProgramSet>& set :

@@ -181,8 +181,10 @@ bool EffectParamTargetStore::SeedInstalledEffect(
 
 bool EffectParamTargetStore::CanSeedFreshEffects(
     std::uint32_t paramCount) const {
-    if (m_failSeedForTests ||
-        m_nextRevision > (std::numeric_limits<std::uint32_t>::max)()) {
+#if defined(HARKEN_TEST_CORE_INJECTION)
+    if (m_failSeedForTests) return false;
+#endif
+    if (m_nextRevision > (std::numeric_limits<std::uint32_t>::max)()) {
         return false;
     }
     std::uint32_t activeUsed = 0;
@@ -214,7 +216,10 @@ bool EffectParamTargetStore::CanSeedInstalledEffect(
     Scope scope, std::uint64_t objectId, std::uint32_t objectGeneration,
     std::uint32_t slot, std::uint32_t effectType,
     std::uint32_t paramCount) const {
-    if (m_failSeedForTests || paramCount > kPreparedSeedMaxParams ||
+#if defined(HARKEN_TEST_CORE_INJECTION)
+    if (m_failSeedForTests) return false;
+#endif
+    if (paramCount > kPreparedSeedMaxParams ||
         m_nextRevision > (std::numeric_limits<std::uint32_t>::max)() ||
         SlotReserved(scope, objectId, objectGeneration, slot) ||
         ForeignClaimInSlot(scope, objectId, objectGeneration, slot)) {
@@ -281,9 +286,11 @@ bool EffectParamTargetStore::PrepareInstalledEffectSeed(
                                 effectType, paramCount)) {
         return false;
     }
+#if defined(HARKEN_TEST_CORE_INJECTION)
     if (m_prepareSeedFailureAfterForTests == 0) {
         return false;
     }
+#endif
     std::uint32_t reusable = 0;
     for (const auto& record : m_records) {
         if (!record.reserved && (record.lifecycle == Lifecycle::Free ||
@@ -291,9 +298,11 @@ bool EffectParamTargetStore::PrepareInstalledEffectSeed(
                 record.objectGeneration == objectGeneration && record.slot == slot))) ++reusable;
     }
     if (!PrepareAdditionalRecords(paramCount > reusable ? paramCount - reusable : 0u)) return false;
+#if defined(HARKEN_TEST_CORE_INJECTION)
     if (m_prepareSeedFailureAfterForTests > 0) {
         --m_prepareSeedFailureAfterForTests;
     }
+#endif
 
     PreparedSeedToken prepared;
     prepared.m_scope = scope;
@@ -459,8 +468,10 @@ bool EffectParamTargetStore::ReplacePreparedInstalledEffectSeed(
             return false;
         }
     }
-    if (m_prepareSeedFailureAfterForTests == 0 ||
-        m_nextRevision > (std::numeric_limits<std::uint32_t>::max)()) {
+#if defined(HARKEN_TEST_CORE_INJECTION)
+    if (m_prepareSeedFailureAfterForTests == 0) return false;
+#endif
+    if (m_nextRevision > (std::numeric_limits<std::uint32_t>::max)()) {
         return false;
     }
     std::uint32_t activeCount = 0;
@@ -501,9 +512,11 @@ bool EffectParamTargetStore::ReplacePreparedInstalledEffectSeed(
     }
     if (!PrepareAdditionalRecords(paramCount > constructedAvailable ? paramCount - constructedAvailable : 0u))
         return false;
+#if defined(HARKEN_TEST_CORE_INJECTION)
     if (m_prepareSeedFailureAfterForTests > 0) {
         --m_prepareSeedFailureAfterForTests;
     }
+#endif
     std::uint32_t selected = std::min(token->m_paramCount, paramCount);
     const auto alreadySelected = [&](std::uint32_t index) {
         for (std::uint32_t i = 0; i < selected; ++i) {

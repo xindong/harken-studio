@@ -315,8 +315,10 @@ bool Engine::JoinOriginalQueueFactoryLifetime(const PreparedQueueInstanceV1& pre
             !playableInstances.MatchesPreparedOriginalAncestry(links, service->reference_.owner, queueRoot)) ||
             ResolveOriginalPlayableBaseline(this, playableInstances, queueRoot) == nullptr) return false;
     factory.state_ = OriginalQueueFactoryLifetimeHolder::State::Joined;
+#if defined(HARKEN_TEST_CORE_INJECTION)
     if (originalQueueFactoryLifetimeHookForTest != nullptr)
         originalQueueFactoryLifetimeHookForTest(*this, factory, originalQueueFactoryLifetimeContextForTest);
+#endif
     return true;
 }
 

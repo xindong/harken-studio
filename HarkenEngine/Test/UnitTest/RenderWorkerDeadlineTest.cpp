@@ -235,7 +235,11 @@ TEST(RenderWorkerDeadline, StalledWorkerDefersWithoutAcceptingAnotherBatch) {
     EXPECT_EQ(result.unfinishedJobs, unfinished)
         << "the reported count and the pending job set disagree";
 
+    EXPECT_TRUE(pool.MustDeferFold(result));
     ReleaseAndQuiesce(probe);
+    ASSERT_TRUE(WaitUntil([&] { return pool.PendingJobsCompleted(); }));
+    EXPECT_FALSE(pool.MustDeferFold(result));
+    EXPECT_GT(result.unfinishedJobs, 0u);
     pool.Stop();
 }
 
@@ -256,6 +260,7 @@ TEST(RenderWorkerDeadline, CompletedPayloadWaitsForIdleWorkerBeforeDescriptorReu
         StallBudgetTicks());
     EXPECT_TRUE(result.deferred);
     EXPECT_EQ(0u, result.unfinishedJobs);
+    EXPECT_FALSE(pool.MustDeferFold(result));
     EXPECT_TRUE(pool.PendingJobsCompleted());
     EXPECT_FALSE(pool.TryReserveBatch());
     EXPECT_EQ(probe.jobCount, probe.totalRuns.load(std::memory_order_acquire));

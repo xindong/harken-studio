@@ -53,8 +53,10 @@ bool Engine::BindOriginalCompositeLedgerPreparation(EnginePreparedTimelineVoiceS
     holder->compositeLedgerInput_ = voice.ledgerPreparation;
     holder->compositeLedgerCommit_ = std::move(commit);
     holder->compositeLedgerOriginal_ = std::move(original);
+#if defined(HARKEN_TEST_CORE_INJECTION)
     if (originalCompositeLedgerPreparationHookForTest != nullptr)
         originalCompositeLedgerPreparationHookForTest(*this, *holder, originalCompositeLedgerPreparationContextForTest);
+#endif
     return true;
 }
 
@@ -65,8 +67,10 @@ bool Engine::PrepareOriginalCompositeLeafCompletionCommits(
         original != &originalCompositeCompletionPreparations[original->token_.slot]) return false;
     if (!compositeCompletionOwners.PrepareOriginalLeafCompletionCommits(original->original_, timelineOccurrences))
         return false;
+#if defined(HARKEN_TEST_CORE_INJECTION)
     if (originalCompositeLeafPreparationHookForTest != nullptr)
         originalCompositeLeafPreparationHookForTest(*this, *original, originalCompositeLeafPreparationContextForTest);
+#endif
     return true;
 }
 
@@ -459,8 +463,10 @@ bool Engine::PrepareOriginalOccurrence(const OccurrenceKey& key, OccurrenceToken
     holder.original_ = std::move(actual);
     *out = token;
     if (issued != nullptr) *issued = &holder;
+#if defined(HARKEN_TEST_CORE_INJECTION)
     if (originalOccurrencePreparationHookForTest != nullptr)
         originalOccurrencePreparationHookForTest(*this, holder, originalOccurrencePreparationContextForTest);
+#endif
     return true;
 }
 
@@ -486,8 +492,10 @@ auto Engine::PrepareOriginalCompositeCompletion(
     holder.token_ = *out;
     holder.original_ = std::move(actual);
     if (issued != nullptr) *issued = &holder;
+#if defined(HARKEN_TEST_CORE_INJECTION)
     if (originalCompositePreparationHookForTest != nullptr)
         originalCompositePreparationHookForTest(*this, holder, originalCompositePreparationContextForTest);
+#endif
     return CompositeCompletionAcquireStatus::Ok;
 }
 

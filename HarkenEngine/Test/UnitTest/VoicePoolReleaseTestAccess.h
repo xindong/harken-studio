@@ -135,9 +135,11 @@ struct VoicePoolReleaseTestAccess {
         assert(slot < pool.m_slots.size());
         return pool.m_slots[slot].generation.load(std::memory_order_acquire);
     }
+#if defined(HARKEN_TEST_CORE_INJECTION) || defined(HARKEN_RENDER_WORKER_POOL_TEST_HOOKS)
     static void SetWorkerDeadline(VoicePool& pool, std::uint64_t ticks) {
         pool.m_workers.SetJobDeadlineTicksForTest(ticks);
     }
+#endif
     static std::thread::id WorkerThread(const VoicePool& pool, unsigned i) {
         const auto& threads = pool.m_workers.m_threads;
         return i < threads.size() ? threads[i].get_id() : std::thread::id{};

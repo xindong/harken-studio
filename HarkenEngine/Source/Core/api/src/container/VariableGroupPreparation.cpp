@@ -1692,9 +1692,11 @@ bool Engine::PreparePendingVariableGroupChildren(EngineActionPlayScratch& produc
     };
     if (!PopulateNestedVariableControlInitialChildren(*this, *child, anchor, resolveNested) ||
         !RegisterNestedVariableControlInitialOwners(*this, *child, nullptr)) return refuse();
+#if defined(HARKEN_TEST_CORE_INJECTION)
     if (pendingVariableGroupPoliciesPreparedHookForTest != nullptr)
         pendingVariableGroupPoliciesPreparedHookForTest(*this, *child,
             pendingVariableGroupPoliciesPreparedContextForTest);
+#endif
     // Root indices retain the outer logical mapping; nested indices name native side owners.
     if (child->pendingVariableReplacementControls.size() < 2u || child->pendingVariableReplacementGroups.size() < 3u)
         return refuse();
@@ -1984,8 +1986,10 @@ bool Engine::PreparePendingVariableGroupChildren(EngineActionPlayScratch& produc
         control.nativeMemberCount = count;
         if (!armGroups.Reserve(control.decision, arms.data(), count, &control.armGroup)) return refuse();
     }
+#if defined(HARKEN_TEST_CORE_INJECTION)
     if (pendingVariableGroupVoicesPreparedHookForTest != nullptr)
         pendingVariableGroupVoicesPreparedHookForTest(*this, *child, pendingVariableGroupVoicesPreparedContextForTest);
+#endif
 #if defined(HARKEN_TEST_TIMELINE_CAPACITY_OVERRIDE)
     if (detail::RefusePendingVariablePrepareForTest(*this, *child,
             detail::PendingVariablePrepareStageForTest::PreparedGroups, 0)) return refuse();

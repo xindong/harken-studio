@@ -1168,8 +1168,10 @@ bool CancelTransferredQueueArrivals(
                 arm.state != harken::ArmState::Published &&
                 arm.state != harken::ArmState::CancelRequested &&
                 arm.state != harken::ArmState::AudioClaimed) return false;
+#if defined(HARKEN_TEST_CORE_INJECTION)
             if (!preflightOnly && engine.queueArrivalCancelObservationHookForTest != nullptr)
                 engine.queueArrivalCancelObservationHookForTest(engine, member.token);
+#endif
             if (!preflightOnly && !AbortTimelineArm(engine, member.token) &&
                 !engine.timelineArms.RequestCancelAppliedAudioSlice(member.token)) {
                 harken::TimelineArmObservation advanced{};

@@ -80,9 +80,11 @@ const PackComposition::PublishedOwner* FindPublishedOwner(
 
 namespace {
 
+#if defined(HARKEN_TEST_CORE_INJECTION)
 bool PackFault(PackStagingFault fault) {
     return PackFaultHit(fault);
 }
+#endif
 
 bool CatalogLocatorLegal(const char* locator) {
     if (locator == nullptr || locator[0] == '\0' || locator[0] == '/' ||
@@ -465,10 +467,12 @@ VnResult PrepareCanonicalOwners(
     try {
         if (!budget) budget = detail::MakePackDecodeBudget(engine.config.maxPackDecodeStagingBytes);
         prepare = [&]() -> VnResult {
+#if defined(HARKEN_TEST_CORE_INJECTION)
         if (PackFault(PackStagingFault::CompositeReserve) ||
             PackFault(PackStagingFault::CompositionPublish)) {
             return VN_PACK_RESIDENT_CAPACITY;
         }
+#endif
         std::uint64_t definitionBytes = 0;
         for (const auto& owner : owners) {
             if (!CheckedAddU64(definitionBytes, owner.definitionBytes, &definitionBytes)) {
@@ -551,9 +555,11 @@ VnResult PrepareCanonicalOwners(
         if (variables != VN_OK) {
             return variables;
         }
+#if defined(HARKEN_TEST_CORE_INJECTION)
         if (PackFault(PackStagingFault::AfterAllPreparedBeforeCommit)) {
             return VN_PACK_RESIDENT_CAPACITY;
         }
+#endif
         return VN_OK;
         }();
     } catch (const detail::PackDecodeCapacity&) {
@@ -2160,9 +2166,11 @@ VnResult AcquireCanonicalSetMember(const CanonicalMemberInputs& inputs, const Vn
         }
     }
     if (out->image.requirement.storageModelVersion != 2) { return VN_PACK_INCOMPATIBLE; }
+#if defined(HARKEN_TEST_CORE_INJECTION)
     if (PackFault(PackStagingFault::AfterParse) || PackFault(PackStagingFault::PartitionDecode)) {
         return VN_BAD_PACK;
     }
+#endif
     if (out->image.packStableId != load.packStableId) { return VN_UNKNOWN_ID; }
     return VN_OK;
 }
@@ -3024,7 +3032,9 @@ VnResult PrepareCanonicalSetActivation(Engine& engine, const PackByteSourceCall&
     if (closure != VN_OK) { return closure; }
     const auto recipeClosure = ValidateCanonicalPackSetVoiceRecipes(out->members, previous);
     if (recipeClosure != VN_OK) { return recipeClosure; }
+#if defined(HARKEN_TEST_CORE_INJECTION)
     if (PackFault(PackStagingFault::AfterClosure)) { return VN_BAD_PACK; }
+#endif
     const auto& init = out->members.front().image;
     out->preserveInit = out->members.front().keptOwner != nullptr;
     const auto profile = ValidateCanonicalVolumeBusProfile(engine, init);
@@ -3487,9 +3497,11 @@ VnResult ActivateCanonicalPackSetAttempt(
                 }
                 const auto signals = PrepareCanonicalSignals(engine, prepared.publication, prepared.planIndex);
                 if (signals != VN_OK) return signals;
+#if defined(HARKEN_TEST_CORE_INJECTION)
                 if (PackFault(PackStagingFault::AfterAllPreparedBeforeCommit)) {
                     return VN_PACK_RESIDENT_CAPACITY;
                 }
+#endif
                 for (const auto& member : prepared.members)
                     if (PreviewBusEffectAttachmentConflict(engine, member.image.bindingAttachments))
                         return VN_IN_USE;
@@ -3566,8 +3578,11 @@ VnResult ActivateCanonicalPackSetAttempt(
 
 namespace {
 template<class F> VnResult WithDetachedPackCodebooks(Engine& engine, bool replayable, F&& attempt) {
-    VorbisPackPreparation codebooks{detail::TimelineControlMutex(), engine.vorbis.settings.PrefersCompact() ||
-        !replayable || PackStagingFaultForTests() != PackStagingFault::None};
+    VorbisPackPreparation codebooks{detail::TimelineControlMutex(),
+#if defined(HARKEN_TEST_CORE_INJECTION)
+        PackStagingFaultForTests() != PackStagingFault::None ||
+#endif
+        engine.vorbis.settings.PrefersCompact() || !replayable};
     const auto result = attempt(&codebooks);
     if (result != VN_PACK_RESIDENT_CAPACITY || !codebooks.wideRequested) return result;
     codebooks.compact = true;
@@ -3577,7 +3592,11 @@ template<class F> VnResult WithDetachedPackCodebooks(Engine& engine, bool replay
 template<class F> VnResult WithPackCodebookFallback(Engine& engine, bool replayable, F&& attempt) {
     auto& cache = engine.vorbis.settings;
     if (cache.PrefersCompact()) return attempt();
-    if (!replayable || engine.trace || PackStagingFaultForTests() != PackStagingFault::None) {
+    if (
+#if defined(HARKEN_TEST_CORE_INJECTION)
+        PackStagingFaultForTests() != PackStagingFault::None ||
+#endif
+        !replayable || engine.trace) {
         VorbisSettingsCache::CodebookScope compact(cache, true);
         return attempt();
     }
@@ -3614,9 +3633,12 @@ VnResult ActivateCanonicalPackSetImpl(
             }
         }
     }
-    const bool widenPrepared = operations != nullptr && !replayable &&
-        engine.config.maxPackResourceBytes == 0 && !engine.trace &&
-        PackStagingFaultForTests() == PackStagingFault::None;
+    const bool widenPrepared =
+#if defined(HARKEN_TEST_CORE_INJECTION)
+        PackStagingFaultForTests() == PackStagingFault::None &&
+#endif
+        operations != nullptr && !replayable &&
+        engine.config.maxPackResourceBytes == 0 && !engine.trace;
     // Byte sources opened by any attempt stay alive for the whole call, so a
     // codebook retry re-reads the same host source. VN_OK transfers them.
     PackByteSourceCall byteSources;
@@ -3864,9 +3886,11 @@ VnResult UnloadCanonicalPackSetV1(Engine& engine,
             }
             const auto signals = PrepareCanonicalSignals(engine, prepared.publication, prepared.planIndex);
             if (signals != VN_OK) return signals;
+#if defined(HARKEN_TEST_CORE_INJECTION)
             if (PackFault(PackStagingFault::AfterAllPreparedBeforeCommit)) {
                 return VN_PACK_RESIDENT_CAPACITY;
             }
+#endif
             if (!CanCommitCanonicalVolumesV2(engine, prepared) ||
                 !FreezeCanonicalPackTopology(engine, prepared)) return VN_BACKPRESSURE;
             commit = true;
@@ -3956,10 +3980,12 @@ VnResult LoadCanonicalPackImpl(Engine& engine, const VnPackLoadDesc* desc,
     if (parsed != VN_OK) return parsed;
     const auto& span = spanGuard.span;
     if (image.packKind != HK_PACK_KIND_CANONICAL_CONTENT) return VN_PACK_INIT_LIFECYCLE;
+#if defined(HARKEN_TEST_CORE_INJECTION)
     if (PackFault(PackStagingFault::AfterParse) ||
         PackFault(PackStagingFault::PartitionDecode)) {
         return VN_BAD_PACK;
     }
+#endif
     if (image.packKind != HK_PACK_KIND_INIT &&
         image.packKind != HK_PACK_KIND_CANONICAL_CONTENT) {
         return VN_BAD_PACK;

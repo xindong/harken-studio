@@ -44,8 +44,8 @@ using PcmSampleBuffer = std::unique_ptr<void, PcmSampleDeleter>;
 
 } // namespace detail
 
+#if defined(HARKEN_TEST_CORE_INJECTION)
 // Deterministic allocation failures for internal registration tests.
-// Production leaves the fault at None.
 enum class PcmRegisterFault : std::uint32_t {
     None = 0,
     SampleBacking = 1,
@@ -54,6 +54,7 @@ enum class PcmRegisterFault : std::uint32_t {
 
 void SetPcmRegisterFaultForTests(PcmRegisterFault fault);
 PcmRegisterFault PcmRegisterFaultForTests();
+#endif
 
 // Semantic facts of a registered sound, independent of which storage
 // representations (resident planes, Pack range) back it.

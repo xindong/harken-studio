@@ -4094,10 +4094,12 @@ VnResult PackComposition::RetagLiveLease(const PackPartitionLease& lease,
             episode.handle != original || !SameFullOriginalLease(episode.lease, lease) ||
             episode.phase != OriginalLeasePhase::Live)) return VN_IN_USE;
         if (!episode.active && original != nullptr) return VN_STALE_HANDLE;
+#if defined(HARKEN_TEST_CORE_INJECTION)
         if (refuseRetagForTests) {
             ++retagBackpressureCountForTests_;
             return VN_BACKPRESSURE;
         }
+#endif
         --SliceOccupied(row.tag);
         ++SliceOccupied(PackLeaseSlice::Playable);
         row.tag = PackLeaseSlice::Playable;

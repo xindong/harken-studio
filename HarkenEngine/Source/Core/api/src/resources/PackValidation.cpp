@@ -241,9 +241,11 @@ bool PendingPackVariableDependenciesBlocked(
            effectsBlocked(revision.reviseBusEffects);
 }
 
+#if defined(HARKEN_TEST_CORE_INJECTION)
 bool PackFaultHit(harken::PackStagingFault step) {
     return harken::PackStagingFaultForTests() == step;
 }
+#endif
 
 // Builds the complete ledger content for an applied image. Runs during
 // STAGING (every vector allocation happens before the first mutation);
@@ -703,9 +705,11 @@ VnResult StagePackLogic(harken::Engine& engine, PackStaging& staging) {
         }
     }
 
+#if defined(HARKEN_TEST_CORE_INJECTION)
     if (PackFaultHit(harken::PackStagingFault::AfterCapacity)) {
         return VN_BAD_PACK;
     }
+#endif
 
     // Ledger content builds here — every bookkeeping allocation is
     // exhausted before the first mutation, and the apply only moves it.
@@ -725,9 +729,11 @@ VnResult StagePackLogic(harken::Engine& engine, PackStaging& staging) {
         staging.mediaEntries.push_back(entry);
     }
 
+#if defined(HARKEN_TEST_CORE_INJECTION)
     if (PackFaultHit(harken::PackStagingFault::BeforeApply)) {
         return VN_BAD_PACK;
     }
+#endif
     return VN_OK;
 }
 

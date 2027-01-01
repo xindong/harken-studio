@@ -2255,8 +2255,10 @@ QueueContinuationPrepareStatus PrepareQueueContinuationReady(
             (materializedSchedule.leafCount == 0 &&
              materializedSchedule.hasZeroWorkCompletion) ||
             (row.parentService.Valid() && preparedTree.scratch != nullptr)) {
+#if defined(HARKEN_TEST_CORE_INJECTION)
             if (engine.queueContinuationFinalOnsetHookForTest != nullptr)
                 engine.queueContinuationFinalOnsetHookForTest(engine, row.rootInstance);
+#endif
             const auto completionFrame = sourceAlreadyRetired
                 ? std::max(QueueEarliestRetiredContinuationFrame(engine),
                            row.QueuePayload().queueCompletionFrame)
@@ -2377,8 +2379,10 @@ QueueContinuationPrepareStatus PrepareQueueContinuationReady(
     if (scheduleStartOffset > UINT64_MAX - row.QueuePayload().queueCompletionFrame) {
         return QueueContinuationPrepareStatus::Failed;
     }
+#if defined(HARKEN_TEST_CORE_INJECTION)
     if (engine.queueContinuationFinalOnsetHookForTest != nullptr)
         engine.queueContinuationFinalOnsetHookForTest(engine, row.rootInstance);
+#endif
     const std::uint64_t plannedStartFrame =
         row.QueuePayload().queueCompletionFrame + scheduleStartOffset;
     auto successorStartFrame = sourceAlreadyRetired
@@ -3764,8 +3768,10 @@ QueueContinuationPrepareStatus StartSignalOnlyNoOverlapSuccessor(
         return QueueContinuationPrepareStatus::Failed;
     }
 
+#if defined(HARKEN_TEST_CORE_INJECTION)
     if (engine.queueContinuationFinalOnsetHookForTest != nullptr)
         engine.queueContinuationFinalOnsetHookForTest(engine, row.rootInstance);
+#endif
     if (stopSlot != UINT32_MAX && startFrame >=
             engine.authoredStopRoots[stopSlot].operation->Identity().stopFrame) {
         return QueueContinuationPrepareStatus::NaturalEnd;

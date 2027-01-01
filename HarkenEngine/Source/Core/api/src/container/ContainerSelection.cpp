@@ -196,8 +196,10 @@ bool ResolveSharedQueueFrontier(
             return false;
         if (initializeSequenceChild) initial->currentChildOrdinal = sequenceOrder[initial->cursor];
     }
+#if defined(HARKEN_TEST_CORE_INJECTION)
     if (engine.queueInputHookForTest != nullptr)
         engine.queueInputHookForTest(program, seed, *initial, engine.selectionInputContextForTest);
+#endif
     if (!buildPermutation(*initial)) {
         return false;
     }

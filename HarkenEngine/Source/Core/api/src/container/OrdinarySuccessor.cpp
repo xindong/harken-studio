@@ -487,10 +487,12 @@ ContainerLoopSuccessorStatus StartContainerLoopSuccessorAttempt(
     }
     std::uint32_t selectedChildOrdinal = 0;
     harken::SelectionDeltaRefV1 appendedSelectionDelta{};
+#if defined(HARKEN_TEST_CORE_INJECTION)
     if (!prepareAhead && engine.selectionInputHookForTest != nullptr) {
         engine.selectionInputHookForTest(
             engine, selection, engine.selectionInputContextForTest);
     }
+#endif
     const auto appendDirectSelection =
         [&](std::uint32_t* selectedOrdinal,
             harken::PreparedSelectionPlayV1* prepared = nullptr) noexcept {
@@ -595,9 +597,11 @@ ContainerLoopSuccessorStatus StartContainerLoopSuccessorAttempt(
                 engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
                 return ContainerLoopSuccessorStatus::Invalidated;
             }
+#if defined(HARKEN_TEST_CORE_INJECTION)
             if (row.ordinaryChildHandoff && row.ordinaryChildHandoff->published.size() > count &&
                 engine.selectionInputHookForTest)
                 engine.selectionInputHookForTest(engine, selection, engine.selectionInputContextForTest);
+#endif
         }
         return status;
     };
@@ -616,8 +620,10 @@ ContainerLoopSuccessorStatus StartContainerLoopSuccessorAttempt(
     if (prepareAhead && child->playable.kind != harken::PlayableKindV1::Sound) {
         return ContainerLoopSuccessorStatus::Deferred;
     }
+#if defined(HARKEN_TEST_CORE_INJECTION)
     if (prepareAhead && engine.selectionInputHookForTest != nullptr)
         engine.selectionInputHookForTest(engine, selection, engine.selectionInputContextForTest);
+#endif
     const harken::ContainerProgramViewV3* selectedControl = nullptr;
     if (child->playable.kind == harken::PlayableKindV1::Container) {
         const bool resolved = packAuthority
@@ -974,10 +980,12 @@ ContainerLoopSuccessorStatus StartContainerLoopSuccessorAttempt(
             return ContainerLoopSuccessorStatus::Refused;
         }
         scratch.continuationParentLinked = true;
+#if defined(HARKEN_TEST_CORE_INJECTION)
         if (engine.forceContainerLoopPostFailureForTest) {
             engine.forceContainerLoopPostFailureForTest = false;
             return ContainerLoopSuccessorStatus::Refused;
         }
+#endif
         for (std::uint32_t depth = frame.pathPrefixCount;
              depth <= selectedPrefix; ++depth) {
             const auto parent = depth == frame.pathPrefixCount
@@ -1411,10 +1419,12 @@ ContainerLoopSuccessorStatus StartContainerLoopSuccessorAttempt(
             return ContainerLoopSuccessorStatus::Refused;
         }
         scratch.continuationParentLinked = true;
+#if defined(HARKEN_TEST_CORE_INJECTION)
         if (engine.forceContainerLoopPostFailureForTest) {
             engine.forceContainerLoopPostFailureForTest = false;
             return ContainerLoopSuccessorStatus::Refused;
         }
+#endif
         for (std::uint32_t depth = frame.pathPrefixCount;
              depth <= selectedPrefix; ++depth) {
             const auto parent = depth == frame.pathPrefixCount
@@ -1679,10 +1689,12 @@ engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
         return ContainerLoopSuccessorStatus::Refused;
     }
     scratch.continuationParentLinked = true;
+#if defined(HARKEN_TEST_CORE_INJECTION)
     if (engine.forceContainerLoopPostFailureForTest) {
         engine.forceContainerLoopPostFailureForTest = false;
         return ContainerLoopSuccessorStatus::Refused;
     }
+#endif
     for (std::uint32_t depth = frame.pathPrefixCount; !prepareAhead && depth <= selectedPrefix; ++depth) {
         const auto parent = depth == frame.pathPrefixCount
             ? frame.instance

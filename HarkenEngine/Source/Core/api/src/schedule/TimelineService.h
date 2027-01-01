@@ -27,7 +27,9 @@ namespace detail { class ActionTimelineWorker; }
 
 class TimelineServiceCoordinator {
 public:
+#if defined(HARKEN_TEST_CORE_INJECTION)
     using AfterFreshPrepareHook = void (*)(void*);
+#endif
 
     explicit TimelineServiceCoordinator(Engine& engine) : engine_(engine) {}
 
@@ -36,20 +38,24 @@ public:
     void ResetPublication() noexcept;
     void RequestPublication(std::uint64_t through) noexcept;
     void PublishRequestedPages(std::uint64_t through = 0) noexcept;
+#if defined(HARKEN_TEST_CORE_INJECTION)
     void SetAfterFreshPrepareHookForTests(AfterFreshPrepareHook hook,
                                           void* context) {
         afterFreshPrepareHook_.store(hook, std::memory_order_release);
         afterFreshPrepareHookContext_.store(context, std::memory_order_release);
     }
+#endif
     std::uint32_t MaterializationHighWater() const {
         return materializationHighWater_;
     }
     std::uint64_t MaterializationsPacedByBudget() const {
         return materializationsPacedByBudget_;
     }
+#if defined(HARKEN_TEST_CORE_INJECTION)
     void SetDeferredMaterializationBudgetForTests(std::uint32_t budget) {
         deferredMaterializationBudgetForTests_ = budget;
     }
+#endif
 
 private:
     friend class detail::ActionTimelineWorker;
@@ -70,13 +76,17 @@ private:
     std::uint64_t publicationRevision_ = 0;
     std::uint64_t requestedThrough_ = 0;
     bool needsService_ = false;
+#if defined(HARKEN_TEST_CORE_INJECTION)
     std::atomic<AfterFreshPrepareHook> afterFreshPrepareHook_{nullptr};
     std::atomic<void*> afterFreshPrepareHookContext_{nullptr};
+#endif
     std::uint64_t budgetQuantumStamp_ = UINT64_MAX;
     std::uint64_t fixedPlayQuotaQuantum_ = UINT64_MAX;
     bool fixedPlayBeforeDeadlineUsed_ = false;
     std::uint32_t expiredActionsUsed_ = 0;
+#if defined(HARKEN_TEST_CORE_INJECTION)
     std::uint32_t deferredMaterializationBudgetForTests_ = 0;
+#endif
     std::uint32_t materializationsUsed_ = 0;
     std::uint32_t materializationHighWater_ = 0;
     std::uint64_t materializationsPacedByBudget_ = 0;

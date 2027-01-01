@@ -144,6 +144,7 @@ VnResult RegisterResidentVorbis(VnSoundId soundId, const VnPackByteSpan& media,
 }
 #endif
 
+#if defined(HARKEN_TEST_CORE_INJECTION)
 namespace {
 PackStagingFault g_packStagingFault = PackStagingFault::None;
 } // namespace
@@ -153,6 +154,7 @@ void SetPackStagingFaultForTests(PackStagingFault fault) {
 }
 
 PackStagingFault PackStagingFaultForTests() { return g_packStagingFault; }
+#endif
 
 bool PeekPackHeader(const char* utf8Path, std::uint32_t* outVersion,
                     std::uint32_t* outHeaderBytes) {
@@ -209,9 +211,11 @@ VnResult LoadPackFile(Engine& engine, const char* utf8Path,
     if (closureResult != VN_OK) {
         return closureResult;
     }
+#if defined(HARKEN_TEST_CORE_INJECTION)
     if (PackFaultHit(PackStagingFault::AfterClosure)) {
         return VN_BAD_PACK;
     }
+#endif
     const VnResult staged = StagePackLogic(engine, staging);
     if (staged != VN_OK) {
         return staged; // staging released its own reservations
@@ -2718,11 +2722,13 @@ VnResult ApplyPreparedPackTransaction(
         assert(false && "Pack command scratch must be staged before activation");
         return VN_DEVICE_ERROR;
     }
+#if defined(HARKEN_TEST_CORE_INJECTION)
     if (initialLoadToken != nullptr &&
         PackFaultHit(
             PackStagingFault::InitialCommandScratchAllocation)) {
         throw std::bad_alloc{};
     }
+#endif
     VnResult r = VN_OK;
     const bool sendsChanged =
         !revision.addSends.empty() || !revision.removeSends.empty();
@@ -2899,12 +2905,14 @@ VnResult ApplyPreparedPackTransaction(
     } queueGuard{&engine, &queueReservation, false};
     const std::uint32_t commandCount =
         static_cast<std::uint32_t>(packCommands.size());
+#if defined(HARKEN_TEST_CORE_INJECTION)
     if (initialLoadToken != nullptr &&
         PackFaultHit(
             PackStagingFault::
                 InitialPlanPreparedBeforeQueueReservation)) {
         return VN_BACKPRESSURE;
     }
+#endif
     if (commandCount != 0 &&
         !AtomicBatchFitsCapacities(engine, commandCount)) {
         // Unsatisfiable at any time, so not backpressure (see
@@ -2912,12 +2920,14 @@ VnResult ApplyPreparedPackTransaction(
         return VN_INVALID_CONFIG;
     }
     if (commandCount != 0) {
+#if defined(HARKEN_TEST_CORE_INJECTION)
         const PackStagingFault queueFault =
             initialLoadToken != nullptr
                 ? PackStagingFault::InitialQueueReservation
                 : PackStagingFault::ActivationQueueReservation;
-        if (PackFaultHit(queueFault) ||
-            !engine.commands.ReserveBatch(
+        if (PackFaultHit(queueFault)) return VN_BACKPRESSURE;
+#endif
+        if (!engine.commands.ReserveBatch(
                 commandCount, &queueReservation)) {
             return VN_BACKPRESSURE;
         }
@@ -3009,6 +3019,7 @@ VnResult ApplyPreparedPackTransaction(
         CancelRevisionBindings(engine, revision);
         return VN_BACKPRESSURE;
     }
+#if defined(HARKEN_TEST_CORE_INJECTION)
     if (initialLoadToken != nullptr &&
         PackFaultHit(PackStagingFault::InitialMediaPreparation)) {
         if (commandCount != 0) {
@@ -3027,6 +3038,7 @@ VnResult ApplyPreparedPackTransaction(
         CancelRevisionBindings(engine, revision);
         return VN_BACKPRESSURE;
     }
+#endif
 
     VnPackHandle loadedHandle = 0;
     if (preserveMedia) {
@@ -3743,9 +3755,11 @@ VnResult ReplacePackV2(Engine& engine, VnPackHandle handle,
     }
     revision.handle = handle;
     revision.packKind = record->packKind;
+#if defined(HARKEN_TEST_CORE_INJECTION)
     if (PackFaultHit(PackStagingFault::AfterParse)) {
         return VN_BAD_PACK;
     }
+#endif
 
     // Closure for the new revision excludes this pack's old live entries.
     r = CheckPackClosureAgainstLoadedState(
@@ -3753,9 +3767,11 @@ VnResult ReplacePackV2(Engine& engine, VnPackHandle handle,
     if (r != VN_OK) {
         return r;
     }
+#if defined(HARKEN_TEST_CORE_INJECTION)
     if (PackFaultHit(PackStagingFault::AfterClosure)) {
         return VN_BAD_PACK;
     }
+#endif
 
     r = DiffPackRevision(engine, *record, revision);
     if (r != VN_OK) {
@@ -3770,9 +3786,11 @@ VnResult ReplacePackV2(Engine& engine, VnPackHandle handle,
             return VN_INVALID_ARG;
         }
     }
+#if defined(HARKEN_TEST_CORE_INJECTION)
     if (PackFaultHit(PackStagingFault::AfterConflicts)) {
         return VN_BAD_PACK;
     }
+#endif
     r = ScreenPackRevision(engine, *record, revision);
     if (r != VN_OK) {
         if (r == VN_IN_USE &&
@@ -3786,9 +3804,11 @@ VnResult ReplacePackV2(Engine& engine, VnPackHandle handle,
         engine.commands.NoteBackpressure();
         return VN_BACKPRESSURE;
     }
+#if defined(HARKEN_TEST_CORE_INJECTION)
     if (PackFaultHit(PackStagingFault::AfterCapacity)) {
         return VN_BAD_PACK;
     }
+#endif
 
     revision.needsPlan = !revision.addBuses.empty() ||
                          !revision.removeBuses.empty() ||
@@ -4021,12 +4041,14 @@ VnResult ReplacePackV2(Engine& engine, VnPackHandle handle,
         ReleaseRevisionReservations(engine, revision);
         return publicationReady;
     }
+#if defined(HARKEN_TEST_CORE_INJECTION)
     if (PackFaultHit(PackStagingFault::BeforeApply)) {
         // The fault-injection golden's late staging failure: the staged
         // revision is discarded whole; the old revision stays intact.
         ReleaseRevisionReservations(engine, revision);
         return VN_BAD_PACK;
     }
+#endif
     try {
         engine.logicPacks.pending.push_back(std::move(revision));
     } catch (...) {
@@ -4060,12 +4082,14 @@ void ActivatePendingPackRevisions(Engine& engine) {
             // discarded, the old revision survives intact. Routed
             // through the same discard arm below.
             try {
+#if defined(HARKEN_TEST_CORE_INJECTION)
                 if (PackFaultHit(PackStagingFault::BeforeApply)) {
                     // At activation the BeforeApply fault step models
                     // the failure the call-time gates cannot reach: the
                     // re-screen's own scratch allocation throwing.
                     throw std::bad_alloc();
                 }
+#endif
                 r = ScreenPackRevision(engine, *record, revision);
                 if (r == VN_OK) {
                     // Caller mutations since staging can grow every binding store.
@@ -4091,11 +4115,14 @@ void ActivatePendingPackRevisions(Engine& engine) {
                 }
                 if (!deferActivation && r == VN_OK && revision.needsPlan &&
                     !revision.activationAttemptPrepared) {
+#if defined(HARKEN_TEST_CORE_INJECTION)
                     if (PackFaultHit(
                             PackStagingFault::
                                 ActivationProspectiveTopology)) {
                         deferActivation = true;
-                    } else if (!PrepareRevisionProspectiveTopology(
+                    } else
+#endif
+                    if (!PrepareRevisionProspectiveTopology(
                                    engine, revision)) {
                         r = VN_BAD_PACK;
                     } else {

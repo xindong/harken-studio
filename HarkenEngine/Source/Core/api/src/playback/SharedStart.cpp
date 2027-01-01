@@ -1747,8 +1747,10 @@ PendingScheduleEntryStatus PreparePendingScheduleVariableEntry(harken::Engine& e
         if (start < FirstWritableMusicFrame(engine)) return missed();
         std::uint64_t admitted = 0;
         const bool reachable = EnsurePlayableTimelineWindowAtFrame(engine, start, &admitted, recheck);
-        if (start < FirstWritableMusicFrame(engine) ||
-            (recheck && std::exchange(engine.forceMissedMusicStartForTest, false))) return missed();
+        if (start < FirstWritableMusicFrame(engine)) return missed();
+#if defined(HARKEN_TEST_CORE_INJECTION)
+        if (recheck && std::exchange(engine.forceMissedMusicStartForTest, false)) return missed();
+#endif
         return reachable && admitted == start ? Status::Published : Status::Waiting;
     };
     if (start >= end || (start >= engine.timelinePool.WindowEndFrame() &&
@@ -2023,9 +2025,12 @@ PendingScheduleEntryStatus PreparePendingScheduleVariableEntry(harken::Engine& e
         !scratch->playableTreeExecutor.Validate()) return fail(Status::Waiting);
     const auto consumed = engine.logicCommits.ConsumePreparedIssue(std::move(issue));
     (void)consumed;
-    const bool committed = CommitInitialPlayableAttempt(engine, *scratch, ticket, 0, true, nullptr);
+    bool committed = CommitInitialPlayableAttempt(engine, *scratch, ticket, 0, true, nullptr);
+#if defined(HARKEN_TEST_CORE_INJECTION)
     const bool ordinary = ordinaryEntry || (parent.scheduleAggregate && parent.scheduleAggregate->ordinary);
-    if (!committed || (ordinary && std::exchange(engine.forceContainerLoopPostFailureForTest, false))) {
+    if (committed && ordinary && std::exchange(engine.forceContainerLoopPostFailureForTest, false)) committed = false;
+#endif
+    if (!committed) {
         // A failed post is terminal at its own boundary. Do not select again
         // while the already audible prefix is finishing.
         if (ordinaryEntry) parent.PreparedLoopSound().failure = harken::PlayableControlReason::StartRefused;

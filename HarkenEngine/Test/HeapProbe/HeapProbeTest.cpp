@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <new>
@@ -81,20 +82,36 @@ void Exercise(Driver mode, unsigned workers, unsigned frames) {
                 ctx->fxSlots[0].state = &window;
             }
         }
+        // Back-to-back null pulls can starve an entire worker on a busy host.
+        // Pace the driver outside the render call. The source covers the
+        // initial pull, 64 control pulls and 96 measured pulls at 256 frames.
+        const auto paceWorkers = [&] {
+            if (workers) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        };
         // A timed-out job may still own the effect slots and lane records.
         // Never inspect the controls until all dispatched writes are visible.
-        for (unsigned i = 0; i < 32 && !window.Ready(); ++i) {
+        for (unsigned i = 0; i < 64 && !window.Ready(); ++i) {
+            paceWorkers();
             ASSERT_TRUE(pull(256));
             ASSERT_TRUE(engine->voices.DeferredRenderReady());
         }
         ASSERT_TRUE(window.Open());
         const auto before = engine->mixer.BlocksRendered();
-        const unsigned calls = workers ? 32 : 1;
-        for (unsigned i = 0; i < calls; ++i) {
+        // Keep one continuous observation window. A worker that ran controls
+        // can still lose every job claim in the first 32 blocks.
+        unsigned calls = 0;
+        do {
+            paceWorkers();
             ASSERT_TRUE(pull(frames));
             ASSERT_TRUE(std::all_of(output.begin(), output.begin() + frames * 2,
                 [](float value) { return value == 0.25f; }));
-        }
+            ++calls;
+            if (!workers) break;
+            ASSERT_TRUE(engine->voices.DeferredRenderReady());
+            if (calls >= 32 && std::all_of(window.lanes.begin() + 1,
+                                          window.lanes.begin() + window.count,
+                                          [](const auto& lane) { return lane.work != 0; })) break;
+        } while (calls < 96);
         const auto after = engine->mixer.BlocksRendered();
         EXPECT_EQ(after - before, (calls * frames + 255) / 256);
         EXPECT_EQ(window.lanes[0].work, after - before);

@@ -249,8 +249,10 @@ bool Engine::PrepareOriginalPlayableServiceStorage(EnginePlayableServiceRow& row
         producer.reference_ = original.reference_;
         producer.marker_ = ++nextOriginalPendingVariableProducerMarker;
     }
+#if defined(HARKEN_TEST_CORE_INJECTION)
     if (originalPlayableServiceReservedHookForTest != nullptr)
         originalPlayableServiceReservedHookForTest(*this, original, originalPlayableServiceReservedContextForTest);
+#endif
     return true;
 }
 

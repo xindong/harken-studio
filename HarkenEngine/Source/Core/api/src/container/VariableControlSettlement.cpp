@@ -100,10 +100,11 @@ bool BeginVariableSideCleanup(PlaybackVisit& visit,
             harken::TimelineArmObservation member{};
             if (engine.timelineArms.Observe(memberArms[index], &member) &&
                 member.state == harken::ArmState::Tombstoned) {
-                const bool recorded = engine.armGroups.Tombstone(
+                [[maybe_unused]] const bool recorded = engine.armGroups.Tombstone(
                     group, memberArms[index],
                     std::max<std::uint64_t>(
                         1u, member.tombstoneAudioSequence));
+#if defined(HARKEN_TEST_CORE_INJECTION)
                 if (recorded &&
                     engine.armGroupTombstoneObservationHookForTest != nullptr &&
                     member.tombstoneAudioSequence != 0 &&
@@ -130,6 +131,7 @@ bool BeginVariableSideCleanup(PlaybackVisit& visit,
                             index, member.tombstoneAudioSequence,
                             engine.armGroupTombstoneObservationContextForTest);
                 }
+#endif
             }
         }
         if (!engine.armGroups.Capture(group, &snapshot) ||

@@ -2481,8 +2481,10 @@ bool ReserveImmediateActionPlaysImpl(void* opaque,
                 plan->result = VN_BACKPRESSURE;
                 return false;
             }
+#if defined(HARKEN_TEST_CORE_INJECTION)
             if (engine.forceImmediateLaneFutureEventFaultForTest == 2u)
                 ++laneDemand.events;
+#endif
             laneDemandComputed = true;
         }
         plan->reservedCohortAttempt = AcquireImmediateEntryAttempt(
@@ -2941,6 +2943,7 @@ bool ReserveImmediateActionPlaysImpl(void* opaque,
                 }
             }
         }
+#if defined(HARKEN_TEST_CORE_INJECTION)
         if (engine.immediateLaneReservedHookForTest != nullptr)
             engine.immediateLaneReservedHookForTest(
                 engine, engine.immediateLaneReservedContextForTest);
@@ -2950,6 +2953,7 @@ bool ReserveImmediateActionPlaysImpl(void* opaque,
             plan->result = VN_BACKPRESSURE;
             return false;
         }
+#endif
         break;
     }
     if (plan->materializingDeferred && !PrepareDeferredInitialScheduleProducers(*plan)) {
@@ -3414,13 +3418,17 @@ bool ProvePrivateInitialVcPageTransfer(harken::Engine& engine,
             !(prospective == held.pageProspectiveIdentities[position]) ||
             !engine.timelinePool.ProvePreparedPageGroupTransfer(original, held.pageTransferScope,
                 input, engine.timelineArms, &held.pageTransferProofs[position])) return refuse();
+#if defined(HARKEN_TEST_CORE_INJECTION)
         if (engine.privateInitialVcPageTransferHookForTest != nullptr)
             engine.privateInitialVcPageTransferHookForTest(engine, scratch,
                 static_cast<std::uint32_t>(position), engine.privateInitialVcPageTransferContextForTest);
+#endif
     }
+#if defined(HARKEN_TEST_CORE_INJECTION)
     if (engine.privateInitialVcPageTransferHookForTest != nullptr)
         engine.privateInitialVcPageTransferHookForTest(engine, scratch, 3,
             engine.privateInitialVcPageTransferContextForTest);
+#endif
     if (!ValidatePrivateInitialVcPageTransfer(engine, scratch)) return refuse();
     return true;
 }

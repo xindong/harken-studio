@@ -3325,7 +3325,9 @@ bool ScheduledTransactionPool::Reset(const Config& config,
     unplacedFrameBatches_ = 0;
     unplacedGroupHeaders_ = 0;
     unplacedIngressThisQuantum_ = 0;
+#if defined(HARKEN_TEST_CORE_INJECTION)
     privateMaterializationFaultStepForTest_ = 0;
+#endif
 
     scratchEventPage_.assign(config.maxTransactionEvents, 0);
     scratchEventFrame_.assign(config.maxTransactionEvents, 0);
@@ -3805,12 +3807,14 @@ bool ScheduledTransactionPool::TryMaterializeUnplacedBatch(
             return false;
         }
     }
+#if defined(HARKEN_TEST_CORE_INJECTION)
     if (privateMaterializationFaultStepForTest_ == 1u) {
         privateMaterializationFaultStepForTest_ = 0;
         *transactionRefusal = ReserveRefusal::PoolFull;
         (void)RollbackPrivateMaterialization(out);
         return false;
     }
+#endif
     for (std::size_t index = 0; index < groupCount; ++index) {
         *groupStatus = PrepareScheduleGroupSliceImpl(
             groups[index], armTable, &out->groups_[index], nullptr, true);
@@ -3818,12 +3822,14 @@ bool ScheduledTransactionPool::TryMaterializeUnplacedBatch(
             (void)RollbackPrivateMaterialization(out);
             return false;
         }
+#if defined(HARKEN_TEST_CORE_INJECTION)
         if (privateMaterializationFaultStepForTest_ == index + 2u) {
             privateMaterializationFaultStepForTest_ = 0;
             *groupStatus = ScheduleGroupReserveStatus::PageGroupCapacity;
             (void)RollbackPrivateMaterialization(out);
             return false;
         }
+#endif
     }
     return true;
 }
@@ -4005,12 +4011,14 @@ bool ScheduledTransactionPool::TryMaterializeUnplacedCohort(
             return false;
         }
     }
+#if defined(HARKEN_TEST_CORE_INJECTION)
     if (privateMaterializationFaultStepForTest_ == 1u) {
         privateMaterializationFaultStepForTest_ = 0;
         *transactionRefusal = ReserveRefusal::PoolFull;
         (void)RollbackPrivateMaterialization(out);
         return false;
     }
+#endif
     for (std::size_t index = 0; index < groupCount; ++index) {
         *groupStatus = PrepareScheduleGroupSliceImpl(
             privateCohortGroups_[index], armTable, &out->groups_[index], nullptr, true);
@@ -4018,12 +4026,14 @@ bool ScheduledTransactionPool::TryMaterializeUnplacedCohort(
             (void)RollbackPrivateMaterialization(out);
             return false;
         }
+#if defined(HARKEN_TEST_CORE_INJECTION)
         if (privateMaterializationFaultStepForTest_ == index + 2u) {
             privateMaterializationFaultStepForTest_ = 0;
             *groupStatus = ScheduleGroupReserveStatus::PageGroupCapacity;
             (void)RollbackPrivateMaterialization(out);
             return false;
         }
+#endif
     }
     return true;
 }
@@ -4607,7 +4617,9 @@ bool ScheduledTransactionPool::ResetForEpoch(
     unplacedFrameBatches_ = 0;
     unplacedGroupHeaders_ = 0;
     unplacedIngressThisQuantum_ = 0;
+#if defined(HARKEN_TEST_CORE_INJECTION)
     privateMaterializationFaultStepForTest_ = 0;
+#endif
     std::fill(scratchEventPage_.begin(), scratchEventPage_.end(), 0);
     std::fill(scratchEventFrame_.begin(), scratchEventFrame_.end(), 0);
     std::fill(refusalCounts_.begin(), refusalCounts_.end(), 0);

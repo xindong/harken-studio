@@ -73,12 +73,14 @@ bool BeginInitialRollback(harken::Engine& engine, harken::EngineActionPlayScratc
     if (prepared && !WithdrawUnpublishedSourceLoansBeforeExposure(engine, scratch)) return false;
     if (!CancelPrivateInitialVcPageCohort(engine, scratch)) return false;
     if (!BeginCancellingFrontierAttempt(engine, scratch)) return false;
+#if defined(HARKEN_TEST_CORE_INJECTION)
     if (prepared && scratch.storage.deferredContainerOwner.active &&
         engine.forceActionVariableControlDeferredCleanupPendingOnceForTest) {
         engine.forceActionVariableControlDeferredCleanupPendingOnceForTest = false;
         if (wait != nullptr) *wait = ImmediateActionReleaseWait::DeferredContainerCleanup;
         return false;
     }
+#endif
     if (!BeginVariableControlPrivateRollback(engine, scratch)) return false;
     if (scratch.packLeaseOrigin ==
             harken::EngineActionPlayScratch::PackLeaseProvenance::DeferredRecordBorrowed &&
@@ -1515,6 +1517,7 @@ bool PrepareInitialVariableControlOwners(harken::Engine& engine,
             return false;
         }
     }
+#if defined(HARKEN_TEST_CORE_INJECTION)
     if (treeOwnsCommit && row.Invocation().actionFiring != 0 &&
         !scratch->playableTreeExecutor.AdoptPreparedOwnerToken(
             &engine, ValidatePreparedActionFinalOwnerFault,
@@ -1523,6 +1526,7 @@ bool PrepareInitialVariableControlOwners(harken::Engine& engine,
         (void)CancelPreparedVariableControlInitial(engine, scratch);
         return false;
     }
+#endif
     if (treeOwnsCommit && scratch->playableTreeExecutor.OwnerTokenCount() > 3u) {
         (void)CancelPreparedVariableControlInitial(engine, scratch);
         return false;
@@ -1677,8 +1681,10 @@ bool ProveInitialVariableControlServicePartitionCommit(harken::Engine& engine,
         ReleasePreparedTimelineVoiceProofs(scratch);
         return false;
     }
+#if defined(HARKEN_TEST_CORE_INJECTION)
     if (engine.servicePartitionProvedHookForTest != nullptr)
         engine.servicePartitionProvedHookForTest(engine, scratch, engine.servicePartitionProvedContextForTest);
+#endif
     return true;
 }
 
@@ -2556,10 +2562,12 @@ bool CommitPreparedVariableControlInitial(
                 DeferredContainerOwner::LeaseDisposition::RowOwns;
         }
     }
+#if defined(HARKEN_TEST_CORE_INJECTION)
     if (engine.forceActionVariableControlPostLeaseTransferFailureForTest) {
         engine.forceActionVariableControlPostLeaseTransferFailureForTest = false;
         return false;
     }
+#endif
     scratch->prepared = false;
     scratch->variableControlCommitted = true;
     scratch->variableControl = false;
@@ -2662,6 +2670,7 @@ harken::PlayableStartResult CommitVariableControlInitialStart(
             engine.containerPlayback, scratch->continuationParentSnapshot.instance,
             scratch->continuationChildRoot);
     }
+#if defined(HARKEN_TEST_CORE_INJECTION)
     if (committed && scratch->continuationExecution && engine.forceContainerLoopPostFailureForTest) {
         engine.forceContainerLoopPostFailureForTest = false;
         if (commandCount != 0) {
@@ -2680,6 +2689,7 @@ harken::PlayableStartResult CommitVariableControlInitialStart(
         } else result.status = harken::PlayableStartStatus::Backpressure;
         return result;
     }
+#endif
     if (committed) committed = PublishInitialVariableControlFrontier(engine, *scratch);
     if (committed) scratch->storage.phase = harken::EngineFrontierAttemptPhase::Published;
     if (commandCount != 0) {

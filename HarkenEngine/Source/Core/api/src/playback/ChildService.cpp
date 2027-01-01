@@ -152,18 +152,20 @@ RowStep ServiceActiveFrontier(PlaybackVisit& visit) noexcept {
                 engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
                 return RowStep::Next;
             }
+#if defined(HARKEN_TEST_CORE_INJECTION)
             const bool deferRetirementForTest =
                 engine.queueNaturalEndRetirementHookForTest != nullptr &&
                 engine.queueNaturalEndRetirementHookForTest(engine, row);
+#endif
             row.frontierChildService = {};
             row.phase = harken::EnginePlayableStartPhase::Started;
             row.controlLifecycle = harken::PlayableControlLifecycle::LogicalComplete;
             row.controlReason = harken::PlayableControlReason::Natural;
             row.pendingFutureCount = 0;
-            if (!deferRetirementForTest) {
-                ReleaseAdmissionOccupancyAndRetire(
-                    engine, row, observedAudioSequence);
-            }
+#if defined(HARKEN_TEST_CORE_INJECTION)
+            if (!deferRetirementForTest)
+#endif
+                ReleaseAdmissionOccupancyAndRetire(engine, row, observedAudioSequence);
             return RowStep::Next;
         }
         if (row.scheduleTerminalChild != nullptr) {

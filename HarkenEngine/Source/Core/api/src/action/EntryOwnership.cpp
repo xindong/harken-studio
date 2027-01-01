@@ -567,11 +567,13 @@ bool TransferFrontierAttempt(harken::Engine& engine,
         scratch.frontierResourceService = {};
     }
     PublishPlayableServiceOwnership(engine, scratch.row);
+#if defined(HARKEN_TEST_CORE_INJECTION)
     if (scratch.storage.deferredContainerOwner.active &&
         engine.forceDeferredFrontierPostHelperFailureForTest) {
         engine.forceDeferredFrontierPostHelperFailureForTest = false;
         return false;
     }
+#endif
     for (std::uint32_t index = 0; index < scratch.frontierServiceCount; ++index) {
         auto* service = engine.ResolvePlayableService(scratch.storage.frontierServices[index].service);
         if (service == nullptr || !engine.playablePartitions.Publish(service->partition, service->identity))
@@ -2279,11 +2281,13 @@ bool ServicePrivateInitialQueuePinGroupCleanup(
     }
     if (attempt.privateCleanupPhase == Phase::RootReaders) {
         const auto completed = engine.mixer.BlocksRendered();
+#if defined(HARKEN_TEST_CORE_INJECTION)
         if (engine.forceInitialQueuePrivateRootReaderYieldAfterForTest == UINT32_MAX - 1u) {
             if (completed <= engine.forceInitialQueuePrivateRootReaderYieldSequenceForTest)
                 return false;
             engine.forceInitialQueuePrivateRootReaderYieldAfterForTest = UINT32_MAX;
         }
+#endif
         for (std::uint32_t i = 0; i < attempt.privateVoiceCount; ++i) {
             auto& voice = attempt.privateVoices[i];
             if (voice.rootArmComplete) continue;
@@ -2334,6 +2338,7 @@ bool ServicePrivateInitialQueuePinGroupCleanup(
             row->reservation.clear(std::memory_order_release);
             if (!rootComplete) return false;
             voice.rootArmComplete = true;
+#if defined(HARKEN_TEST_CORE_INJECTION)
             if (engine.forceInitialQueuePrivateRootReaderYieldAfterForTest == i) {
                 engine.forceInitialQueuePrivateRootReaderYieldSequenceForTest =
                     completed;
@@ -2341,6 +2346,7 @@ bool ServicePrivateInitialQueuePinGroupCleanup(
                     UINT32_MAX - 1u;
                 return false;
             }
+#endif
         }
         attempt.privateCleanupPhase = Phase::Bindings;
     }
@@ -2381,6 +2387,7 @@ bool ServicePrivateInitialQueuePinGroupCleanup(
                 continue;
             if (!engine.voices.IsAlive(voice.render) ||
                 engine.ledger.IsTerminating(voice.render)) continue;
+#if defined(HARKEN_TEST_CORE_INJECTION)
             if (engine.forceInitialQueuePrivateStopPushFailureAtForTest == i) {
                 harken::CommandRecord filler{};
                 filler.opcode = harken::kOpcodeStop;
@@ -2399,6 +2406,7 @@ bool ServicePrivateInitialQueuePinGroupCleanup(
                     return false;
                 engine.forceInitialQueuePrivateStopPushFailureAtForTest = UINT32_MAX;
             }
+#endif
             harken::CommandRecord stop{};
             stop.opcode = harken::kOpcodeStop;
             stop.payload.stop.handle = voice.render;

@@ -140,7 +140,9 @@ void ServicePendingImmediateEntries(
             if (stopCaptureWaiting) continue;
             if (engine.RegisteredPendingVariableCohortRepreparePending(*original)) {
                 if (!original->producerAbortPending && engine.ServiceRegisteredPendingVariableCohortReprepare(*original) &&
+#if defined(HARKEN_TEST_CORE_INJECTION)
                     !engine.deferRegisteredPendingVariableSelectionReplacementForTest &&
+#endif
                     ServiceRegisteredPendingVariableGroupSelectionReplacement(engine, *original) ==
                         PendingVariableGroupSelectionResult::Refused && original->privateVcProducerCount != 0 &&
                     !engine.runtimeRecreateRequired) {
@@ -1713,6 +1715,7 @@ void ServicePendingImmediateEntries(
         if (!filingFailed && !attempt->lane.Valid()) {
             filingFailed = !engine.ReserveOriginalImmediateEntryLane(*attempt, eventCount);
         }
+#if defined(HARKEN_TEST_CORE_INJECTION)
         if (!filingFailed &&
             engine.forceImmediateLaneFutureEventFaultForTest != 0) {
             std::uint32_t futureIndex = eventCount;
@@ -1747,6 +1750,7 @@ void ServicePendingImmediateEntries(
                 } else filingFailed = true;
             }
         }
+#endif
         harken::PrivateImmediateLanePlacementProof originalC0Placement;
         const bool originalC0Requested = attempt != nullptr &&
             engine.OriginalInitialC0FactoryRequested(*attempt);
@@ -2399,23 +2403,31 @@ void ServicePendingImmediateEntries(
                   !engine.decisions.PublishFrontierActivation(
                       attempt->QueueCoordinators().initialQueueCoordinator)))))
             filingFailed = true;
+#if defined(HARKEN_TEST_CORE_INJECTION)
         if (!filingFailed && attempt->QueueCoordinators().initialQueueCoordinator.Valid() &&
             engine.immediateQueuePostC0PublishHookForTest != nullptr)
             engine.immediateQueuePostC0PublishHookForTest(engine, *attempt,
                 engine.immediateQueuePostC0PublishContextForTest);
+#endif
         if (!filingFailed && attempt->QueueCoordinators().queueContinuationCoordinator.Valid()) {
+#if defined(HARKEN_TEST_CORE_INJECTION)
             if (engine.forceImmediateQueuePostC0PublishFailureForTest == 1u) {
                 engine.forceImmediateQueuePostC0PublishFailureForTest = 0;
                 filingFailed = true;
-            } else if (!engine.decisions.PublishFrontierActivation(
+            } else
+#endif
+            if (!engine.decisions.PublishFrontierActivation(
                     attempt->QueueCoordinators().queueContinuationCoordinator))
                 filingFailed = true;
         }
         if (!filingFailed) {
+#if defined(HARKEN_TEST_CORE_INJECTION)
             if (engine.forceImmediateQueuePostC0PublishFailureForTest == 2u) {
                 engine.forceImmediateQueuePostC0PublishFailureForTest = 0;
                 filingFailed = true;
-            } else if (!engine.immediateActionLane.Publish(attempt->lane, preparedSound != nullptr))
+            } else
+#endif
+            if (!engine.immediateActionLane.Publish(attempt->lane, preparedSound != nullptr))
                 filingFailed = true;
         }
         if (!filingFailed && ordinarySelection && !selectionPublication->Apply()) {
@@ -2478,10 +2490,12 @@ void ServicePendingImmediateEntries(
                             timing.oldSuccessorZeroWorkCompletionFrame;
                 }
             }
+#if defined(HARKEN_TEST_CORE_INJECTION)
             if (attempt != nullptr &&
                 engine.initialQueuePartialPublishAbortHookForTest != nullptr)
                 engine.initialQueuePartialPublishAbortHookForTest(engine, *attempt,
                     engine.initialQueuePartialPublishAbortContextForTest);
+#endif
             if (attempt != nullptr) {
                 const auto* activation = rootCurrentOnly
                     ? engine.decisions.ResolveFrontierActivation(attempt->QueueCoordinators().initialQueueCoordinator)

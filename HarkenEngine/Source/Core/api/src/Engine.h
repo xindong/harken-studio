@@ -814,7 +814,7 @@ public:
     bool PrepareNativeBackingReturn(const EngineActionPlayScratch& scratch, NativeBackingReturnPlan* plan) noexcept;
     bool CommitNativeBackingTransferEnd(EngineActionPlayScratch& scratch, const NativeBackingReturnPlan& plan) noexcept;
 private:
-    friend bool harken_api::ResetImmediateActionPlayScratch(Engine&, EngineActionPlayScratch*) noexcept;
+    friend bool harken_api::ResetImmediateActionPlayScratch(harken::Engine&, harken::EngineActionPlayScratch*) noexcept;
     void RecycleOrdinaryVoiceBackingAfterSafeReset(EngineActionPlayScratch& scratch) noexcept;
     void CommitNativeBackingReturn(EngineActionPlayScratch& scratch, const NativeBackingReturnPlan& plan) noexcept;
     bool ReleasePendingVariableNativeBacking(OriginalPendingVariableGroupHolder& group) noexcept;
@@ -2561,9 +2561,11 @@ public:
     bool PrepareOriginalQueueDecisionReservation(const DecisionReserveRequest& request,
         PreparedDecisionReservation* prepared) noexcept {
         if (!PrepareOriginalDecisionReservation(request, prepared)) return false;
+#if defined(HARKEN_TEST_CORE_INJECTION)
         if (originalQueueDecisionPreparationHookForTest != nullptr)
             originalQueueDecisionPreparationHookForTest(*this, *prepared,
                 originalSingleDecisionBaselines[prepared->Token().slot], originalQueueDecisionPreparationContextForTest);
+#endif
         return true;
     }
     bool PinOriginalSingleCompletionOwner(const OccurrenceToken& token,
@@ -2919,8 +2921,10 @@ public:
         bool needsCurrentHolders = true) noexcept {
         const auto* original = tree.OriginalPreparedParentLinks(playableInstances);
         if (original == nullptr || !IssueOriginalPlayableLifetimes(*original, needsCurrentHolders)) return false;
+#if defined(HARKEN_TEST_CORE_INJECTION)
         if (originalPlayableTreePreparationHookForTest != nullptr)
             originalPlayableTreePreparationHookForTest(*this, tree, originalPlayableTreePreparationContextForTest);
+#endif
         return true;
     }
 
@@ -3526,9 +3530,11 @@ public:
     GrowingRowStorage<OriginalQueueBankHolder> originalQueueBankHolders;
     GrowingRowStorage<QueueInstanceTable::OriginalLifetimePin> originalQueueLifetimeHolders;
     GrowingRowStorage<OriginalQueueFactoryLifetimeHolder> originalQueueFactoryLifetimeHolders;
+#if defined(HARKEN_TEST_CORE_INJECTION)
     void (*originalQueueFactoryLifetimeHookForTest)(Engine&,
         const OriginalQueueFactoryLifetimeHolder&, void*) = nullptr;
     void* originalQueueFactoryLifetimeContextForTest = nullptr;
+#endif
     GrowingRowStorage<OriginalQueueConditionalHolder> originalQueueConditionalHolders;
     std::unique_ptr<PrivateSelectedQueueFutureSpanPool> originalQueueReplacementSpans;
     GrowingRowStorage<OriginalQueueReplacementHolder> originalQueueReplacementHolders;
@@ -3567,8 +3573,10 @@ public:
     GrowingRowStorage<PlayableInstanceTable::OriginalLifetimePin> originalPlayableLifetimeHolders;
     GrowingRowStorage<OriginalSingleCurrentHolder> originalSingleCurrentHolders;
     std::uint32_t originalSingleCurrentCount = 0;
+#if defined(HARKEN_TEST_CORE_INJECTION)
     void (*originalPlayableTreePreparationHookForTest)(Engine&, PlayableTreeExecutor&, void*) = nullptr;
     void* originalPlayableTreePreparationContextForTest = nullptr;
+#endif
     ContainerPlaybackTable containerPlayback;
     VariableControlInstanceTable variableControlInstances;
     // Logic-side identity layer; prepared owner proofs borrow its actual rows.
@@ -3631,9 +3639,9 @@ public:
 #if defined(HARKEN_TEST_CORE_INJECTION)
     void (*voiceCommandBatchPublishHookForTest)(Engine&, void*) = nullptr;
     void* voiceCommandBatchPublishHookContextForTest = nullptr;
-#endif
     void (*immediateEntryAfterPublishHookForTest)(Engine&, void*) = nullptr;
     void* immediateEntryAfterPublishContextForTest = nullptr;
+#endif
     GrowingRowStorage<EngineActionQueueReplacementScratch>
         actionQueueReplacementScratch;
     // Tokens and descriptor pins must be destroyed before their owning tables.
@@ -4004,8 +4012,8 @@ public:
     StableSlotStorage<OriginalPendingVariableGroupHolder> preparedPendingVariableGroups;
     GrowingRowStorage<OriginalPendingVariableGroupHolder> acceptedPendingVariableGroups;
     bool pendingVariableGroupReplacementActive = false;
-    bool deferRegisteredPendingVariableSelectionReplacementForTest = false;
 #if defined(HARKEN_TEST_CORE_INJECTION)
+    bool deferRegisteredPendingVariableSelectionReplacementForTest = false;
     bool deferPendingImmediateEntriesForTest = false;
 #endif
     GrowingRowStorage<OriginalPendingVariableLeafSource> pendingVariableLeafSources;
@@ -4019,6 +4027,7 @@ public:
             std::min(count, pendingVariableQueueNativeOrigins.Capacity()), occupied, out);
     }
     GrowingRowStorage<OriginalPendingVariableFutureNode> pendingVariableFutureNodes;
+#if defined(HARKEN_TEST_CORE_INJECTION)
     void (*pendingVariableGroupPlacementHookForTest)(Engine&, EngineActionPlayScratch&,
         EngineImmediateEntryAttempt&, const PrivateImmediateLanePlacementProof&,
         VariableReadCutReader, void*) noexcept = nullptr;
@@ -4027,10 +4036,13 @@ public:
     void (*pendingVariableGroupVoicesPreparedHookForTest)(Engine&, EngineActionPlayScratch&, void*) noexcept = nullptr;
     void* pendingVariableGroupVoicesPreparedContextForTest = nullptr;
     void* pendingVariableGroupPoliciesPreparedContextForTest = nullptr;
+#endif
     std::uint64_t nextOriginalPendingVariableProducerMarker = 0;
+#if defined(HARKEN_TEST_CORE_INJECTION)
     void (*originalPlayableServiceReservedHookForTest)(Engine&,
         const OriginalPlayableServiceLifetimeHolder&, void*) = nullptr;
     void* originalPlayableServiceReservedContextForTest = nullptr;
+#endif
     EngineFrontierExpansionScratch frontierExpansion;
 
     EnginePlayableServiceRow* ResolvePlayableService(
@@ -4249,18 +4261,22 @@ public:
     bool originalSingleSourcePreparationSeen = false;
     bool originalQueueSourcePreparationSeen = false;
     std::uint32_t originalSourceBackingPrefix = 0;
+#if defined(HARKEN_TEST_CORE_INJECTION)
     void (*originalQueueSourcePreparationHookForTest)(Engine&, const OriginalQueueSourcePreparationHolder&, void*) = nullptr;
     void* originalQueueSourcePreparationContextForTest = nullptr;
     void (*originalCompositeLedgerPreparationHookForTest)(Engine&, const OriginalQueueSourcePreparationHolder&, void*) = nullptr;
     void* originalCompositeLedgerPreparationContextForTest = nullptr;
     bool forceTimelineInheritedStopPreparationRefusalForTest = false;
+#endif
     // Each late native fence keeps its own table slot, independent of Arm reuse.
     // Native Decision lifetime outputs cover actual Queue Current and Future
     // reservations. Completion-kind and ordinary Single equality stay strict.
     GrowingRowStorage<OriginalDecisionLifetimePin> originalSingleDecisionBaselines;
+#if defined(HARKEN_TEST_CORE_INJECTION)
     void (*originalQueueDecisionPreparationHookForTest)(Engine&, const PreparedDecisionReservation&,
         const OriginalDecisionLifetimePin&, void*) = nullptr;
     void* originalQueueDecisionPreparationContextForTest = nullptr;
+#endif
     GrowingRowStorage<OccurrenceStatePool::OriginalSingleCompletionOwnerPin> originalSingleOccurrenceBaselines;
     GrowingRowStorage<OccurrenceStatePool::PreparedSingleCompletionCommitProof> originalSingleOccurrenceCommitProofs;
     // Must outlive the proof, whose cancellation releases all prepared seeds.
@@ -4316,14 +4332,18 @@ public:
     SourceCursorMirror sourceCursors;
     // Same native capacity; receiver outlives all own factory output holders.
     GrowingRowStorage<EngineOriginalCompositeCompletionPreparation> originalCompositeCompletionPreparations;
+#if defined(HARKEN_TEST_CORE_INJECTION)
     void (*originalCompositePreparationHookForTest)(Engine&, const EngineOriginalCompositeCompletionPreparation&, void*) = nullptr;
     void* originalCompositePreparationContextForTest = nullptr;
     void (*originalCompositeLeafPreparationHookForTest)(Engine&, const EngineOriginalCompositeCompletionPreparation&, void*) = nullptr;
     void* originalCompositeLeafPreparationContextForTest = nullptr;
+#endif
     // Prepared before the corresponding occurrence row becomes visible.
     GrowingRowStorage<EngineOriginalOccurrencePreparation> originalOccurrencePreparations;
+#if defined(HARKEN_TEST_CORE_INJECTION)
     void (*originalOccurrencePreparationHookForTest)(Engine&, const EngineOriginalOccurrencePreparation&, void*) = nullptr;
     void* originalOccurrencePreparationContextForTest = nullptr;
+#endif
     DeferredIntentPool timelineDeferred;
     ProgramGenerationRegistry timelinePrograms;
     std::array<std::unique_ptr<EngineTimelineProgramSet>, 2>
@@ -4386,12 +4406,9 @@ public:
     }
 #if defined(HARKEN_TEST_CORE_INJECTION)
     bool forceActionPlayCommitFailureForTest = false;
-#endif
     bool forceImmediateLaneReservationFailureForTest = false;
     std::uint32_t forceImmediateLaneBindLeafFailureForTest = UINT32_MAX;
-#if defined(HARKEN_TEST_CORE_INJECTION)
     std::uint32_t forceImmediateQueueArmPublishFailureAtForTest = UINT32_MAX;
-#endif
     std::uint32_t forceImmediateQueuePostC0PublishFailureForTest = 0;
 #if defined(HARKEN_TEST_TIMELINE_CAPACITY_OVERRIDE)
     std::uint32_t forcePrivateVcRootPublicationFailureAtForTest = UINT32_MAX;
@@ -4410,33 +4427,25 @@ public:
     void* initialQueuePartialPublishAbortContextForTest = nullptr;
     void (*immediateLaneReservedHookForTest)(Engine&, void*) = nullptr;
     void* immediateLaneReservedContextForTest = nullptr;
-#if defined(HARKEN_TEST_CORE_INJECTION)
     bool forceActionPlayPostTransferCommitFailureForTest = false;
-#endif
     bool forceOrdinaryStartPostRemoveVerificationFailureForTest = false;
     bool holdOrdinaryDeferredPageCancellationForTest = false;
     bool forceRetainedPagePublicationPressureForTest = false;
-#if defined(HARKEN_TEST_CORE_INJECTION)
     std::uint32_t forceInitialQueueEntryTransferFailureAfterForTest = 0;
-#endif
     bool forceActionTimelineVoiceOwnerCommitFailureForTest = false;
     bool forceActionTimelineVoiceOwnerRollbackFailureForTest = false;
     void (*timelineVoicePreparedHookForTest)(Engine&, const EnginePreparedTimelineVoiceStart&, void*) = nullptr;
     void (*servicePartitionProvedHookForTest)(Engine&, EngineActionPlayScratch&, void*) = nullptr;
     void* servicePartitionProvedContextForTest = nullptr;
-#if defined(HARKEN_TEST_CORE_INJECTION)
     void (*privateInitialVcLaneTransferHookForTest)(Engine&, EngineActionPlayScratch&,
         std::uint32_t, void*) = nullptr;
     void* privateInitialVcLaneTransferContextForTest = nullptr;
-#endif
     void (*privateInitialVcPageTransferHookForTest)(Engine&, EngineActionPlayScratch&,
         std::uint32_t, void*) = nullptr;
     void* privateInitialVcPageTransferContextForTest = nullptr;
-#if defined(HARKEN_TEST_CORE_INJECTION)
     void (*privateInitialVcPageBatchHookForTest)(Engine&, EngineActionPlayScratch&,
         std::uint32_t, void*) = nullptr;
     void* privateInitialVcPageBatchContextForTest = nullptr;
-#endif
     void* timelineVoicePreparedContextForTest = nullptr;
     bool forceTimelineVoiceCommitRollbackForTest = false;
     bool forceTimelineVoiceCommitRollbackUnbindFailureForTest = false;
@@ -4455,13 +4464,11 @@ public:
     bool forceActionVariableControlDeferredRetryResetFailureOnceForTest = false;
     std::uint32_t actionFinalOwnerCommitFailureSkipForTest = 0;
     std::uint32_t actionTimelineVoiceOwnerRollbackAttemptsForTest = 0;
-#if defined(HARKEN_TEST_CORE_INJECTION)
     std::uint32_t actionQueueInstanceOwnerCancelAttemptsForTest = 0;
     bool forceDirectPlayablePostFailureForTest = false;
     bool forcePreparedScheduleAllocationFailureForTest = false;
     std::int32_t nativeBackingAllocationFailureCountdownForTest = -1;
     std::uint64_t nativeBackingAllocationCountForTest = 0;
-#endif
     bool forceContainerLoopPostFailureForTest = false;
     bool forceMissedMusicStartForTest = false;
     void (*queueArrivalCancelObservationHookForTest)(Engine&, TimelineArmToken) = nullptr;
@@ -4484,6 +4491,7 @@ public:
     void* selectionInputContextForTest = nullptr;
     TimelinePhysicalAdmissionFault timelinePhysicalAdmissionFault =
         TimelinePhysicalAdmissionFault::None;
+#endif
 
     // Instance binds that failed at a voice-birth site (onset, immediate
     // start, or parked return) AFTER acceptance reserved their capacity

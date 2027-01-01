@@ -6416,9 +6416,9 @@ VoicePool::RenderAllResult VoicePool::RenderAll(
             if (batch.busyPeakTicks > m_workerBusyPeakTicks) {
                 m_workerBusyPeakTicks = batch.busyPeakTicks;
             }
-            outcome.batchDeferred = batch.deferred && batch.unfinishedJobs != 0;
+            outcome.batchDeferred = m_workers.MustDeferFold(batch);
             outcome.overrunTicks = batch.overrunTicks;
-            outcome.pendingVoices = batch.unfinishedJobs;
+            outcome.pendingVoices = outcome.batchDeferred ? batch.unfinishedJobs : 0;
         } else if (workerReserved) {
             m_workers.CancelReservedBatch();
         }

@@ -42,7 +42,9 @@ void PcmSampleDeleter::operator()(void* p) noexcept {
 
 namespace {
 
+#if defined(HARKEN_TEST_CORE_INJECTION)
 PcmRegisterFault g_pcmRegisterFault = PcmRegisterFault::None;
+#endif
 
 std::size_t PackSampleReservationBytes(std::size_t bytes) noexcept {
 #if defined(_WIN32)
@@ -217,8 +219,10 @@ bool CanStoreCompactSamples(std::size_t count, std::size_t pageBytes) noexcept {
 
 detail::PcmSampleBuffer StageSamples(const VnPCMDesc& desc) {
     if (desc.policy != VN_PCM_POLICY_COPY) return {};
+#if defined(HARKEN_TEST_CORE_INJECTION)
     if (PcmRegisterFaultForTests() == PcmRegisterFault::SampleBacking)
         throw std::bad_alloc{};
+#endif
     const auto count = static_cast<std::size_t>(desc.frames) * desc.channels;
     const auto pageBytes = detail::StablePageReservation::SystemPageBytes();
     // Keep compact payloads on the existing page-backed allocation path too.
@@ -250,11 +254,13 @@ void SetSamplePointers(PCMView& view, const VnPCMDesc& desc,
 
 } // namespace
 
+#if defined(HARKEN_TEST_CORE_INJECTION)
 void SetPcmRegisterFaultForTests(PcmRegisterFault fault) {
     g_pcmRegisterFault = fault;
 }
 
 PcmRegisterFault PcmRegisterFaultForTests() { return g_pcmRegisterFault; }
+#endif
 
 void PCMRegistry::PreparedPackMutation::PreferWideVorbisCodebooks(std::size_t budget) noexcept {
     for (auto& [soundId, entry] : m_staged) {
@@ -305,9 +311,11 @@ VnResult PCMRegistry::CommitPCM(VnSoundId soundId, const VnPCMDesc* desc,
                                 detail::PcmSampleBuffer&& stagedSamples,
                                 std::uint64_t contentRevision,
                                 std::uint64_t* outCookie, PcmLoopRegion loop) {
+#if defined(HARKEN_TEST_CORE_INJECTION)
     if (PcmRegisterFaultForTests() == PcmRegisterFault::MapCommit) {
         throw std::bad_alloc{};
     }
+#endif
     auto [it, inserted] = m_entries.try_emplace(soundId, std::make_shared<Entry>());
     if (!inserted) {
         // The id occupied the map between the lookup above and this call —
@@ -672,8 +680,10 @@ VnResult PCMRegistry::BeginPackSamples(
 
 VnResult PCMRegistry::PackSampleBuilder::PrepareStorage() {
     m_status = VN_BACKPRESSURE;
+#if defined(HARKEN_TEST_CORE_INJECTION)
     if (PcmRegisterFaultForTests() == PcmRegisterFault::SampleBacking)
         throw std::bad_alloc{};
+#endif
     auto& storage = m_entry->ownedSamples;
     const auto pageBytes = detail::StablePageReservation::SystemPageBytes();
     if (CanStoreCompactSamples(m_count, pageBytes)) {
@@ -916,8 +926,10 @@ VnResult PCMRegistry::PreparePackMutation(
             if (!samples.IsPrepared() || samples.m_soundId != registration.soundId ||
                 samples.m_entry->cookie != 0)
                 return VN_INVALID_ARG;
+#if defined(HARKEN_TEST_CORE_INJECTION)
             if (PcmRegisterFaultForTests() == PcmRegisterFault::MapCommit)
                 throw std::bad_alloc{};
+#endif
             auto entry = std::move(samples.m_entry);
             if (registration.identity.Valid()) entry->cookie = registration.identity.Cookie();
             else {
@@ -991,9 +1003,11 @@ VnResult PCMRegistry::PreparePackMutation(
         if (!revisionValid) return VN_INVALID_ARG;
         // Consume the following result only at its original validation point.
         // Current allocation, duplicate-id and publication order stay unchanged.
+#if defined(HARKEN_TEST_CORE_INJECTION)
         if (PcmRegisterFaultForTests() == PcmRegisterFault::MapCommit) {
             throw std::bad_alloc{};
         }
+#endif
         auto owned = std::make_shared<Entry>();
         if (nextCookie == 0) {
             nextCookie = 1;

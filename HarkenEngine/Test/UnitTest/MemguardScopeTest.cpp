@@ -20,7 +20,11 @@ TEST(MemguardScope, AllocationObserverDetectsRealLogicAllocAndRealloc) {
     using namespace harken::memguard;
     const bool alreadyArmed = IsArmed();
     Install();
+#if defined(_MSC_VER) && defined(_DEBUG)
+    ASSERT_TRUE(IsArmed());
+#else
     if (!IsArmed()) GTEST_SKIP() << "Debug CRT allocation observer unavailable";
+#endif
     AllocationObservation observed{};
     void* allocation = nullptr;
     void* resized = nullptr;

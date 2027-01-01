@@ -2907,11 +2907,13 @@ bool RegisterPreparedQueueFutureOwners(
              CommitPreparedActionResourceOwner,
              CancelPreparedActionResourceOwner) &&
          ok;
+#if defined(HARKEN_TEST_CORE_INJECTION)
     ok = scratch.playableTreeExecutor.AdoptPreparedOwnerToken(
              &engine, ValidatePreparedActionFinalOwnerFault,
              CommitPreparedActionFinalOwnerFault,
              CancelPreparedActionFinalOwnerFault) &&
          ok;
+#endif
     scratch.frontierOwnerLedgerComplete = ok;
     scratch.prepared = ok;
     return ok && scratch.playableTreeExecutor.OwnerTokenCount() <= 2u;

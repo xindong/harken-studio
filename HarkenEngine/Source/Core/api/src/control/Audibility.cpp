@@ -39,7 +39,7 @@
 #include <utility>
 #include <vector>
 
-#if !defined(HARKEN_RT_QUALIFICATION)
+#if defined(HARKEN_TEST_CORE_INJECTION) && !defined(HARKEN_RT_QUALIFICATION)
 namespace harken::detail {
 namespace {
 thread_local void (*parkedReadCutCapturedHook)(Engine&, VariableReadCutRef, void*) = nullptr;
@@ -2367,7 +2367,7 @@ void RunAudibilityPass(harken::Engine& engine) {
         }
         const std::uint64_t delta =
             engine.serviceFrameClock - rec.lastAdvanceFrame;
-#if !defined(HARKEN_RT_QUALIFICATION)
+#if defined(HARKEN_TEST_CORE_INJECTION) && !defined(HARKEN_RT_QUALIFICATION)
         if (harken::detail::parkedReadCutCapturedHook != nullptr)
             harken::detail::parkedReadCutCapturedHook(
                 engine, variableCut.cut, harken::detail::parkedReadCutCapturedContext);

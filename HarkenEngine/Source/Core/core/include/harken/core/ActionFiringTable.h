@@ -361,9 +361,11 @@ public:
     }
     // Result payload requests, including hidden preparations and retained terminals.
     std::uint64_t ResultStorageBytes() const noexcept;
+#if defined(HARKEN_TEST_CORE_INJECTION)
     void SetResultAllocationFailureForTests(bool fail) noexcept {
         failResultAllocationForTests_ = fail;
     }
+#endif
     std::uint32_t HighWater() const noexcept { return highWater_; }
     std::uint32_t FreeCount() const noexcept;
     std::uint32_t QuarantinedCount() const noexcept {
@@ -459,7 +461,9 @@ private:
     std::uint32_t highWater_ = 0;
     std::uint32_t quarantinedCount_ = 0;
     std::uint64_t refusalCount_ = 0;
+#if defined(HARKEN_TEST_CORE_INJECTION)
     bool failResultAllocationForTests_ = false;
+#endif
 };
 
 } // namespace harken

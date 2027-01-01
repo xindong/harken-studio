@@ -2438,11 +2438,13 @@ bool PrepareOriginalSingleNonVariableOwners(harken::Engine& engine,
                  CancelPreparedQueueInstanceOwner) &&
              ok;
     }
+#if defined(HARKEN_TEST_CORE_INJECTION)
     ok = scratch.playableTreeExecutor.AdoptPreparedOwnerToken(
              &engine, ValidatePreparedActionFinalOwnerFault,
              CommitPreparedActionFinalOwnerFault,
              CancelPreparedActionFinalOwnerFault) &&
          ok;
+#endif
     ok = scratch.playableTreeExecutor.OwnerTokenCount() <= 3u && ok;
     scratch.frontierOwnerLedgerComplete = ok;
     return ok;

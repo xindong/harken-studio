@@ -305,8 +305,10 @@ bool Engine::CaptureOriginalQueueSourcePreparation(const CommandRecord& original
     holder.returned_ = false;
     holder.compositeLedgerInput_ = {};
     if (issued != nullptr) *issued = &holder;
+#if defined(HARKEN_TEST_CORE_INJECTION)
     if (originalQueueSourcePreparationHookForTest != nullptr)
         originalQueueSourcePreparationHookForTest(*this, holder, originalQueueSourcePreparationContextForTest);
+#endif
     return true;
 }
 

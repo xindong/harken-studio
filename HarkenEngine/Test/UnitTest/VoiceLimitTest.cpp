@@ -6,8 +6,10 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <set>
+#include <thread>
 
 namespace {
 using namespace harkentest::limits;
@@ -1374,10 +1376,11 @@ File ActionFile(harkentest::musicpack::Fixture& pack, const std::vector<Leaf>& l
     return {pack.contentId, image.Build()};
 }
 
-enum class QueueSetup { WithIncumbent, Parallel };
+enum class QueueSetup { WithIncumbent, Parallel, Single };
 
 File Multiple(const std::vector<Chain>& chains, unsigned frames, const Mode* mode = nullptr,
-              std::uint32_t avoid = 0, bool streamFirst = false, QueueSetup queue = QueueSetup::WithIncumbent) {
+              std::uint32_t avoid = 0, bool streamFirst = false, QueueSetup queue = QueueSetup::WithIncumbent,
+              float baseLevel = 1.f / 64) {
     using namespace harken;
     using namespace harkentest::packfoundation;
     harkentest::musicpack::Fixture pack;
@@ -1388,7 +1391,7 @@ File Multiple(const std::vector<Chain>& chains, unsigned frames, const Mode* mod
     std::vector<ContainerChildProgramViewV2> children;
     ContainerProgramViewV3 container{};
     for (unsigned i = 0; i < count; ++i) {
-        const auto level = (1u << i) / 64.f;
+        const auto level = (1u << i) * baseLevel;
         const auto sound = pack.AddSound(Sound(i), pack.Stereo(frames, level, level));
         auto& child = children.emplace_back();
         child.stableChildOrdinal = child.authoredStableOrder = i;
@@ -2416,6 +2419,62 @@ TEST(VoiceLimit, WithdrawingAQueueClaimPreservesEveryEarlierStartAndTheOrderOfLi
                 EXPECT_TRUE(mix.Drain().empty());
             }
         }
+}
+
+TEST(VoiceLimit, ColdQueueFirstHandoffMatchesSerialAfterReinitialization) {
+    // The first 6000-frame successor crosses block 28, including the lead-in.
+    constexpr unsigned blocks = 32, frames = 256, emitters = 128;
+    const auto queue = Mode::SequenceQueue;
+    const Node node{outer, 1, 1};
+    std::array<std::array<float, frames * 2>, blocks> reference{};
+    for (unsigned workers : {0u, 2u, 4u}) {
+        SCOPED_TRACE(workers);
+        auto config = ManagedConfig(256);
+        config.commandQueueDepth = 8192;
+        config.notificationQueueDepth = 8192;
+        config.maxParkedVoices = 512;
+        config.scheduleLeadBlocks = 4;
+        config.maxTransactionSpanFrames = 8192;
+        config.scheduleHorizonFrames = 32768;
+        config.maxControlCommandsPerQuantum = 8192;
+        config.renderWorkerCount = workers;
+        Mix mix(config);
+        ASSERT_EQ(VN_OK, mix.InitResult());
+        ASSERT_EQ(VN_OK, ActivateFiles({SharedInit(256),
+            Multiple({{node}, {node}, {node}}, 6000, &queue, 0, false, QueueSetup::Single, 1.f / 1024)}));
+        for (unsigned i = 0; i < emitters; ++i) {
+            VnEmitterHandle emitter{};
+            ASSERT_EQ(VN_OK, Vn_CreateEmitter(&emitter));
+            ASSERT_NE(0u, mix.Post(0, emitter));
+        }
+        auto& engine = *mix.Engine();
+        for (unsigned block = 0; block < blocks; ++block) {
+            SCOPED_TRACE(block);
+            const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+            for (;;) {
+                engine.nullBackend.Pump(1);
+                const auto* pcm = engine.nullBackend.LastBlock();
+                const auto rendered = engine.mixer.BlocksRendered();
+                if (rendered == block) {
+                    ASSERT_NE(0u, workers);
+                    ASSERT_TRUE(std::all_of(pcm, pcm + frames * 2, [](float x) { return x == 0; }));
+                    ASSERT_LT(std::chrono::steady_clock::now(), end);
+                    std::this_thread::yield();
+                    continue;
+                }
+                ASSERT_EQ(block + 1, rendered);
+                auto& expected = reference[block];
+                if (workers == 0) std::copy_n(pcm, expected.size(), expected.begin());
+                else ASSERT_TRUE(std::equal(expected.begin(), expected.end(), pcm));
+                break;
+            }
+            ASSERT_EQ(VN_OK, Vn_Update());
+        }
+        ASSERT_GT(reference[5].front(), 0.f);
+        ASSERT_GT(reference[28].back(), reference[27].back());
+        ASSERT_TRUE(std::all_of(reference[28].begin(), reference[28].end(),
+                                [](float x) { return x > 0; }));
+    }
 }
 
 TEST(VoiceLimit, SimultaneousQueueExitsCannotAssignTheSameFreeSeatTwice) {

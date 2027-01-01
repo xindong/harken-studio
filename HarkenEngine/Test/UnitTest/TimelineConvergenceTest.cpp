@@ -279,9 +279,13 @@ TEST(TimelineConvergence, FixedProductionSequenceRendersTimelineEventsAndAudio) 
 TEST(TimelineConvergence, ProductionTimelinePathAllocatesNothingOnAudioThread) {
     const DriverResult offline = RunTimeline(TimelineDriverMode::Offline);
     EXPECT_GT(offline.digestCount, 0u);
+#if defined(_MSC_VER) && defined(_DEBUG)
+    ASSERT_TRUE(offline.allocations.begin.supported);
+#else
     if (!offline.allocations.begin.supported) {
         GTEST_SKIP() << "MSVC Debug CRT alloc/realloc hook unavailable";
     }
+#endif
     EXPECT_TRUE(offline.allocations.Covered());
     EXPECT_FALSE(offline.allocations.Hit());
 }

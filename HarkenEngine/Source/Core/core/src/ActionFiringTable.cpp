@@ -169,7 +169,9 @@ bool ActionFiringTable::Reset() {
     highWater_ = 0;
     quarantinedCount_ = 0;
     refusalCount_ = 0;
+#if defined(HARKEN_TEST_CORE_INJECTION)
     failResultAllocationForTests_ = false;
+#endif
     return true;
 }
 
@@ -200,7 +202,10 @@ bool ActionFiringTable::PrepareResults(Row& row, std::uint32_t count) noexcept {
     const auto resultCount = static_cast<std::size_t>(count);
     if (memguard::IsAudioTagged() || count > kHardActionStepCapacity ||
         resultCount > std::numeric_limits<std::size_t>::max() / sizeof(ActionFiringStepResult) ||
-        resultCount > results.max_size() || (failResultAllocationForTests_ && count != 0)) {
+#if defined(HARKEN_TEST_CORE_INJECTION)
+        (failResultAllocationForTests_ && count != 0) ||
+#endif
+        resultCount > results.max_size()) {
         ++refusalCount_;
         return false;
     }

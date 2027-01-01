@@ -882,6 +882,7 @@ bool PlacePendingVariableControlLane(harken::Engine& engine,
     harken::PrivateImmediateLanePlacementProof* placement = nullptr) noexcept {
     auto& events = engine.pendingImmediateLaneEventsScratch;
     if (outAnchor == nullptr || !attempt.lane.Valid() || eventCount > events.size()) return false;
+#if defined(HARKEN_TEST_CORE_INJECTION)
     const auto futureEventFault =
         engine.forceImmediateLaneFutureEventFaultForTest;
     if (futureEventFault != 0) {
@@ -908,6 +909,7 @@ bool PlacePendingVariableControlLane(harken::Engine& engine,
                                                    : generation + 1u;
         } else return false;
     }
+#endif
     if (!engine.immediateActionLane.Prepare(attempt.lane, events.data(), eventCount) ||
         !engine.immediateActionLane.TryPlace(attempt.lane, earliestFrame,
             std::max(1u, engine.config.publishLeadQuanta), outAnchor, placement) ||
@@ -1459,9 +1461,11 @@ bool FilePendingVariableControlLane(harken::Engine& engine,
         harken::VariableReadCutReader reader{};
         if (!engine.variables.BeginPendingVariableGroupPlacement(engine, scratch, attempt, placement, &reader))
             return false;
+#if defined(HARKEN_TEST_CORE_INJECTION)
         if (engine.pendingVariableGroupPlacementHookForTest != nullptr)
             engine.pendingVariableGroupPlacementHookForTest(engine, scratch, attempt, placement, reader,
                 engine.pendingVariableGroupPlacementContextForTest);
+#endif
         const bool sharedInitializers =
             engine.variables.OriginalPendingVariableGroupUsesMatch(engine, scratch, attempt, placement);
         const bool deterministicTree = PendingVariableGroupHasDeterministicTreeDomain(engine, scratch, attempt, *group);
@@ -1593,6 +1597,7 @@ bool FileRegisteredPrivateVcRoot(harken::Engine& engine,
         const auto* program = ResolveVariableControlProgram(engine, *producer->row);
         if (program == nullptr || !engine.variables.BeginPendingVariableGroupPlacement(
                 engine, *producer, attempt, placement, &reader)) return false;
+#if defined(HARKEN_TEST_CORE_INJECTION)
         if (engine.pendingVariableGroupPlacementHookForTest != nullptr) {
             engine.pendingVariableGroupPlacementHookForTest(engine, *producer, attempt, placement, reader,
                 engine.pendingVariableGroupPlacementContextForTest);
@@ -1601,6 +1606,7 @@ bool FileRegisteredPrivateVcRoot(harken::Engine& engine,
                 return false;
             }
         }
+#endif
         if (!EvaluatePendingVariableGroupSelection(engine, *producer->row, *program, reader, decision)) return false;
         const auto& group = engine.acceptedPendingVariableGroups[producer->row->identity.slot];
         const auto& batch = group.initialSelectionBatch;
@@ -2089,12 +2095,14 @@ bool PreparePendingVariableControlLaneEntry(harken::Engine& engine,
             installation.startArm.generation != program->armToken.generation ||
             installation.onsetFrame !=
                 engine.ReadPlayableMember(physicalSlot).startFrame) return false;
+#if defined(HARKEN_TEST_CORE_INJECTION)
         const auto entryOrdinal = scratch.privateInitialVcPageCohort.laneEntryOrdinal;
         const auto failureOrdinal = entryOrdinal == UINT32_MAX ? leaf : entryOrdinal * 2u + leaf;
         if (engine.forceImmediateLaneBindLeafFailureForTest == failureOrdinal) {
             engine.forceImmediateLaneBindLeafFailureForTest = UINT32_MAX;
             return false;
         }
+#endif
         if (!engine.timelineArms.BindPendingImmediateStart(
                 program->armToken, actual, actual)) return false;
         program->entryAnchorFrame = anchor;
