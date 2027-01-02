@@ -5,6 +5,7 @@
 #include "PlayablePropertyAuthoringV1.h"
 #include "ProjectDataPolicy.h"
 #include "ProjectContract.h"
+#include "ProjectSchema11Migration.h"
 #include "ProjectTypes.h"
 #include "harken_buildinfo.h"
 
@@ -549,11 +550,31 @@ bool migrateDocuments(const QString& projectFile, int targetSchema,
     return true;
 }
 
+bool readDocuments(const QString& projectDirectory, const QStringList& paths,
+                   QMap<QString, QJsonObject>& documents, QString* error)
+{
+    for (const auto& relative : paths) {
+        QFile file(QDir(projectDirectory).filePath(relative));
+        if (!file.open(QIODevice::ReadOnly)) {
+            *error = QStringLiteral("Cannot read migration input: %1").arg(relative);
+            return false;
+        }
+        QJsonParseError parseError;
+        const auto json = QJsonDocument::fromJson(file.readAll(), &parseError);
+        if (parseError.error != QJsonParseError::NoError || !json.isObject()) {
+            *error = QStringLiteral("Invalid migration input: %1").arg(relative);
+            return false;
+        }
+        documents.insert(relative, json.object());
+    }
+    return true;
+}
+
 }
 
 MigrationManager::MigrationManager()
 {
-    for (const int sourceSchema : {7, 8, 9}) {
+    for (const int sourceSchema : {7, 8, 9, 10}) {
         const int targetSchema = sourceSchema + 1;
         ProjectMigrationStep step;
         step.id = QStringLiteral("project-schema-%1-to-%2")
@@ -630,27 +651,17 @@ ProjectMigrationPlan MigrationManager::planProject(
     expandWriteSetPlaceholders(&plan.writeSet, projectDirectory, projectFile);
     for (ProjectMigrationStep& step : plan.steps)
         expandWriteSetPlaceholders(&step.writeSet, projectDirectory, projectFile);
+    const QString relativeProject = QDir::fromNativeSeparators(QDir(projectDirectory).relativeFilePath(projectFile));
+    QMap<QString, QJsonObject> documents;
     for (ProjectMigrationStep& step : plan.steps) {
-        if (step.id != QStringLiteral("project-schema-9-to-10")) continue;
-        QMap<QString, QJsonObject> documents;
-        for (const auto& relative : step.writeSet) {
-            QFile file(QDir(projectDirectory).filePath(relative));
-            if (!file.open(QIODevice::ReadOnly)) {
-                plan.ok = false;
-                plan.error = QStringLiteral("Cannot read migration input: %1").arg(relative);
-                return plan;
-            }
-            QJsonParseError parseError;
-            const auto json = QJsonDocument::fromJson(file.readAll(), &parseError);
-            if (parseError.error != QJsonParseError::NoError || !json.isObject()) {
-                plan.ok = false;
-                plan.error = QStringLiteral("Invalid migration input: %1").arg(relative);
-                return plan;
-            }
-            documents.insert(relative, json.object());
+        if (step.toSchema < 10) continue;
+        if (documents.isEmpty() && !readDocuments(projectDirectory, step.writeSet, documents, &plan.error)) {
+            plan.ok = false;
+            return plan;
         }
-        const QString relativeProject = QDir::fromNativeSeparators(QDir(projectDirectory).relativeFilePath(projectFile));
-        if (!migrateDocuments(relativeProject, step.toSchema, documents, &plan.error)) {
+        if (step.toSchema == 11) {
+            migrateToProjectSchema11(relativeProject, documents);
+        } else if (!migrateDocuments(relativeProject, step.toSchema, documents, &plan.error)) {
             plan.ok = false;
             return plan;
         }
