@@ -65,7 +65,7 @@ Export Directory 默认为工程下的 `BuildPacks/`。相对路径以工程目�
 | Project.json | 内容 |
 |---|---|
 | `projectGuid`、`projectName` | 工程稳定 GUID 与名称 |
-| `studioVersion`、`studioSchemaVersion`、`packMetadataVersion` | 导出工具版本、工程格式版本（10）、包元数据版本（5） |
+| `studioVersion`、`studioSchemaVersion`、`packMetadataVersion` | 导出工具版本、工程格式版本（11）、包元数据版本（6） |
 | `platforms` | 各项含 `guid`、`name`、`basePlatform`，不含转换参数。不能据此判断本次导出了哪些平台 |
 | `languages` | 全部语言名称，不含 SFX。未配置时为空数组 |
 
