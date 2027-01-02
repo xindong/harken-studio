@@ -54,6 +54,7 @@ void main()
 const char* kWaveFragmentShader = R"glsl(
 #version 330 core
 uniform vec2 uResolution;
+uniform float uPatternHeight;
 uniform float uCell;
 uniform float uTime;
 uniform float uWaveSpeed;
@@ -96,7 +97,7 @@ vec2 flowOffset(vec2 position, float time)
 void main()
 {
     vec2 pixelCenter = gl_FragCoord.xy * uCell;
-    vec2 position = (pixelCenter - uResolution * 0.5) / (uResolution.y * uScale);
+    vec2 position = (pixelCenter - uResolution * 0.5) / (uPatternHeight * uScale);
     position = position * 2.5 + vec2(11.7, 23.4);
     float flowTime = uTime * uWaveSpeed;
     position -= flowTime * vec2(1.0, 0.35);
@@ -380,6 +381,9 @@ void StartupRenderer::renderFrame()
     functions->glViewport(0, 0, fieldSize.width(), fieldSize.height());
     frame.waveProgram.bind();
     frame.waveProgram.setUniformValue("uResolution", QVector2D(width, height));
+    // A shorter viewport crops the pattern instead of shrinking it.
+    frame.waveProgram.setUniformValue("uPatternHeight",
+        static_cast<float>(theme_->ui.metrics.startup.artworkHeight * dpr));
     frame.waveProgram.setUniformValue("uCell", static_cast<float>(cell));
     frame.waveProgram.setUniformValue("uTime", static_cast<float>(time));
     frame.waveProgram.setUniformValue("uWaveSpeed", 0.12f);

@@ -68,16 +68,10 @@ QJsonObject approvalPayload(const ProjectUpgradeAnalysis& analysis,
     payload[QStringLiteral("migrationSteps")] = orderedArray(migrationSteps);
     payload[QStringLiteral("writeSet")] = sortedArray(
         analysis.migrationPlan.writeSet);
-    payload[QStringLiteral("protection")] =
-        analysis.protection == ProjectUpgradeProtection::AtomicInPlace
-            ? QStringLiteral("atomicInPlace")
-            : QStringLiteral("recoverableInPlace");
     payload[QStringLiteral("requiredProjectBytes")] =
-        analysis.requiredProjectBytes;
-    payload[QStringLiteral("requiredRecoveryBytes")] =
-        analysis.requiredRecoveryBytes;
-    payload[QStringLiteral("recoveryRoot")] = canonicalPath(
-        analysis.recoveryRoot);
+        analysis.storage.projectBytes;
+    payload[QStringLiteral("requiredBackupBytes")] =
+        analysis.storage.backupBytes;
     return payload;
 }
 
@@ -128,14 +122,9 @@ QJsonObject projectOpenAnalysisReport(const ProjectUpgradeAnalysis& analysis,
     report[QStringLiteral("affectedFileCount")] =
         analysis.migrationPlan.fileCount;
     report[QStringLiteral("requiredProjectBytes")] =
-        analysis.requiredProjectBytes;
-    report[QStringLiteral("requiredRecoveryBytes")] =
-        analysis.requiredRecoveryBytes;
-    report[QStringLiteral("recoveryRoot")] = analysis.recoveryRoot;
-    report[QStringLiteral("protection")] =
-        analysis.protection == ProjectUpgradeProtection::AtomicInPlace
-            ? QStringLiteral("atomicInPlace")
-            : QStringLiteral("recoverableInPlace");
+        analysis.storage.projectBytes;
+    report[QStringLiteral("requiredBackupBytes")] =
+        analysis.storage.backupBytes;
     report[QStringLiteral("approvalDigest")] =
         analysis.ok ? projectOpenApprovalDigest(analysis, requestId) : QString();
     report[QStringLiteral("errorCode")] =

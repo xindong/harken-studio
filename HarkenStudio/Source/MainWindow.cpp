@@ -87,6 +87,8 @@
 #include "Widgets/LogPanel/LogPanel.h"
 #include "Widgets/Blueprint/BlueprintPanel.h"
 #include "Dialogs/AboutDialog.h"
+#include "Dialogs/ChangelogWindow.h"
+#include "Dialogs/StartupLoadingWindow.h"
 #include "Widgets/Assistant/AssistantPanel.h"
 #include "Widgets/Publisher/PublisherPanel.h"
 #include "Widgets/ControlPanel/ControlPanel.h"
@@ -1400,6 +1402,10 @@ void MainWindow::setupMenuBar()
     });
 
     helpMenu->addSeparator();
+
+    QAction* changelogAction = helpMenu->addAction(tr("&Changelog"));
+    changelogAction->setObjectName("helpMenu_changelog");
+    connect(changelogAction, &QAction::triggered, this, [this]() { ChangelogWindow::open(this); });
 
     QAction* aboutAction = helpMenu->addAction(tr("&About"));
     connect(aboutAction, &QAction::triggered, this, &MainWindow::onAbout);
@@ -5290,7 +5296,7 @@ bool MainWindow::loadProject(
         };
     analysisWatcher.setFuture(QtConcurrent::run(
         [path, analysisCallback]() {
-            return ProjectUpgradeManager().analyze(path, analysisCallback);
+            return ProjectUpgradeManager().recoverAndAnalyze(path, analysisCallback);
         }));
     analysisLoop.exec();
     analysisProgress.hide();
@@ -5301,48 +5307,62 @@ bool MainWindow::loadProject(
         showOpenFailure(detail.isEmpty() || detail == code ? code : code + QLatin1Char(':') + detail);
         return false;
     }
-    const ProjectOpenDecision decision = confirmProjectOpen(analysis, this);
+    std::unique_ptr<StartupLoadingWindow> upgradeWindow;
+    if (analysis.upgradeRequired) {
+        upgradeWindow = std::make_unique<StartupLoadingWindow>(this);
+        upgradeWindow->setProjectName(QFileInfo(analysis.projectFilePath).completeBaseName());
+        upgradeWindow->showAfterInitialFrame();
+    }
+    std::unique_ptr<QProgressDialog> openingProgress;
+    const auto hideProgress = [&upgradeWindow, &openingProgress] {
+        if (upgradeWindow)
+            upgradeWindow->dismiss();
+        if (openingProgress)
+            openingProgress->hide();
+    };
+    const auto progressGuard = qScopeGuard(hideProgress);
+    const ProjectOpenDecision decision = confirmProjectOpen(analysis, upgradeWindow.get());
     if (decision.cancelled)
         return false;
     if (!decision.proceed) {
+        hideProgress();
         showOpenFailure(projectIssueCode(decision.issue));
         return false;
     }
     const ProjectUpgradeApprovalCallback approval = decision.upgradeApproval;
     const bool allowUpgrade = static_cast<bool>(approval);
 
-    QProgressDialog projectProgress(
-        allowUpgrade ? tr("Updating the project...") : tr("Opening the project..."),
-        QString(), 0, allowUpgrade ? 100 : 0, this);
-    projectProgress.setWindowTitle(
-        allowUpgrade ? tr("Project Update") : tr("Open Project"));
-    projectProgress.setWindowModality(Qt::WindowModal);
-    projectProgress.setMinimumDuration(allowUpgrade ? 0 : 250);
-    projectProgress.setAutoClose(false);
-    projectProgress.setAutoReset(false);
+    if (upgradeWindow) {
+        upgradeWindow->setClosable(false);
+    } else {
+        openingProgress = std::make_unique<QProgressDialog>(
+            tr("Opening the project..."), QString(), 0, 0, this);
+        openingProgress->setWindowTitle(tr("Open Project"));
+        openingProgress->setWindowModality(Qt::WindowModal);
+        openingProgress->setMinimumDuration(250);
+        openingProgress->setAutoClose(false);
+        openingProgress->setAutoReset(false);
+    }
     QFutureWatcher<std::shared_ptr<PreparedProject>> preparationWatcher;
     QEventLoop preparationLoop;
     connect(&preparationWatcher,
             &QFutureWatcher<std::shared_ptr<PreparedProject>>::finished,
             &preparationLoop, &QEventLoop::quit);
-    const QPointer<QProgressDialog> projectProgressGuard(&projectProgress);
+    const QPointer<StartupLoadingWindow> upgradeWindowGuard(upgradeWindow.get());
     const ProjectUpgradeProgressCallback upgradeCallback =
         allowUpgrade
         ? ProjectUpgradeProgressCallback(
-            [projectProgressGuard](const ProjectUpgradeProgress& value) {
-                if (!projectProgressGuard)
+            [upgradeWindowGuard](const ProjectUpgradeProgress& value) {
+                if (!upgradeWindowGuard)
                     return;
                 QMetaObject::invokeMethod(
-                    projectProgressGuard,
-                    [projectProgressGuard, value]() {
-                        if (!projectProgressGuard)
+                    upgradeWindowGuard,
+                    [upgradeWindowGuard, value]() {
+                        if (!upgradeWindowGuard)
                             return;
-                        projectProgressGuard->setLabelText(
-                            ProjectUpgradeMessages::progressText(value.phase)
-                            + QStringLiteral("..."));
-                        projectProgressGuard->setValue(qMax(
-                            projectProgressGuard->value(),
-                            ProjectUpgradeMessages::progressPercent(value)));
+                        upgradeWindowGuard->setProgress(
+                            ProjectUpgradeMessages::progressPercent(value),
+                            ProjectUpgradeMessages::progressText(value.phase), value.detail);
                     },
                     Qt::QueuedConnection);
             })
@@ -5353,7 +5373,8 @@ bool MainWindow::loadProject(
                 ProjectManager::prepareProject(path, allowUpgrade,
                                                upgradeCallback, approval));
         }));
-    projectProgress.show();
+    if (openingProgress)
+        openingProgress->show();
     preparationLoop.exec();
     std::shared_ptr<PreparedProject> prepared = preparationWatcher.result();
     if (prepared)
@@ -5369,7 +5390,7 @@ bool MainWindow::loadProject(
     if (!prepared || !prepared->project
         || !projectManager.commitPreparedProject(
             std::move(*prepared))) {
-        projectProgress.hide();
+        hideProgress();
         const QString error = prepared && !prepared->error.isEmpty()
             ? prepared->error
             : QStringLiteral("Project preparation failed");
@@ -5380,11 +5401,21 @@ bool MainWindow::loadProject(
     // Keep the open operation pending until that lifecycle transition completes.
     const bool queued = projectManager.isClosing();
     if (queued) {
-        projectProgress.setLabelText(tr("Closing the previous project..."));
-        projectProgress.setRange(0, 0);
-        projectProgress.setCancelButtonText(tr("Cancel"));
-        connect(&projectProgress, &QProgressDialog::canceled,
-                &commitLoop, &QEventLoop::quit);
+        bool canceled = false;
+        const auto cancel = [&canceled, &commitLoop] {
+            canceled = true;
+            commitLoop.quit();
+        };
+        if (upgradeWindow) {
+            upgradeWindow->setProgress(99, tr("Closing the previous project"));
+            upgradeWindow->setClosable(true);
+            connect(upgradeWindow.get(), &StartupLoadingWindow::cancelRequested, &commitLoop, cancel);
+        } else {
+            openingProgress->setLabelText(tr("Closing the previous project..."));
+            openingProgress->setRange(0, 0);
+            openingProgress->setCancelButtonText(tr("Cancel"));
+            connect(openingProgress.get(), &QProgressDialog::canceled, &commitLoop, cancel);
+        }
         QTimer commitTimeout;
         commitTimeout.setSingleShot(true);
         commitTimeout.setTimerType(Qt::PreciseTimer);
@@ -5395,8 +5426,8 @@ bool MainWindow::loadProject(
         commitTimeout.stop();
         if (projectManager.isClosing()) {
             projectManager.cancelQueuedPreparedProject(analysis.projectFilePath);
-            projectProgress.hide();
-            if (projectProgress.wasCanceled()) {
+            hideProgress();
+            if (canceled) {
                 if (error)
                     *error = tr("Project opening was canceled.");
             } else {
@@ -5406,7 +5437,7 @@ bool MainWindow::loadProject(
             return false;
         }
     }
-    projectProgress.hide();
+    hideProgress();
     if (!queued) {
         projectManager.startWatchingCurrentProject();
         projectManager.publishProjectOpened();

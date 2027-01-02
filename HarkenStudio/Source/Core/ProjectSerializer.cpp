@@ -1027,11 +1027,11 @@ bool ProjectSerializer::loadProject(const QString& filePath, ProjectData& destin
         QString recoveryError;
         const auto recoveryProgress = [&upgradeProgress](
             int completedFiles, int totalFiles,
-            qint64 completedBytes, qint64 totalBytes) {
+            qint64 completedBytes, qint64 totalBytes, const QString& relativePath) {
             if (upgradeProgress) {
                 upgradeProgress({ProjectUpgradePhase::RollingBack,
                                  completedFiles, totalFiles,
-                                 completedBytes, totalBytes, {}});
+                                 completedBytes, totalBytes, relativePath});
             }
         };
         if (!ProjectTransaction::recover(filePath, &recoveryError,
@@ -1075,14 +1075,15 @@ bool ProjectSerializer::loadProject(const QString& filePath, ProjectData& destin
             emit errorOccurred(ProjectUpgradeMessages::userMessage(lastError_, true));
             return false;
         }
-        if (!upgradeApproval || !upgradeApproval(analysis)) {
+        const QString backupDirectory = upgradeApproval ? upgradeApproval(analysis) : QString();
+        if (backupDirectory.isEmpty()) {
             lastError_ = projectIssueCode(
                 ProjectIssue::ProjectChangedDuringUpgrade);
             emit errorOccurred(ProjectUpgradeMessages::userMessage(lastError_, true));
             return false;
         }
         const ProjectUpgradeResult upgrade = upgradeManager.execute(
-            analysis,
+            analysis, backupDirectory,
             [](const QString& stagedProjectFile, QString* error) {
                 ProjectSerializer stagedSerializer;
                 ProjectData stagedProject;

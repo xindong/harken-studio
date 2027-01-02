@@ -84,8 +84,8 @@ Presentation presentation(ProjectIssue issue, const QString& detail)
         result.nextStep = hubText("Move it to a local drive, USB drive, or external drive, then try again. No project was changed.");
         break;
     case ProjectIssue::ProjectRecoveryVolumeUnavailable:
-        result.reason = hubText("Harken Studio cannot find a safe place on this computer for the recovery files needed to update this removable-drive project.");
-        result.nextStep = hubText("Free space on the computer's internal drive or move the project to an internal drive, then try again. No project was changed.");
+        result.reason = hubText("Harken Studio cannot use the selected backup folder.");
+        result.nextStep = hubText("Choose a folder on an internal drive of this computer, then try again. No project was changed.");
         break;
     case ProjectIssue::ProjectUpgradeSpaceInsufficient:
         result.reason = hubText("There is not enough free space to update this project safely.");

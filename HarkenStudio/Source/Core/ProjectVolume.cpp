@@ -18,21 +18,6 @@ namespace harken::studio {
 
 namespace {
 
-bool isInside(const QString& path, const QString& root)
-{
-    if (root.isEmpty())
-        return false;
-    QString normalizedRoot = QDir::fromNativeSeparators(
-        QDir::cleanPath(QFileInfo(root).absoluteFilePath()));
-    if (!normalizedRoot.endsWith(QLatin1Char('/')))
-        normalizedRoot.append(QLatin1Char('/'));
-    const QString normalizedPath = QDir::fromNativeSeparators(
-        QDir::cleanPath(QFileInfo(path).absoluteFilePath()));
-    return normalizedPath.compare(normalizedRoot.left(normalizedRoot.size() - 1),
-                                  Qt::CaseInsensitive) == 0
-        || normalizedPath.startsWith(normalizedRoot, Qt::CaseInsensitive);
-}
-
 bool knownCloudPath(const QString& path)
 {
     const QStringList roots{
@@ -43,7 +28,7 @@ bool knownCloudPath(const QString& path)
         QDir::home().filePath(QStringLiteral("Library/CloudStorage")),
     };
     for (const QString& root : roots)
-        if (isInside(path, root))
+        if (ProjectVolume::isInside(path, root))
             return true;
     return false;
 }
@@ -92,6 +77,21 @@ bool windowsCloudAttributes(const QString& path)
 }
 #endif
 
+}
+
+bool ProjectVolume::isInside(const QString& path, const QString& directory)
+{
+    if (directory.isEmpty())
+        return false;
+    QString normalizedRoot = QDir::fromNativeSeparators(
+        QDir::cleanPath(QFileInfo(directory).absoluteFilePath()));
+    if (!normalizedRoot.endsWith(QLatin1Char('/')))
+        normalizedRoot.append(QLatin1Char('/'));
+    const QString normalizedPath = QDir::fromNativeSeparators(
+        QDir::cleanPath(QFileInfo(path).absoluteFilePath()));
+    return normalizedPath.compare(normalizedRoot.left(normalizedRoot.size() - 1),
+                                  Qt::CaseInsensitive) == 0
+        || normalizedPath.startsWith(normalizedRoot, Qt::CaseInsensitive);
 }
 
 ProjectVolumeInfo ProjectVolume::classify(const QString& path)

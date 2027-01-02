@@ -51,6 +51,7 @@ add_executable(harken_studio_tests
     UnitTest/ProjectInstanceTest.cpp
     UnitTest/ProjectUpgradeManagerTest.cpp
     UnitTest/ProjectOpenApprovalTest.cpp
+    UnitTest/ProjectUpgradeExperienceTest.cpp
     UnitTest/SchemaArchiveTest.cpp
     UnitTest/ProjectDocumentRoundTripTest.cpp
     UnitTest/ProjectMigrationTest.cpp

@@ -7,6 +7,7 @@
 #include <QFileInfo>
 #include <QJsonDocument>
 #include <QSaveFile>
+#include <QScopeGuard>
 
 #include <algorithm>
 
@@ -61,6 +62,8 @@ bool ProjectMigrationWorkspace::readObject(const QString& relativePath,
     }
     objects_.insert(normalized, document.object());
     parseCounts_[normalized] += 1;
+    if (fileObserver_)
+        fileObserver_(normalized, FileEvent::Read);
     *object = document.object();
     return true;
 }
@@ -98,9 +101,17 @@ bool ProjectMigrationWorkspace::flush(QString* error)
             return false;
         }
         writeCounts_[relative] += 1;
+        if (fileObserver_)
+            fileObserver_(relative, FileEvent::Written);
     }
     dirty_.clear();
     return true;
+}
+
+void ProjectMigrationWorkspace::setFileObserver(
+    std::function<void(const QString&, FileEvent)> observer)
+{
+    fileObserver_ = std::move(observer);
 }
 
 int ProjectMigrationWorkspace::parseCount(const QString& relativePath) const
@@ -262,8 +273,17 @@ bool ProjectMigrationRegistry::execute(const ProjectMigrationPlan& plan,
     state.totalSteps = plan.stepCount;
     state.totalFiles = plan.fileCount;
     state.totalBytes = plan.recoveryBytes;
-    if (progress)
+    if (progress) {
         progress(state);
+        workspace.setFileObserver([&state, &progress](
+            const QString& path, ProjectMigrationWorkspace::FileEvent event) {
+            state.relativePath = path;
+            if (event == ProjectMigrationWorkspace::FileEvent::Written)
+                ++state.completedFiles;
+            progress(state);
+        });
+    }
+    const auto stopObserving = qScopeGuard([&workspace] { workspace.setFileObserver({}); });
     for (size_t index = 0; index < plan.steps.size();) {
         const int sourceVersion = plan.steps[index].fromSchema;
         const int targetVersion = plan.steps[index].toSchema;

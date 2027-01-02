@@ -64,4 +64,11 @@ TEST(HelpCatalogKey, ChineseCatalogMatchesEnglishKeysAndCarriesCopy)
     checkEntries(catalogSection("fields", "zh-CN"), QStringLiteral("fields."));
     checkEntries(catalogSection("panels", "zh-CN"), QStringLiteral("panels."));
 
+    const QJsonObject changelog = catalogSection("changelog");
+    const QJsonObject chineseChangelog = catalogSection("changelog", "zh-CN");
+    EXPECT_EQ(chineseChangelog.value(QStringLiteral("version")), changelog.value(QStringLiteral("version")));
+    EXPECT_FALSE(changelog.value(QStringLiteral("body")).toString().isEmpty());
+    EXPECT_FALSE(chineseChangelog.value(QStringLiteral("body")).toString().isEmpty());
+    EXPECT_EQ(objectKeys(catalogSection("upgrades", "zh-CN")), objectKeys(catalogSection("upgrades")));
+
 }

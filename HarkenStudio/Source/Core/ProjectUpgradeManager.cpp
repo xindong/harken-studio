@@ -15,7 +15,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QScopeGuard>
-#include <QStandardPaths>
+#include <QTemporaryFile>
 #include <QUuid>
 
 #include <limits>
@@ -165,46 +165,29 @@ bool readJson(const QString& path, QJsonObject* object, QString* error)
     return true;
 }
 
-bool hasRequiredSpace(const ProjectUpgradeAnalysis& analysis)
+bool fits(const ProjectVolumeInfo& volume, qint64 bytes)
 {
-    const ProjectVolumeInfo project = ProjectVolume::classify(
-        analysis.projectFilePath);
-    if (project.kind == ProjectVolumeKind::Remote
-        || (project.availableBytes >= 0
-            && project.availableBytes < analysis.requiredProjectBytes))
-        return false;
-    if (analysis.requiredRecoveryBytes <= 0)
-        return true;
-    const QString recoveryRoot = QStandardPaths::writableLocation(
-        QStandardPaths::AppLocalDataLocation);
-    const ProjectVolumeInfo recovery = ProjectVolume::classify(recoveryRoot);
-    return recovery.kind == ProjectVolumeKind::CertifiedInternal
-        && (recovery.availableBytes < 0
-            || recovery.availableBytes >= analysis.requiredRecoveryBytes);
+    return volume.availableBytes < 0 || volume.availableBytes >= bytes;
 }
 
-bool hasCommitSpace(const ProjectUpgradeAnalysis& analysis,
+bool hasSpace(const ProjectUpgradeAnalysis& analysis, const QString& backupDirectory,
+              const ProjectUpgradeStorageRequirements& required)
+{
+    const ProjectVolumeInfo project = ProjectVolume::classify(analysis.projectFilePath);
+    const ProjectVolumeInfo backup = ProjectVolume::classify(backupDirectory);
+    return project.rootPath.compare(backup.rootPath, Qt::CaseInsensitive) == 0
+        ? fits(project, required.combinedBytes)
+        : fits(project, required.projectBytes) && fits(backup, required.backupBytes);
+}
+
+bool hasCommitSpace(const ProjectUpgradeAnalysis& analysis, const QString& backupDirectory,
                     const QString& stagingDirectory)
 {
     const FileSetMetrics stagedWriteSet = writeSetMetrics(
         stagingDirectory, analysis.migrationPlan.writeSet);
-    const ProjectUpgradeStorageRequirements required =
-        ProjectUpgradeManager::storageRequirements(
-            0, analysis.transactionBytes, stagedWriteSet.bytes,
-            analysis.stagingFileCount + analysis.transactionFileCount,
-            analysis.protection);
-    const ProjectVolumeInfo project = ProjectVolume::classify(
-        analysis.projectFilePath);
-    if (project.availableBytes >= 0
-        && project.availableBytes < required.projectBytes)
-        return false;
-    if (required.recoveryBytes <= 0)
-        return true;
-    const ProjectVolumeInfo recovery = ProjectVolume::classify(
-        analysis.recoveryRoot);
-    return recovery.kind == ProjectVolumeKind::CertifiedInternal
-        && (recovery.availableBytes < 0
-            || recovery.availableBytes >= required.recoveryBytes);
+    return hasSpace(analysis, backupDirectory, ProjectUpgradeManager::storageRequirements(
+        0, analysis.transactionBytes, stagedWriteSet.bytes,
+        analysis.stagingFileCount + analysis.transactionFileCount));
 }
 
 QByteArray fileFingerprint(const QString& path)
@@ -312,8 +295,7 @@ QString receiptPathFor(const QString& projectDirectory)
 
 ProjectUpgradeStorageRequirements ProjectUpgradeManager::storageRequirements(
     qint64 stagingBytes, qint64 transactionSourceBytes,
-    qint64 transactionTargetBytes, int fileCount,
-    ProjectUpgradeProtection protection)
+    qint64 transactionTargetBytes, int fileCount)
 {
     const auto add = [](qint64 first, qint64 second) {
         if (first > std::numeric_limits<qint64>::max() - second)
@@ -327,14 +309,9 @@ ProjectUpgradeStorageRequirements ProjectUpgradeManager::storageRequirements(
     const qint64 safety = qMax<qint64>(8 * 1024 * 1024,
                                       add(percentage, perFile));
     ProjectUpgradeStorageRequirements result;
-    result.safetyBytes = safety;
-    if (protection == ProjectUpgradeProtection::AtomicInPlace) {
-        result.projectBytes = add(payload, safety);
-    } else {
-        result.projectBytes = add(add(stagingBytes, transactionTargetBytes), safety);
-        result.recoveryBytes = add(
-            add(transactionSourceBytes, transactionTargetBytes), safety);
-    }
+    result.projectBytes = add(add(stagingBytes, transactionTargetBytes), safety);
+    result.backupBytes = add(add(transactionSourceBytes, transactionTargetBytes), safety);
+    result.combinedBytes = add(payload, safety);
     return result;
 }
 
@@ -451,38 +428,11 @@ ProjectUpgradeAnalysis ProjectUpgradeManager::analyze(
         analysis.stagingFileCount = staging.files;
         analysis.transactionBytes = transaction.bytes;
         analysis.transactionFileCount = transaction.files;
-        if (analysis.projectVolume.kind == ProjectVolumeKind::CertifiedInternal) {
-            analysis.protection = ProjectUpgradeProtection::AtomicInPlace;
-            analysis.recoveryVolume = analysis.projectVolume;
-        } else {
-            analysis.protection = ProjectUpgradeProtection::RecoverableInPlace;
-            analysis.recoveryRoot = QDir(QStandardPaths::writableLocation(
-                QStandardPaths::AppLocalDataLocation))
-                .filePath(QStringLiteral("ProjectRecovery"));
-            analysis.recoveryVolume = ProjectVolume::classify(
-                QStandardPaths::writableLocation(
-                    QStandardPaths::AppLocalDataLocation));
-            if (analysis.recoveryVolume.kind != ProjectVolumeKind::CertifiedInternal) {
-                analysis.issue = ProjectIssue::ProjectRecoveryVolumeUnavailable;
-                analysis.detail = projectIssueCode(analysis.issue);
-                analysis.blockingErrors.append(analysis.detail);
-                return analysis;
-            }
-        }
-        const ProjectUpgradeStorageRequirements required = storageRequirements(
+        analysis.storage = storageRequirements(
             analysis.stagingBytes, analysis.transactionBytes,
             analysis.transactionBytes,
-            analysis.stagingFileCount + analysis.transactionFileCount,
-            analysis.protection);
-        analysis.requiredProjectBytes = required.projectBytes;
-        analysis.requiredRecoveryBytes = required.recoveryBytes;
-        const bool projectSpaceMissing = analysis.projectVolume.availableBytes >= 0
-            && analysis.projectVolume.availableBytes < analysis.requiredProjectBytes;
-        const bool recoverySpaceMissing = analysis.requiredRecoveryBytes > 0
-            && analysis.recoveryVolume.availableBytes >= 0
-            && analysis.recoveryVolume.availableBytes
-                   < analysis.requiredRecoveryBytes;
-        if (projectSpaceMissing || recoverySpaceMissing) {
+            analysis.stagingFileCount + analysis.transactionFileCount);
+        if (!fits(analysis.projectVolume, analysis.storage.projectBytes)) {
             analysis.issue = ProjectIssue::ProjectUpgradeSpaceInsufficient;
             analysis.detail = projectIssueCode(analysis.issue);
             analysis.blockingErrors.append(analysis.detail);
@@ -523,8 +473,58 @@ ProjectUpgradeAnalysis ProjectUpgradeManager::analyzeForProjectOpen(
     return analysis;
 }
 
+ProjectUpgradeAnalysis ProjectUpgradeManager::recoverAndAnalyze(
+    const QString& projectFilePath,
+    ProjectUpgradeProgressCallback progress,
+    ProjectContractReadContext* context) const
+{
+    const ProjectLocation location = ProjectLocator::locate(projectFilePath);
+    if (!location.ok() || !ProjectTransaction::recoveryRequired(location.projectFilePath))
+        return analyze(projectFilePath, std::move(progress), context);
+
+    QString error;
+    const auto recoveryProgress = [&progress](
+        int completedFiles, int totalFiles,
+        qint64 completedBytes, qint64 totalBytes, const QString& relativePath) {
+        if (progress) {
+            progress({ProjectUpgradePhase::RollingBack, completedFiles, totalFiles,
+                      completedBytes, totalBytes, relativePath});
+        }
+    };
+    if (ProjectTransaction::recover(location.projectFilePath, &error, recoveryProgress))
+        return analyze(projectFilePath, std::move(progress), context);
+
+    ProjectUpgradeAnalysis analysis;
+    analysis.projectFilePath = location.projectFilePath;
+    analysis.projectDirectory = QFileInfo(location.projectFilePath).absolutePath();
+    const ProjectIssue issue = projectIssueFromCode(error);
+    analysis.issue = issue == ProjectIssue::InternalFailure
+        ? ProjectIssue::ProjectUpgradeRecoveryRequired : issue;
+    analysis.detail = error;
+    analysis.blockingErrors.append(error);
+    return analysis;
+}
+
+ProjectBackupIssue ProjectUpgradeManager::checkBackupDirectory(
+    const ProjectUpgradeAnalysis& analysis, const QString& backupDirectory)
+{
+    const QString resolved = QFileInfo(backupDirectory).canonicalFilePath();
+    if (resolved.isEmpty() || !QFileInfo(backupDirectory).isAbsolute()
+        || !QFileInfo(resolved).isDir())
+        return ProjectBackupIssue::FolderUnavailable;
+    if (ProjectVolume::isInside(resolved, QFileInfo(analysis.projectDirectory).canonicalFilePath()))
+        return ProjectBackupIssue::InsideProject;
+    if (ProjectVolume::classify(resolved).kind != ProjectVolumeKind::CertifiedInternal)
+        return ProjectBackupIssue::UnsupportedLocation;
+    if (!hasSpace(analysis, resolved, analysis.storage))
+        return ProjectBackupIssue::InsufficientSpace;
+    QTemporaryFile probe(QDir(resolved).filePath(QStringLiteral(".harken-backup-XXXXXX")));
+    return probe.open() ? ProjectBackupIssue::None : ProjectBackupIssue::FolderUnavailable;
+}
+
 ProjectUpgradeResult ProjectUpgradeManager::execute(
     const ProjectUpgradeAnalysis& analysis,
+    const QString& backupDirectory,
     StagedProjectValidator validator,
     ProjectUpgradeProgressCallback progress) const
 {
@@ -545,15 +545,18 @@ ProjectUpgradeResult ProjectUpgradeManager::execute(
         result.error = projectIssueCode(result.issue);
         return result;
     }
-    if (analysis.upgradeRequired && !hasRequiredSpace(analysis)) {
-        result.issue = ProjectIssue::ProjectUpgradeSpaceInsufficient;
-        result.error = projectIssueCode(result.issue);
-        return result;
-    }
     if (!analysis.upgradeRequired) {
         result.ok = true;
         if (progress)
             progress({ProjectUpgradePhase::Completed, 1, 1, 0, 0, {}});
+        return result;
+    }
+    const ProjectBackupIssue backupIssue = checkBackupDirectory(analysis, backupDirectory);
+    if (backupIssue != ProjectBackupIssue::None) {
+        result.issue = backupIssue == ProjectBackupIssue::InsufficientSpace
+            ? ProjectIssue::ProjectUpgradeSpaceInsufficient
+            : ProjectIssue::ProjectRecoveryVolumeUnavailable;
+        result.error = projectIssueCode(result.issue);
         return result;
     }
 
@@ -599,9 +602,8 @@ ProjectUpgradeResult ProjectUpgradeManager::execute(
         if (!progress)
             return;
         progress({ProjectUpgradePhase::Migrating,
-                  value.completedSteps, value.totalSteps,
-                  value.completedBytes, value.totalBytes,
-                  value.stepId});
+                  value.completedFiles, value.totalFiles,
+                  0, 0, value.relativePath});
     };
     if (!migrationManager_->migrateProject(
             analysis.migrationPlan, analysis.projectDirectory, stagingDirectory,
@@ -646,7 +648,7 @@ ProjectUpgradeResult ProjectUpgradeManager::execute(
         return result;
     }
 
-    if (!hasCommitSpace(analysis, stagingDirectory)) {
+    if (!hasCommitSpace(analysis, backupDirectory, stagingDirectory)) {
         result.issue = ProjectIssue::ProjectUpgradeSpaceInsufficient;
         result.error = projectIssueCode(result.issue);
         QDir(stagingDirectory).removeRecursively();
@@ -659,10 +661,11 @@ ProjectUpgradeResult ProjectUpgradeManager::execute(
 
     const auto transactionProgress = [&progress](ProjectUpgradePhase phase) {
         return [&progress, phase](int completedFiles, int totalFiles,
-                                  qint64 completedBytes, qint64 totalBytes) {
+                                  qint64 completedBytes, qint64 totalBytes,
+                                  const QString& relativePath) {
             if (progress) {
                 progress({phase, completedFiles, totalFiles,
-                          completedBytes, totalBytes, {}});
+                          completedBytes, totalBytes, relativePath});
             }
         };
     };
@@ -672,7 +675,7 @@ ProjectUpgradeResult ProjectUpgradeManager::execute(
                   analysis.transactionBytes, {}});
     std::unique_ptr<ProjectTransaction> transaction = ProjectTransaction::begin(
         analysis.projectFilePath, analysis.migrationPlan.writeSet,
-        analysis.recoveryRoot, &error,
+        backupDirectory, &error,
         transactionProgress(ProjectUpgradePhase::BackingUp));
     if (!transaction) {
         result.error = error;
@@ -744,9 +747,6 @@ bool ProjectUpgradeManager::finalize(ProjectUpgradeResult& result, QString* erro
         return true;
     const QString projectDirectory = QFileInfo(result.projectFilePath).absolutePath();
     const QString receiptPath = receiptPathFor(projectDirectory);
-    if (QFileInfo::exists(receiptPath)
-        && !ProjectTransaction::discardReceipt(receiptPath, error))
-        return false;
     if (!ProjectTransaction::finalizeJournal(result.transactionPath,
                                               receiptPath, error))
         return false;
@@ -796,18 +796,6 @@ ProjectUpgradeResult ProjectUpgradeManager::readReceipt(
     if (!result.ok && error)
         *error = QStringLiteral("Upgrade receipt is incomplete");
     return result;
-}
-
-bool ProjectUpgradeManager::discardReceipt(const QString& inputProjectFilePath,
-                                            QString* error) const
-{
-    const QString projectFilePath = projectFileFor(inputProjectFilePath);
-    if (projectFilePath.isEmpty()) {
-        if (error) *error = QStringLiteral("No .hsp project file found");
-        return false;
-    }
-    return ProjectTransaction::discardReceipt(
-        receiptPathFor(QFileInfo(projectFilePath).absolutePath()), error);
 }
 
 bool ProjectUpgradeManager::rollbackLastUpgrade(const QString& inputProjectFilePath,

@@ -1,5 +1,6 @@
 #include "StartupLoadingWindow.h"
 #include "Core/ThemeLayout.h"
+#include "ProjectUpgradePage.h"
 #include "StartupRenderer.h"
 
 #include "Core/ThemeAssetCatalog.h"
@@ -38,8 +39,8 @@ QString versionString()
 
 namespace harken::studio {
 
-StartupLoadingWindow::StartupLoadingWindow()
-    : QWidget(nullptr, Qt::Window | Qt::FramelessWindowHint
+StartupLoadingWindow::StartupLoadingWindow(QWidget* parent)
+    : QWidget(parent, Qt::Window | Qt::FramelessWindowHint
                            | Qt::WindowSystemMenuHint | Qt::WindowCloseButtonHint)
 {
     setObjectName(QStringLiteral("startupLoadingWindow"));
@@ -47,7 +48,9 @@ StartupLoadingWindow::StartupLoadingWindow()
     setAttribute(Qt::WA_DeleteOnClose, false);
     setAttribute(Qt::WA_QuitOnClose, false);
     setWindowTitle(tr("Harken Studio"));
-    if (auto* target = QGuiApplication::screenAt(QCursor::pos()))
+    if (parent)
+        setWindowModality(Qt::WindowModal);
+    else if (auto* target = QGuiApplication::screenAt(QCursor::pos()))
         setScreen(target);
 
     auto* layout = new QVBoxLayout(this);
@@ -142,7 +145,7 @@ StartupLoadingWindow::StartupLoadingWindow()
     const int buttonExtent = metrics.control.largeIconExtent;
     closeButton_->setFixedSize(buttonExtent, buttonExtent);
     closeButton_->setToolTip(tr("Close"));
-    closeButton_->setAccessibleName(tr("Close Harken Studio"));
+    closeButton_->setAccessibleName(parent ? tr("Cancel") : tr("Close Harken Studio"));
     closeButton_->setFocusPolicy(Qt::NoFocus);
     closeButton_->move(width() - buttonExtent - metrics.spacingCompact, metrics.spacingCompact);
     closeButton_->raise();
@@ -186,7 +189,7 @@ void StartupLoadingWindow::setPhase(StartupPhase phase, const QString& statusOve
     percentLabel_->setText(QStringLiteral("%1%").arg(progress_));
 }
 
-void StartupLoadingWindow::setProgress(int percent, const QString& status)
+void StartupLoadingWindow::setProgress(int percent, const QString& status, const QString& detail)
 {
     if (failed_ || cancelling_)
         return;
@@ -195,10 +198,41 @@ void StartupLoadingWindow::setProgress(int percent, const QString& status)
                              ? tr("Preparing editor")
                              : status.trimmed();
     progress_ = next;
-    statusLabel_->setText(text + QStringLiteral("…"));
+    statusLabel_->setText(detail.isEmpty() ? text + QStringLiteral("…")
+                                           : text + QStringLiteral("… ") + detail);
     statusLabel_->setAccessibleDescription(text);
     progressBar_->setValue(progress_);
     percentLabel_->setText(QStringLiteral("%1%").arg(progress_));
+}
+
+void StartupLoadingWindow::showPage(ProjectUpgradePage* page)
+{
+    Q_ASSERT(!page_);
+    page_ = page;
+    content_->hide();
+    layout()->addWidget(page_);
+    page_->show();
+    updatePresentationGeometry();
+}
+
+void StartupLoadingWindow::closePage()
+{
+    if (!page_)
+        return;
+    page_->hide();
+    page_->deleteLater();
+    page_ = nullptr;
+    progress_ = 0;
+    progressBar_->setValue(0);
+    percentLabel_->setText(QStringLiteral("0%"));
+    content_->show();
+    updatePresentationGeometry();
+}
+
+void StartupLoadingWindow::setClosable(bool closable)
+{
+    closable_ = closable;
+    closeButton_->setEnabled(closable);
 }
 
 void StartupLoadingWindow::showFailure(const QString& message)
@@ -222,7 +256,7 @@ void StartupLoadingWindow::showCancelling()
         return;
     cancelling_ = true;
     closeButton_->setEnabled(false);
-    statusLabel_->setText(tr("Closing Harken Studio…"));
+    statusLabel_->setText(parentWidget() ? tr("Canceling…") : tr("Closing Harken Studio…"));
     statusLabel_->setAccessibleDescription(statusLabel_->text());
 }
 
@@ -284,9 +318,10 @@ void StartupLoadingWindow::closeEvent(QCloseEvent* event)
         return;
     }
     event->ignore();
-    if (cancelling_)
+    if (cancelling_ || !closable_)
         return;
-    showCancelling();
+    if (!page_)
+        showCancelling();
     emit cancelRequested();
 }
 
@@ -320,6 +355,10 @@ void StartupLoadingWindow::hideEvent(QHideEvent* event)
 
 void StartupLoadingWindow::centerOnScreen()
 {
+    if (const QWidget* owner = parentWidget()) {
+        move(owner->window()->frameGeometry().center() - rect().center());
+        return;
+    }
     QScreen* screen = QGuiApplication::screenAt(QCursor::pos());
     if (!screen)
         screen = QGuiApplication::primaryScreen();
@@ -338,9 +377,15 @@ void StartupLoadingWindow::updatePresentationGeometry()
     content_->layout()->invalidate();
     const auto& theme = *ThemeManager::instance().snapshot();
     const auto& metrics = theme.ui.metrics.startup;
-    const int contentHeight = content_->sizeHint().height();
+    const int progressHeight = content_->sizeHint().height();
     const QSize bounded = screenBoundedWindowSize(this,
-        QSize(metrics.width, metrics.artworkHeight + contentHeight));
+        QSize(metrics.width, metrics.artworkHeight + progressHeight));
+    int contentHeight = progressHeight;
+    if (page_) {
+        const int minimumArtworkHeight = metrics.artworkHeight / 3;
+        contentHeight = page_->fit(bounded.width(), bounded.height() - minimumArtworkHeight);
+        page_->setFixedHeight(contentHeight);
+    }
     topography_->setFixedHeight(qMax(0, bounded.height() - contentHeight));
     setFixedSize(bounded);
     layout()->activate();

@@ -19,10 +19,13 @@ namespace harken::studio {
 
 class MigrationManager;
 
-enum class ProjectUpgradeProtection
+enum class ProjectBackupIssue
 {
-    AtomicInPlace,
-    RecoverableInPlace,
+    None,
+    FolderUnavailable,
+    InsideProject,
+    UnsupportedLocation,
+    InsufficientSpace,
 };
 
 enum class ProjectUpgradePhase
@@ -55,8 +58,8 @@ using ProjectUpgradeProgressCallback = std::function<void(
 struct ProjectUpgradeStorageRequirements
 {
     qint64 projectBytes = 0;
-    qint64 recoveryBytes = 0;
-    qint64 safetyBytes = 0;
+    qint64 backupBytes = 0;
+    qint64 combinedBytes = 0;
 };
 
 struct ProjectUpgradeAnalysis
@@ -74,21 +77,18 @@ struct ProjectUpgradeAnalysis
     ProjectDataPolicy dataPolicy;
     ProjectContractProbe probe;
     ProjectMigrationPlan migrationPlan;
-    ProjectUpgradeProtection protection = ProjectUpgradeProtection::AtomicInPlace;
     ProjectVolumeInfo projectVolume;
-    ProjectVolumeInfo recoveryVolume;
-    qint64 requiredProjectBytes = 0;
-    qint64 requiredRecoveryBytes = 0;
+    ProjectUpgradeStorageRequirements storage;
     qint64 stagingBytes = 0;
     qint64 transactionBytes = 0;
     int stagingFileCount = 0;
     int transactionFileCount = 0;
-    QString recoveryRoot;
     QStringList warnings;
     QStringList blockingErrors;
 };
 
-using ProjectUpgradeApprovalCallback = std::function<bool(
+// Returns the folder that receives the backup, or an empty string when the upgrade is not approved.
+using ProjectUpgradeApprovalCallback = std::function<QString(
     const ProjectUpgradeAnalysis&)>;
 
 struct ProjectUpgradeResult
@@ -132,14 +132,22 @@ public:
         ProjectUpgradeProgressCallback progress = {},
         ProjectContractReadContext* context = nullptr) const;
 
+    ProjectUpgradeAnalysis recoverAndAnalyze(
+        const QString& projectFilePath,
+        ProjectUpgradeProgressCallback progress = {},
+        ProjectContractReadContext* context = nullptr) const;
+
     static ProjectUpgradeStorageRequirements storageRequirements(
         qint64 stagingBytes,
         qint64 transactionSourceBytes,
         qint64 transactionTargetBytes,
-        int fileCount,
-        ProjectUpgradeProtection protection);
+        int fileCount);
+
+    static ProjectBackupIssue checkBackupDirectory(const ProjectUpgradeAnalysis& analysis,
+                                                   const QString& backupDirectory);
 
     ProjectUpgradeResult execute(const ProjectUpgradeAnalysis& analysis,
+                                 const QString& backupDirectory,
                                  StagedProjectValidator validator = {},
                                  ProjectUpgradeProgressCallback progress = {}) const;
 
@@ -147,9 +155,6 @@ public:
 
     ProjectUpgradeResult readReceipt(const QString& projectFilePath,
                                      QString* error = nullptr) const;
-
-    bool discardReceipt(const QString& projectFilePath,
-                        QString* error = nullptr) const;
 
     bool rollbackLastUpgrade(const QString& projectFilePath,
                              QString* error = nullptr) const;
