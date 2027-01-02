@@ -7,28 +7,34 @@ and this package adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.11.0] - 2027-01-02
+
+Paired with Harken Studio 0.11.0. Export Packs again with Studio 0.11.0 and ship them with this package. Both the Pack binary format and Pack metadata use generation 6.
+
 ### Added
 
+- `ActionFiring.ControlMusic` queries, pauses, resumes and seeks the music of a playing Action. Positions count from Entry and are negative in the pickup.
+- `Actions.PostAtPosition` starts an Action with a single immediate Play step at a given position.
+- `HarkenAudioSystem.ActionCompleted` and `TryGetActionResult` report how each `PlayAction` request ended, including the first step that failed.
+- `HarkenEngine.DrainVoiceLimitEvents` reports the sounds that a voice limit rejected or stopped.
 - Packs can stream PCM and Vorbis from embedded ranges or external `Media/` files. Directory startup passes plain Packs by path and discovers the adjacent media directory.
 - On Android, Harken reads Pack and media assets directly from uncompressed APK entries by offset. The Gradle build hook marks the discovered Harken asset paths for uncompressed delivery.
 
 ### Changed
 
 - Unity startup uses automatic render capacity and ignores saved **Max Voices** values. When the selected platform Packs include a voice limit table, the engine applies its limits. Packs without this table keep their previous behavior. Code that passes an explicit capacity to the low-level engine API keeps its existing behavior.
-
-- `HarkenEditorCatalog.RefreshPlatformDirectory(root, platformName, basePlatform, language)` refreshes a directory by platform name. The released `RefreshPlatform` overload still takes a platform ID as its second argument. Code written against the unreleased four-argument, name-based overload should call `RefreshPlatformDirectory` to keep its platform and language selection.
+- `HarkenEditorCatalog.RefreshPlatformDirectory(root, platformName, basePlatform, language)` refreshes a directory by platform name. `RefreshPlatform` still takes a platform ID as its second argument.
 - `HarkenEditorCatalog.GetSourceWaveforms` lists only the waveforms that Studio exports with **Export Wave Buffer**. For a Pack exported without them it returns an empty list and `VN_CAPABILITY_UNAVAILABLE`. Selecting, previewing and playing Actions does not need them.
 
 ### Deprecated
 
 - `HarkenEditorCatalog.GetDuration`, `GetActionPreview`, `GetActionWaveform` and `GetWaveform`, and `HarkenEditorPreview.Scope.GetPlayingWaveform`. Use `GetSourceWaveforms`; for a reference length, `Source.SourceDurationSeconds` is the trimmed length of each source file. With Packs exported by the matching Studio, the deprecated methods still answer for Actions that play a Sound directly, but no longer for Random Containers.
+- `HarkenProjectSettings.MaxVoices` and `DefaultMaxVoices`. Voice limits come from the Packs of the selected platform.
 
 ### Removed
 
 - Removed selected-Action resource copying and platform ZIP publication and loading. Publish and load the platform directory instead.
-
 - Native ABI 2.0 removes standalone stream registration. Export a Sound with a streamed media reference and load its Pack.
-
 - Removed the obsolete managed stream registration API (`StreamSources`, `StreamByteSource`, `StreamReadCancellation` and `StreamSourceRequest`).
 
 ## [0.10.2] - 2026-12-22
@@ -177,7 +183,8 @@ First public release, paired with Harken Studio 0.9.2.
 
 - Editor Action browsing, selection and preview are unavailable; enter Action Name and Project Id manually in the Inspector.
 
-[Unreleased]: https://github.com/xindong/harken-studio/compare/HarkenStudio-0.10.2...HEAD
+[Unreleased]: https://github.com/xindong/harken-studio/compare/HarkenStudio-0.11.0...HEAD
+[0.11.0]: https://github.com/xindong/harken-studio/releases/tag/HarkenStudio-0.11.0
 [0.10.2]: https://github.com/xindong/harken-studio/releases/tag/HarkenStudio-0.10.2
 [0.10.1]: https://github.com/xindong/harken-studio/releases/tag/HarkenStudio-0.10.1
 [0.10.0]: https://github.com/xindong/harken-studio/releases/tag/HarkenStudio-0.10.0
