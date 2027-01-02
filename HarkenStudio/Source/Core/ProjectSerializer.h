@@ -145,7 +145,6 @@ private:
     RefJsonCodec makeRefJsonCodec() const;
     bool rewriteReferences(RefJsonScope scope, QJsonValue* target, bool encode) const;
     bool rewriteComponentReferences(QJsonObject* components, bool encode) const;
-    bool removeRetiredPlayableProperties(QJsonObject* properties) const;
     bool encodePlayableReferences(QJsonObject* properties,
                                    bool allowFieldGroupFields = false) const;
     bool decodePlayableReferences(QJsonObject* properties,
