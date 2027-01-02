@@ -8,7 +8,7 @@
 | 会话命令 `export_pack` | 当前会话，含未保存编辑 | 构建期间可按 `run_id` 查询和取消，拒绝修改工程；来源为 `command` |
 | Studio CLI 的 `build` | 磁盘上已保存的工程 | 不改写创作文件，仍写产物和缓存。工程已打开、需要恢复或升级时拒绝 |
 
-工程格式为 10，格式 7、8、9 可在 Studio 中升级后打开。当前交付使用 Pack 5 和 PackMetadata 5，格式 4 的包需重新导出并与匹配的运行库一起发布。进程内运行状态为 `running`、`succeeded`、`failed` 或 `canceled`，保留当前运行与最近一次已结束运行，关闭或切换工程时清空历史记录；命令按 `run_id` 取消仅作用于指定的当前运行，桌面取消按钮与关闭窗口会取消当前运行（不区分发起方）。
+工程格式为 11，格式 7 至 10 可在 Studio 中升级后打开。当前交付使用 Pack 6 和 PackMetadata 6，更早格式的包需重新导出并与匹配的运行库一起发布。进程内运行状态为 `running`、`succeeded`、`failed` 或 `canceled`，保留当前运行与最近一次已结束运行，关闭或切换工程时清空历史记录；命令按 `run_id` 取消仅作用于指定的当前运行，桌面取消按钮与关闭窗口会取消当前运行（不区分发起方）。
 
 ## 导出范围
 
@@ -65,7 +65,7 @@ Export Directory 默认为工程下的 `BuildPacks/`。相对路径以工程目�
 | Project.json | 内容 |
 |---|---|
 | `projectGuid`、`projectName` | 工程稳定 GUID 与名称 |
-| `studioVersion`、`studioSchemaVersion`、`packMetadataVersion` | 导出工具版本、工程格式版本（10）、包元数据版本（5） |
+| `studioVersion`、`studioSchemaVersion`、`packMetadataVersion` | 导出工具版本、工程格式版本（11）、包元数据版本（6） |
 | `platforms` | 各项含 `guid`、`name`、`basePlatform`，不含转换参数。不能据此判断本次导出了哪些平台 |
 | `languages` | 全部语言名称，不含 SFX。未配置时为空数组 |
 

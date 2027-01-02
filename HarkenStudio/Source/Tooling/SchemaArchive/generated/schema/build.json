@@ -2,7 +2,12 @@
   "files": [
     {
       "path": "Editor/10/ProjectSerializedSchema.json",
-      "sha256": "d7aac83c4aab10322c27f452640c3b60422f63291c9100c5d22f8da686fed6c8",
+      "sha256": "c770986e5c62cf5294952ad94856c9e86ba2862b126ec6b9f6af1b8c0b253d85",
+      "size": 71491
+    },
+    {
+      "path": "Editor/11/ProjectSerializedSchema.json",
+      "sha256": "e5f6b6c99d865e93f0efb9cd0a366221ac9d96a32cfbc094d78516b8bf51fba6",
       "size": 83365
     },
     {
@@ -32,20 +37,25 @@
     },
     {
       "path": "Pack/5/PackMetadataSchema.json",
-      "sha256": "f35a5cbf4b3467caf8150425fa49783818a3afe392d8c7cf331d6e031801f4f8",
+      "sha256": "61dbf0d124773fd51a24d570aaa49f97de2d892429d67188001db261eb2db799",
+      "size": 6851
+    },
+    {
+      "path": "Pack/6/PackMetadataSchema.json",
+      "sha256": "86265edd31c26c674fbd954d76d8e8051706ef911949ab638dbb8611f314bb48",
       "size": 7275
     }
   ],
   "generated": [
     {
       "path": "ProjectSchemaGenerated.h",
-      "sha256": "4960eaaa70df05021f1efcc8f2440b1de1ff302a193187357ba429ff781223da",
-      "size": 199
+      "sha256": "5d6e9c2faf283d1399c736c3205e91eedaf3c3be3f2cd3d873e342fc661cb6a8",
+      "size": 203
     },
     {
       "path": "ProjectSchemaValidator.generated.cpp",
-      "sha256": "4d8ff27cfed8db0b725dd4b98bc44eed41a71b66281dc631f67759092046f381",
-      "size": 1364713
+      "sha256": "6993a13379a8367b6c14056a861c455a23ee9301e427bf7cca225d45403b0e83",
+      "size": 1655218
     },
     {
       "path": "ProjectSchemaValidator.generated.h",
@@ -54,6 +64,11 @@
     }
   ],
   "inputs": [
+    {
+      "path": "Editor/10/ProjectSerializedSchema.json",
+      "sha256": "c770986e5c62cf5294952ad94856c9e86ba2862b126ec6b9f6af1b8c0b253d85",
+      "size": 71491
+    },
     {
       "path": "Editor/7/ProjectSerializedSchema.json",
       "sha256": "40ca6a6b2cb60269afe4d2c3389117a6fa7ba84ef491ecdf1217c3821e171d91",
@@ -71,13 +86,13 @@
     },
     {
       "path": "Editor/current/ProjectSerializedSchema.json",
-      "sha256": "d7aac83c4aab10322c27f452640c3b60422f63291c9100c5d22f8da686fed6c8",
+      "sha256": "e5f6b6c99d865e93f0efb9cd0a366221ac9d96a32cfbc094d78516b8bf51fba6",
       "size": 83365
     },
     {
       "path": "Editor/manifest.json",
-      "sha256": "cc12fafcf5cd719b75cbc91f2c4b546978a8cdccc105c2c18a6e0927e71a8213",
-      "size": 149
+      "sha256": "cf5f4a6496147035da8eb5648beb05a3663fddb6883f8264b04a1d38e07e6d1b",
+      "size": 165
     },
     {
       "path": "Pack/3/PackMetadataSchema.json",
@@ -90,32 +105,38 @@
       "size": 6783
     },
     {
+      "path": "Pack/5/PackMetadataSchema.json",
+      "sha256": "61dbf0d124773fd51a24d570aaa49f97de2d892429d67188001db261eb2db799",
+      "size": 6851
+    },
+    {
       "path": "Pack/current/PackMetadataSchema.json",
-      "sha256": "f35a5cbf4b3467caf8150425fa49783818a3afe392d8c7cf331d6e031801f4f8",
+      "sha256": "86265edd31c26c674fbd954d76d8e8051706ef911949ab638dbb8611f314bb48",
       "size": 7275
     },
     {
       "path": "Pack/manifest.json",
-      "sha256": "4a414a0cd140569fb15583b5ce7f72d85dfa582f3b7b90917574c5e94ac56470",
-      "size": 118
+      "sha256": "9df1f0b4f191337e3bb18d01eceea9091e85976f4acc3355fe0f68adb4ddbb94",
+      "size": 125
     }
   ],
   "manifestVersion": 1,
-  "snapshotHash": "5da3754f7a9158de7a3c723faef458c4b086cb83d15f4112688ad1e1ce5bed58",
+  "snapshotHash": "e1b8f520e89e2d2420b23f09945421c5386f3d4922b3ab7885c9e5274a9c467b",
   "trees": {
     "Editor": {
-      "currentVersion": 10,
+      "currentVersion": 11,
       "supportedVersions": [
         7,
         8,
         9,
-        10
+        10,
+        11
       ]
     },
     "Pack": {
-      "currentVersion": 5,
+      "currentVersion": 6,
       "supportedVersions": [
-        5
+        6
       ]
     }
   }

@@ -15,6 +15,9 @@ namespace HarkenTest {
 inline const QString kProjectId =
     QStringLiteral("11111111-2222-3333-4444-555555555555");
 
+// The first generation with today's document header, root layout and Bus components.
+inline constexpr int kCurrentLayoutSchema = 10;
+
 inline QJsonObject projectDocument(const QString& type,
                                    const QString& id,
                                    const QString& projectId,
@@ -55,11 +58,11 @@ inline QJsonObject projectDocument(const QString& type,
             });
         }
     }
-    if (schemaVersion >= 2 && schemaVersion < harken::studio::ProjectSchema::kProjectSchemaVersion) {
+    if (schemaVersion >= 2 && schemaVersion < kCurrentLayoutSchema) {
         header.insert(QStringLiteral("savedStudioVersion"), QStringLiteral("1.0.0"));
         header.insert(QStringLiteral("propertyModel"), QStringLiteral("fieldGroupsV1"));
     }
-    if (schemaVersion >= harken::studio::ProjectSchema::kProjectSchemaVersion
+    if (schemaVersion >= kCurrentLayoutSchema
         && type == QStringLiteral("project.root")) {
         header.insert(QStringLiteral("studioVersion"), QStringLiteral("1.0.0"));
     }
@@ -75,11 +78,11 @@ inline QJsonObject projectRoot(const QJsonObject& content,
                                const QString& projectId = kProjectId)
 {
     QJsonObject configured = content;
-    if (schemaVersion < harken::studio::ProjectSchema::kProjectSchemaVersion)
+    if (schemaVersion < kCurrentLayoutSchema)
         configured.insert(QStringLiteral("paths"), QJsonObject{
             {QStringLiteral("audioFolder"), QStringLiteral("Layers")},
         });
-    if (schemaVersion == harken::studio::ProjectSchema::kProjectSchemaVersion
+    if (schemaVersion >= kCurrentLayoutSchema
         && content.value(QStringLiteral("metadata")).isObject()) {
         auto metadata = content.value(QStringLiteral("metadata")).toObject();
         if (!content.contains(QStringLiteral("deployPlatforms"))
@@ -130,7 +133,7 @@ inline bool writeRootBusForProject(const QString& projectPath, int schemaVersion
             {QStringLiteral("kind"), QStringLiteral("root")},
         }},
     };
-    if (schemaVersion < harken::studio::ProjectSchema::kProjectSchemaVersion)
+    if (schemaVersion < kCurrentLayoutSchema)
         content.insert(QStringLiteral("componentData"), QJsonObject{});
     else
         content.insert(QStringLiteral("components"), QJsonObject{

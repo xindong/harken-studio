@@ -49,6 +49,7 @@ add_library(harkenizer_core STATIC
     ${HARKENIZER_SHARED_SOURCE_DIR}/Core/IntegrityScanner.cpp
     ${HARKENIZER_SHARED_SOURCE_DIR}/Core/ItemTypeCatalog.cpp
     ${HARKENIZER_SHARED_SOURCE_DIR}/Core/MigrationManager.cpp
+    ${HARKENIZER_SHARED_SOURCE_DIR}/Core/ProjectSchema11Migration.cpp
     ${HARKENIZER_SHARED_SOURCE_DIR}/Core/MixingSemantics.cpp
     ${HARKENIZER_SHARED_SOURCE_DIR}/Core/NameValidator.cpp
     ${HARKENIZER_SHARED_SOURCE_DIR}/Core/ObjectRegistry.cpp
@@ -154,6 +155,7 @@ add_library(harkenizer_core STATIC
     ${HARKENIZER_SHARED_SOURCE_DIR}/Core/IntegrityScanner.h
     ${HARKENIZER_SHARED_SOURCE_DIR}/Core/ItemTypeCatalog.h
     ${HARKENIZER_SHARED_SOURCE_DIR}/Core/MigrationManager.h
+    ${HARKENIZER_SHARED_SOURCE_DIR}/Core/ProjectSchema11Migration.h
     ${HARKENIZER_SHARED_SOURCE_DIR}/Core/MixingSemantics.h
     ${HARKENIZER_SHARED_SOURCE_DIR}/Core/NameValidator.h
     ${HARKENIZER_SHARED_SOURCE_DIR}/Core/ObjectRegistry.h

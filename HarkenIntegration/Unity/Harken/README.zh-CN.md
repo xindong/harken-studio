@@ -4,7 +4,7 @@
 
 `com.harken.core` 把 Harken 游戏音频引擎集成到 Unity 中。
 
-文档：https://harkenstudio.xd.com/document/0.10.2/zh/unity-%E9%9B%86%E6%88%90.html
+文档：https://harkenstudio.xd.com/document/0.11.0/zh/unity-%E9%9B%86%E6%88%90.html
 
 ## 产品定位
 
@@ -39,7 +39,7 @@ Harken 是一套游戏音频中间件。声音设计师在 Harken Studio 中编�
 - 包内带有两个原生库版本：正式版（`HarkenEngine`）与开发版（`HarkenEngineDev`）。在 **Project Settings > Harken > Project > Native Library** 中选择：*Automatic* 在编辑器与 Development Build 中使用开发版，其余情况使用正式版；*Release* 与 *Development* 在所有情况下固定使用对应版本。修改后需重启 Unity。
 - 远程通信只在开发版可用；使用正式版时，相关方法返回 `VN_CAPABILITY_UNAVAILABLE`。
 - 原生库的 ABI 主版本与托管绑定不一致时，拒绝启动。
-- 每个包版本读取一个 Pack 元数据版本（当前为 5），请使用写出该版本的 Harken Studio 导出 Pack。Pack 二进制版本由引擎自行校验。
+- 每个包版本读取一个 Pack 元数据版本（当前为 6），请使用写出该版本的 Harken Studio 导出 Pack。Pack 二进制版本由引擎自行校验。
 
 ## 运行时故障
 
