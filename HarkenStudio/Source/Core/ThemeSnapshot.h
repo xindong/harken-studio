@@ -571,7 +571,6 @@ struct CurveStyle
         QColor attenuationVolume;
         QColor attenuationPitch;
         QColor gridFade;
-        QColor filterResponse;
         QColor hoverOverlay;
         QColor crosshair;
         QColor playhead;

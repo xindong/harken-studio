@@ -1,7 +1,5 @@
 #include "Core/ThemeManager.h"
 #include "Widgets/CurveEditor/CurveCanvas.h"
-#include "Widgets/FilterEditor/FilterPreviewField.h"
-#include "Widgets/FilterEditor/FilterResponseCanvas.h"
 
 #include <gtest/gtest.h>
 
@@ -158,37 +156,6 @@ TEST(CurveCanvasColor, PointsAndHandlesBelongToTheirCurveAndOnlyHoverTintsThem)
     for (int y = 0; y < image.height(); ++y)
         for (int x = 0; x < image.width(); ++x) foreign += image.pixelColor(x, y) == activated;
     EXPECT_EQ(foreign, 0);
-}
-
-TEST(CurveCanvasColor, FilterResponseFollowsItsOwnRoleInsteadOfTheActivatedState)
-{
-    ensureApp();
-    auto& themes = harken::studio::ThemeManager::instance();
-    const auto restore = qScopeGuard([&] { themes.cancelAppearancePreview(); });
-    harken::studio::FilterState filter;
-    filter.sections[2].gain = 12.0;
-    harken::studio::FilterResponseCanvas canvas;
-    canvas.resize(420, 300);
-    canvas.setFilter(filter);
-    harken::studio::FilterPreviewField preview;
-    preview.resize(160, 40);
-    preview.setFilter(filter);
-    for (QWidget* widget : std::initializer_list<QWidget*>{&canvas, &preview}) {
-        SCOPED_TRACE(widget->metaObject()->className());
-        widget->ensurePolished();
-        const auto follows = [&](const QString& role) {
-            const auto shown = [&](const QColor& color) {
-                auto look = themes.appearance();
-                look.colors[look.themeId][look.paletteId].insert(role, color);
-                EXPECT_TRUE(themes.previewAppearance(look).ok());
-                return widget->grab().toImage();
-            };
-            const QImage red = shown(Qt::red);
-            return shown(Qt::blue) != red;
-        };
-        EXPECT_FALSE(follows(QStringLiteral("global.state.activated")));
-        EXPECT_TRUE(follows(QStringLiteral("local.curve.filter")));
-    }
 }
 
 TEST(CurveCanvasDomain, CoordinateEditingPreservesOrderingAtDifferentScales)

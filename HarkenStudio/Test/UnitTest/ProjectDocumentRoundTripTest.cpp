@@ -524,16 +524,9 @@ TEST_F(ProjectDocumentRoundTripTest, UnchangedDocumentsPreserveBytesAndModificat
     QMap<QString, QByteArray> committed;
     QMap<QString, QDateTime> modificationTimes;
     const auto paths = documentPathsById(projectDirectory_);
-    const QString sparseId = containerGuid_.toString(QUuid::WithoutBraces);
-    auto sparse = readObject(paths.value(sparseId));
-    auto content = HarkenTest::projectContent(sparse);
-    auto components = content.value(QStringLiteral("components")).toObject();
-    ASSERT_EQ(components.value(QStringLiteral("mixnode")).toObject().keys(),
-              QStringList{QStringLiteral("filter")});
-    components.remove(QStringLiteral("mixnode"));
-    content.insert(QStringLiteral("components"), components);
-    sparse.insert(QStringLiteral("content"), content);
-    writeObject(paths.value(sparseId), sparse);
+    const QString containerId = containerGuid_.toString(QUuid::WithoutBraces);
+    const auto components = HarkenTest::projectContent(readObject(paths.value(containerId)))
+        .value(QStringLiteral("components"));
     auto projectDocument = readObject(projectPath_);
     auto projectContent = HarkenTest::projectContent(projectDocument);
     auto audio = projectContent.value(QStringLiteral("audio")).toObject();
@@ -598,7 +591,7 @@ TEST_F(ProjectDocumentRoundTripTest, UnchangedDocumentsPreserveBytesAndModificat
     ASSERT_NE(container, nullptr);
     ASSERT_TRUE(manager.renameItem(container, QStringLiteral("Renamed choice")));
     ASSERT_TRUE(manager.saveProject());
-    const auto renamedPath = documentPathsById(projectDirectory_).value(sparseId);
+    const auto renamedPath = documentPathsById(projectDirectory_).value(containerId);
     const auto renamed = HarkenTest::projectContent(readObject(renamedPath));
     EXPECT_EQ(renamed.value(QStringLiteral("components")), components);
     EXPECT_EQ(HarkenTest::projectContent(readObject(projectPath_)).value(QStringLiteral("audio")), audio);
@@ -608,8 +601,8 @@ TEST_F(ProjectDocumentRoundTripTest, UnchangedDocumentsPreserveBytesAndModificat
     registerProjectActions(actions, &manager, nullptr);
     const auto edit = actions.execute(QStringLiteral("set_item_property"), {
         {QStringLiteral("id"), container->guid().toString(QUuid::WithoutBraces)},
-        {QStringLiteral("property"), QStringLiteral("filterLowPassFrequency")},
-        {QStringLiteral("value"), 4812.0}});
+        {QStringLiteral("property"), QStringLiteral("voiceLimitMaxInstances")},
+        {QStringLiteral("value"), 4}});
     ASSERT_TRUE(edit.success) << edit.errorMessage.toStdString();
     ASSERT_TRUE(manager.saveProject());
     EXPECT_NE(HarkenTest::projectContent(readObject(renamedPath)), renamed);

@@ -11,7 +11,6 @@
 #include "Core/FieldGroupProjectAdapter.h"
 #include "Drawers/ListFieldDrawer.h"
 #include "Widgets/Shared/PlatformLocalMarker.h"
-#include "Core/FilterAuthoring.h"
 #include "Core/VoiceLimitAuthoring.h"
 #include "Widgets/Common/CollapsibleSection.h"
 #include "Widgets/Common/ParameterBinding.h"
@@ -176,7 +175,7 @@ bool PropertyEditorEngine::supportsPlatformLocal(const QString& field) const
         return !property || (FieldGroupFieldMask(static_cast<harkenplayableproperties::PlayablePropertyIdV1>(property->id))
             & FieldGroupPlatformMask(*group)) != 0;
     }
-    if (field == QLatin1String("filter") || VoiceLimitAuthoring::isLimitMember(field)) return true;
+    if (VoiceLimitAuthoring::isLimitMember(field)) return true;
     const auto* property = PlayablePropertyAuthoringV1::fieldByName(field);
     return property && !PlayablePropertyAuthoringV1::isComponentStored(property->id)
         && PlayablePropertyAuthoringV1::isEditorExposed(property->id)
@@ -192,7 +191,6 @@ std::optional<PlatformLocalAddress> PropertyEditorEngine::platformLocalAddress(c
         if (found == groupBindings_.end() || !found->second.view.valid || !found->second.selection.empty()) return {};
         return PlatformLocalAddress{Kind::GroupField, field, *group, found->second.view.canInherit};
     }
-    if (FilterAuthoring::isField(field)) return PlatformLocalAddress{Kind::Filter, field};
     if (VoiceLimitAuthoring::isLimitMember(field)) {
         if (fieldGroupSelection_.size() > 1) return {};
         return PlatformLocalAddress{Kind::VoiceLimit, field};

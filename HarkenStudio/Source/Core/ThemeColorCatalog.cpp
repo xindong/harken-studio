@@ -442,11 +442,6 @@ const QVector<ThemeColorRole>& studioDefaultColorRoles()
              {QStringLiteral("waveform.fadeHandle"), std::nullopt},
              {QStringLiteral("curve.gridFade"), std::nullopt},
          }},
-        {QStringLiteral("local.curve.filter"),
-         QStringLiteral("Combined filter response curve in the filter editor and its Inspector preview."),
-         {
-             {QStringLiteral("curve.filterResponse"), std::nullopt},
-         }},
         {QStringLiteral("local.curve.playhead"),
          QStringLiteral("Vertical playhead in the curve editor."),
          {

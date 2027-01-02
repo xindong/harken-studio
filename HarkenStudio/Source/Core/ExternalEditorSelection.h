@@ -10,7 +10,7 @@ namespace harken::studio {
 
 struct ExternalEditorSelection
 {
-    enum class Kind { None, Attenuation, Binding, Source, Filter, Transition };
+    enum class Kind { None, Attenuation, Binding, Source, Transition };
 
     Kind kind = Kind::None;
     QUuid ownerGuid;
@@ -55,14 +55,6 @@ struct ExternalEditorSelection
 
     bool isEmpty() const { return kind == Kind::None; }
 
-    static ExternalEditorSelection filter(const QUuid& owner)
-    {
-        ExternalEditorSelection selection;
-        selection.kind = Kind::Filter;
-        selection.ownerGuid = owner;
-        return selection;
-    }
-
     static ExternalEditorSelection transition(const QUuid& container, const TransitionEndpoints& endpoints)
     {
         ExternalEditorSelection selection;
@@ -84,8 +76,6 @@ struct ExternalEditorSelection
             return bindingAddress == other.bindingAddress;
         case Kind::Source:
             return sourceEntryId == other.sourceEntryId;
-        case Kind::Filter:
-            return true;
         case Kind::Transition:
             return transitionEndpoints == other.transitionEndpoints;
         case Kind::None:

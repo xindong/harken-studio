@@ -159,7 +159,6 @@ static ColorPalette createDarkPalette(const ThemeSnapshot& base)
         {"local.curve.volume", "#33B6E5"},
         {"local.curve.pitch", "#3DBA4E"},
         {"local.curve.fade", "#95F1DE"},
-        {"local.curve.filter", "#33B6E5"},
         {"local.meter.grid", "#24262A"},
         {"local.meter.peak.gradient.normal", "#22B497"},
         {"local.meter.peak.holdline", "#DBF2F4F5"},

@@ -1,5 +1,4 @@
 #include "PlayablePropertyAuthoringV1.h"
-#include "FilterSemantics.h"
 #include "Support/ProjectPlatformTestUtils.h"
 
 #include <gtest/gtest.h>
@@ -54,20 +53,14 @@ TEST(PlatformOverrideSerialization, IndependentAuthoringGroupsSurviveRoundTripAn
     auto* row = authored.ensure(platform);
     row->properties.presence.Set(harkenplayableproperties::PlayablePropertyIdV1::Volume);
     ASSERT_TRUE(row->properties.setValue(harkenplayableproperties::PlayablePropertyIdV1::Volume, -6.0f));
-    harken::studio::FilterState filter;
-    filter.sections[0].frequency = 1000.0;
-    row->filter = harken::studio::FilterSemantics::toJson(filter);
     row->voiceLimit = harken::studio::VoiceLimit{true, 3};
     const auto json = PlayablePropertyAuthoringV1::platformOverridesToJson(authored);
     harken::studio::PlatformOverrideLedgerV1 restored;
     QString error;
-    ASSERT_TRUE(PlayablePropertyAuthoringV1::platformOverridesFromJson(json, &restored, &error, false, true, true))
+    ASSERT_TRUE(PlayablePropertyAuthoringV1::platformOverridesFromJson(json, &restored, &error, false, true))
         << error.toStdString();
     EXPECT_EQ(restored, authored);
     restored.find(platform)->properties.presence.bits = 0;
-    EXPECT_FALSE(restored.eraseEmpty(platform));
-    EXPECT_EQ(restored.find(platform)->filter, authored.find(platform)->filter);
-    restored.find(platform)->filter = {};
     EXPECT_FALSE(restored.eraseEmpty(platform));
     EXPECT_EQ(restored.find(platform)->voiceLimit, authored.find(platform)->voiceLimit);
     restored.find(platform)->voiceLimit.reset();
@@ -89,11 +82,9 @@ TEST(PlatformOverrideSerialization, InvalidAuthoringExtensionDoesNotReplaceExist
     ledger.ensure(HarkenTest::platformId(QStringLiteral("Windows")));
     const auto before = ledger;
     auto row = overlayRowJson(HarkenTest::platformIdString(QStringLiteral("Android")), -12.0);
-    auto filter = harken::studio::FilterSemantics::toJson(harken::studio::FilterState{});
-    auto section = filter.value(QStringLiteral("lowPass")).toObject();
-    section.insert(QStringLiteral("unexpected"), true);
-    filter.insert(QStringLiteral("lowPass"), section);
-    row.insert(QStringLiteral("filter"), filter);
+    auto limit = harken::studio::VoiceLimitSemantics::toJson({true, 3});
+    limit.insert(QStringLiteral("unexpected"), true);
+    row.insert(QStringLiteral("voiceLimit"), limit);
     QString error;
     EXPECT_FALSE(PlayablePropertyAuthoringV1::platformOverridesFromJson(
         QJsonArray{row}, &ledger, &error, false, true));

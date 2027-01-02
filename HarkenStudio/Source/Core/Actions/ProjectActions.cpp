@@ -19,7 +19,6 @@
 #include "Tooling/Harkenizer/Core/ProjectPackExporter.h"
 #include "../PlayablePropertyAuthoringV1.h"
 #include "../FieldGroups.h"
-#include "../FilterAuthoring.h"
 #include "../VoiceLimitAuthoring.h"
 #include "../LanguageContextService.h"
 #include "../PlatformContext.h"
@@ -1004,21 +1003,6 @@ ActionResult handleWholeOverrideProperty(const WholeOverrideProperty& group,
         ? QObject::tr("Set Property Override") : QObject::tr("Clear Property Override");
     result.authoringWriteSet = QSet<QUuid>{item->guid()};
     return result;
-}
-
-bool claimsFilterItemProperty(ProjectItem* item, const QString& propertyName)
-{
-    return item->comp<VMixNode>() && FilterAuthoring::isField(propertyName);
-}
-
-ActionResult handleFilterItemProperty(ProjectManager* projectManager, ProjectItem* item,
-                                      const QString& propertyName, const QJsonObject& args,
-                                      const QObject* originator)
-{
-    const WholeOverrideProperty group{QStringLiteral("filter"), QStringLiteral("Filter"),
-        [](const QString& field) { return FilterSemantics::fieldInfo(field) != nullptr; },
-        FilterAuthoring::readProperty, FilterAuthoring::restoreProperty};
-    return handleWholeOverrideProperty(group, projectManager, item, propertyName, args, originator);
 }
 
 bool claimsVoiceLimitItemProperty(ProjectItem* item, const QString& propertyName)
@@ -2192,7 +2176,6 @@ struct ItemPropertyRoute {
 const ItemPropertyRoute kItemPropertyRoutes[] = {
     {claimsBusRoutesItemProperty,     handleBusRoutesItemProperty},
     {claimsPlayableItemProperty,      handlePlayableItemProperty},
-    {claimsFilterItemProperty,        handleFilterItemProperty},
     {claimsVoiceLimitItemProperty,    handleVoiceLimitItemProperty},
     {claimsSoundItemProperty,       handleSoundItemProperty},
     {claimsColorItemProperty,         handleColorItemProperty},
@@ -2997,7 +2980,6 @@ void registerProjectActions(ActionManager& mgr,
                 return {false, {}, CommandError::kFieldGroupCommandRequired,
                         "Use field group commands to edit Output, Send, or Spatial Rating"};
             if (clearOverride && !claimsPlayableItemProperty(item, propertyName)
-                && !claimsFilterItemProperty(item, propertyName)
                 && !claimsVoiceLimitItemProperty(item, propertyName)) {
                 const bool busOutputVolume =
                     item->comp<VBus>() != nullptr

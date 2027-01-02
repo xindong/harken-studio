@@ -19,7 +19,6 @@ Sound、Container、Layer、Track、Segment、Bus 共用下列编辑入口。
 | 位置 | 控制内容 | 边界 |
 |---|---|---|
 | Basic → Effect | 顺序、Effect、Active | 每链最多 8 槽。新增默认开启，关闭后旁通。整链可按平台覆盖 |
-| Basic → Playback → Filter | Low Pass、High Pass、Low Shelf、High Shelf | 整组按平台覆盖，频响预览只显示编写值 |
 | Route → Output | 目标 Bus 和输出音量 | 目标共享，音量可按平台覆盖 |
 | Route → Send | 混入目标 Bus 的增益 | 行、顺序与目标共享，音量可按平台覆盖 |
 | Route → Sidechain | 检测输入增益及 Target Ducking | 音量和 Ducking 可按平台覆盖，开启后驱动目标 Bus 的内建 Ducking |
@@ -35,16 +34,6 @@ Send 与 Sidechain 音量范围为 −96 至 +24 dB。同一目标可分别配�
 | Pin | 固定当前效果，解除时跟随最近一次有效选择。槽位删除后隐藏参数，撤销可恢复 |
 | Limiter | Ceiling 为 −24 至 0 dB，默认 0 dB。Release 为 1 至 1000 ms，默认 100 ms |
 | 在播编辑 | 前后都只含 Limiter 的链支持即时增删、重排、替换和参数调整，空链也适用。涉及其他类型时，结构和来源替换延后生效，已安装槽位的 Active 和来源兼容的参数可即时更新 |
-
-### Filter
-
-| 参数 | 范围 | 初始值 |
-|---|---|---|
-| Frequency | 20–20000 Hz | Low Pass 20000、High Pass 20、Low Shelf 200、High Shelf 6000 Hz |
-| Q Value | 0.1–10 | 约 0.7071 |
-| Gain | −48 至 +48 dB | 仅两个 Shelf 提供，默认 0 dB |
-
-图上一次拖动可同时修改多个参数，合为一步撤销。频响图不叠加绑定贡献或变量试听值。当前仅支持 Studio 编写、保存与可视预览，尚未接入 Engine CurrentWorld、实时播放或 Pack。
 
 ### Voice Limit
 
@@ -68,7 +57,7 @@ Send 与 Sidechain 音量范围为 −96 至 +24 dB。同一目标可分别配�
 | 有效值 | 继承时显示生效值并只读。效果链整体继承，不叠加。关闭继承时恢复本地配置，首次关闭复制有效值。在 Blueprint 中删除子对象自己的 Output，或自己的最后一条 Send、Sidechain，等同于重新开启继承 |
 | Rebuild Local | 重新开启继承会保留本地配置。单对象可用当前生效值重建本地配置，替换原本地值 |
 | 平台标记 | 单击对比各平台值，继承时显示来源的值。右键 Override on Current Platform 复制当前生效值。已有覆盖时只改当前平台，否则改共享值 |
-| 覆盖单位 | Effect 整条链、Filter 全部参数、Enable Own Limit 及其三项设置、当前 Selection 模式整张列表分别整体建立或移除覆盖。Inherit 跨平台共享 |
+| 覆盖单位 | Effect 整条链、Enable Own Limit 及其三项设置、当前 Selection 模式整张列表分别整体建立或移除覆盖。Inherit 跨平台共享 |
 | Performance → Conversion | Settings 引用 Conversion 对象，可清空。继承时仍能定位和打开该对象 |
 | Performance → Media Loading | Stream 与 Separate Media File 默认关闭，共用继承和平台覆盖，分别决定读取方式与存放位置。移除覆盖时两者一起回到共享值 |
 | 多选 Conversion / Media Loading | 引用不同 Conversion 时显示混合值，开关分别显示半选。只改一项时各对象保留另一项。全部可继承时可切换继承，全部可编辑时可批改本地值。任一目标失效则整组拒绝，成功合为一步撤销 |

@@ -4,7 +4,6 @@
 #include "Components/VSelection.h"
 #include "Components/VSound.h"
 #include "FieldGroupProjectAdapter.h"
-#include "FilterAuthoring.h"
 #include "PlayablePropertyAuthoringV1.h"
 #include "ProjectTypes.h"
 #include "SoundSourceSemantics.h"
@@ -248,12 +247,6 @@ QSet<ProjectPlatformId> localPlatforms(const ProjectData& project, const Project
                 result.insert(row.platformId);
         break;
     }
-    case Kind::Filter:
-        for (const auto& row : item.platformOverrides.rows) {
-            const auto state = FilterAuthoring::readProperty(item, address.field, row.platformId, true);
-            if (state && state->present) result.insert(row.platformId);
-        }
-        break;
     case Kind::VoiceLimit:
         for (const auto& row : item.platformOverrides.rows)
             if (row.voiceLimit) result.insert(row.platformId);
@@ -316,7 +309,6 @@ bool hasScalarValue(const PlatformLocalAddress& address)
     case Kind::SourceActive:
     case Kind::RowCell: return true;
     case Kind::VoiceLimit: return VoiceLimitAuthoring::isLimitMember(address.field);
-    case Kind::Filter:
     case Kind::EffectChain:
     case Kind::Selections: return false;
     }
@@ -332,10 +324,6 @@ QVariant effectiveValue(const ProjectData& project, ProjectItem& item,
         const auto locator = PlayablePropertyAuthoringV1::definitionLocator(item);
         if (!property || !locator) return {};
         const auto state = PlayablePropertyAuthoringV1::readProperty(item, *locator, property->id, platform);
-        return state ? state->value.toVariant() : QVariant{};
-    }
-    case Kind::Filter: {
-        const auto state = FilterAuthoring::readProperty(item, address.field, platform);
         return state ? state->value.toVariant() : QVariant{};
     }
     case Kind::VoiceLimit: {
@@ -384,8 +372,7 @@ ActionResult setLocal(const ProjectData& project, ProjectItem& item,
 {
     const auto value = effectiveValue(project, item, address, platform);
     switch (address.kind) {
-    case Kind::Property:
-    case Kind::Filter: {
+    case Kind::Property: {
         if (!value.isValid()) return unavailable();
         auto args = overrideArgs(item, address.field, platform, QStringLiteral("set_override"));
         args.insert(QStringLiteral("value"), QJsonValue::fromVariant(value));
@@ -441,7 +428,6 @@ ActionResult clearLocal(ProjectItem& item, const PlatformLocalAddress& address,
 {
     switch (address.kind) {
     case Kind::Property:
-    case Kind::Filter:
         return execute(QStringLiteral("set_item_property"),
             overrideArgs(item, address.field, platform, QStringLiteral("clear_platform_override")), originator);
     case Kind::VoiceLimit:

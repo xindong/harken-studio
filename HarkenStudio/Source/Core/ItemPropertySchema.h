@@ -1,7 +1,6 @@
 #pragma once
 
 #include "PlayablePropertyAuthoringV1.h"
-#include "FilterSemantics.h"
 #include "Components/VEffect.h"
 #include "harken_playable_properties/PlayablePropertyStudio.h"
 
@@ -23,13 +22,11 @@ inline QJsonObject setItemPropertySchema()
         QStringLiteral("dimensions"), QStringLiteral("maxDistance"),
         QStringLiteral("kind"), QStringLiteral("range"), QStringLiteral("rangeMin"),
         QStringLiteral("rangeMax"), QStringLiteral("defaultValue"), QStringLiteral("labels"),
-        QStringLiteral("transitions"), QStringLiteral("steps"), QStringLiteral("filter"),
+        QStringLiteral("transitions"), QStringLiteral("steps"),
         QStringLiteral("effects"), QStringLiteral("sidechains"),
         QStringLiteral("ignoreParentVoiceLimit"), QStringLiteral("voiceLimit"),
         QStringLiteral("voiceLimitEnabled"), QStringLiteral("voiceLimitMaxInstances"),
         QStringLiteral("voiceLimitScope"), QStringLiteral("voiceLimitBehavior")};
-    for (const auto& field : FilterSemantics::fields())
-        propertyNames.append(QLatin1String(field.field));
     for (const auto& field : VEffect::schema())
         propertyNames.append(field.field);
     for (const auto& field : harken::studio::PlayablePropertyAuthoringV1::fields()) {
@@ -181,11 +178,6 @@ inline QJsonObject setItemPropertySchema()
         }}
     };
     auto values = schema.value(QStringLiteral("propertyValues")).toObject();
-    values.insert(QStringLiteral("filter"), QJsonObject{
-        {QStringLiteral("type"), QStringLiteral("object")},
-        {QStringLiteral("required"), QJsonArray{
-            QStringLiteral("lowPass"), QStringLiteral("highPass"),
-            QStringLiteral("lowShelf"), QStringLiteral("highShelf")}}});
     values.insert(QStringLiteral("ignoreParentVoiceLimit"), QJsonObject{{"type", "boolean"}, {"description",
         "Whether voices under this object ignore the voice limits of every object above it. Default false: they count toward those limits too. Shared by all platforms and unavailable on top-level objects."}});
     const QJsonObject voiceLimitFields{
@@ -204,11 +196,6 @@ inline QJsonObject setItemPropertySchema()
     values.insert(QStringLiteral("voiceLimitMaxInstances"), voiceLimitFields.value("maxInstances"));
     values.insert(QStringLiteral("voiceLimitScope"), voiceLimitFields.value("scope"));
     values.insert(QStringLiteral("voiceLimitBehavior"), voiceLimitFields.value("behavior"));
-    for (const auto& field : FilterSemantics::fields())
-        values.insert(QLatin1String(field.field), QJsonObject{
-            {QStringLiteral("type"), QStringLiteral("number")},
-            {QStringLiteral("minimum"), field.minimum},
-            {QStringLiteral("maximum"), field.maximum}});
     for (const auto& field : VEffect::schema())
         values.insert(field.field, QJsonObject{
             {QStringLiteral("type"), QStringLiteral("number")},

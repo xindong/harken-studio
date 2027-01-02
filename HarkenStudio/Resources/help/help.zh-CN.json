@@ -2,7 +2,7 @@
   "schema": 1,
   "changelog": {
     "version": "current",
-    "body": "## 新增\n\n- 在 Timeline 中编排音乐。Segment 可以容纳多条声部，它们共用速度、拍号和时间基准；其中的 Container 在声部之间做选择。\n- 用 Transition 规则控制音乐段落如何交接：源在哪里离开、目标从哪里进入，以及淡入淡出、弱起和尾音。\n- 在 Blueprint 的 Route Mode 中查看和编辑通往 Bus 的 Output、Send 与 Sidechain。\n- 用 Filter 调整音色，包括低通、高通、低架和高架。\n- 限制一个对象同时播放的发声数，并为每个平台设置全局上限。\n- 用 Media Loading 设置流式播放，或把媒体放在 Pack 之外。\n- 为 Action 的每个 Play 步骤设置触发概率。\n- 在 Appearance 中自定义字体、字号、间距和控件尺寸。\n\n## 变化\n\n- 只有 Sound 和 Queue 能循环。Queue 按顺序重复子级，并通过 Transition 交接。\n- 各平台共用输出 Bus、Send、Sidechain、属性继承，以及 Match 和 Blend 的 Variable。升级时合并不同的列表，某平台原来没有的行在该平台设为 -96 dB，Match 条件的先后顺序可能改变。\n- 响应方式为 Live 的 Match Container 在内容播完后继续跟随 Variable，直到被停止。\n- 命中没有 Child 的 Match 行时会静音。\n- 工程缺省最多同时播放 256 个发声，可在 Project Settings 中修改。\n- 升级工程时由你选择备份目录，备份不再自动删除。\n- 命令行选项 `--self-clean` 改名为 `--clean-redundant`。\n\n## 修复\n\n- 修改 Bus 或 Layer 不再改写无关的 Action Pack。\n- 波形放大后保持清晰。",
+    "body": "## 新增\n\n- 在 Timeline 中编排音乐。Segment 可以容纳多条声部，它们共用速度、拍号和时间基准；其中的 Container 在声部之间做选择。\n- 用 Transition 规则控制音乐段落如何交接：源在哪里离开、目标从哪里进入，以及淡入淡出、弱起和尾音。\n- 在 Blueprint 的 Route Mode 中查看和编辑通往 Bus 的 Output、Send 与 Sidechain。\n- 限制一个对象同时播放的发声数，并为每个平台设置全局上限。\n- 用 Media Loading 设置流式播放，或把媒体放在 Pack 之外。\n- 为 Action 的每个 Play 步骤设置触发概率。\n- 在 Appearance 中自定义字体、字号、间距和控件尺寸。\n\n## 变化\n\n- 只有 Sound 和 Queue 能循环。Queue 按顺序重复子级，并通过 Transition 交接。\n- 各平台共用输出 Bus、Send、Sidechain、属性继承，以及 Match 和 Blend 的 Variable。升级时合并不同的列表，某平台原来没有的行在该平台设为 -96 dB，Match 条件的先后顺序可能改变。\n- 响应方式为 Live 的 Match Container 在内容播完后继续跟随 Variable，直到被停止。\n- 命中没有 Child 的 Match 行时会静音。\n- 工程缺省最多同时播放 256 个发声，可在 Project Settings 中修改。\n- 升级工程时由你选择备份目录，备份不再自动删除。\n- 命令行选项 `--self-clean` 改名为 `--clean-redundant`。\n\n## 修复\n\n- 修改 Bus 或 Layer 不再改写无关的 Action Pack。\n- 波形放大后保持清晰。",
     "link": ""
   },
   "upgrades": {

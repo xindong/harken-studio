@@ -199,9 +199,6 @@
     "busPlayableOverrideRow": {
       "additionalProperties": false,
       "properties": {
-        "filter": {
-          "$ref": "#/$defs/filter"
-        },
         "loopCount": {
           "maximum": 4294967295,
           "minimum": 0,
@@ -517,9 +514,6 @@
           },
           "type": "array"
         },
-        "filter": {
-          "$ref": "#/$defs/filter"
-        },
         "pitch": {
           "type": "number"
         },
@@ -542,30 +536,6 @@
           "type": "number"
         }
       },
-      "type": "object"
-    },
-    "filter": {
-      "additionalProperties": false,
-      "properties": {
-        "highPass": {
-          "$ref": "#/$defs/filterPassSection"
-        },
-        "highShelf": {
-          "$ref": "#/$defs/filterShelfSection"
-        },
-        "lowPass": {
-          "$ref": "#/$defs/filterPassSection"
-        },
-        "lowShelf": {
-          "$ref": "#/$defs/filterShelfSection"
-        }
-      },
-      "required": [
-        "highPass",
-        "highShelf",
-        "lowPass",
-        "lowShelf"
-      ],
       "type": "object"
     },
     "voiceLimit": {
@@ -597,52 +567,6 @@
         "maxInstances",
         "scope",
         "behavior"
-      ],
-      "type": "object"
-    },
-    "filterPassSection": {
-      "additionalProperties": false,
-      "properties": {
-        "frequency": {
-          "maximum": 20000,
-          "minimum": 20,
-          "type": "number"
-        },
-        "q": {
-          "maximum": 10,
-          "minimum": 0.1,
-          "type": "number"
-        }
-      },
-      "required": [
-        "frequency",
-        "q"
-      ],
-      "type": "object"
-    },
-    "filterShelfSection": {
-      "additionalProperties": false,
-      "properties": {
-        "frequency": {
-          "maximum": 20000,
-          "minimum": 20,
-          "type": "number"
-        },
-        "gain": {
-          "maximum": 48,
-          "minimum": -48,
-          "type": "number"
-        },
-        "q": {
-          "maximum": 10,
-          "minimum": 0.1,
-          "type": "number"
-        }
-      },
-      "required": [
-        "frequency",
-        "gain",
-        "q"
       ],
       "type": "object"
     },
@@ -717,9 +641,6 @@
             "$ref": "#/$defs/effectEntry"
           },
           "type": "array"
-        },
-        "filter": {
-          "$ref": "#/$defs/filter"
         },
         "outputBusRef": {
           "$ref": "#/$defs/objectReference"
@@ -836,9 +757,6 @@
     "playableOverrideRow": {
       "additionalProperties": false,
       "properties": {
-        "filter": {
-          "$ref": "#/$defs/filter"
-        },
         "loopCount": {
           "maximum": 4294967295,
           "minimum": 0,

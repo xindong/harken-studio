@@ -132,12 +132,6 @@ void CollapsibleSection::setIndicatorColor(const QColor& color)
     applyTheme();
 }
 
-void CollapsibleSection::setHeaderTintColor(const QColor& color)
-{
-    headerTintColor_ = color;
-    refreshAppearance();
-}
-
 void CollapsibleSection::setExpanded(bool expanded)
 {
     if (expanded_ == expanded)
@@ -261,7 +255,7 @@ void CollapsibleSection::refreshAppearance()
     };
     QString headerStyle = skin.collapsibleHeaderStyle(
         indicatorColor_, hasCustomIndicator_, lvl, hasTopSeparator_,
-        nested ? colors.secondaryHeaderBackground : colors.primaryHeaderBackground, headerTintColor_);
+        nested ? colors.secondaryHeaderBackground : colors.primaryHeaderBackground);
     if (headerWidget_)
         headerStyle += QStringLiteral("QToolButton { padding-right: %1px; }")
             .arg(headerWidget_->sizeHint().width() + 2 * theme.metrics().layout.sectionGap);

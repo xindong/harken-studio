@@ -209,7 +209,6 @@ ThemeSnapshot createBuiltinDarkTheme()
     auto& curveColors = domains.curve.colors;
     curveColors.attenuationVolume = QColor("#E8B568");
     curveColors.attenuationPitch = QColor(0x4A, 0x9D, 0xE0);
-    curveColors.filterResponse = QColor("#00F0FF");
     domains.meter.interaction.colors.crosshair = colors.borderTick;
     curveColors.crosshair = colors.borderTick;
 
@@ -345,7 +344,6 @@ ThemeSnapshot createBuiltinLightTheme()
     auto& curve = domains.curve.colors;
     curve.attenuationVolume = QColor("#915A18");
     curve.attenuationPitch = QColor("#326EB4");
-    curve.filterResponse = QColor("#007B8B");
     curve.crosshair = QColor("#B9C5D1");
     meter.interaction.colors.crosshair = curve.crosshair;
 

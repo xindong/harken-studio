@@ -1175,7 +1175,6 @@ auto curveColorSlot(const QString& key, Snapshot& theme)
     COLOR_SLOT("curve.attenuationVolume", domains.curve.colors.attenuationVolume);
     COLOR_SLOT("curve.attenuationPitch", domains.curve.colors.attenuationPitch);
     COLOR_SLOT("curve.gridFade", domains.curve.colors.gridFade);
-    COLOR_SLOT("curve.filterResponse", domains.curve.colors.filterResponse);
     COLOR_SLOT("curve.crosshair", domains.curve.colors.crosshair);
     COLOR_SLOT("curve.playhead", domains.curve.colors.playhead);
 #undef COLOR_SLOT

@@ -13,7 +13,6 @@
 #include "Widgets/Inspector/FieldGroupInspectorView.h"
 #include "Widgets/SourceEditor/SourceFilePropertiesView.h"
 #include "Widgets/SourceEditor/SourceRangeEditor.h"
-#include "Widgets/FilterEditor/FilterEditorWidget.h"
 #include "Widgets/TransitionFade/TransitionFadeEditor.h"
 
 #include <QChildEvent>
@@ -121,15 +120,6 @@ void ExternalEditorPanel::ensureSourceEditor()
     layout()->addWidget(sourceView_);
 }
 
-void ExternalEditorPanel::ensureFilterEditor()
-{
-    if (filter_) return;
-    filter_ = new FilterEditorWidget(this);
-    layout()->addWidget(filter_);
-    connect(filter_, &FilterEditorWidget::externalEditorRequested,
-            this, &ExternalEditorPanel::externalEditorRequested);
-}
-
 ProjectItem* ExternalEditorPanel::boundItem() const
 {
     return ProjectManager::instance().findItemByGuid(selection_.ownerGuid);
@@ -176,8 +166,6 @@ void ExternalEditorPanel::bindSelection(const ExternalEditorSelection& selection
         source_->setSource({}, nullptr);
         sourceProperties_->setSource({}, {}, 0);
     }
-    if (previous == Kind::Filter && selection_.kind != Kind::Filter)
-        filter_->bindItem(nullptr);
     if (previous == Kind::Transition && selection_.kind != Kind::Transition)
         transition_->clear();
     switch (selection_.kind) {
@@ -200,11 +188,6 @@ void ExternalEditorPanel::bindSelection(const ExternalEditorSelection& selection
     case Kind::Source:
         ensureSourceEditor();
         refreshSource();
-        break;
-    case Kind::Filter:
-        ensureFilterEditor();
-        filter_->bindItem(boundItem());
-        showContent(filter_);
         break;
     case Kind::Transition:
         if (!transition_) {
@@ -230,7 +213,6 @@ void ExternalEditorPanel::showContent(QWidget* content)
 {
     if (curvesScroll_) curvesScroll_->setVisible(content == curvesScroll_);
     if (sourceView_) sourceView_->setVisible(content == sourceView_);
-    if (filter_) filter_->setVisible(content == filter_);
     if (transition_) transition_->setVisible(content == transition_);
     updateGeometry();
     emit titleChanged();
@@ -332,8 +314,6 @@ QVariantMap ExternalEditorPanel::snapshotState() const
         state[QStringLiteral("attenuationSlot")] = true;
     if (selection_.kind == ExternalEditorSelection::Kind::Source) {
         state[QStringLiteral("sourceEntryId")] = selection_.sourceEntryId.toString(QUuid::WithoutBraces);
-    } else if (selection_.kind == ExternalEditorSelection::Kind::Filter) {
-        state[QStringLiteral("filter")] = true;
     } else if (selection_.kind == ExternalEditorSelection::Kind::Transition) {
         state[QStringLiteral("transition")] = true;
         state[QStringLiteral("transitionSource")] = selection_.transitionEndpoints.source.toString();
@@ -342,8 +322,6 @@ QVariantMap ExternalEditorPanel::snapshotState() const
         state[QStringLiteral("bindingHostGuid")] = selection_.curve.hostGuid.toString(QUuid::WithoutBraces);
         state[QStringLiteral("bindingHostClass")] = BindingContractSemantics::hostClassName(selection_.bindingAddress.hostClass);
         state[QStringLiteral("bindingSlotId")] = selection_.bindingAddress.slotId;
-        if (selection_.bindingAddress.family == BindingTargetFamily::Filter)
-            state[QStringLiteral("bindingTargetFamily")] = QStringLiteral("filter");
         state[QStringLiteral("bindingStableId")] = objectIdString(selection_.curve.bindingStableId);
     } else if (selection_.kind == ExternalEditorSelection::Kind::Attenuation) {
         state[QStringLiteral("attenuationGuid")] = selection_.curve.attenuationGuid.toString(QUuid::WithoutBraces);
@@ -370,8 +348,6 @@ void ExternalEditorPanel::restoreState(const QVariantMap& state)
     ExternalEditorSelection selection;
     if (state.contains(QStringLiteral("sourceEntryId"))) {
         selection = ExternalEditorSelection::source(owner, state.value(QStringLiteral("sourceEntryId")).toUuid());
-    } else if (state.value(QStringLiteral("filter")).toBool()) {
-        selection = ExternalEditorSelection::filter(owner);
     } else if (state.value(QStringLiteral("transition")).toBool()) {
         const auto endpoint = [&state](const QString& key) {
             return TransitionEndpoint::fromString(state.value(key).toString()).value_or(TransitionEndpoint::any());
@@ -383,8 +359,6 @@ void ExternalEditorPanel::restoreState(const QVariantMap& state)
         address.hostClass = BindingContractSemantics::parseHostClass(
             state.value(QStringLiteral("bindingHostClass")).toString()).value_or(BindingHostClass::Voice);
         address.slotId = static_cast<uint8_t>(state.value(QStringLiteral("bindingSlotId")).toUInt());
-        if (state.value(QStringLiteral("bindingTargetFamily")).toString() == QLatin1String("filter"))
-            address.family = BindingTargetFamily::Filter;
         selection = ExternalEditorSelection::fromCurve(CurveSelection::binding(
             state.value(QStringLiteral("bindingHostGuid")).toUuid(), address,
             runtimeObjectId(QUuid(state.value(QStringLiteral("bindingStableId")).toString()))), owner);

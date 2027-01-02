@@ -58,10 +58,6 @@ const std::vector<InspectorSectionInfo>& inspectorSections()
         {PropertySection::Conversion, PropertyCategory::Performance, "conversion", "Conversion"},
         {PropertySection::MediaLoading, PropertyCategory::Performance, "media_loading", "Media Loading"},
         {PropertySection::VoiceLimit, PropertyCategory::Performance, "voice_limit", "Voice Limit"},
-        {PropertySection::FilterLowPass, PropertyCategory::Basic, "filter_low_pass", "Low Pass"},
-        {PropertySection::FilterHighPass, PropertyCategory::Basic, "filter_high_pass", "High Pass"},
-        {PropertySection::FilterLowShelf, PropertyCategory::Basic, "filter_low_shelf", "Low Shelf"},
-        {PropertySection::FilterHighShelf, PropertyCategory::Basic, "filter_high_shelf", "High Shelf"},
     };
     return sections;
 }

@@ -108,7 +108,6 @@ TEST(PlatformLocalState, EveryStoreKeepsEqualLocalValuesAndRestoresHistory)
         {sound, {Kind::Property, QStringLiteral("volume")}},
         {sound, {Kind::Property, QStringLiteral("pitch")}},
         {sound, {Kind::Property, QStringLiteral("loopCount")}},
-        {sound, {Kind::Filter, QStringLiteral("filter")}},
         {layer, {Kind::VoiceLimit, QStringLiteral("voiceLimit")}},
         {sound, {Kind::VoiceLimit, QStringLiteral("voiceLimitMaxInstances")}},
         {sound, {Kind::SourceActive, {}}},

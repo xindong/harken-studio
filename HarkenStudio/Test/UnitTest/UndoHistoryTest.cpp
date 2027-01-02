@@ -238,7 +238,7 @@ TEST_F(AuthoringEditTransactionTest, CancelledPreviewsRestoreValuesAndOverridePr
     struct FieldCase { QString field; double base; double overlay; double preview; };
     for (const FieldCase field : {
              FieldCase{QStringLiteral("volume"), -6.0, -12.0, -3.0},
-             FieldCase{QStringLiteral("filterLowShelfFrequency"), 400.0, 800.0, 1200.0}}) {
+             FieldCase{QStringLiteral("pitch"), 400.0, 800.0, 1200.0}}) {
         SCOPED_TRACE(field.field.toStdString());
         ASSERT_TRUE(setField(field.field, field.base).success);
         ASSERT_TRUE(setField(field.field, field.overlay, windows).success);

@@ -68,7 +68,7 @@ public:
     QString collapsibleIndicatorStyle(const QColor& color, int alpha,
                                       bool rail) const;
     QString collapsibleHeaderStyle(const QColor& indicator, bool custom, int level,
-                                   bool topSeparator, QColor background, const QColor& backgroundTint) const;
+                                   bool topSeparator, QColor background) const;
     static QString rgba(const QColor& color, int alpha);
 
 private:

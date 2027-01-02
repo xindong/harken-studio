@@ -225,7 +225,6 @@ def create_seed_project(cli: Path, work_dir: Path, project_name: str) -> Path:
                 "binding": {
                     "address": {
                         "hostClass": "bus",
-                        "targetFamily": "playable",
                         "slotId": 1,
                     },
                     "variable": var_smooth_guid,
@@ -466,7 +465,6 @@ def create_seed_project(cli: Path, work_dir: Path, project_name: str) -> Path:
                                 "binding": {
                                     "address": {
                                         "hostClass": "voice",
-                                        "targetFamily": "playable",
                                         "slotId": 1,
                                     },
                                     "variable": var_smooth_guid,

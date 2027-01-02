@@ -19,8 +19,6 @@
 #include "Widgets/Common/CountSpinBox.h"
 #include "Core/ProjectTypes.h"
 #include "Core/PropertyEditSession.h"
-#include "Core/FilterAuthoring.h"
-#include "Widgets/FilterEditor/FilterPreviewField.h"
 #include "Core/BindingContract.h"
 #include "Core/BindingEditing.h"
 #include "Core/ProjectManager.h"
@@ -79,27 +77,6 @@ using harkenplayableproperties::PlayablePropertyIdV1;
 PlatformScope displayedPlatform()
 {
     return currentWorldPlatformScope(PlatformContextService::instance().context());
-}
-
-void showFilterDifferences(QGridLayout* layout, QWidget* popup, const QList<PlatformMarkValue>& values)
-{
-    std::vector<FilterState> states;
-    for (const auto& entry : values)
-        states.push_back(FilterSemantics::fromJson(QJsonObject::fromVariantMap(entry.value.toMap()))
-            .value_or(FilterSemantics::defaultState()));
-    std::vector<QStringList> rows;
-    for (const auto& descriptor : VMixNode::schema()) {
-        const auto* field = FilterSemantics::fieldInfo(descriptor.field);
-        if (!field || std::all_of(states.begin(), states.end(), [&](const FilterState& state) {
-                return FilterSemantics::value(state, *field) == FilterSemantics::value(states.front(), *field);
-            })) continue;
-        QStringList cells{QStringLiteral("%1 %2").arg(inspectorSectionInfo(descriptor.section).title, descriptor.label)};
-        const auto format = PlatformLocalMarker::formatterFor(descriptor);
-        for (const auto& state : states) cells.append(format(FilterSemantics::value(state, *field)));
-        rows.push_back(cells);
-    }
-    showPlatformComparison(layout, popup, PropertyEditorEngine::tr("Parameter"), values, rows,
-                           PropertyEditorEngine::tr("All platforms use the same filter"), Qt::AlignRight);
 }
 
 class ResizablePlainTextEdit final : public QPlainTextEdit
@@ -238,7 +215,6 @@ PropertyEditorEngine::PropertyEditorEngine(QObject* parent)
         for (const auto& binding : bindings_) {
             if (fieldGroup(binding.field)) continue;
             if (!PlayablePropertyAuthoringV1::fieldByName(binding.field)
-                && !FilterAuthoring::isField(binding.field)
                 && binding.field != QLatin1String("inputs")
                 && binding.field != QLatin1String("receives"))
                 continue;
@@ -381,20 +357,7 @@ QWidget* PropertyEditorEngine::buildField(const PropertyDescriptor& d, QWidget* 
     QWidget* control = nullptr;
     QString  type;
     IFieldDrawer* drawer = reg.fieldDrawer(d.type);
-    if (d.field == QLatin1String("filter") && d.ownerComponent == ComponentType::MixNode)
-    {
-        auto* preview = new FilterPreviewField(parent);
-        preview->setObjectName(QStringLiteral("prop_filter"));
-        preview->setToolTip(tr("Open Filter Editor"));
-        control = preview;
-        type = QStringLiteral("filter_preview");
-        drawer = nullptr;
-        connect(preview, &PreviewField::clicked, this, [this] {
-            if (currentItem_)
-                emit externalEditorRequested(ExternalEditorSelection::filter(currentItem_->guid()));
-        });
-    }
-    else if (drawer)
+    if (drawer)
     {
         auto descriptor = d;
         if (fieldGroup(field)) {
@@ -530,7 +493,6 @@ QWidget* PropertyEditorEngine::buildField(const PropertyDescriptor& d, QWidget* 
     if (supportsPlatformLocal(field) && !d.flags.readOnly && d.type != PropType::List) {
         marker = new PlatformLocalMarker(row);
         marker->setValueFormatter(PlatformLocalMarker::formatterFor(d));
-        if (qobject_cast<FilterPreviewField*>(control)) marker->setValuesView(showFilterDifferences);
         if (voiceLimitField(field))
             connect(marker, &PlatformLocalMarker::localChanged, this, [this] { refreshVoiceLimit(); });
     }
@@ -875,8 +837,7 @@ void PropertyEditorEngine::connectWidgetSignal(QWidget* widget, const QString& w
                         owner, *locator, property->id, this, fieldEditScope(field));
                 } else {
                     entry.editSession = std::make_unique<PropertyEditSession>(
-                        currentItem_, field, QVariant(startValue), this,
-                        FilterAuthoring::isField(field) ? fieldEditScope(field) : std::nullopt);
+                        currentItem_, field, QVariant(startValue), this);
                 }
                 return;
             }
@@ -1017,14 +978,6 @@ bool PropertyEditorEngine::eventFilter(QObject* watched, QEvent* event)
 bool PropertyEditorEngine::applyPlayableFieldView(const FieldBinding& binding)
 {
     if (!binding.widget || binding.drawer) return false;
-    if (currentItem_ && FilterAuthoring::isField(binding.field)) {
-        const auto state = FilterAuthoring::readProperty(*currentItem_, binding.field, displayedPlatform());
-        if (!state) return false;
-        setWidgetValue(binding.widget, binding.widgetType, state->value.toVariant());
-        binding.widget->setToolTip(binding.field == QLatin1String("filter")
-            ? tr("Open Filter Editor") : QString());
-        return true;
-    }
     ProjectItem* owner = nullptr;
     const auto* property = PlayablePropertyAuthoringV1::fieldByName(binding.field);
     const auto locator = property
@@ -1049,16 +1002,6 @@ bool PropertyEditorEngine::applyPlayableFieldView(const FieldBinding& binding)
 
 void PropertyEditorEngine::setWidgetValue(QWidget* widget, const QString& widgetType, const QVariant& value)
 {
-    if (widgetType == QLatin1String("filter_preview")) {
-        if (auto* preview = qobject_cast<FilterPreviewField*>(widget)) {
-            const auto filter = FilterSemantics::fromJson(QJsonObject::fromVariantMap(value.toMap()));
-            if (filter) {
-                const auto* project = ProjectManager::instance().currentProject();
-                preview->setFilter(*filter, project ? project->sampleRate : 48000.0);
-            }
-        }
-        return;
-    }
     if (widgetType == QStringLiteral("slider"))
     {
         // No blockSignals here: ParameterSlider::setValue is already silent, and
@@ -1206,10 +1149,6 @@ IComponent* PropertyEditorEngine::resolveComponentTyped(ProjectItem* item, Compo
 
 QVariant PropertyEditorEngine::readField(const QString& field) const
 {
-    if (currentItem_ && FilterAuthoring::isField(field)) {
-        const auto state = FilterAuthoring::readProperty(*currentItem_, field, displayedPlatform());
-        return state ? state->value.toVariant() : QVariant{};
-    }
     if (fieldGroup(field)) return groupFieldValue(field);
     if (currentItem_ && voiceLimitField(field)) return voiceLimitValue(field);
     if (currentItem_ && currentItem_->type == ProjectItem::Type::Bus
@@ -1306,7 +1245,7 @@ void PropertyEditorEngine::bindItem(ProjectItem* item)
             const bool preserveActiveEdit = multilineEdit
                 && previousItem == item
                 && multilineEdit->hasFocus();
-            const bool handled = (PlayablePropertyAuthoringV1::fieldByName(b.field) || FilterAuthoring::isField(b.field))
+            const bool handled = PlayablePropertyAuthoringV1::fieldByName(b.field)
                 && !preserveActiveEdit
                 && applyPlayableFieldView(b);
             if (!handled && v.isValid() && !preserveActiveEdit)
@@ -1386,8 +1325,7 @@ bool PropertyEditorEngine::refreshField(const QString& field)
     if (addressFilter) fieldName.clear();
     for (auto& b : bindings_)
     {
-        const bool fieldMatch = !fieldName.isEmpty() && (b.field == fieldName
-            || (FilterAuthoring::isField(fieldName) && FilterAuthoring::isField(b.field)));
+        const bool fieldMatch = !fieldName.isEmpty() && b.field == fieldName;
         const bool addressMatch = addressFilter && b.bindingAddress
             && BindingEditing::changeKey(*b.bindingAddress) == field;
         const bool coarseHang = coarseBindings && b.bindingAddress.has_value();
@@ -1402,7 +1340,7 @@ bool PropertyEditorEngine::refreshField(const QString& field)
             auto* multilineEdit = b.widgetType == QLatin1String("multiline_text")
                 ? qobject_cast<QPlainTextEdit*>(b.widget.data())
                 : nullptr;
-            const bool playableHandled = (PlayablePropertyAuthoringV1::fieldByName(b.field) || FilterAuthoring::isField(b.field))
+            const bool playableHandled = PlayablePropertyAuthoringV1::fieldByName(b.field)
                 && (!multilineEdit || !multilineEdit->hasFocus())
                 && applyPlayableFieldView(b);
             if (!playableHandled && v.isValid()
@@ -1416,7 +1354,7 @@ bool PropertyEditorEngine::refreshField(const QString& field)
                 decorator->bindGroups(currentItem_, groupLookup());
         updating_ = false;
         handled = true;
-        if (!addressFilter && !coarseBindings && !FilterAuthoring::isField(field)) break;
+        if (!addressFilter && !coarseBindings) break;
     }
 
     for (const auto& s : sectionBindings_) {
