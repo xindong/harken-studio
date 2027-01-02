@@ -10,7 +10,6 @@
 #include <QUuid>
 
 #include <algorithm>
-#include <limits>
 #include <optional>
 #include <vector>
 
@@ -269,6 +268,7 @@ struct RouteTables
 {
     QJsonArray sends;
     QJsonArray sidechains;
+    QSet<QString> onEveryPlatform;
 };
 
 // Platforms may only differ in level and Target Ducking, so a row that a platform lacks is silent there.
@@ -307,17 +307,21 @@ RouteTables mergeRoutes(const QString& owner, Routes shared, const QMap<QString,
     RouteTables tables;
     for (const auto& [key, route] : rows) {
         QJsonObject cells;
+        bool everywhere = true;
         for (auto platform = platforms.cbegin(); platform != platforms.cend(); ++platform) {
             const auto local = std::find_if(platform->begin(), platform->end(),
                 [&](const Route& candidate) { return keyOf(candidate) == key; });
             const bool present = local != platform->end();
+            everywhere = everywhere && present;
             const double level = present ? local->level : kSilentLevel;
             QJsonObject cell;
             if (level != route.level) cell.insert(kSendLevel, level);
             if (present && local->duckTarget != route.duckTarget) cell.insert(kDuckTarget, local->duckTarget);
             if (!cell.isEmpty()) cells.insert(platform.key(), cell);
         }
-        QJsonObject row{{QStringLiteral("id"), derivedId(owner, key)}, {kSendLevel, route.level}};
+        const QString id = derivedId(owner, key);
+        if (everywhere) tables.onEveryPlatform.insert(id);
+        QJsonObject row{{QStringLiteral("id"), id}, {kSendLevel, route.level}};
         if (onBus) row.insert(QStringLiteral("targetBusRef"), reference(route.target));
         else row.insert(QStringLiteral("targetBusID"), route.target);
         if (route.sidechain) row.insert(kDuckTarget, route.duckTarget);
@@ -351,9 +355,10 @@ public:
         }
         // Buses that feed each other on different platforms would form a loop in the merged lists.
         // Rows that only some platforms have are added last, so they are the ones that give way.
-        for (const bool silent : {false, true})
+        for (const bool everywhere : {true, false})
             for (auto bus = tables_.begin(); bus != tables_.end(); ++bus)
-                for (auto* rows : {&bus->sends, &bus->sidechains}) addAcyclic(bus.key(), *rows, silent);
+                for (auto* rows : {&bus->sends, &bus->sidechains})
+                    addAcyclic(bus.key(), *rows, bus->onEveryPlatform, everywhere);
     }
 
     void write(QJsonObject& content) const
@@ -377,12 +382,12 @@ public:
     }
 
 private:
-    void addAcyclic(const QString& bus, QJsonArray& rows, bool silent)
+    void addAcyclic(const QString& bus, QJsonArray& rows, const QSet<QString>& onEveryPlatform, bool everywhere)
     {
         QJsonArray kept;
         for (const auto& value : rows) {
             const auto row = value.toObject();
-            if ((row.value(kSendLevel).toDouble() == kSilentLevel) == silent) {
+            if (onEveryPlatform.contains(row.value(QStringLiteral("id")).toString()) == everywhere) {
                 const QString target = row.value(QStringLiteral("targetBusRef")).toObject()
                     .value(QStringLiteral("id")).toString();
                 if (reaches(target, bus)) continue;
@@ -637,8 +642,12 @@ private:
             for (const auto& value : sharedValue(merged, id, group, key).toArray()) {
                 auto row = value.toObject();
                 if (row.value(QStringLiteral("targetBusID")) == bus) {
-                    if (group == kSend || row.value(kDuckTarget).toBool()) continue;
                     auto cells = row.take(kPlatforms).toObject();
+                    const bool keysWithoutDucking = std::any_of(cells.begin(), cells.end(), [](const QJsonValue& cell) {
+                        return !cell.toObject().value(kDuckTarget).toBool(true);
+                    });
+                    if (group == kSend || (row.value(kDuckTarget).toBool() && !keysWithoutDucking)) continue;
+                    row.insert(kDuckTarget, false);
                     for (const auto& platform : cells.keys()) {
                         auto cell = cells.value(platform).toObject();
                         cell.remove(kDuckTarget);
@@ -720,11 +729,8 @@ QJsonObject queueOf(const QString& child)
                 {QStringLiteral("match"), tables(empty, 0)}, {QStringLiteral("blend"), tables(empty, 0)}}}};
 }
 
-struct Span
-{
-    qint64 start = std::numeric_limits<qint64>::max();
-    qint64 end = std::numeric_limits<qint64>::min();
-};
+// A clip has to end somewhere. An endless Track kept a Segment playing until it was stopped, so its clip lasts a day.
+constexpr qint64 kEndlessClip = 24LL * 60 * 60 * 1'000'000'000;
 
 class LoopMigration
 {
@@ -739,14 +745,6 @@ public:
             paths_.insert(guid, document.key());
             if (type == QStringLiteral("Bus") && parent.value(QStringLiteral("kind")) == QStringLiteral("root"))
                 masterBus_ = guid;
-            if (type != QStringLiteral("Track")) continue;
-            auto& span = trackSpans_[parent.value(QStringLiteral("id")).toString()];
-            for (const auto& value : clipsOf(content)) {
-                const auto clip = value.toObject();
-                const qint64 start = clip.value(QStringLiteral("start")).toInteger();
-                span.start = std::min(span.start, start);
-                span.end = std::max(span.end, start + clip.value(QStringLiteral("duration")).toInteger());
-            }
         }
     }
 
@@ -769,6 +767,21 @@ private:
     {
         return content.value(kComponents).toObject().value(QStringLiteral("tracktimeline")).toObject()
             .value(QStringLiteral("clips")).toArray();
+    }
+
+    // Every pass began at zero, including the silence before the first clip, and the next one followed the last clip.
+    static qint64 loopLength(const QJsonObject& track, const Loop& loop)
+    {
+        qint64 pass = 0;
+        for (const auto& value : clipsOf(track)) {
+            const auto clip = value.toObject();
+            pass = std::max(pass, clip.value(QStringLiteral("start")).toInteger()
+                + clip.value(QStringLiteral("duration")).toInteger());
+        }
+        qint64 length = 0;
+        for (const qint64 count : loop.platforms.values() + QList<qint64>{loop.shared})
+            length = std::max(length, count == 0 || (pass > 0 && count > kEndlessClip / pass) ? kEndlessClip : count * pass);
+        return pass > 0 ? length : 0;
     }
 
     static bool isQueue(const QJsonObject& content)
@@ -800,19 +813,18 @@ private:
         auto order = content.value(QStringLiteral("order"));
         const QString segment = parent.value(QStringLiteral("id")).toString();
         if (contentOf(paths_.value(segment)).value(QStringLiteral("type")) == QStringLiteral("Segment")) {
-            const auto span = trackSpans_.value(segment);
-            if (span.end <= span.start) return;
+            const qint64 length = loopLength(content, loop);
+            if (length == 0) return;
             const QString track = derivedId(guid, QStringLiteral("loop-migration/track"));
             create(path, content, track, QStringLiteral("Track"), parent, order, {{QStringLiteral("tracktimeline"),
                 QJsonObject{{QStringLiteral("occurrenceOrdinalHighWater"), 1}, {QStringLiteral("clips"),
                     QJsonArray{QJsonObject{
                         {QStringLiteral("clipGuid"), derivedId(track, QStringLiteral("clip"))},
-                        {QStringLiteral("targetGuid"), queue}, {QStringLiteral("start"), span.start},
-                        {QStringLiteral("duration"), span.end - span.start},
+                        {QStringLiteral("targetGuid"), queue}, {QStringLiteral("start"), 0},
+                        {QStringLiteral("duration"), length},
                         {QStringLiteral("stableOccurrenceOrdinal"), 0},
                         {kPlayableProperties, QJsonObject{{kPresence, QStringLiteral("0000000000000000")}}}}}}}}},
                 {{kPresence, QStringLiteral("0000000000000000")}});
-            alignToSegment(content, span.start);
             parent = itemRef(track);
             order = 0;
         }
@@ -828,27 +840,6 @@ private:
         content.insert(QStringLiteral("parentRef"), itemRef(queue));
         content.insert(QStringLiteral("order"), 0);
         queues_.insert(guid, queue);
-    }
-
-    // Every pass began at the start of the Segment's content, including any silence before the Track's first clip.
-    static void alignToSegment(QJsonObject& track, qint64 origin)
-    {
-        const auto clips = clipsOf(track);
-        if (clips.isEmpty() || std::any_of(clips.begin(), clips.end(), [&](const QJsonValue& clip) {
-                return clip.toObject().value(QStringLiteral("start")).toInteger() == origin;
-            })) return;
-        editObject(track, kComponents, [&](QJsonObject& components) {
-            editObject(components, QStringLiteral("tracktimeline"), [&](QJsonObject& timeline) {
-                editObjects(timeline, QStringLiteral("clips"), [&](QJsonObject& clip) {
-                    clip.insert(QStringLiteral("start"), clip.value(QStringLiteral("start")).toInteger() - origin);
-                });
-                const QString marker = derivedId(track.value(kGuid).toString(), QStringLiteral("loop-migration/entry"));
-                timeline.insert(QStringLiteral("markers"), QJsonArray{QJsonObject{
-                    {QStringLiteral("markerGuid"), marker},
-                    {QStringLiteral("kind"), QStringLiteral("Entry")}, {QStringLiteral("name"), QString()},
-                    {QStringLiteral("position"), 0}}});
-            });
-        });
     }
 
     static QJsonObject itemRef(const QString& guid)
@@ -940,7 +931,6 @@ private:
     Documents created_;
     QMap<QString, QString> paths_;
     QHash<QString, QString> queues_;
-    QHash<QString, Span> trackSpans_;
     QString masterBus_;
 };
 

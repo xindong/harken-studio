@@ -341,19 +341,18 @@ const QMap<QString, QByteArray> kSchema10Differences{
     {QStringLiteral("Busses/Reverb.vp"), R"({
         "type": "Bus", "guid": "@reverb", "name": "Reverb",
         "parentRef": {"kind": "bus", "id": "@master", "documentId": "@master"},
-        "components": {"bus": {"pan": 0}}, "playableProperties": @noProperties})"},
+        "components": {"bus": {"pan": 0}},
+        "playableProperties": {
+            "presence": "0000000000000080",
+            "sends": [{"targetBusRef": {"id": "@voice", "documentId": "@voice"}, "sendLevel": -10}],
+            "platformOverrides": [{"platformId": "@windows", "presence": "0000000000000080", "sends": []}]}})"},
     {QStringLiteral("Busses/Voice.vp"), R"({
         "type": "Bus", "guid": "@voice", "name": "Voice",
         "parentRef": {"kind": "bus", "id": "@master", "documentId": "@master"},
         "components": {"bus": {"pan": 0}},
         "playableProperties": {
-            "presence": "0000000000000000",
-            "platformOverrides": [
-                {
-                    "platformId": "@android", "presence": "0000000000000080",
-                    "sends": [
-                        {"targetBusRef": {"id": "@sfx", "documentId": "@sfx"}, "sendLevel": -9},
-                        {"targetBusRef": {"id": "@reverb", "documentId": "@reverb"}, "sendLevel": -4}]}]}})"},
+            "presence": "0000000000000080",
+            "sends": [{"targetBusRef": {"id": "@sfx", "documentId": "@sfx"}, "sendLevel": -9}]}})"},
     {QStringLiteral("Busses/Sfx.vp"), R"({
         "type": "Bus", "guid": "@sfx", "name": "Sfx",
         "parentRef": {"kind": "bus", "id": "@master", "documentId": "@master"},
@@ -374,12 +373,9 @@ const QMap<QString, QByteArray> kSchema10Differences{
             "sends": [
                 {"targetBusRef": {"id": "@reverb", "documentId": "@reverb"}, "sendLevel": -6},
                 {
-                    "targetBusRef": {"id": "@voice", "documentId": "@voice"}, "sendLevel": 0,
+                    "targetBusRef": {"id": "@reverb", "documentId": "@reverb"}, "sendLevel": 0,
                     "type": "Sidechain", "duckTarget": true}],
-            "platformOverrides": [
-                {
-                    "platformId": "@android", "presence": "0000000000000080",
-                    "sends": [{"targetBusRef": {"id": "@reverb", "documentId": "@reverb"}, "sendLevel": -3}]}]}})"},
+            "platformOverrides": [{"platformId": "@android", "presence": "0000000000000080", "sends": []}]}})"},
     {QStringLiteral("Effects/Limiter.vp"), R"({
         "type": "Effect", "guid": "@limiter", "name": "Limiter", "parentRef": {"kind": "root"},
         "components": {"effect": {"type": "limiter", "parameters": [-1, 5]}}})"},
@@ -423,7 +419,10 @@ const QMap<QString, QByteArray> kSchema10Differences{
                         "values": {
                             "sends": [
                                 {"targetBusID": "@reverb", "sendLevel": -9},
-                                {"targetBusID": "@sfx", "sendLevel": -12}]}}}}},
+                                {"targetBusID": "@sfx", "sendLevel": -12},
+                                {
+                                    "targetBusID": "@voice", "sendLevel": -5, "type": "Sidechain",
+                                    "duckTarget": false}]}}}}},
         "playableProperties": @noProperties})"},
     {QStringLiteral("Layers/Steps.vp"), R"({
         "type": "Container", "guid": "@steps", "name": "Steps", "order": 0, "children": [],
@@ -461,9 +460,10 @@ const QMap<QString, QByteArray> kSchema10Differences{
         "parentRef": {"kind": "item", "id": "@layer", "documentId": "@layer"},
         "fieldGroups": {
             "shared": {
-                "output": {"inherit": false, "values": {"outputBusRef": "@master", "outputBusVolume": 0}},
+                "output": {"inherit": false, "values": {"outputBusRef": "@voice", "outputBusVolume": 0}},
                 "send": {"inherit": true}, "spatialRating": {"inherit": true}, "effect": {"inherit": true},
-                "conversion": {"inherit": true}}},
+                "conversion": {"inherit": true}},
+            "platforms": {"@windows": {"output": {"values": {"outputBusRef": "@master"}}}}},
         "playableProperties": {"presence": "0000000000000018", "loopCount": 2, "streamingMode": 1}})"},
     {QStringLiteral("Layers/Mix.vp"), R"({
         "type": "Container", "guid": "@mix", "name": "Mix", "order": 2, "children": [],
@@ -533,7 +533,7 @@ const QMap<QString, QByteArray> kSchema10Differences{
                 "occurrenceOrdinalHighWater": 1,
                 "clips": [
                     {
-                        "clipGuid": "@padClip", "targetGuid": "@choice", "start": 0, "duration": 1000,
+                        "clipGuid": "@padClip", "targetGuid": "@choice", "start": 50, "duration": 1000,
                         "stableOccurrenceOrdinal": 0, "playableProperties": @noProperties}]}},
         "playableProperties": @noProperties})"},
     {QStringLiteral("Layers/Chord.vp"), R"({
@@ -589,6 +589,10 @@ const QMap<QString, QByteArray> kSchema11Differences{
             {
                 "type": "Reset", "delay": 0, "resetScope": "Emitter",
                 "targetRef": {"id": "@steps", "documentId": "@steps"}}]})"},
+    {QStringLiteral("Busses/Reverb.vp"), R"({
+        "type": "Bus", "guid": "@reverb", "name": "Reverb",
+        "parentRef": {"kind": "bus", "id": "@master", "documentId": "@master"},
+        "components": {"bus": {"pan": 0}}, "playableProperties": @noProperties})"},
     {QStringLiteral("Busses/Sfx.vp"), R"({
         "type": "Bus", "guid": "@sfx", "name": "Sfx",
         "parentRef": {"kind": "bus", "id": "@master", "documentId": "@master"},
@@ -606,14 +610,15 @@ const QMap<QString, QByteArray> kSchema11Differences{
                             "effectRef": {"id": "@limiter", "documentId": "@limiter"}}]},
                 "sidechains": [
                     {
-                        "id": "@sfxToVoice", "platforms": {"@android": {"sendLevel": -96}}, "duckTarget": true,
-                        "sendLevel": 0, "targetBusRef": {"id": "@voice", "documentId": "@voice"}}]}},
+                        "id": "@sfxKeysReverb", "platforms": {"@android": {"sendLevel": -96}},
+                        "duckTarget": true, "sendLevel": 0,
+                        "targetBusRef": {"id": "@reverb", "documentId": "@reverb"}}]}},
         "playableProperties": {
             "presence": "0000000000000080",
             "sends": [
                 {
                     "targetBusRef": {"id": "@reverb", "documentId": "@reverb"}, "sendLevel": -6,
-                    "id": "@sfxToReverb", "platforms": {"@android": {"sendLevel": -3}}}]}})"},
+                    "id": "@sfxToReverb", "platforms": {"@android": {"sendLevel": -96}}}]}})"},
     {QStringLiteral("Busses/Voice.vp"), R"({
         "type": "Bus", "guid": "@voice", "name": "Voice",
         "parentRef": {"kind": "bus", "id": "@master", "documentId": "@master"},
@@ -621,9 +626,7 @@ const QMap<QString, QByteArray> kSchema11Differences{
         "playableProperties": {
             "presence": "0000000000000080",
             "sends": [
-                {
-                    "id": "@voiceToReverb", "platforms": {"@android": {"sendLevel": -4}}, "sendLevel": -96,
-                    "targetBusRef": {"id": "@reverb", "documentId": "@reverb"}}]}})"},
+                {"targetBusRef": {"id": "@sfx", "documentId": "@sfx"}, "sendLevel": -9, "id": "@voiceToSfx"}]}})"},
     {QStringLiteral("Layers/Chord.vp"), R"({
         "type": "Sound", "guid": "@choice", "name": "Chord", "order": 0, "children": [],
         "parentRef": {"kind": "item", "id": "@pad", "documentId": "@pad"}, "fieldGroups": @inheritAll11,
@@ -638,8 +641,7 @@ const QMap<QString, QByteArray> kSchema11Differences{
                 "clips": [
                     {
                         "clipGuid": "@kickClip", "targetGuid": "@kick", "start": 100, "duration": 400,
-                        "stableOccurrenceOrdinal": 0, "playableProperties": @noProperties}],
-                "markers": [{"name": "", "kind": "Entry", "markerGuid": "@drumsEntry", "position": 0}]}},
+                        "stableOccurrenceOrdinal": 0, "playableProperties": @noProperties}]}},
         "playableProperties": @noProperties})"},
     {QStringLiteral("Layers/Drums__@drumsQueue.vp"), R"({
         "type": "Container", "guid": "@drumsQueue", "name": "Drums", "order": 0, "children": [],
@@ -654,8 +656,9 @@ const QMap<QString, QByteArray> kSchema11Differences{
             "tracktimeline": {
                 "clips": [
                     {
-                        "playableProperties": @noProperties, "clipGuid": "@drumsClip", "duration": 1000,
-                        "stableOccurrenceOrdinal": 0, "start": 0, "targetGuid": "@drumsQueue"}],
+                        "playableProperties": @noProperties, "clipGuid": "@drumsClip",
+                        "duration": 86400000000000, "stableOccurrenceOrdinal": 0, "start": 0,
+                        "targetGuid": "@drumsQueue"}],
                 "occurrenceOrdinalHighWater": 1}},
         "playableProperties": @noProperties, "fieldGroups": @inheritAll11})"},
     {QStringLiteral("Layers/First.vp"), R"({
@@ -688,7 +691,8 @@ const QMap<QString, QByteArray> kSchema11Differences{
                     "values": {
                         "sidechains": [
                             {
-                                "id": "@layerToVoice", "platforms": {"@android": {"sendLevel": -96}},
+                                "id": "@layerToVoice",
+                                "platforms": {"@android": {"duckTarget": false, "sendLevel": -5}},
                                 "duckTarget": true, "sendLevel": -3, "targetBusID": "@voice"}]}}}},
         "playableProperties": @noProperties})"},
     {QStringLiteral("Layers/Mix.vp"), R"({
@@ -780,7 +784,7 @@ const QMap<QString, QByteArray> kSchema11Differences{
                 "occurrenceOrdinalHighWater": 1,
                 "clips": [
                     {
-                        "clipGuid": "@padClip", "targetGuid": "@choice", "start": 0, "duration": 1000,
+                        "clipGuid": "@padClip", "targetGuid": "@choice", "start": 50, "duration": 1000,
                         "stableOccurrenceOrdinal": 0, "playableProperties": @noProperties}]}},
         "playableProperties": @noProperties})"},
     {QStringLiteral("Layers/Second.vp"), R"({
@@ -792,7 +796,7 @@ const QMap<QString, QByteArray> kSchema11Differences{
         "parentRef": {"kind": "item", "id": "@layer", "documentId": "@layer"},
         "fieldGroups": {
             "shared": {
-                "output": {"inherit": false, "values": {"outputBusRef": "@master", "outputBusVolume": 0}},
+                "output": {"inherit": false, "values": {"outputBusRef": "@voice", "outputBusVolume": 0}},
                 "send": {
                     "inherit": false,
                     "values": {
@@ -804,7 +808,14 @@ const QMap<QString, QByteArray> kSchema11Differences{
                                 "id": "@layerToSfx", "platforms": {"@android": {"sendLevel": -12}},
                                 "sendLevel": -96, "targetBusID": "@sfx"}]}},
                 "spatialRating": {"inherit": true}, "effect": {"inherit": true}, "conversion": {"inherit": true},
-                "mediaLoading": {"inherit": true}, "sidechain": {"inherit": true}}},
+                "mediaLoading": {"inherit": true},
+                "sidechain": {
+                    "inherit": false,
+                    "values": {
+                        "sidechains": [
+                            {
+                                "id": "@layerToVoice", "platforms": {"@android": {"sendLevel": -5}},
+                                "duckTarget": false, "sendLevel": -3, "targetBusID": "@voice"}]}}}},
         "playableProperties": {"presence": "0000000000000008", "loopCount": 2}})"},
     {QStringLiteral("Layers/Solo.vp"), R"({
         "type": "Container", "guid": "@solo", "name": "Solo", "order": 0, "children": [],
@@ -943,7 +954,8 @@ public:
             {QStringLiteral("Layers"), QStringLiteral("project.layer")},
             {QStringLiteral("Actions"), QStringLiteral("project.action")},
             {QStringLiteral("Variables"), QStringLiteral("project.variable")},
-            {QStringLiteral("Conversions"), QStringLiteral("project.conversion")}};
+            {QStringLiteral("Conversions"), QStringLiteral("project.conversion")},
+            {QStringLiteral("Effects"), QStringLiteral("project.effect")}};
         const auto project = names_.value(QStringLiteral("@project"));
         return {{QStringLiteral("type"), root ? QStringLiteral("project.root") : types.value(path.section('/', 0, 0))},
                 {QStringLiteral("id"), root ? QJsonValue(project) : content.value(QStringLiteral("guid"))},
@@ -963,13 +975,12 @@ private:
         derive("soloQueue", "@solo", queue);
         derive("drumsTrack", "@drums", QStringLiteral("loop-migration/track"));
         derive("drumsClip", "@drumsTrack", QStringLiteral("clip"));
-        derive("drumsEntry", "@drums", QStringLiteral("loop-migration/entry"));
         derive("layerToReverb", "@layer", QStringLiteral("send/@reverb"));
         derive("layerToSfx", "@layer", QStringLiteral("send/@sfx"));
         derive("layerToVoice", "@layer", QStringLiteral("sidechain/@voice"));
         derive("sfxToReverb", "@sfx", QStringLiteral("send/@reverb"));
-        derive("sfxToVoice", "@sfx", QStringLiteral("sidechain/@voice"));
-        derive("voiceToReverb", "@voice", QStringLiteral("send/@reverb"));
+        derive("sfxKeysReverb", "@sfx", QStringLiteral("sidechain/@reverb"));
+        derive("voiceToSfx", "@voice", QStringLiteral("send/@sfx"));
 
         define("noProperties", QStringLiteral(R"({"presence": "0000000000000000"})"));
         define("clock", QStringLiteral(
@@ -1069,9 +1080,6 @@ void expectMigration(const QMap<QString, QByteArray>& before, int from, const QM
     }
 
     MigrationManager migrations;
-    // While a generation is still the current number, Studio checks it against the working format.
-    if (MigrationManager::CURRENT_PROJECT_SCHEMA_VERSION == to)
-        migrations.setTreeValidatorForTesting([](const QString&, int, QString*) { return true; });
     const QString projectFile = source.filePath(QStringLiteral("Demo.hsp"));
     const auto plan = migrations.planProject(source.path(), projectFile, from, to);
     ASSERT_TRUE(plan.ok) << qPrintable(plan.error);
