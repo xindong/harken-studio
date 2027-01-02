@@ -1523,10 +1523,12 @@ public:
         PrivateMaterializationTransaction* out,
         ReserveRefusal* transactionRefusal,
         ScheduleGroupReserveStatus* groupStatus) noexcept;
+#if defined(HARKEN_TEST_CORE_INJECTION)
     void SetPrivateMaterializationFaultStepForTest(
         std::uint32_t step) noexcept {
         privateMaterializationFaultStepForTest_ = step;
     }
+#endif
     struct PrivateMaterializationSnapshotForTest {
         std::uint64_t preparedEvents = 0;
         std::uint64_t preparedGroups = 0;
@@ -2046,7 +2048,9 @@ public:
     // the new far edge would overflow, no geometry changes, the pool becomes
     // invalid, and the session recreates the Runtime under its
     // RuntimeRecreateRequired policy instead of folding the frame axis.
-    std::uint32_t Advance();
+    // A completed mixer block can also release a consumed Start page
+    // while its voices are playing. Without a fence, retain live members.
+    std::uint32_t Advance(std::uint64_t completedAudioSequence = 0);
 
     // Live occupancy and the peak each reached, for the capacity contract. Every
     // ceiling has a high-water mark here; a per-ceiling refusal counter records
@@ -2713,7 +2717,9 @@ private:
     std::uint64_t unplacedFrameBatches_ = 0;
     std::uint64_t unplacedGroupHeaders_ = 0;
     std::uint32_t unplacedIngressThisQuantum_ = 0;
+#if defined(HARKEN_TEST_CORE_INJECTION)
     std::uint32_t privateMaterializationFaultStepForTest_ = 0;
+#endif
 
     // Reserve-time scratch (sized at Reset to maxTransactionEvents), so the write
     // path allocates nothing.

@@ -15,13 +15,26 @@ bool CancelFrontierQueueInitialDecision(void* opaque) noexcept;
 
 void ClearQueueArrivalReferences(harken::EnginePlayableServiceRow& row) noexcept;
 
-harken::EngineScheduleAggregateChild* PendingQueueSignalChild(harken::EnginePlayableServiceRow& row) noexcept;
+harken::EngineScheduleAggregateChild* FindRetiringQueueChild(
+    harken::EnginePlayableServiceRow& parent, harken::PlayableInstanceHandle child, std::uint64_t epoch) noexcept;
+
+harken::EngineScheduleAggregateChild* PendingNativeQueueTarget(
+    harken::Engine& engine, harken::EnginePlayableServiceRow& row, std::uint64_t version) noexcept;
+
+harken::EngineSourceExit* PendingNativeQueueExit(harken::Engine& engine, harken::EnginePlayableServiceRow& row,
+    const harken::EngineScheduleAggregateChild& child) noexcept;
+
+harken::EngineScheduleAggregateChild* PendingQueueSignalChild(harken::EnginePlayableServiceRow& row,
+    const harken::FrontierEntryReceiptRef& receipt) noexcept;
+
+harken::EngineScheduleAggregateChild* LastQueueSignalChild(harken::EnginePlayableServiceRow& row) noexcept;
 
 harken::EnginePlayableServiceRow* ResolveQueueSignalReceiptOwner(harken::Engine& engine,
     const harken::FrontierEntryReceiptRef& receipt) noexcept;
 
 bool CaptureQueueSignalEntryPublication(harken::Engine& engine,
-    harken::EnginePlayableServiceRow& row, QueueSignalEntryPublication* out) noexcept;
+    harken::EnginePlayableServiceRow& row, const harken::FrontierEntryReceiptRef& receipt,
+    QueueSignalEntryPublication* out) noexcept;
 
 void ServiceNativeQueueInitialArms(harken::Engine& engine,
     harken::EnginePlayableServiceRow& row, std::uint64_t observed) noexcept;
@@ -83,6 +96,18 @@ bool ActivateVariableControlNestedQueueSuccessor(
 bool VariableControlDiscreteTargetStarted(
     harken::Engine& engine, const harken::EnginePlayableServiceRow& row,
     std::uint32_t index, std::uint64_t observedAudioSequence) noexcept;
+
+const harken::EnginePlayableServiceRow* FindVariableControlBranch(harken::Engine& engine,
+    const harken::EnginePlayableServiceRow& parent, const harken::EnginePlayableServiceRow& descendant) noexcept;
+
+bool IsContinuousVariableDescendant(const harken::Engine& engine,
+    const harken::EnginePlayableServiceRow& row, harken::PlayableInstanceHandle instance,
+    std::uint64_t epoch) noexcept;
+
+// Preparation and retirement must agree on which child owns its voices.
+inline bool OwnsRetargetSubtree(const harken::EnginePlayableServiceRow& service) noexcept {
+    return service.ordinaryLifecycleOwned || service.queueMode || service.variableControlInstance.Valid();
+}
 
 bool DrainReplacedNestedControllers(
     harken::Engine& engine, harken::EnginePlayableServiceRow& row) noexcept;

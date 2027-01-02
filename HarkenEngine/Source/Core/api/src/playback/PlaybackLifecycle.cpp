@@ -226,14 +226,19 @@ RowStep ReconcilePlaybackLifecycle(PlaybackVisit& visit) noexcept {
     };
     captureAncestorCancellation();
     const bool inheritedCancellation = ancestorCancelling && !ancestorPending;
-    // Forwarding queues have no Source receipt of their own. A stopped
-    // ancestor must release them even before the first entry was filed.
-    if (row.phase == harken::EnginePlayableStartPhase::PendingImmediateEntry &&
-        !(row.pendingCancellationIntent != 0 && privateAttempt != nullptr &&
-          privateAttempt->plainSelected) &&
-        !(inheritedCancellation && ancestorStopRequested && row.queueMode &&
-          row.ordinaryLifecycleOwned && row.frontierChildService.Valid() &&
-          !row.arm.Valid() && row.renderHandle == 0)) return RowStep::Next;
+    if (row.phase == harken::EnginePlayableStartPhase::PendingImmediateEntry) {
+        const bool selectedStop = row.pendingCancellationIntent != 0 && privateAttempt != nullptr &&
+            privateAttempt->plainSelected;
+        // Forwarding queues have no source receipt. Independent controllers
+        // must retire their own groups once the private producer has returned.
+        const bool forwardingQueue = row.queueMode && row.ordinaryLifecycleOwned &&
+            row.frontierChildService.Valid() && !row.arm.Valid() && row.renderHandle == 0;
+        const bool releasedController = row.variableControlIndependentFrontier &&
+            row.variableControlInstance.Valid() &&
+            (privateAttempt == nullptr || privateAttempt->producerSlot == UINT32_MAX);
+        if (!selectedStop && !(inheritedCancellation && ancestorStopRequested &&
+                (forwardingQueue || releasedController))) return RowStep::Next;
+    }
     if (row.queueMode && !ancestorPending && !ancestorCancelling)
         ServiceNativeQueueInitialArms(engine, row, observedAudioSequence);
     // A resolved ancestor Stop must reach the original cancellation owner.
@@ -247,7 +252,9 @@ RowStep ReconcilePlaybackLifecycle(PlaybackVisit& visit) noexcept {
         if (!engine.runtimeRecreateRequired && !ancestorPending && !ancestorCancelling &&
             row.phase == harken::EnginePlayableStartPhase::Filed && row.queueContinuationPrepared &&
             row.controlLifecycle != harken::PlayableControlLifecycle::Cancelling &&
-            row.QueueFiling().queueSuccessorProgramBank != nullptr && row.QueueFiling().queueSuccessorProgramBank->published) {
+            row.QueueFiling().queueSuccessorProgramBank != nullptr &&
+            (row.QueueFiling().queueSuccessorProgramBank->published ||
+             (row.parentService.Valid() && row.QueueFiling().queueSuccessorProgramBank->chain.original.Valid()))) {
             harken::PlayableWorldViewV1 lookaheadWorld{};
             const harken::ContainerProgramViewV3* lookaheadProgram = nullptr;
             if (ResolveQueueProgram(engine, row, &lookaheadWorld, &lookaheadProgram) == QueueProgramResolveStatus::Ok)
@@ -374,6 +381,13 @@ RowStep ReconcilePlaybackLifecycle(PlaybackVisit& visit) noexcept {
             return RowStep::Next;
     }
     if (row.partitionRetiring) {
+        // A parent can retain the first leaf long after a nested match has
+        // switched. Release retired aliases before testing the storage fence.
+        if (row.parentService.Valid() && row.controlReason == harken::PlayableControlReason::StopRequested &&
+            !ReleaseAncestorVariableMembers(engine, row)) {
+            engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
+            return RowStep::Next;
+        }
         if (PlayableMemberStorageHasReaders(engine, row)) {
             (void)engine.playablePartitions.DeferRetirement(
                 row.partition, row.identity, observedAudioSequence);
@@ -449,7 +463,9 @@ RowStep ReconcilePlaybackLifecycle(PlaybackVisit& visit) noexcept {
             next->startFrame < HandoffPreparationLimit(engine, row.startFrame))
             *requiredPublicationFrame = std::max(*requiredPublicationFrame, next->startFrame);
     }
-    if (row.scheduleVariableChildren && ServiceScheduleVariableChildren(engine, row)) return RowStep::Next;
+    if ((row.scheduleVariableChildren || (row.variableControlInstance.Valid() &&
+            row.phase == harken::EnginePlayableStartPhase::Cancelling)) &&
+        ServiceScheduleVariableChildren(engine, row)) return RowStep::Next;
     if (row.scheduleAggregate &&
         ServiceScheduleAggregate(engine, row, observedAudioSequence, blockingFrame, requiredPublicationFrame)) return RowStep::Next;
     if (row.zeroWorkMarker) {

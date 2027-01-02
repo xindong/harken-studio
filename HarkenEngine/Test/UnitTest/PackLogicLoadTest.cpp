@@ -924,8 +924,8 @@ void ExpectMixedResidentStateUnchanged(
     EXPECT_EQ(0u, engine.buses.ParentOf(before.targetIndex));
     EXPECT_EQ(before.targetIndex,
               engine.buses.ParentOf(before.sourceIndex));
-    EXPECT_EQ(pack, engine.busOwnerCookies[before.targetIndex]);
-    EXPECT_EQ(pack, engine.busOwnerCookies[before.sourceIndex]);
+    EXPECT_EQ(pack, engine.busControl.Cookies()[before.targetIndex]);
+    EXPECT_EQ(pack, engine.busControl.Cookies()[before.sourceIndex]);
     EXPECT_EQ(before.sendSlot,
               FindBusSendSlot(engine, sourceBus, VN_BUS_MASTER));
     const std::uint32_t sendFlat =
@@ -938,7 +938,7 @@ void ExpectMixedResidentStateUnchanged(
     EXPECT_EQ(before.effect.poolIndex, effect.poolIndex);
     EXPECT_EQ(before.effect.generation, effect.generation);
     EXPECT_EQ(pack,
-              engine.busEffects.Get(before.targetIndex, 0).owner);
+              engine.busControl.Effects().Get(before.targetIndex, 0).owner);
     const harken::DynamicRouteDefinition* route =
         engine.dynamicRoutes.Find(targetBus, 0, 0);
     ASSERT_NE(nullptr, route);
@@ -1143,8 +1143,8 @@ TEST(PackLogicLoad, BusAndSendOwnershipCookiesTrackLiveSlots) {
     const std::uint32_t second = engine->buses.FindIndex(harkentest::ObjectId(12002));
     ASSERT_NE(harken::kInvalidBusIndex, first);
     ASSERT_NE(harken::kInvalidBusIndex, second);
-    EXPECT_EQ(pack, engine->busOwnerCookies[first]);
-    EXPECT_EQ(pack, engine->busOwnerCookies[second]);
+    EXPECT_EQ(pack, engine->busControl.Cookies()[first]);
+    EXPECT_EQ(pack, engine->busControl.Cookies()[second]);
 
     const std::uint32_t sendSlot =
         FindBusSendSlot(*engine, harkentest::ObjectId(12001), harkentest::ObjectId(12002));
@@ -3413,9 +3413,9 @@ TEST(PackLogicReplace,
     const auto oldPublished = engine->commands.PublishedHead();
     const auto oldConsumed = engine->commands.ConsumedCount();
     const auto oldFreeSlots = engine->commands.FreeSlots();
-    const auto oldEffectType = engine->busEffects.Get(oldBusIndex, 0).type;
+    const auto oldEffectType = engine->busControl.Effects().Get(oldBusIndex, 0).type;
     const auto oldEffectOwner =
-        engine->busEffects.Get(oldBusIndex, 0).owner;
+        engine->busControl.Effects().Get(oldBusIndex, 0).owner;
     const std::uint32_t oldLoadedPacks = engine->packs.LoadedCount();
     const harken::PackLogicRecord* oldRecord =
         engine->logicPacks.RecordFor(pack);
@@ -3454,9 +3454,9 @@ TEST(PackLogicReplace,
     EXPECT_EQ(oldConsumed, engine->commands.ConsumedCount());
     EXPECT_EQ(oldFreeSlots, engine->commands.FreeSlots());
     EXPECT_EQ(oldEffectType,
-              engine->busEffects.Get(oldBusIndex, 0).type);
+              engine->busControl.Effects().Get(oldBusIndex, 0).type);
     EXPECT_EQ(oldEffectOwner,
-              engine->busEffects.Get(oldBusIndex, 0).owner);
+              engine->busControl.Effects().Get(oldBusIndex, 0).owner);
     EXPECT_EQ(oldLoadedPacks, engine->packs.LoadedCount());
     const harken::PackLogicRecord* liveRecord =
         engine->logicPacks.RecordFor(pack);
@@ -4199,7 +4199,7 @@ TEST(PackLogicUnload,
     ASSERT_EQ(VN_OK, Vn_Update());
     const std::uint32_t target = engine->buses.FindIndex(harkentest::ObjectId(13001));
     ASSERT_NE(harken::kInvalidBusIndex, target);
-    ASSERT_EQ(pack, engine->busEffects.Get(target, 0).owner);
+    ASSERT_EQ(pack, engine->busControl.Effects().Get(target, 0).owner);
     ASSERT_EQ(1u, engine->effectBank.InUseOf(VN_EFFECT_COMPRESSOR));
 
     ASSERT_EQ(VN_OK, Vn_UnloadPack(pack));
@@ -4264,23 +4264,23 @@ TEST(PackLogicUnload,
     const std::uint32_t sendSlot =
         FindBusSendSlot(*engine, kSource, kTarget);
     ASSERT_LT(sendSlot, engine->config.busSendSlotsPerBus);
-    ASSERT_EQ(0u, engine->busOwnerCookies[source]);
-    ASSERT_EQ(0u, engine->busOwnerCookies[target]);
+    ASSERT_EQ(0u, engine->busControl.Cookies()[source]);
+    ASSERT_EQ(0u, engine->busControl.Cookies()[target]);
     ASSERT_EQ(pack,
               LogicalSendAt(*engine, source, sendSlot).ownerCookie);
-    ASSERT_EQ(pack, engine->busEffects.Get(target, 0).owner);
+    ASSERT_EQ(pack, engine->busControl.Effects().Get(target, 0).owner);
     ASSERT_NE(nullptr, engine->dynamicRoutes.Find(kTarget, 0, 0));
 
     ASSERT_EQ(VN_OK, Vn_UnloadPack(pack));
     EXPECT_EQ(source, engine->buses.FindIndex(kSource));
     EXPECT_EQ(target, engine->buses.FindIndex(kTarget));
-    EXPECT_EQ(0u, engine->busOwnerCookies[source]);
-    EXPECT_EQ(0u, engine->busOwnerCookies[target]);
+    EXPECT_EQ(0u, engine->busControl.Cookies()[source]);
+    EXPECT_EQ(0u, engine->busControl.Cookies()[target]);
     EXPECT_EQ(engine->config.busSendSlotsPerBus,
               FindBusSendSlot(*engine, kSource, kTarget));
     EXPECT_EQ(harken::kEffectTypeNone,
               engine->BusEffectRefs(target)[0].type);
-    EXPECT_EQ(0u, engine->busEffects.Get(target, 0).owner);
+    EXPECT_EQ(0u, engine->busControl.Effects().Get(target, 0).owner);
     EXPECT_EQ(nullptr, engine->dynamicRoutes.Find(kTarget, 0, 0));
     EXPECT_EQ(nullptr, engine->logicPacks.RecordFor(pack));
 
@@ -4327,6 +4327,47 @@ TEST(PackLogicUnload, ThreeLevelResidentBusTreeLeavesNoLiveDescendant) {
     EXPECT_EQ(0u, engine->packs.LoadedCount());
 }
 
+TEST(PackLogicUnload, RemovedBusKeepsItsCookieUntilTheAudioPlanIsInstalled) {
+    auto config = PackLogicConfig(4, kBlock, kRate);
+    config.maxBuses = 2;
+    EngineSession session(config);
+    ASSERT_EQ(VN_OK, session.InitResult());
+    auto& engine = *session.Engine();
+    const auto id = harkentest::ObjectId(13155);
+    const auto pack = LoadResidentBusOnly("plu_ack", id);
+    ASSERT_NE(0u, pack);
+    engine.nullBackend.Pump(1);
+    ASSERT_EQ(VN_OK, Vn_Update());
+    const auto old = engine.buses.FindRef(id);
+    ASSERT_TRUE(old.Valid());
+    const auto before = engine.acceptedBusTopologyRevision;
+    harken::detail::ArmLogicAllocFaultForTests(1, harken::detail::LogicAllocSite::BusOwnerStorage);
+    const auto refusal = Vn_UnloadPack(pack);
+    harken::detail::DisarmLogicAllocFaultForTests();
+    ASSERT_EQ(VN_OUT_OF_MEMORY, refusal);
+    EXPECT_TRUE(engine.buses.LogicRefMatches(old));
+    EXPECT_EQ(before, engine.acceptedBusTopologyRevision);
+    EXPECT_EQ(pack, engine.busControl.Cookies()[old.index]);
+    ASSERT_EQ(VN_OK, Vn_UnloadPack(pack));
+    const auto removal = engine.acceptedBusTopologyRevision;
+    EXPECT_FALSE(engine.buses.LogicRefMatches(old));
+    EXPECT_LT(engine.buses.InstalledGraphRevision(), removal);
+    EXPECT_EQ(removal, engine.buses.RetirementRevisionAt(old.index));
+    EXPECT_EQ(pack, engine.busControl.Cookies()[old.index]);
+    ASSERT_EQ(VN_OK, Vn_Update());
+    EXPECT_EQ(pack, engine.busControl.Cookies()[old.index]);
+
+    ASSERT_EQ(VN_OK, Vn_CreateBus(id, VN_BUS_MASTER));
+    const auto replacement = engine.buses.FindRef(id);
+    EXPECT_NE(old.index, replacement.index);
+    engine.nullBackend.Pump(1);
+    ASSERT_EQ(VN_OK, Vn_Update());
+    EXPECT_GE(engine.buses.InstalledGraphRevision(), removal);
+    EXPECT_EQ(0u, engine.buses.RetirementRevisionAt(old.index));
+    EXPECT_EQ(0u, engine.busControl.Cookies()[old.index]);
+    EXPECT_EQ(replacement, engine.buses.FindRef(id));
+}
+
 TEST(PackLogicUnload,
      ReversibleResidentOldHandleStaysStaleAfterPackSlotReuse) {
     VnConfig config = PackLogicConfig(4, kBlock, kRate);
@@ -4355,7 +4396,7 @@ TEST(PackLogicUnload,
     ASSERT_NE(oldPack, newPack);
     const std::uint32_t newBus = engine->buses.FindIndex(harkentest::ObjectId(13152));
     ASSERT_NE(harken::kInvalidBusIndex, newBus);
-    ASSERT_EQ(newPack, engine->busOwnerCookies[newBus]);
+    ASSERT_EQ(newPack, engine->busControl.Cookies()[newBus]);
 
     const std::uint64_t staleBeforeReuse =
         engine->packs.StaleHandleCount();
@@ -4363,7 +4404,7 @@ TEST(PackLogicUnload,
     EXPECT_EQ(staleBeforeReuse + 1,
               engine->packs.StaleHandleCount());
     EXPECT_EQ(newBus, engine->buses.FindIndex(harkentest::ObjectId(13152)));
-    EXPECT_EQ(newPack, engine->busOwnerCookies[newBus]);
+    EXPECT_EQ(newPack, engine->busControl.Cookies()[newBus]);
     EXPECT_NE(nullptr, engine->logicPacks.RecordFor(newPack));
     EXPECT_EQ(1u, engine->packs.LoadedCount());
 
@@ -4411,8 +4452,8 @@ TEST(PackLogicUnload,
         engine->BusEffectRefs(bus)[0];
     const harken::EffectInstanceRef foreign =
         engine->BusEffectRefs(bus)[1];
-    ASSERT_EQ(pack, engine->busEffects.Get(bus, 0).owner);
-    ASSERT_EQ(0u, engine->busEffects.Get(bus, 1).owner);
+    ASSERT_EQ(pack, engine->busControl.Effects().Get(bus, 0).owner);
+    ASSERT_EQ(0u, engine->busControl.Effects().Get(bus, 1).owner);
 
     EXPECT_EQ(VN_IN_USE, Vn_UnloadPack(pack));
     EXPECT_EQ(bus, engine->buses.FindIndex(harkentest::ObjectId(13011)));
@@ -4422,8 +4463,8 @@ TEST(PackLogicUnload,
     EXPECT_EQ(foreign.type, engine->BusEffectRefs(bus)[1].type);
     EXPECT_EQ(foreign.poolIndex,
               engine->BusEffectRefs(bus)[1].poolIndex);
-    EXPECT_EQ(pack, engine->busEffects.Get(bus, 0).owner);
-    EXPECT_EQ(0u, engine->busEffects.Get(bus, 1).owner);
+    EXPECT_EQ(pack, engine->busControl.Effects().Get(bus, 0).owner);
+    EXPECT_EQ(0u, engine->busControl.Effects().Get(bus, 1).owner);
     EXPECT_NE(nullptr, engine->logicPacks.RecordFor(pack));
     EXPECT_EQ(1u, engine->packs.LoadedCount());
 }
@@ -4456,7 +4497,7 @@ TEST(PackLogicUnload,
     ASSERT_NE(harken::kInvalidBusIndex, bus);
     const harken::EffectInstanceRef effect =
         engine->BusEffectRefs(bus)[0];
-    ASSERT_EQ(pack, engine->busEffects.Get(bus, 0).owner);
+    ASSERT_EQ(pack, engine->busControl.Effects().Get(bus, 0).owner);
 
     const VnBindingDesc binding = MakeBusEffectParamBinding(
         harkentest::ObjectId(13162), VN_EFFECT_COMPRESSOR, 0,
@@ -4475,7 +4516,7 @@ TEST(PackLogicUnload,
               engine->BusEffectRefs(bus)[0].poolIndex);
     EXPECT_EQ(effect.generation,
               engine->BusEffectRefs(bus)[0].generation);
-    EXPECT_EQ(pack, engine->busEffects.Get(bus, 0).owner);
+    EXPECT_EQ(pack, engine->busControl.Effects().Get(bus, 0).owner);
     EXPECT_TRUE(engine->bindings.HasAttachment(
         harkentest::ObjectId(13163), VN_TARGET_SCOPE_BUS_EFFECT_PARAM, kBus));
     EXPECT_NE(nullptr, engine->logicPacks.RecordFor(pack));
@@ -4536,7 +4577,7 @@ TEST(PackLogicUnload,
     EXPECT_EQ(routeGeneration, after->generation);
     EXPECT_EQ(VN_DYNAMIC_ROUTE_OWNER_CALLER, after->ownerKind);
     EXPECT_EQ(pack,
-              engine->busEffects.Get(engine->buses.FindIndex(kTarget), 0).owner);
+              engine->busControl.Effects().Get(engine->buses.FindIndex(kTarget), 0).owner);
     EXPECT_NE(nullptr, engine->logicPacks.RecordFor(pack));
 }
 
@@ -4847,7 +4888,7 @@ TEST(PackLogicUnload,
         ASSERT_NE(0u, pack);
         const std::uint32_t oldBus = engine->buses.FindIndex(harkentest::ObjectId(13081));
         ASSERT_NE(harken::kInvalidBusIndex, oldBus);
-        ASSERT_EQ(pack, engine->busOwnerCookies[oldBus]);
+        ASSERT_EQ(pack, engine->busControl.Cookies()[oldBus]);
         ASSERT_EQ(VN_IN_USE, Vn_DestroyBus(harkentest::ObjectId(13081)));
         EXPECT_EQ(VN_OK, Vn_UnloadPack(pack));
         EXPECT_EQ(harken::kInvalidBusIndex,
@@ -4922,7 +4963,7 @@ TEST(PackLogicUnload,
 
     EXPECT_EQ(VN_BACKPRESSURE, Vn_UnloadPack(pack));
     EXPECT_EQ(bus, engine->buses.FindIndex(harkentest::ObjectId(13101)));
-    EXPECT_EQ(pack, engine->busOwnerCookies[bus]);
+    EXPECT_EQ(pack, engine->busControl.Cookies()[bus]);
     EXPECT_EQ(1u, engine->busSoloActiveCount);
     const harken::PackLogicRecord* after =
         engine->logicPacks.RecordFor(pack);
@@ -4962,7 +5003,7 @@ TEST(PackLogicUnload,
 
     EXPECT_EQ(VN_BACKPRESSURE, Vn_UnloadPack(pack));
     EXPECT_EQ(bus, engine->buses.FindIndex(harkentest::ObjectId(13111)));
-    EXPECT_EQ(pack, engine->busOwnerCookies[bus]);
+    EXPECT_EQ(pack, engine->busControl.Cookies()[bus]);
     EXPECT_NE(harken::kInvalidBusIndex,
               engine->buses.FindIndex(harkentest::ObjectId(13113)));
     const harken::PackLogicRecord* after =
@@ -5936,7 +5977,7 @@ TEST(PackLogicReplace, BusSendRemoveAndAddUpdateOwnerCookies) {
     ASSERT_LT(newSlot, engine->config.busSendSlotsPerBus);
     const std::uint32_t addedBus = engine->buses.FindIndex(harkentest::ObjectId(12203));
     ASSERT_NE(harken::kInvalidBusIndex, addedBus);
-    EXPECT_EQ(pack, engine->busOwnerCookies[addedBus]);
+    EXPECT_EQ(pack, engine->busControl.Cookies()[addedBus]);
     EXPECT_EQ(pack,
               LogicalSendAt(*engine, from, newSlot).ownerCookie);
     for (std::uint32_t slot = 0;
@@ -5965,12 +6006,12 @@ TEST(PackLogicLoad, DirectMutationCannotTakeOverPackOwnedBus) {
     ASSERT_EQ(VN_OK, LoadPack(providerPath, &provider));
     const std::uint32_t oldIndex = engine->buses.FindIndex(harkentest::ObjectId(12301));
     ASSERT_NE(harken::kInvalidBusIndex, oldIndex);
-    ASSERT_EQ(provider, engine->busOwnerCookies[oldIndex]);
+    ASSERT_EQ(provider, engine->busControl.Cookies()[oldIndex]);
 
     EXPECT_EQ(VN_IN_USE, Vn_DestroyBus(harkentest::ObjectId(12301)));
     EXPECT_EQ(VN_IN_USE, Vn_CreateBus(harkentest::ObjectId(12301), VN_BUS_MASTER));
     EXPECT_EQ(oldIndex, engine->buses.FindIndex(harkentest::ObjectId(12301)));
-    EXPECT_EQ(provider, engine->busOwnerCookies[oldIndex]);
+    EXPECT_EQ(provider, engine->busControl.Cookies()[oldIndex]);
 }
 
 TEST(PackLogicLoad, DirectMutationCannotTakeOverPackOwnedSend) {
@@ -6031,12 +6072,210 @@ TEST(PackLogicReplace, DirectParentDriftIsBlockedByOwnership) {
     ASSERT_NE(harken::kInvalidBusIndex, parent);
     ASSERT_EQ(VN_IN_USE, Vn_ReparentBus(harkentest::ObjectId(12501), harkentest::ObjectId(12502)));
     ASSERT_EQ(0u, engine->buses.ParentOf(child));
-    ASSERT_EQ(pack, engine->busOwnerCookies[child]);
+    ASSERT_EQ(pack, engine->busControl.Cookies()[child]);
 
     EXPECT_EQ(VN_OK, ReplacePack(pack, packPath));
     ASSERT_EQ(VN_OK, Vn_Update());
     EXPECT_EQ(0u, engine->buses.ParentOf(child));
-    EXPECT_EQ(pack, engine->busOwnerCookies[child]);
+    EXPECT_EQ(pack, engine->busControl.Cookies()[child]);
+}
+
+std::string BuildBusReplacement(const char* name, VnBusId retained,
+                                VnBusId added = {}) {
+    const auto path = TempPath(std::string(name) + ".pack");
+    const auto row = [](VnBusId id) {
+        return "{ \"id\": " + harkentest::JsonObjectId(id) +
+               ", \"parent\": \"00000000-0000-0000-0000-000000000001\" }";
+    };
+    auto buses = "\"buses\": [ " + row(retained);
+    if (added != VnBusId{}) buses += ", " + row(added);
+    EXPECT_TRUE(BuildPackFile(name, V2LogicManifest(path, "resident", buses + " ]")));
+    return path;
+}
+
+TEST(PackLogicReplace, RemovingLastSoloRestoresForeignSiblingAndHonorsClaims) {
+    enum class Mode { Remove, Reuse, Claimed };
+    for (auto mode : {Mode::Remove, Mode::Reuse, Mode::Claimed}) {
+        const bool reuse = mode == Mode::Reuse;
+        const bool claimed = mode == Mode::Claimed;
+        SCOPED_TRACE(static_cast<int>(mode));
+        EngineSession session(PackLogicConfig(4, kBlock, kRate));
+        ASSERT_EQ(VN_OK, session.InitResult());
+        auto& engine = *session.Engine();
+        const auto a = harkentest::ObjectId(12701);
+        const auto b = harkentest::ObjectId(12702);
+        const auto c = harkentest::ObjectId(12703);
+        const auto sibling = harkentest::ObjectId(12704);
+        const auto first = BuildBusReplacement("plr_solo_from", a, b);
+        const auto next = BuildBusReplacement("plr_solo_to", b, reuse ? c : VnBusId{});
+        ASSERT_EQ(VN_OK, Vn_CreateBus(sibling, VN_BUS_MASTER));
+        VnPackHandle pack = 0;
+        ASSERT_EQ(VN_OK, LoadPack(first, &pack));
+        engine.nullBackend.Pump(1);
+        ASSERT_EQ(VN_OK, Vn_Update());
+        const auto removed = engine.buses.FindRef(a);
+        const auto kept = engine.buses.FindRef(b);
+        const auto live = engine.buses.FindRef(sibling);
+        ASSERT_TRUE(removed.Valid() && kept.Valid() && live.Valid());
+
+        const auto samples = harkentest::MakeDC(kBlock, .25f);
+        const auto pcm = MonoDesc(samples, kRate);
+        const auto sound = harkentest::ObjectId(12705);
+        ASSERT_EQ(VN_OK, Vn_RegisterPCM(sound, &pcm));
+        auto play = MakePlayDesc(sound);
+        play.busId = sibling;
+        play.loopCount = 0;
+        VnVoiceHandle voice = 0;
+        ASSERT_EQ(VN_OK, harkentest::PlayRaw(&play, &voice));
+        ASSERT_EQ(VN_OK, Vn_SetBusSolo(a, 1, 0));
+        harkentest::Capture muted;
+        harkentest::PumpAndCapture(&engine, 1, muted);
+        ASSERT_EQ(0.f, muted.left.back());
+        ASSERT_EQ(0.f, muted.right.back());
+        ASSERT_EQ(VN_OK, Vn_Update());
+        ASSERT_EQ(1u, engine.busSoloActiveCount);
+        const harken::VariableSliceRef owner{41u, 6u};
+        constexpr auto volume = harken::kBusTargetBusVolume;
+        if (claimed) {
+            ASSERT_TRUE(engine.busTargets.TryClaim(live.index, volume, owner,
+                engine.busTargets.TargetRevision(live.index, volume)));
+            const auto head = engine.commands.PublishedHead();
+            const auto rev = engine.acceptedBusTopologyRevision;
+            ASSERT_EQ(VN_BACKPRESSURE, ReplacePack(pack, next));
+            EXPECT_EQ(head, engine.commands.PublishedHead());
+            EXPECT_EQ(rev, engine.acceptedBusTopologyRevision);
+            EXPECT_EQ(removed, engine.buses.FindRef(a));
+            EXPECT_EQ(pack, engine.busControl.Cookies()[removed.index]);
+            EXPECT_TRUE(engine.busTargets.ForeignClaim(live.index, volume));
+            EXPECT_TRUE(engine.logicPacks.pending.empty());
+            EXPECT_EQ(1u, engine.busSoloActiveCount);
+            engine.busTargets.ReleaseClaim(live.index, volume, owner);
+        }
+        ASSERT_EQ(VN_OK, ReplacePack(pack, next));
+        if (claimed) {
+            // A claim acquired after staging must defer the same revision.
+            ASSERT_TRUE(engine.busTargets.TryClaim(live.index, volume, owner,
+                engine.busTargets.TargetRevision(live.index, volume)));
+            const auto head = engine.commands.PublishedHead();
+            ASSERT_EQ(VN_OK, Vn_Update());
+            EXPECT_EQ(1u, engine.logicPacks.pending.size());
+            EXPECT_EQ(head, engine.commands.PublishedHead());
+            EXPECT_EQ(removed, engine.buses.FindRef(a));
+            EXPECT_EQ(1u, engine.busSoloActiveCount);
+            EXPECT_TRUE(engine.busTargets.ForeignClaim(live.index, volume));
+            engine.busTargets.ReleaseClaim(live.index, volume, owner);
+        }
+        ASSERT_EQ(VN_OK, Vn_Update());
+        EXPECT_TRUE(engine.logicPacks.pending.empty());
+        EXPECT_FALSE(engine.buses.LogicRefMatches(removed));
+        EXPECT_EQ(kept, engine.buses.FindRef(b));
+        EXPECT_EQ(live, engine.buses.FindRef(sibling));
+        if (reuse) {
+            const auto successor = engine.buses.FindRef(c);
+            EXPECT_EQ(removed.index, successor.index);
+            EXPECT_NE(removed.generation, successor.generation);
+        }
+        EXPECT_EQ(0u, engine.busSoloActiveCount);
+        EXPECT_EQ(0u, engine.busSoloed[removed.index]);
+        harkentest::Capture restored;
+        harkentest::PumpAndCapture(&engine, 1, restored);
+        EXPECT_NEAR(.25f, restored.left.back(), 1e-6f);
+        EXPECT_NEAR(.25f, restored.right.back(), 1e-6f);
+        ASSERT_EQ(VN_OK, Vn_Update());
+        EXPECT_EQ(0u, engine.buses.RetirementRevisionAt(removed.index));
+        EXPECT_EQ(reuse ? pack : 0u, engine.busControl.Cookies()[removed.index]);
+    }
+}
+
+TEST(PackLogicUnload, ForeignSourceProbeMustWithdrawBeforePackCanDropItsBus) {
+    for (bool replacement : {false, true}) {
+        SCOPED_TRACE(replacement);
+        EngineSession session(PackLogicConfig(4, kBlock, kRate));
+        ASSERT_EQ(VN_OK, session.InitResult());
+        auto& engine = *session.Engine();
+        const auto a = harkentest::ObjectId(12711);
+        const auto b = harkentest::ObjectId(12712);
+        const auto first = BuildBusReplacement("plr_meter_from", a, b);
+        const auto next = BuildBusReplacement("plr_meter_to", b);
+        VnPackHandle pack = 0;
+        ASSERT_EQ(VN_OK, LoadPack(first, &pack));
+        engine.nullBackend.Pump(1);
+        ASSERT_EQ(VN_OK, Vn_Update());
+        const auto old = engine.buses.FindRef(a);
+        ASSERT_TRUE(old.Valid());
+        const auto id = harkentest::ObjectId(12713);
+        std::uint32_t generation = 0;
+        ASSERT_EQ(VN_OK, harken::InstallMeterProbe(engine, id, a,
+            VN_BUS_METER_TAP_POST_EFFECTS, 0, 0, &generation));
+        const auto* probe = engine.meterDetectors.Find(id);
+        ASSERT_NE(nullptr, probe);
+        using State = harken::MeterSystem::State;
+        ASSERT_EQ(State::Installed, probe->state);
+        const auto drop = [&] {
+            return replacement ? ReplacePack(pack, next) : Vn_UnloadPack(pack);
+        };
+        const auto head = engine.commands.PublishedHead();
+        const auto revision = engine.acceptedBusTopologyRevision;
+        const auto refusal = drop();
+        EXPECT_EQ(VN_IN_USE, refusal);
+        if (refusal != VN_IN_USE) continue;
+        EXPECT_EQ(head, engine.commands.PublishedHead());
+        EXPECT_EQ(revision, engine.acceptedBusTopologyRevision);
+        EXPECT_EQ(State::Installed, probe->state);
+        EXPECT_EQ(old, engine.buses.FindRef(a));
+        EXPECT_EQ(pack, engine.busControl.Cookies()[old.index]);
+        EXPECT_TRUE(engine.logicPacks.pending.empty());
+        ASSERT_EQ(VN_OK, harken::UninstallMeterProbe(engine, id, generation));
+        ASSERT_EQ(State::Withdrawing, probe->state);
+        ASSERT_EQ(VN_IN_USE, drop());
+        for (int i = 0; i < 8 && probe->state == State::Withdrawing; ++i) {
+            engine.nullBackend.Pump(1);
+            ASSERT_EQ(VN_OK, Vn_Update());
+        }
+        ASSERT_EQ(State::Retired, probe->state);
+        ASSERT_EQ(VN_OK, drop());
+        ASSERT_EQ(VN_OK, Vn_Update());
+        ASSERT_FALSE(engine.buses.LogicRefMatches(old));
+        EXPECT_NE(0u, engine.buses.RetirementRevisionAt(old.index));
+        EXPECT_EQ(pack, engine.busControl.Cookies()[old.index]);
+        engine.nullBackend.Pump(1);
+        ASSERT_EQ(VN_OK, Vn_Update());
+        EXPECT_EQ(0u, engine.buses.RetirementRevisionAt(old.index));
+        EXPECT_EQ(0u, engine.busControl.Cookies()[old.index]);
+    }
+}
+
+TEST(PackLogicReplace, PureRemovalRetainsOnlyTheOldClaimUntilInstallation) {
+    EngineSession session(PackLogicConfig(4, kBlock, kRate));
+    ASSERT_EQ(VN_OK, session.InitResult());
+    auto& engine = *session.Engine();
+    const auto first = TempPath("plr_held_v1.pack");
+    const auto second = TempPath("plr_held_v2.pack");
+    ASSERT_TRUE(BuildPackFile("plr_held_v1", V2LogicManifest(first, "resident",
+        R"("buses": [ { "id": "3da91a64-b947-4560-0000-00000000319d", "parent": "00000000-0000-0000-0000-000000000001" },
+                      { "id": "3da91a64-b947-4560-0000-00000000319e", "parent": "00000000-0000-0000-0000-000000000001" } ])")));
+    ASSERT_TRUE(BuildPackFile("plr_held_v2", V2LogicManifest(second, "resident",
+        R"("buses": [ { "id": "3da91a64-b947-4560-0000-00000000319e", "parent": "00000000-0000-0000-0000-000000000001" } ])")));
+    VnPackHandle pack = 0;
+    ASSERT_EQ(VN_OK, LoadPack(first, &pack));
+    engine.nullBackend.Pump(1);
+    ASSERT_EQ(VN_OK, Vn_Update());
+    const auto removed = engine.buses.FindRef(harkentest::ObjectId(12701));
+    const auto kept = engine.buses.FindRef(harkentest::ObjectId(12702));
+    ASSERT_TRUE(removed.Valid());
+    ASSERT_TRUE(kept.Valid());
+    ASSERT_EQ(VN_OK, ReplacePack(pack, second));
+    ASSERT_EQ(VN_OK, Vn_Update());
+    EXPECT_FALSE(engine.buses.LogicRefMatches(removed));
+    EXPECT_EQ(engine.acceptedBusTopologyRevision, engine.buses.RetirementRevisionAt(removed.index));
+    EXPECT_EQ(pack, engine.busControl.Cookies()[removed.index]);
+    EXPECT_TRUE(engine.buses.LogicRefMatches(kept));
+    engine.nullBackend.Pump(1);
+    ASSERT_EQ(VN_OK, Vn_Update());
+    EXPECT_EQ(0u, engine.busControl.Cookies()[removed.index]);
+    EXPECT_EQ(0u, engine.buses.RetirementRevisionAt(removed.index));
+    EXPECT_EQ(pack, engine.busControl.Cookies()[kept.index]);
+    EXPECT_TRUE(engine.buses.LogicRefMatches(kept));
 }
 
 TEST(PackLogicReplace,
@@ -6087,8 +6326,8 @@ TEST(PackLogicReplace,
     EXPECT_GT(engine->buses.GenerationAt(removedSlot),
               removedGeneration);
     EXPECT_EQ(removedSlot, engine->buses.ParentOf(retainedSlot));
-    EXPECT_EQ(pack, engine->busOwnerCookies[removedSlot]);
-    EXPECT_EQ(pack, engine->busOwnerCookies[retainedSlot]);
+    EXPECT_EQ(pack, engine->busControl.Cookies()[removedSlot]);
+    EXPECT_EQ(pack, engine->busControl.Cookies()[retainedSlot]);
 }
 
 TEST(PackLogicReplace, DirectSendOwnershipDriftIsBlocked) {
@@ -6335,8 +6574,8 @@ TEST(PackLogicLoad, BusCompressorAndDynamicRouteInstallAsPackOwnedBatch) {
     const std::uint32_t target = engine->buses.FindIndex(harkentest::ObjectId(8401));
     ASSERT_NE(harken::kInvalidBusIndex, target);
     EXPECT_EQ(VN_EFFECT_COMPRESSOR,
-              engine->busEffects.Get(target, 0).type);
-    EXPECT_EQ(pack, engine->busEffects.Get(target, 0).owner);
+              engine->busControl.Effects().Get(target, 0).type);
+    EXPECT_EQ(pack, engine->busControl.Effects().Get(target, 0).owner);
     const harken::PackLogicRecord* record =
         engine->logicPacks.RecordFor(pack);
     ASSERT_NE(nullptr, record);
@@ -6476,7 +6715,7 @@ TEST(PackLogicReplace,
     EXPECT_EQ(oldRef.type, liveRef.type);
     EXPECT_EQ(oldRef.poolIndex, liveRef.poolIndex);
     EXPECT_EQ(oldRef.generation, liveRef.generation);
-    EXPECT_EQ(pack, engine->busEffects.Get(target, 0).owner);
+    EXPECT_EQ(pack, engine->busControl.Effects().Get(target, 0).owner);
 
     const harken::DynamicRouteDefinition* liveRoute =
         engine->dynamicRoutes.Find(kTargetBus, 0, 0);
@@ -6548,8 +6787,8 @@ TEST(PackLogicReplace,
         engine->BusEffectRefs(target)[0];
     EXPECT_EQ(VN_EFFECT_GAIN, liveRef.type);
     EXPECT_NE(oldRef.type, liveRef.type);
-    EXPECT_EQ(VN_EFFECT_GAIN, engine->busEffects.Get(target, 0).type);
-    EXPECT_EQ(pack, engine->busEffects.Get(target, 0).owner);
+    EXPECT_EQ(VN_EFFECT_GAIN, engine->busControl.Effects().Get(target, 0).type);
+    EXPECT_EQ(pack, engine->busControl.Effects().Get(target, 0).owner);
     EXPECT_EQ(nullptr, engine->dynamicRoutes.Find(kTargetBus, 0, 0));
 
     const harken::PackLogicRecord* liveRecord =
@@ -6870,8 +7109,8 @@ TEST(PackLogicReplace,
     EXPECT_LT(FindBusSendSlot(*engine, kAddedBus, kOldBus),
               engine->config.busSendSlotsPerBus);
     EXPECT_EQ(VN_EFFECT_COMPRESSOR,
-              engine->busEffects.Get(added, 0).type);
-    EXPECT_EQ(pack, engine->busEffects.Get(added, 0).owner);
+              engine->busControl.Effects().Get(added, 0).type);
+    EXPECT_EQ(pack, engine->busControl.Effects().Get(added, 0).owner);
     EXPECT_NE(nullptr, engine->dynamicRoutes.Find(kAddedBus, 0, 0));
     const harken::PackLogicRecord* liveRecord =
         engine->logicPacks.RecordFor(pack);

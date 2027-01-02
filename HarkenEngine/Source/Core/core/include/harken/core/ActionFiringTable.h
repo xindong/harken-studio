@@ -144,10 +144,29 @@ struct ActionFiringSnapshot {
     std::uint32_t originalPackSlot = UINT32_MAX;
 };
 
-// Owned by the root firing until it settles or is abandoned. The playback
-// engine supplies the storage and returns it through the same owner.
-struct ActionTreeBacking {
+// The root owns the preparation. Settlement can run inside a borrow, so
+// detach the root immediately but keep its storage through the last use.
+class ActionTreeBacking {
+public:
+    class Borrow {
+        friend class ActionTreeBacking;
+        const ActionTreeBacking* backing_;
+        Borrow* next_ = nullptr;
+        std::unique_ptr<ActionTreeBacking> retired_;
+    public:
+        explicit Borrow(const ActionTreeBacking* backing) noexcept;
+        ~Borrow();
+        Borrow(const Borrow&) = delete;
+        Borrow& operator=(const Borrow&) = delete;
+    };
+    ActionTreeBacking() = default;
+    ActionTreeBacking(const ActionTreeBacking&) = delete;
+    ActionTreeBacking& operator=(const ActionTreeBacking&) = delete;
     virtual ~ActionTreeBacking() = default;
+private:
+    friend class ActionFiringTable;
+    static void Retire(std::unique_ptr<ActionTreeBacking>& owner) noexcept;
+    mutable Borrow* borrowers_ = nullptr;
 };
 
 struct ActionVariableResultBacking {
@@ -342,9 +361,11 @@ public:
     }
     // Result payload requests, including hidden preparations and retained terminals.
     std::uint64_t ResultStorageBytes() const noexcept;
+#if defined(HARKEN_TEST_CORE_INJECTION)
     void SetResultAllocationFailureForTests(bool fail) noexcept {
         failResultAllocationForTests_ = fail;
     }
+#endif
     std::uint32_t HighWater() const noexcept { return highWater_; }
     std::uint32_t FreeCount() const noexcept;
     std::uint32_t QuarantinedCount() const noexcept {
@@ -440,7 +461,9 @@ private:
     std::uint32_t highWater_ = 0;
     std::uint32_t quarantinedCount_ = 0;
     std::uint64_t refusalCount_ = 0;
+#if defined(HARKEN_TEST_CORE_INJECTION)
     bool failResultAllocationForTests_ = false;
+#endif
 };
 
 } // namespace harken

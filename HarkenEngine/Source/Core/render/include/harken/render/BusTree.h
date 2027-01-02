@@ -359,10 +359,9 @@ public:
     }
     void AcknowledgeInstalledGraphRevision(
         std::uint64_t acceptedGraphRevision) noexcept {
-        if (acceptedGraphRevision != 0) {
-            m_installedGraphRevision.store(acceptedGraphRevision,
-                                           std::memory_order_release);
-        }
+        // A single audio writer publishes a monotonic acknowledgement for this tree.
+        if (acceptedGraphRevision > m_installedGraphRevision.load(std::memory_order_relaxed))
+            m_installedGraphRevision.store(acceptedGraphRevision, std::memory_order_release);
     }
 
     // Applies a queued bus->bus send-level change. Audio thread, at block

@@ -510,7 +510,7 @@ bool Engine::CancelPrivatePendingVariableQueueEntries(EngineActionPlayScratch& c
 bool Engine::BindPrivatePendingVariableQueueEntries(EngineActionPlayScratch& child,
     const EngineImmediateEntryAttempt& attempt, const PrivateImmediateLanePlacementProof& placement) noexcept {
     const auto observe = [&](unsigned stage) noexcept {
-#if defined(HARKEN_TEST_PACK_RESOURCE_OBSERVATION)
+#if defined(HARKEN_TEST_CORE_INJECTION)
         if (privateInitialVcLaneTransferHookForTest != nullptr)
             privateInitialVcLaneTransferHookForTest(*this, child, stage, privateInitialVcLaneTransferContextForTest);
 #endif

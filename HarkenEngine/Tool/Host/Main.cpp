@@ -28,7 +28,7 @@
 #include "SchedulingMeasure.h"
 #include "TraceReplay.h"
 #include "RuntimeMediaFixture.h"
-#include "harken/core/AllocGuard.h"
+#include "AudioAllocationReport.h"
 #include "harken/media/PackFormatV2.h"
 #include "Engine.h" // internal: --null mode drives blocks via the pump
 #include "HarkenApiInternal.h"
@@ -111,7 +111,7 @@ void PrintUsage() {
         "--cpu-duty <0|50|90> [--cpu-threads N]\n"
         "       harken_host remote-serve [--pipe <name>] [--seconds N] "
         "[--null]\n"
-        "       harken_host trace-replay <file> [--null] "
+        "       harken_host trace-replay <file> [--null] [--pack-results] "
         "[--capture <raw-f32-out>]\n"
         "       harken_host pack-play --init-pack <file> --content-pack <file> --action-id <guid> "
         "[--seconds N] [--repeats N] "
@@ -1146,13 +1146,7 @@ int RunStreamEndurance(const Options& options, char** argv) {
     if (!Check(Vn_Init(&config), "Vn_Init")) {
         return 3;
     }
-#if defined(_DEBUG) && defined(_MSC_VER)
-    if (!harken::memguard::IsArmed()) {
-        std::fprintf(stderr, "error: memguard is not armed\n");
-        Vn_Term();
-        return 3;
-    }
-#endif
+    const harkenhost::AudioAllocationWindow allocations(harken::detail::ActiveEngine());
     if (!Check(LoadRuntimeMediaForDemo(kStreamId, streamPath), "LoadRuntimeMediaForDemo")) {
         Vn_Term();
         return 3;
@@ -1209,7 +1203,7 @@ int RunStreamEndurance(const Options& options, char** argv) {
     }
     (void)Vn_Update();
     (void)Vn_CaptureSnapshot(&snapshot);
-    const std::uint64_t guardHits = harken::memguard::HitCount();
+    const bool guardHit = allocations.PrintAndCheckForHit("stream-endurance", notifications.ended);
     Vn_Term();
 
     const std::uint64_t roundedRingFrames =
@@ -1231,7 +1225,7 @@ int RunStreamEndurance(const Options& options, char** argv) {
                 "ticks=%d maxPeak=%.5f "
                 "streamHighWater=%llu ringHighWater=%llu "
                 "voiceStarved=%llu eventStarved=%llu "
-                "arenaHighWaterBytes=%llu memguardHits=%llu\n",
+                "arenaHighWaterBytes=%llu\n",
                 notifications.ended ? "yes" : "no", elapsedSeconds, tick, maxPeak,
                 static_cast<unsigned long long>(snapshot.streamHighWater),
                 static_cast<unsigned long long>(
@@ -1239,16 +1233,14 @@ int RunStreamEndurance(const Options& options, char** argv) {
                 static_cast<unsigned long long>(snapshot.voiceStarvedCount),
                 static_cast<unsigned long long>(notifications.starved),
                 static_cast<unsigned long long>(
-                    snapshot.arenaHighWaterBytes),
-                static_cast<unsigned long long>(guardHits));
+                    snapshot.arenaHighWaterBytes));
     if (!notifications.ended || !ranLongEnough || maxPeak < kSilenceFloor ||
         snapshot.streamHighWater > kMaxStreams ||
         snapshot.streamRingHighWaterFrames > roundedRingFrames ||
-        snapshot.voiceStarvedCount != 0 || notifications.starved != 0 ||
-        guardHits != 0) {
+        snapshot.voiceStarvedCount != 0 || notifications.starved != 0) {
         return 3;
     }
-    return 0;
+    return guardHit ? 3 : 0;
 }
 
 struct SceneNotificationLog {
@@ -1859,13 +1851,7 @@ int RunM6Scene(const Options& options) {
                 options.nullMode ? "null (headless smoke)"
                                  : "real (WASAPI shared mode)",
                 options.seconds);
-#if defined(_DEBUG) && defined(_MSC_VER)
-    if (!harken::memguard::IsArmed()) {
-        std::fprintf(stderr, "error: memguard is not armed\n");
-        Vn_Term();
-        return 3;
-    }
-#endif
+    const harkenhost::AudioAllocationWindow allocations(harken::detail::ActiveEngine());
 
     ScenePcmSource music = MakeM6MusicBed();
     ScenePcmSource dialogue = MakeM6DialogueBurst();
@@ -1999,6 +1985,7 @@ int RunM6Scene(const Options& options) {
         }
         clock.Advance();
     }
+    const bool guardHit = allocations.PrintAndCheckForHit("m6-scene", exitCode == 0);
     Vn_Term();
 
     std::printf("m6-scene done: dialogueBursts=%d maxMasterPeak=%.5f%s\n",
@@ -2015,7 +2002,7 @@ int RunM6Scene(const Options& options) {
                      static_cast<double>(maxMasterPeak));
         return 2;
     }
-    return 0;
+    return guardHit ? 3 : 0;
 }
 
 int RunSceneMix(const Options& options, char** argv) {
@@ -2125,13 +2112,7 @@ int RunSceneMix(const Options& options, char** argv) {
     if (!Check(Vn_Init(&config), "Vn_Init")) {
         return 3;
     }
-#if defined(_DEBUG) && defined(_MSC_VER)
-    if (!harken::memguard::IsArmed()) {
-        std::fprintf(stderr, "error: memguard is not armed\n");
-        Vn_Term();
-        return 3;
-    }
-#endif
+    const harkenhost::AudioAllocationWindow allocations(harken::detail::ActiveEngine());
 
     const VnPCMDesc ambienceDesc = ScenePcmDesc(ambience);
     const VnPCMDesc oneShotDesc = ScenePcmDesc(oneShot);
@@ -2309,7 +2290,7 @@ int RunSceneMix(const Options& options, char** argv) {
             .count();
     (void)Vn_Update();
     (void)Vn_CaptureSnapshot(&snapshot);
-    const std::uint64_t guardHits = harken::memguard::HitCount();
+    const bool guardHit = allocations.PrintAndCheckForHit("scene-mix", exitCode == 0);
     Vn_Term();
 
     const std::uint64_t roundedRingFrames =
@@ -2320,7 +2301,7 @@ int RunSceneMix(const Options& options, char** argv) {
                 "concurrentSnapshots=%d maxPeak=%.5f maxConcurrentPeak=%.5f "
                 "musicPeak=%.5f ambiencePeak=%.5f oneShotPeak=%.5f "
                 "streamHighWater=%llu ringHighWater=%llu "
-                "voiceStarved=%llu eventStarved=%llu memguardHits=%llu "
+                "voiceStarved=%llu eventStarved=%llu "
                 "ticks=%d\n",
                 notifications.musicEnded ? "yes" : "no",
                 notifications.oneShotEnded ? "yes" : "no",
@@ -2333,8 +2314,7 @@ int RunSceneMix(const Options& options, char** argv) {
                 static_cast<unsigned long long>(
                     snapshot.streamRingHighWaterFrames),
                 static_cast<unsigned long long>(snapshot.voiceStarvedCount),
-                static_cast<unsigned long long>(notifications.starved),
-                static_cast<unsigned long long>(guardHits), tick);
+                static_cast<unsigned long long>(notifications.starved), tick);
 
     if (exitCode != 0) {
         return exitCode;
@@ -2441,23 +2421,21 @@ int RunSceneMix(const Options& options, char** argv) {
     }
     if (snapshot.streamHighWater > kMaxStreams ||
         snapshot.streamRingHighWaterFrames > roundedRingFrames ||
-        snapshot.voiceStarvedCount != 0 || notifications.starved != 0 ||
-        guardHits != 0) {
+        snapshot.voiceStarvedCount != 0 || notifications.starved != 0) {
         std::fprintf(stderr,
                      "error: scene-mix self-check counters failed "
                      "(streamHW=%llu ringHW=%llu voiceStarved=%llu "
-                     "eventStarved=%llu memguardHits=%llu)\n",
+                     "eventStarved=%llu)\n",
                      static_cast<unsigned long long>(
                          snapshot.streamHighWater),
                      static_cast<unsigned long long>(
                          snapshot.streamRingHighWaterFrames),
                      static_cast<unsigned long long>(
                          snapshot.voiceStarvedCount),
-                     static_cast<unsigned long long>(notifications.starved),
-                     static_cast<unsigned long long>(guardHits));
+                     static_cast<unsigned long long>(notifications.starved));
         return 3;
     }
-    return 0;
+    return guardHit ? 3 : 0;
 }
 
 int RunDemo(const Options& options) {

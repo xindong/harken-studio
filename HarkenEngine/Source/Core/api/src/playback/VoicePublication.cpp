@@ -310,10 +310,12 @@ VnResult PreflightTimelineVoiceStart(
     const auto shape = TimelineVoiceStartCommandBudget(input, &commandCount);
     if (shape != VN_OK) return shape;
     const auto& install = *input.facts;
+#if defined(HARKEN_TEST_CORE_INJECTION)
     if (engine.timelinePhysicalAdmissionFault !=
         harken::TimelinePhysicalAdmissionFault::None) {
         return VN_NO_VOICE;
     }
+#endif
     bool sourceValid = false;
     if (install.streamed) {
         harken::StreamManager::StreamFacts facts{};
@@ -616,11 +618,13 @@ TimelineVoiceInstallResult InstallTimelineVoiceStart(
         result.status = VN_INVALID_ARG;
         return result;
     }
+#if defined(HARKEN_TEST_CORE_INJECTION)
     if (engine.timelinePhysicalAdmissionFault !=
         harken::TimelinePhysicalAdmissionFault::None) {
         result.status = VN_NO_VOICE;
         return result;
     }
+#endif
     const harken::PCMView view = install.streamed
                                     ? harken::PCMView{}
                                     : (install.capturedMedia.Valid()
@@ -1075,7 +1079,6 @@ TimelineVoiceInstallResult InstallTimelineVoiceStart(
             (void)engine.originalSourceSubmissions.DisposeUnpublishedVoice(arm);
         else if (!engine.voices.CancelPreparedVoice(render))
             (void)engine.voices.AbortClaimedVoice(render);
-        ResetFreeVoiceSendMirror(engine, static_cast<std::uint32_t>(render));
         const bool queueReturned = engine.ReturnOriginalQueueSourcePreparationAfterPhysicalRelease(arm);
         const bool singleReturned = engine.ReturnOriginalSingleSourcePreparationAfterPhysicalRelease(arm);
         const bool pendingReturned = engine.ReturnPendingVariableLeafSourceAfterPhysicalRelease(arm);
@@ -1640,8 +1643,10 @@ TimelineVoiceInstallResult InstallTimelineVoiceStart(
              ++effect) {
             preparedOut->effectOwnershipHeld[effect] = true;
         }
-        const bool stopRefused = !deferInheritedStop &&
-            (std::exchange(engine.forceTimelineInheritedStopPreparationRefusalForTest, false) ||
+        const bool stopRefused = !deferInheritedStop && (
+#if defined(HARKEN_TEST_CORE_INJECTION)
+            std::exchange(engine.forceTimelineInheritedStopPreparationRefusalForTest, false) ||
+#endif
              !PrepareInheritedAuthoredStop(engine, playableRoot, startFrame,
                  parentGroup.decision, *preparedOut));
         const auto admission = stopRefused ? VN_BACKPRESSURE :
@@ -1652,8 +1657,10 @@ TimelineVoiceInstallResult InstallTimelineVoiceStart(
             result.status = admission;
             return result;
         }
+#if defined(HARKEN_TEST_CORE_INJECTION)
         if (engine.timelineVoicePreparedHookForTest != nullptr)
             engine.timelineVoicePreparedHookForTest(engine, *preparedOut, engine.timelineVoicePreparedContextForTest);
+#endif
     } else {
         if (!AdmitCommandBatch(engine, commandCount) ||
             !engine.commands.ReserveBatch(commandCount, &engine.timelineBatchReservation)) {
@@ -1788,13 +1795,16 @@ bool CancelPreparedTimelineVoiceStart(
             prepared->arm, engine.preparedVoiceCommandBatchProof)) return false;
     bool ok = CancelPreparedAuthoredStop(engine, prepared->inheritedStop);
     if (prepared->completionProgressBound) {
+#if defined(HARKEN_TEST_CORE_INJECTION)
         const bool forcedFailure =
             engine.forceTimelineVoiceCommitRollbackUnbindFailureForTest;
         if (forcedFailure) {
             engine.forceTimelineVoiceCommitRollbackUnbindFailureForTest =
                 false;
             ok = false;
-        } else if (engine.timelineOccurrences.UnbindCompletionProgress(
+        } else
+#endif
+        if (engine.timelineOccurrences.UnbindCompletionProgress(
                 prepared->progressOccurrence,
                 static_cast<std::uint32_t>(prepared->renderHandle >> 32))) {
             prepared->completionProgressBound = false;
@@ -1823,7 +1833,6 @@ bool CancelPreparedTimelineVoiceStart(
               engine.voices.AbortClaimedVoice(prepared->renderHandle) ||
               !engine.voices.IsAlive(prepared->renderHandle);
         if (disposed) {
-            ResetFreeVoiceSendMirror(engine, static_cast<std::uint32_t>(prepared->renderHandle));
             prepared->voiceOwnershipHeld = false;
         } else {
             ok = false;
@@ -1989,11 +1998,13 @@ bool CommitPreparedTimelineVoiceStart(
         (void)rollback();
         return false;
     }
+#if defined(HARKEN_TEST_CORE_INJECTION)
     if (engine.forceTimelineVoiceCommitRollbackForTest) {
         engine.forceTimelineVoiceCommitRollbackForTest = false;
         (void)rollback();
         return false;
     }
+#endif
     auto inherited = prepared->inheritedStop;
     if (!CommitPreparedAuthoredStop(engine, inherited, sequence)) {
         (void)rollback();
@@ -2079,6 +2090,7 @@ bool RollbackCommittedTimelineVoiceStart(
         return true;
     }
     if (prepared->completionProgressBound) {
+#if defined(HARKEN_TEST_CORE_INJECTION)
         const bool forcedFailure =
             engine.forceTimelineVoiceCommitRollbackUnbindFailureForTest;
         if (forcedFailure) {
@@ -2086,6 +2098,7 @@ bool RollbackCommittedTimelineVoiceStart(
                 false;
             return false;
         }
+#endif
         if (!engine.timelineOccurrences.UnbindCompletionProgress(
                 prepared->progressOccurrence,
                 static_cast<std::uint32_t>(
@@ -2112,7 +2125,6 @@ bool RollbackCommittedTimelineVoiceStart(
         if (!disposed) {
             return false;
         }
-        ResetFreeVoiceSendMirror(engine, static_cast<std::uint32_t>(prepared->renderHandle));
         prepared->voiceOwnershipHeld = false;
     }
     if (prepared->ledgerOwnershipHeld) {

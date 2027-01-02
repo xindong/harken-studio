@@ -56,6 +56,32 @@ bool ReanchorNaturalClipDeadline(
     harken::Engine& engine, harken::EnginePlayableServiceRow& service,
     std::uint64_t oldAnchor, std::uint64_t newAnchor) noexcept;
 
+// A queue's active entry can put every source on child services. Follow its
+// committed participants until detachment transfers the actual arm group.
+static bool ObserveCancellingQueueEntry(harken::Engine& engine,
+    harken::QueueInstanceToken queue, harken::DecisionToken coordinator) noexcept {
+    harken::DecisionCommittedSnapshot entry{};
+    if (!coordinator.Valid() || !engine.decisions.CaptureCommitted(coordinator, &entry)) return true;
+    for (std::uint32_t i = 0; i < entry.participantCount; ++i) {
+        harken::DecisionParticipantRef participant{};
+        if (!engine.decisions.CaptureCommittedParticipant(coordinator, i, &participant) ||
+            participant.kind != harken::DecisionParticipantKind::Subdecision) continue;
+        const harken::DecisionToken decision{participant.slot, participant.generation};
+        harken::DecisionCommittedSnapshot committed{};
+        if (!engine.decisions.HasExclusiveParticipant(decision,
+                {harken::DecisionParticipantKind::QueueInstance,
+                    queue.slot, queue.generation}) ||
+            !engine.decisions.CaptureCommitted(decision, &committed)) continue;
+        harken::EngineDecisionRetirement local{};
+        local.decision = decision;
+        local.group = committed.armGroup;
+        harken::ArmGroupSnapshot snapshot{};
+        if (engine.armGroups.Capture(local.group, &snapshot) &&
+            !ObserveActiveArrivalMembers(engine, local, &snapshot)) return false;
+    }
+    return true;
+}
+
 bool ObserveActiveArrivalsBeforeArmReclaim(harken::Engine& engine) noexcept {
     ObservePlayablePlayback(engine);
     bool complete = true;
@@ -96,29 +122,15 @@ bool ObserveActiveArrivalsBeforeArmReclaim(harken::Engine& engine) noexcept {
     for (std::uint32_t serviceCursor = 0;
          const auto* service = engine.NextOccupiedPlayableService(&serviceCursor);) {
         const auto& row = *service;
-        // A cancelled native page can outlive its Sources. Before detachment,
-        // the current arm's parent owns this group, not the row's future.
-        if (row.queueMode && row.frontierLifetimeEntry.Valid() && row.arm.Valid() &&
-            row.phase == harken::EnginePlayableStartPhase::Cancelling) {
-            harken::TimelineArmObservation arm{};
-            harken::DecisionCommittedSnapshot committed{};
-            harken::ArmGroupMemberSnapshot member{};
-            if (engine.timelineArms.Observe(row.arm, &arm) &&
-                arm.state == harken::ArmState::Tombstoned && arm.parentGroup.Valid() &&
-                engine.decisions.CaptureCommitted(arm.parentGroup.decision, &committed) &&
-                engine.decisions.HasExclusiveParticipant(arm.parentGroup.decision,
-                    {harken::DecisionParticipantKind::QueueInstance,
-                        row.queueInstance.slot, row.queueInstance.generation}) &&
-                engine.armGroups.CaptureMember(committed.armGroup, arm.memberIndex, &member) &&
-                harken::Engine::SameOriginalSingleArm(member.token, row.arm) && !member.tombstoned) {
-                harken::EngineDecisionRetirement local{};
-                local.decision = arm.parentGroup.decision;
-                local.group = committed.armGroup;
-                harken::ArmGroupSnapshot snapshot{};
-                if (!ObserveActiveArrivalMembers(engine, local, &snapshot)) {
-                    engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
-                    complete = false;
-                }
+        if (row.queueMode && row.phase == harken::EnginePlayableStartPhase::Cancelling) {
+            // A signal can already be pending while the initial admission still owns sources.
+            const auto original = row.frontierLifetimeEntry.coordinator;
+            const auto pending = row.frontierEntry.coordinator;
+            if (!ObserveCancellingQueueEntry(engine, row.queueInstance, original) ||
+                (!SameCanonicalDecision(pending, original) &&
+                    !ObserveCancellingQueueEntry(engine, row.queueInstance, pending))) {
+                engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
+                complete = false;
             }
         }
         // A native following owns its group until promotion or retirement.
@@ -277,8 +289,10 @@ bool ReleaseServiceFutureBindings(harken::Engine& engine, harken::DecisionToken 
             const auto arm = group.members[member];
             if (arm.slot >= engine.initialFrontierArmPins.size()) return false;
             auto& owned = engine.initialFrontierArmPins[arm.slot];
-            if (!owned.pin.Valid()) continue;
-            if (!(owned.entry == group.frontier->entry) || owned.arm.generation != arm.generation ||
+            // A retry can outlive a released arm. Slot reuse proves that the
+            // old reader has returned. Never release the next generation's pin.
+            if (!owned.pin.Valid() || owned.arm.generation != arm.generation) continue;
+            if (!(owned.entry == group.frontier->entry) ||
                 owned.arm.renderSlot != arm.renderSlot || owned.arm.renderGeneration != arm.renderGeneration ||
                 !owned.pin.Release(observed)) return false;
             owned.arm = {};
@@ -2087,8 +2101,10 @@ bool RetirePlayableRoot(harken::Engine& engine,
                             : harken::PlayableTerminalKind::NaturalCompletion;
         (void)RetirePlayableInstanceTree(engine, treeRoot, terminalKind);
         retired = !engine.playableInstances.Classify(treeRoot).live;
+#if defined(HARKEN_TEST_CORE_INJECTION)
         if (retired && publicOwner && engine.playableRetirementHookForTest != nullptr)
             engine.playableRetirementHookForTest(row, treeRoot, terminalKind, engine.playableRetirementContextForTest);
+#endif
     }
     if (!retired) {
         return false;
@@ -2268,6 +2284,24 @@ bool MusicSourceExitDue(harken::Engine& engine, const harken::EngineSourceExit& 
             harken::FrontierSliceDependencyStatus::Applied;
 }
 
+// A following transition can outlive the page ring. Once the pinned Decision
+// records consumption it no longer needs that page. Release still checks the
+// original audio reader fence, and the Decision stays pinned until retirement.
+static void ReleaseConsumedQueuePages(harken::Engine& engine, harken::EngineSourceExit& exit,
+    std::uint64_t observed) noexcept {
+    if (exit.reader.Valid() &&
+        engine.decisions.ReadFrontierSliceDependency(exit.control.dependency) ==
+            harken::FrontierSliceDependencyStatus::Applied)
+        (void)exit.reader.Release(observed);
+    if (!exit.sourceAdmissionReader.Valid() || !exit.sourceAdmissionLifetime.Valid()) return;
+    const auto& admission = exit.sourceAdmissionReader.Identity();
+    const auto token = exit.sourceAdmissionLifetime.Token();
+    harken::DecisionCommittedSnapshot arrived{};
+    if (token.slot == admission.decision.slot && token.generation == admission.decision.generation &&
+        engine.decisions.CaptureCommitted(token, &arrived) && arrived.consumedSlices > admission.sliceIndex)
+        (void)exit.sourceAdmissionReader.Release(observed);
+}
+
 void ServiceDueMusicSourceExits(harken::Engine& engine, std::uint64_t observed) noexcept {
     if (!engine.playableServiceWork.Any(harken::RuntimeActivitySet::NextBlock)) return;
     // Stop only the exact outgoing occurrence. Keep descriptors and child
@@ -2276,6 +2310,8 @@ void ServiceDueMusicSourceExits(harken::Engine& engine, std::uint64_t observed) 
     const auto visit = [&](harken::EnginePlayableServiceRow& parent, auto& child) noexcept {
         hasExits = hasExits || !child.sourceExits.empty();
         for (auto& exit : child.sourceExits) {
+            if (exit->queueChain.recorded && exit->queueReceiver.CanRetire())
+                ReleaseConsumedQueuePages(engine, *exit, observed);
             if (!MusicSourceExitDue(engine, *exit, observed)) continue;
             const auto& identity = exit->control.source;
             auto* source = engine.ResolvePlayableService({identity.serviceSlot, identity.serviceGeneration},
@@ -2742,6 +2778,12 @@ void ReclaimSilentStartOccupancy(harken::Engine& engine) noexcept {
             continue;
         }
         if (row.parentService.Valid() || row.partitionRetiring || row.scheduleAggregate != nullptr) continue;
+        // A filed Action can finish its first voice before control observes
+        // the start. Its receipt and any Queue handoff still need settlement.
+        if (row.queueTimingPending ||
+            (row.phase == harken::EnginePlayableStartPhase::Filed &&
+             row.controlLifecycle == harken::PlayableControlLifecycle::Preparing &&
+             row.InvocationValid() && row.Invocation().actionFiring != 0)) continue;
         if (row.queueMode &&
             row.controlLifecycle ==
                 harken::PlayableControlLifecycle::Active &&

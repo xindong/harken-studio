@@ -69,15 +69,19 @@ struct EngineTimelineOccurrence {
     EngineTimelineOccurrencePhase phase =
         EngineTimelineOccurrencePhase::Unprepared;
     std::uint32_t prepareCount = 0;
+#if defined(HARKEN_TEST_CORE_INJECTION)
     bool forceReserveRetryForTest = false;
+#endif
 };
 
+#if defined(HARKEN_TEST_CORE_INJECTION)
 enum class TimelinePhysicalAdmissionFault : std::uint8_t {
     None = 0,
     DirectVirtual = 1,
     Parked = 2,
     PendingSteal = 3,
 };
+#endif
 
 struct EngineTimelineProgramSet {
     VoiceLedger::BackingPreparation ledgerBacking;

@@ -7,27 +7,34 @@
 # resource, which is the shape a shared binary layout would need. Both sides are
 # built and tested -- a gate only one side compiles is a gate that has not been
 # checked.
-add_library(harken_preview STATIC
-    src/PreviewAbi.cpp
-    src/PreviewAbiLayout.cpp
-    src/PreviewProject.cpp
-)
-target_include_directories(harken_preview
-    PUBLIC
-        ${HARKEN_DEVELOPMENT_DIR}/include
-    PRIVATE
-        ${HARKEN_DEVELOPMENT_PRIVATE_INCLUDES}
-        ${HARKEN_RUNTIME_PRIVATE_INCLUDES}
-        ${HARKEN_CORE_DIR}/api/src
-        ${HARKEN_CORE_DIR}/core/include
-        ${HARKEN_CORE_DIR}/media/include
-        ${HARKEN_PACK_FORMAT_INCLUDE_DIR}
-        ${HARKEN_CORE_DIR}/param/include
-)
-target_link_libraries(harken_preview
-    PRIVATE
-        harken_core
-        harken_buildinfo
-)
-target_compile_definitions(harken_preview PUBLIC
-    HARKEN_DEVELOPMENT_PREVIEW=$<BOOL:${HARKEN_DEVELOPMENT_PREVIEW}>)
+function(harken_add_preview target runtime)
+    add_library(${target} STATIC
+        src/PreviewAbi.cpp
+        src/PreviewAbiLayout.cpp
+        src/PreviewProject.cpp
+    )
+    target_include_directories(${target}
+        PUBLIC
+            ${HARKEN_DEVELOPMENT_DIR}/include
+        PRIVATE
+            ${HARKEN_DEVELOPMENT_PRIVATE_INCLUDES}
+            ${HARKEN_RUNTIME_PRIVATE_INCLUDES}
+            ${HARKEN_CORE_DIR}/api/src
+            ${HARKEN_CORE_DIR}/core/include
+            ${HARKEN_CORE_DIR}/media/include
+            ${HARKEN_PACK_FORMAT_INCLUDE_DIR}
+            ${HARKEN_CORE_DIR}/param/include
+    )
+    target_link_libraries(${target}
+        PRIVATE
+            ${runtime}
+            harken_buildinfo
+    )
+    target_compile_definitions(${target} PUBLIC
+        HARKEN_DEVELOPMENT_PREVIEW=$<BOOL:${HARKEN_DEVELOPMENT_PREVIEW}>)
+endfunction()
+
+harken_add_preview(harken_preview harken_core)
+if(HARKEN_BUILD_RUNTIME_UNIT_TESTS)
+    harken_add_preview(harken_preview_test harken_core_test)
+endif()

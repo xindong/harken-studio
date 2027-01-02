@@ -43,6 +43,12 @@ struct EngineMusicLeaf {
 };
 
 enum class EngineMusicPurpose { Entry, Transition, SourceContinuation, Region, Recovery, Clock };
+struct EngineMusicTakeover {
+    music::MusicPlaybackKey previous{};
+    music::Attempt incoming{};
+    std::uint64_t frame{};
+};
+
 struct EngineMusicOperation {
     EngineMusicPurpose purpose = EngineMusicPurpose::Clock;
     std::vector<EngineMusicLeaf*> members;
@@ -51,8 +57,6 @@ struct EngineMusicOperation {
     std::vector<bool> acknowledged;
     music::InstanceId entryClip = 0;
     std::uint64_t anchor = music::forever;
-    // A later attempt of the same transition will take over its source fade.
-    bool yielding = false;
     std::uint64_t releaseAfter = music::forever;
     music::MusicAudioOperation audio;
     music::MusicAudioDesc desc{};
@@ -64,6 +68,9 @@ struct EngineMusicOperation {
     bool published = false;
     bool retired = false;
     bool cancelled = false;
+    bool targetDisarmed = false;
+    bool withdrawnFromCurrentPlan = false;
+    bool claimObserved = false;
 };
 
 struct EngineMusicWrite {
@@ -160,6 +167,19 @@ struct DeferredMusicClock {
     std::int64_t position = 0;
 };
 
+// Keep only identities across service calls. The proposal, source work and
+// decoder reservations stay with their existing owners until receipt.
+struct EngineMusicClaim {
+    enum class Entry { Proposal, Prefix, Source, Independent, Withdrawal, Lookup };
+    music::MusicPlaybackKey key{};
+    music::Attempt attempt{};
+    Entry entry = Entry::Proposal;
+    music::Attempt withdrawing{};
+    music::Withdrawal scope = music::Withdrawal::EntireChange;
+    std::optional<EngineMusicWrite> write;
+    std::vector<music::PitchBoundary> pitch;
+};
+
 struct EngineMusicTree : EngineMusicSource {
     EngineMusicTree() = default;
     explicit EngineMusicTree(const DeferredMusicClock& clock)
@@ -178,6 +198,12 @@ struct EngineMusicTree : EngineMusicSource {
     std::vector<std::unique_ptr<EngineMusicLeaf>> leaves;
     std::vector<std::shared_ptr<EngineMusicTree>> retiring;
     std::vector<std::unique_ptr<EngineMusicOperation>> operations;
+    std::optional<EngineMusicClaim> claim;
+    std::vector<EngineMusicTakeover> takeovers;
+#if HARKEN_ENGINE_DEV && defined(HARKEN_TEST_CORE_INJECTION)
+    void (*afterWithdrawalForTest)(EngineMusicTree&, EngineMusicOperation&) = nullptr;
+    void (*afterReceiptForTest)(EngineMusicTree&, const EngineMusicOperation&, const music::MusicAudioReceipt&) = nullptr;
+#endif
     std::uint64_t base = 0, through = 0, lastObserved = 0;
     // Public positions count from the original downbeat's pickup, even after a seek.
     std::int64_t contentStart = 0;
@@ -220,6 +246,9 @@ struct EngineMusicTree : EngineMusicSource {
     bool audioStopIssued = false;
     bool failed = false;
     bool cancelled = false;
+    // Recomputed on each receipt pass. Even a stopped operation can still
+    // own a real Start waiting for an earlier selection Reset.
+    bool startDeferred = false;
 #if HARKEN_ENGINE_DEV
     std::optional<music::Attempt> failedAttempt;
 #endif

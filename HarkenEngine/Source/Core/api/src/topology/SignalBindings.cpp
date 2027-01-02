@@ -182,9 +182,10 @@ VnResult Engine::PrepareBusWorkState(std::uint32_t busIndex, BusTree::Bus& row) 
         }
         for (std::uint32_t slot = 0; slot < config.fxSlotsPerBus; ++slot) {
             row.fxBypassMix[slot] = row.fxBypassTarget[slot] = BusEffectBypass(busIndex, slot) ? 1.f : 0.f;
-            const auto type = busEffects.Get(busIndex, slot).type;
+            const auto setting = busControl.Effects().Get(busIndex, slot);
+            const auto type = setting.type;
             if (type == kEffectTypeNone) continue;
-            const auto ref = effectBank.AcquirePrepared(type, busEffects.Get(busIndex, slot).identity);
+            const auto ref = effectBank.AcquirePrepared(type, setting.identity);
             if (ref.type == kEffectTypeNone) return fail(VN_NO_EFFECT);
             row.fxSlotEffectRef[slot] = ref;
             void* state = effectBank.StateFor(ref.type, ref.poolIndex);

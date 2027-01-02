@@ -39,7 +39,7 @@
 #include <utility>
 #include <vector>
 
-#if !defined(HARKEN_RT_QUALIFICATION)
+#if defined(HARKEN_TEST_CORE_INJECTION) && !defined(HARKEN_RT_QUALIFICATION)
 namespace harken::detail {
 namespace {
 thread_local void (*parkedReadCutCapturedHook)(Engine&, VariableReadCutRef, void*) = nullptr;
@@ -130,7 +130,7 @@ void DoParkVoice(harken::Engine& engine, VnVoiceHandle render,
 
     const harken::VoiceLedger::Resolved resolved =
         engine.ledger.Classify(publicHandle);
-    if (resolved.kind != harken::VoiceLedger::HandleKind::Live) {
+    if (resolved.kind != harken::VoiceLedger::HandleKind::Live || resolved.renderHandle != render) {
         return;
     }
     if (GuardCompletionMutation(engine, publicHandle) != VN_OK) {
@@ -252,33 +252,7 @@ void DoParkVoice(harken::Engine& engine, VnVoiceHandle render,
         harken::EffectParamTargetStore::Scope::Voice,
         static_cast<std::uint64_t>(render),
         static_cast<std::uint32_t>(render >> 32));
-    // Capture the voice's effect chain (type + committed params + bypass) so the
-    // return reconstructs it. A fresh instance is acquired at return, so only the
-    // configuration travels — never the DSP state.
-    rec.effects.clear();
-    if (slot < engine.effectSlotTypes.size()) {
-        for (std::uint32_t fx = 0; fx < engine.config.fxSlotsPerVoice; ++fx) {
-            // Capture every slot's bypass (persists per slot, independent of an
-            // installed effect); capture params only for populated slots.
-            rec.effectBypass[fx] = engine.effectSlotConfig[slot][fx].bypass;
-            const std::uint32_t type = engine.effectSlotTypes[slot][fx];
-            if (type == harken::kEffectTypeNone) {
-                continue;
-            }
-            harken::CapturedEffect cap;
-            cap.slot = fx;
-            cap.type = type;
-            cap.params = engine.effectSlotConfig[slot][fx].params;
-            cap.identity = engine.effectBank.ObjectIdentity(engine.voiceEffectInstanceRefs[slot][fx]);
-            rec.effects.push_back(cap);
-        }
-    }
-    // Capture the voice's sends (dense target + level) so the return re-issues
-    // them. A parked voice holds no render slot, so its sends contribute nothing
-    // while parked and reappear on return.
-    if (slot < engine.voiceSendConfig.size()) {
-        rec.voiceSends = engine.voiceSendConfig[slot];
-    }
+    engine.voiceMirror.Capture(slot, engine.config.fxSlotsPerVoice, engine.effectBank, rec);
     // Pin the PCM source against unregister while parked; released at return or
     // when the parked voice ends.
     if (!facts.isStream && facts.view.useCount != nullptr) {
@@ -353,6 +327,8 @@ StreamVictimWaitResult TryWaitStreamVictim(
     const VnVoiceHandle publicHandle = engine.ledger.ToPublic(victim);
     const harken::VoiceLedger::Resolved resolved =
         engine.ledger.Classify(publicHandle);
+    if (resolved.kind != harken::VoiceLedger::HandleKind::Live || resolved.renderHandle != victim)
+        return StreamVictimWaitResult::Refused;
     if (!AdmitSingleCommand(engine) ||
         !engine.streams.AcquirePendingRef(facts.streamFileIndex)) {
         return StreamVictimWaitResult::Refused;
@@ -418,23 +394,7 @@ StreamVictimWaitResult TryWaitStreamVictim(
     engine.params.CaptureVoiceState(victim, &rec.apiDirect, &rec.bindings);
     engine.params.CaptureVoiceInstances(victim, &rec.bindingInstances);
     rec.parkedRenderHandle = victim;
-    for (std::uint32_t fx = 0;
-         fx < engine.config.fxSlotsPerVoice; ++fx) {
-        rec.effectBypass[fx] =
-            engine.effectSlotConfig[renderSlot][fx].bypass;
-        const std::uint32_t type =
-            engine.effectSlotTypes[renderSlot][fx];
-        if (type == harken::kEffectTypeNone) {
-            continue;
-        }
-        harken::CapturedEffect cap;
-        cap.slot = fx;
-        cap.type = type;
-        cap.params = engine.effectSlotConfig[renderSlot][fx].params;
-        cap.identity = engine.effectBank.ObjectIdentity(engine.voiceEffectInstanceRefs[renderSlot][fx]);
-        rec.effects.push_back(cap);
-    }
-    rec.voiceSends = engine.voiceSendConfig[renderSlot];
+    engine.voiceMirror.Capture(renderSlot, engine.config.fxSlotsPerVoice, engine.effectBank, rec);
     rec.heldStreamRef = true;
     std::uint64_t requestSequence =
         engine.nextStreamParkRequestSequence++;
@@ -522,9 +482,14 @@ std::uint32_t AvailableUnclaimedRenders(const harken::Engine& engine) noexcept {
 bool HasUnclaimedRender(const harken::Engine& engine) noexcept {
     if (!engine.voices.HasFreeRender()) return false;
     if (!engine.voices.Managed()) return true;
-    const auto promised = engine.voiceManager.ReleasedClaims(
-        [&](auto source) { return engine.voices.IsAlive(source); });
-    return !promised || engine.voices.OccupiedRenderCount() + promised < engine.voices.RenderCapacity();
+    const auto released = [&] {
+        return engine.voiceManager.ReleasedClaims([&](auto source) { return engine.voices.IsAlive(source); });
+    };
+    if (!released()) return true;
+    // Count promises after occupancy. A claimed owner retiring between
+    // the scans must not disappear from both sides of the capacity check.
+    const auto occupied = engine.voices.OccupiedRenderCount();
+    return occupied < engine.voices.RenderCapacity() && released() < engine.voices.RenderCapacity() - occupied;
 }
 
 bool FindUnclaimedSource(harken::Engine& engine, harken::VoiceManager::FreeRender* out) {
@@ -635,8 +600,7 @@ static bool GatherStealCandidates(harken::Engine& engine) {
             // being eligible for PCM cursor-only virtualization.
             candidate.directReplace = direct && directResident;
             candidate.directTransfer = direct && (rawPcm || streamWait) &&
-                std::all_of(engine.effectSlotTypes[slot].begin(), engine.effectSlotTypes[slot].end(),
-                    [](auto type) { return type == harken::kEffectTypeNone; });
+                !engine.voiceMirror.HasEffects(slot);
             candidate.residency = facts.isStream ? Manager::Residency::RenderRequired
                                                  : Manager::Residency::ApproximateParkingAllowed;
             const bool protectedWindow = resident && (!engine.voices.CanYieldRender(render) ||
@@ -732,25 +696,35 @@ bool ReserveTimelineRender(harken::Engine& engine, VnVoiceHandle source,
     if (compete && !GatherStealCandidates(engine)) return false;
     const auto candidates = compete ? engine.voiceManager.Candidates()
                                     : std::span<const Manager::LiveCandidate>{};
-    const auto decision = engine.voiceManager.Decide(request, parking, available, threshold,
-        engine.config.voiceStealPolicy, free, candidates.data(), static_cast<std::uint32_t>(candidates.size()));
-    if (decision.kind == Manager::DecisionKind::Refuse) {
-        // A rule may reject this leaf or a sibling before either needs DSP.
-        // Keep the preparation private until the coordinator knows the winners.
-        return engine.voices.Limits().Enabled() &&
-            engine.voices.GrantPreparedRender(source, {0, false, false, true, compete && parking});
+    // Audio can retire multiple owners from the same publication snapshot.
+    // Each lost claim removes one candidate, leaving a final free/refuse pass.
+    for (std::size_t attempt = 0; attempt <= candidates.size(); ++attempt) {
+        const auto decision = engine.voiceManager.Decide(request, parking, available, threshold,
+            engine.config.voiceStealPolicy, free, candidates.data(), static_cast<std::uint32_t>(candidates.size()));
+        if (decision.kind == Manager::DecisionKind::Refuse) {
+            // A rule may reject this leaf or a sibling before either needs DSP.
+            // Keep the preparation private until the coordinator knows the winners.
+            return engine.voices.Limits().Enabled() &&
+                engine.voices.GrantPreparedRender(source, {0, false, false, true, compete && parking});
+        }
+        const harken::VoiceRenderGrant grant{decision.victimRenderHandle,
+            decision.kind == Manager::DecisionKind::DirectVirtual,
+            decision.kind == Manager::DecisionKind::ReplaceRender};
+        if (!engine.voices.GrantPreparedRender(source, grant)) {
+            if (!grant.incumbent || engine.voices.CanYieldRender(grant.incumbent)) return false;
+            engine.voiceManager.ProtectCandidate(grant.incumbent);
+            free.available = HasUnclaimedRender(engine);
+            continue;
+        }
+        const bool elapsed = facts.AllowsElapsedPark() && !grant.incumbent && available && volumeDb < threshold &&
+            engine.voices.ParkElapsed(source, true);
+        if (elapsed || grant.startVirtual || decision.kind == Manager::DecisionKind::YieldRender)
+            engine.voiceManager.ChargeVirtualBudget();
+        if (grant.incumbent) engine.voiceManager.ProtectCandidate(grant.incumbent);
+        facts.belowThreshold = elapsed || grant.startVirtual;
+        return true;
     }
-    const harken::VoiceRenderGrant grant{decision.victimRenderHandle,
-        decision.kind == Manager::DecisionKind::DirectVirtual,
-        decision.kind == Manager::DecisionKind::ReplaceRender};
-    if (!engine.voices.GrantPreparedRender(source, grant)) return false;
-    const bool elapsed = facts.AllowsElapsedPark() && !grant.incumbent && available && volumeDb < threshold &&
-        engine.voices.ParkElapsed(source, true);
-    if (elapsed || grant.startVirtual || decision.kind == Manager::DecisionKind::YieldRender)
-        engine.voiceManager.ChargeVirtualBudget();
-    if (grant.incumbent) engine.voiceManager.ProtectCandidate(grant.incumbent);
-    facts.belowThreshold = elapsed || grant.startVirtual;
-    return true;
+    return false;
 }
 
 bool DecideRenderAdmission(
@@ -1195,6 +1169,8 @@ bool TryReturnParked(harken::Engine& engine, std::uint32_t ledgerSlot,
     if (bankBlocked != nullptr) {
         *bankBlocked = false;
     }
+    const auto owner = engine.ledger.Classify(publicHandle);
+    if (owner.kind != harken::VoiceLedger::HandleKind::Parked || owner.ledgerSlot != ledgerSlot) return false;
     harken::ParkRecord& rec = engine.parkRecords[ledgerSlot];
     SampleParkedSource(engine, rec);
     if (engine.variables.AdmissionClosed()) {
@@ -1391,14 +1367,6 @@ bool TryReturnParked(harken::Engine& engine, std::uint32_t ledgerSlot,
             engine.effectParamTargets.ClearObject(harken::EffectParamTargetStore::Scope::Voice,
                 render, static_cast<std::uint32_t>(render >> 32));
             CancelPreparedParkReturn(engine, rec);
-            const auto slot = static_cast<std::uint32_t>(render);
-            if (slot < engine.effectSlotTypes.size()) {
-                engine.effectSlotTypes[slot].fill(harken::kEffectTypeNone);
-                engine.voiceEffectInstanceRefs[slot].fill(harken::EffectInstanceRef{});
-            }
-            if (slot < engine.effectSlotConfig.size())
-                engine.effectSlotConfig[slot].fill(harken::Engine::VoiceEffectSlotConfig{});
-            ResetVoiceSendMirror(engine, slot);
             const bool cancelled = engine.voices.CancelPreparedVoice(render);
             assert(cancelled);
             (void)cancelled;
@@ -1418,48 +1386,54 @@ bool TryReturnParked(harken::Engine& engine, std::uint32_t ledgerSlot,
             static_cast<std::uint32_t>(std::min<std::uint64_t>(
                 prebufferFrames64,
                 engine.streams.RingFrames()));
-        r = engine.voices.PlayStream(
-            engine.streams.RingOf(resumeStreamSlot),
-            resumeStreamFacts.channelCount,
-            resumeStreamFacts.sampleRate, prebufferFrames,
-            static_cast<float>(rec.facts.baseVolumeDb),
-            rec.streamParkToken.IsValid()
-                ? rec.resolvedPitchRatio
-                : rec.facts.basePitchRatio,
-            rec.facts.busIndex,
-            rec.spatial.spatialized, rec.spatial.posX,
-            rec.spatial.posY, rec.spatial.posZ,
-            harken::ResolvePanGains(engine.config.mixChannelLayout,
-                                   0.0f),
-            rec.streamResumeFrame,
-            resumeStreamFacts.frameCount,
-            rec.facts.loopStartFrame, rec.facts.loopEndFrame,
-            activeLoopCount, rec.facts.resampleProfile, &newRender,
-            rec.facts.busGeneration,
-            target.slot, target.generation,
-            rec.streamParkToken.IsValid()
-                ? &rec.streamParkToken
-                : nullptr, rec.facts.outputBusVolumeDb, true, 1.0f, {}, true, true,
-            {target.incumbent, false, target.terminal});
+        r = PrepareWithRenderGrant(engine, target, [&](harken::VoiceRenderGrant grant) {
+            return engine.voices.PlayStream(
+                engine.streams.RingOf(resumeStreamSlot),
+                resumeStreamFacts.channelCount,
+                resumeStreamFacts.sampleRate, prebufferFrames,
+                static_cast<float>(rec.facts.baseVolumeDb),
+                rec.streamParkToken.IsValid()
+                    ? rec.resolvedPitchRatio
+                    : rec.facts.basePitchRatio,
+                rec.facts.busIndex,
+                rec.spatial.spatialized, rec.spatial.posX,
+                rec.spatial.posY, rec.spatial.posZ,
+                harken::ResolvePanGains(engine.config.mixChannelLayout,
+                                       0.0f),
+                rec.streamResumeFrame,
+                resumeStreamFacts.frameCount,
+                rec.facts.loopStartFrame, rec.facts.loopEndFrame,
+                activeLoopCount, rec.facts.resampleProfile, &newRender,
+                rec.facts.busGeneration,
+                target.slot, target.generation,
+                rec.streamParkToken.IsValid()
+                    ? &rec.streamParkToken
+                    : nullptr, rec.facts.outputBusVolumeDb, true, 1.0f, {}, true, true,
+                grant);
+        });
     } else {
-        r = engine.voices.Play(
-            rec.facts.view, static_cast<float>(rec.facts.baseVolumeDb),
-            rec.facts.basePitchRatio, rec.facts.busIndex,
-            rec.spatial.spatialized, rec.spatial.posX,
-            rec.spatial.posY, rec.spatial.posZ,
-            harken::ResolvePanGains(engine.config.mixChannelLayout,
-                                   0.0f),
-            rec.facts.loopStartFrame, rec.facts.loopEndFrame,
-            activeLoopCount, rec.facts.resampleProfile, &newRender,
-            rec.facts.busGeneration,
-            target.slot, target.generation, true, rec.facts.outputBusVolumeDb,
-            1.0f, true, true, {}, {target.incumbent, false, target.terminal});
+        r = PrepareWithRenderGrant(engine, target, [&](harken::VoiceRenderGrant grant) {
+            return engine.voices.Play(
+                rec.facts.view, static_cast<float>(rec.facts.baseVolumeDb),
+                rec.facts.basePitchRatio, rec.facts.busIndex,
+                rec.spatial.spatialized, rec.spatial.posX,
+                rec.spatial.posY, rec.spatial.posZ,
+                harken::ResolvePanGains(engine.config.mixChannelLayout,
+                                       0.0f),
+                rec.facts.loopStartFrame, rec.facts.loopEndFrame,
+                activeLoopCount, rec.facts.resampleProfile, &newRender,
+                rec.facts.busGeneration,
+                target.slot, target.generation, true, rec.facts.outputBusVolumeDb,
+                1.0f, true, true, {}, grant);
+        });
     }
     if (r != VN_OK) {
         recyclePreparedEffects();
         engine.voiceManager.ReleaseClaim(publicHandle);
         return false;
     }
+    if (newRender != expectedRender || rec.returnPreparedRenderHandle != newRender ||
+        !rec.returnEffectsPrepared || rec.returnEffectCount != rec.effects.size()) return false;
     if (streamReturn) {
         std::uint64_t streamRingToken = 0;
         const VnResult activated = engine.streams.ActivateSlot(
@@ -1608,18 +1582,6 @@ bool TryReturnParked(harken::Engine& engine, std::uint32_t ledgerSlot,
     if (newSlot < engine.voiceOriginPlayable.size()) {
         engine.voiceOriginPlayable[newSlot] = rec.facts.originPlayable;
     }
-    if (newSlot < engine.effectSlotTypes.size()) {
-        engine.effectSlotTypes[newSlot].fill(harken::kEffectTypeNone);
-        engine.voiceEffectInstanceRefs[newSlot].fill(
-            harken::EffectInstanceRef{});
-    }
-    if (newSlot < engine.effectSlotConfig.size()) {
-        engine.effectSlotConfig[newSlot].fill(
-            harken::Engine::VoiceEffectSlotConfig{});
-    }
-    // Release any prior voice's send mirror on the fresh render slot before the
-    // captured sends repopulate it below.
-    ResetVoiceSendMirror(engine, newSlot);
     // Re-apply per-slot bypass BEFORE installing effects. On the fresh render
     // slot each bypassed slot is still empty, so the bypass command settles its
     // mix directly to the target (no ramp); the effect install that follows
@@ -1637,9 +1599,6 @@ bool TryReturnParked(harken::Engine& engine, std::uint32_t ledgerSlot,
         byp.payload.setVoiceEffectBypass.slot = s;
         byp.payload.setVoiceEffectBypass.bypass = 1u;
         (void)commands.Push(byp);
-        if (newSlot < engine.effectSlotConfig.size()) {
-            engine.effectSlotConfig[newSlot][s].bypass = true;
-        }
     }
     // Then re-stage the captured effect chain using the pre-acquired instances:
     // reset each (clean DSP state — the spec's "fresh start at the virtual
@@ -1667,11 +1626,6 @@ bool TryReturnParked(harken::Engine& engine, std::uint32_t ledgerSlot,
         install.payload.setVoiceEffect.poolIndex = ref.poolIndex;
         install.payload.setVoiceEffect.poolGeneration = ref.generation;
         (void)commands.Push(install);
-        if (newSlot < engine.effectSlotTypes.size()) {
-            engine.effectSlotTypes[newSlot][cap.slot] = cap.type;
-            engine.voiceEffectInstanceRefs[newSlot][cap.slot] = ref;
-            engine.effectSlotConfig[newSlot][cap.slot].params = cap.params;
-        }
         engine.effectParamTargets.CommitPreparedInstalledEffectSeed(
             &rec.returnSeedTokens[i]);
     }
@@ -1698,15 +1652,12 @@ bool TryReturnParked(harken::Engine& engine, std::uint32_t ledgerSlot,
     rec.instanceReservedTargets = 0;
     for (std::uint32_t i = 0; i < rec.returnEffectCount; ++i)
         engine.effectBank.PublishInstalled(rec.returnEffectRefs[i]);
-    rec.returnEffectCount = 0;
-    rec.returnPreparedRenderHandle = 0;
-    rec.returnEffectsPrepared = false;
     const harken::StreamManager::StreamFacts recordedStreamFacts =
         streamReturn ? resumeStreamFacts
                      : harken::StreamManager::StreamFacts{};
     RecordPlayFacts(engine, newRender, rec.facts.originPlayable,
                     rec.facts.leaf,
-                    streamReturn, rec.facts.view, recordedStreamFacts,
+                    streamReturn, !rec.effects.empty(), rec.facts.view, recordedStreamFacts,
                     rec.facts.busIndex,
                     rec.facts.loopStartFrame, rec.facts.loopEndFrame,
                     rec.facts.loopCount,
@@ -1722,6 +1673,11 @@ bool TryReturnParked(harken::Engine& engine, std::uint32_t ledgerSlot,
     variableCut.ReleaseCalendar();
     preparationGuard.armed = false;
     engine.ledger.ReturnPark(ledgerSlot, newRender);
+    engine.voiceMirror.PublishReturn(newRender, rec);
+    harken::UpdateSendHighWater(engine);
+    rec.returnEffectCount = 0;
+    rec.returnPreparedRenderHandle = 0;
+    rec.returnEffectsPrepared = false;
     if (rec.heldStreamRef) {
         engine.streams.ReleasePendingRef(rec.facts.streamFileIndex);
         rec.heldStreamRef = false;
@@ -2216,8 +2172,7 @@ static bool CollectResidentRequests(harken::Engine& engine) {
             if (facts.AllowsElapsedPark() && (!parked || pool.HoldsElapsedSeat(source))) {
                 const bool protectedSource = engine.variables.HasNativePublicationHold(source) ||
                     (!internal && engine.dynamicRoutes.HasVoiceSource(identity)) ||
-                    std::any_of(engine.effectSlotTypes[slot].begin(), engine.effectSlotTypes[slot].end(),
-                        [](auto type) { return type != harken::kEffectTypeNone; });
+                    engine.voiceMirror.HasEffects(slot);
                 if (terminating || manager.IsSlotClaimed(slot)) return;
                 if (pool.HoldsElapsedSeat(source)) {
                     const auto hysteresis = preparing ? 0.f : kParkReturnHysteresisDb;
@@ -2372,9 +2327,10 @@ void RunAudibilityPass(harken::Engine& engine) {
     auto& parkedHandles = engine.audibilityParkedHandles;
     parkedSlots.clear();
     parkedHandles.clear();
-    // Coherent snapshot of the per-slot source cursors (timeline authority).
+    // Only the legacy park pass below consumes this coherent cursor snapshot.
     harken::SourceCursorMirror::Publication mirrorPublication{};
     const bool haveMirror =
+        !engine.config.elapsedVoiceParkEnabled &&
         engine.sourceCursors.CaptureParking(rows.data(), rows.size(), &mirrorPublication);
     const std::uint64_t mirrorBlock = mirrorPublication.blockIndex;
     const std::uint64_t currentBlock = engine.serviceFrameClock / blockFrames;
@@ -2430,7 +2386,7 @@ void RunAudibilityPass(harken::Engine& engine) {
         }
         const std::uint64_t delta =
             engine.serviceFrameClock - rec.lastAdvanceFrame;
-#if !defined(HARKEN_RT_QUALIFICATION)
+#if defined(HARKEN_TEST_CORE_INJECTION) && !defined(HARKEN_RT_QUALIFICATION)
         if (harken::detail::parkedReadCutCapturedHook != nullptr)
             harken::detail::parkedReadCutCapturedHook(
                 engine, variableCut.cut, harken::detail::parkedReadCutCapturedContext);

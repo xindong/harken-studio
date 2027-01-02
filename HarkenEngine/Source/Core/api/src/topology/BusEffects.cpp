@@ -75,7 +75,7 @@ VnResult SetBusEffect(VnBusId busId, uint32_t slot, VnEffectType type,
     const VnResult mutableBus = ResolveMutableBusProperties(*engine, busId, busIndex);
     if (mutableBus != VN_OK) return mutableBus;
     if (engine->buses.PreviewEffectOwned(engine->buses.RefAt(busIndex))) return VN_IN_USE;
-    if (engine->busEffects.Get(busIndex, slot).owner != 0) {
+    if (engine->busControl.Effects().Get(busIndex, slot).owner != 0) {
         return VN_IN_USE;
     }
     const std::uint32_t busGeneration =
@@ -182,7 +182,7 @@ VnResult SetBusEffect(VnBusId busId, uint32_t slot, VnEffectType type,
     if (!publication && !coldPublication.Prepare({&command, 1})) return VN_BACKPRESSURE;
     const harken::BusEffectSettings::Write settingsWrite{busIndex, slot,
         {type, {desc->effectId, engine->CurrentProjectId()}, 0}};
-    if (!engine->busEffects.Prepare({&settingsWrite, 1})) return VN_DEVICE_ERROR;
+    if (!engine->busControl.PrepareEffects({&settingsWrite, 1})) return VN_DEVICE_ERROR;
     const bool seeded = engine->effectParamTargets.SeedInstalledEffect(
         harken::EffectParamTargetStore::Scope::Bus,
         static_cast<std::uint64_t>(busIndex), busGeneration, slot, type,
@@ -192,19 +192,13 @@ VnResult SetBusEffect(VnBusId busId, uint32_t slot, VnEffectType type,
     else coldPublication.Publish();
     effectRollback.transferred = true;
     if (clearDynamicRoutes) engine->dynamicRoutes.CommitClearTarget(busIndex, slot);
-    // Mirror the installed type for parameter-range validation.
-    if (busIndex < engine->busOwnerCookies.size()) {
-        engine->busEffects.Set(busIndex, slot, {type, {desc->effectId, engine->CurrentProjectId()}, 0});
-        engine->SetBusEffectRef(busIndex, slot, ref);
-        engine->effectBank.PublishInstalled(ref);
-    }
+    engine->busControl.PublishEffect({busIndex, busGeneration}, slot,
+        {type, {desc->effectId, engine->CurrentProjectId()}, 0}, ref);
+    engine->effectBank.PublishInstalled(ref);
 #if HARKEN_ENGINE_DEV
     {
         harken::MonitorEffectFacts facts{};
-        facts.bypass01 =
-            (busIndex < engine->busEffectSlotBypass.size())
-                ? engine->BusEffectBypass(busIndex, slot)
-                : 0u;
+        facts.bypass01 = engine->BusEffectBypass(busIndex, slot);
         facts.latencyFrames = 0;
         void* state = engine->effectBank.StateFor(ref.type, ref.poolIndex);
         harken::InsertEffect built = harken::BuildEffect(ref.type, state);
@@ -238,7 +232,7 @@ VnResult ClearBusEffect(VnBusId busId, uint32_t slot) {
     const VnResult mutableBus = ResolveMutableBusProperties(*engine, busId, busIndex);
     if (mutableBus != VN_OK) return mutableBus;
     if (engine->buses.PreviewEffectOwned(engine->buses.RefAt(busIndex))) return VN_IN_USE;
-    if (engine->busEffects.Get(busIndex, slot).owner != 0) {
+    if (engine->busControl.Effects().Get(busIndex, slot).owner != 0) {
         return VN_IN_USE;
     }
     const std::uint32_t busGeneration =
@@ -301,15 +295,9 @@ VnResult ClearBusEffect(VnBusId busId, uint32_t slot) {
     if (publication) publication->Publish();
     else if (!engine->PublishBusSettingCommand(command)) return VN_BACKPRESSURE;
     if (clearDynamicRoutes) engine->dynamicRoutes.CommitClearTarget(busIndex, slot);
-    harken::EffectInstanceRef released{};
-    const auto releasedIdentity = engine->busEffects.Get(busIndex, slot).identity;
-    if (busIndex < engine->busOwnerCookies.size()) {
-        released = engine->BusEffectRefs(busIndex)[slot];
-    }
-    if (busIndex < engine->busOwnerCookies.size()) {
-        engine->busEffects.Set(busIndex, slot, {});
-        engine->SetBusEffectRef(busIndex, slot, harken::EffectInstanceRef{});
-    }
+    const auto releasedIdentity = engine->busControl.Effects().Get(busIndex, slot).identity;
+    const auto released = engine->BusEffectRefs(busIndex)[slot];
+    engine->busControl.PublishEffect({busIndex, busGeneration}, slot, {}, {});
     if (released.generation != 0 && released.type != harken::kEffectTypeNone) {
         const std::uint64_t handle =
             PackedMonitorEffectHandle(busIndex, slot);
@@ -364,15 +352,15 @@ VnResult SetBusEffectParam(VnBusId busId, uint32_t slot, uint32_t paramIndex,
         return SetPreviewBusEffectControl(*engine, busIndex, slot, paramIndex, value, false);
     const VnResult mutableBus = ResolveMutableBusProperties(*engine, busId, busIndex);
     if (mutableBus != VN_OK) return mutableBus;
-    if (engine->busEffects.Get(busIndex, slot).owner != 0) {
+    if (engine->busControl.Effects().Get(busIndex, slot).owner != 0) {
         return VN_IN_USE;
     }
     // The installed type at this slot fixes the parameter's valid range, read
     // from the logic-side mirror (an empty slot has no parameterizable effect).
-    if (busIndex >= engine->busOwnerCookies.size()) {
+    if (busIndex >= engine->busControl.Cookies().size()) {
         return VN_INVALID_ARG;
     }
-    const std::uint32_t type = engine->busEffects.Get(busIndex, slot).type;
+    const std::uint32_t type = engine->busControl.Effects().Get(busIndex, slot).type;
     if (type == harken::kEffectTypeNone) {
         return VN_INVALID_ARG; // no effect installed to parameterize
     }
@@ -444,7 +432,7 @@ VnResult SetBusEffectBypass(VnBusId busId, uint32_t slot,
         return SetPreviewBusEffectControl(*engine, busIndex, slot, bypass01, 0, true);
     const VnResult mutableBus = ResolveMutableBusProperties(*engine, busId, busIndex);
     if (mutableBus != VN_OK) return mutableBus;
-    if (engine->busEffects.Get(busIndex, slot).owner != 0) {
+    if (engine->busControl.Effects().Get(busIndex, slot).owner != 0) {
         return VN_IN_USE;
     }
     // Per-slot bypass is independent of an installed effect: a slot bypassed
@@ -462,11 +450,9 @@ VnResult SetBusEffectBypass(VnBusId busId, uint32_t slot,
         return VN_BACKPRESSURE;
     }
     if (!engine->PublishBusSettingCommand(command)) return VN_BACKPRESSURE;
-    if (busIndex < engine->busEffectSlotBypass.size()) {
-        engine->SetBusEffectBypass(busIndex, slot, static_cast<std::uint8_t>(bypass01));
-    }
+    engine->busControl.SetBypass({busIndex, command.payload.setBusEffectBypass.busGeneration}, slot, bypass01 != 0);
 #if HARKEN_ENGINE_DEV
-    if (busIndex < engine->busOwnerCookies.size()) {
+    if (busIndex < engine->busControl.Cookies().size()) {
         const harken::EffectInstanceRef& ref =
             engine->BusEffectRefs(busIndex)[slot];
         if (ref.generation != 0 && ref.type != harken::kEffectTypeNone) {
@@ -482,7 +468,7 @@ VnResult SetBusEffectBypass(VnBusId busId, uint32_t slot,
             const std::uint64_t handle =
                 PackedMonitorEffectHandle(busIndex, slot);
             harken::ObserveMonitorEffect(handle, ref.generation,
-                                 engine->busEffects.Get(busIndex, slot).identity.effectId,
+                                 engine->busControl.Effects().Get(busIndex, slot).identity.effectId,
                                  VN_ACTION_TERMINAL_NONE, facts);
         }
     }
@@ -511,11 +497,11 @@ VnResult ResetBusEffect(VnBusId busId, uint32_t effectSlot,
     std::uint32_t busIndex = harken::kInvalidBusIndex;
     const VnResult mutableBus = ResolveMutableBusProperties(*engine, busId, busIndex);
     if (mutableBus != VN_OK) return mutableBus;
-    if (engine->busEffects.Get(busIndex, effectSlot).owner != 0) {
+    if (engine->busControl.Effects().Get(busIndex, effectSlot).owner != 0) {
         return VN_IN_USE;
     }
-    if (busIndex >= engine->busOwnerCookies.size() ||
-        engine->busEffects.Get(busIndex, effectSlot).type !=
+    if (busIndex >= engine->busControl.Cookies().size() ||
+        engine->busControl.Effects().Get(busIndex, effectSlot).type !=
             expectedEffectType) {
         return VN_INVALID_ARG;
     }
@@ -623,8 +609,8 @@ VnResult SetBusEffectDynamicRoute(
     }
 
     // Capability and host guard follows identity validation.
-    if (targetBusIndex >= engine->busOwnerCookies.size() ||
-        engine->busEffects.Get(targetBusIndex, effectSlot).type !=
+    if (targetBusIndex >= engine->busControl.Cookies().size() ||
+        engine->busControl.Effects().Get(targetBusIndex, effectSlot).type !=
             VN_EFFECT_COMPRESSOR) {
         return VN_INVALID_ARG;
     }
@@ -793,8 +779,8 @@ VnResult ClearBusEffectDynamicRoute(
     std::uint32_t targetBusIndex = harken::kInvalidBusIndex;
     const VnResult mutableBus = ResolveMutableBusProperties(*engine, targetBusId, targetBusIndex);
     if (mutableBus != VN_OK) return mutableBus;
-    if (targetBusIndex >= engine->busOwnerCookies.size() ||
-        engine->busEffects.Get(targetBusIndex, effectSlot).type !=
+    if (targetBusIndex >= engine->busControl.Cookies().size() ||
+        engine->busControl.Effects().Get(targetBusIndex, effectSlot).type !=
             expectedEffectType) {
         return VN_INVALID_ARG;
     }

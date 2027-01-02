@@ -80,11 +80,12 @@ mechanisms should be used; this review does not authorize new CI workflows,
 selection changes or renaming tests to evade a gate. Required configuration
 changes belong to the repository's CI owner.
 
-The two `MonitorModelOnly` entries are explicit placeholders referenced by the
-model contract inventory; retain their truthful skips until corresponding live
-behavior is mapped. `MemguardScope.AllocationObserverDetectsRealLogicAllocAndRealloc`
-needs its functioning observer configuration; a Release skip proves nothing
-about allocation safety. Neither is converted to a green empty assertion.
+The live Hub tests `MonitorHubSession.PollAcrossTermRetirement` and
+`MonitorHubPlan.CapturePlanLiveSlotRun` run in `harken_monitor_runtime_tests`.
+They exercise development APIs unavailable in the non-DEV runtime.
+`MemguardScope.AllocationObserverDetectsRealLogicAllocAndRealloc` needs its
+functioning observer configuration. A Release skip proves nothing about
+allocation safety.
 
 ## Compilation and remaining cost
 

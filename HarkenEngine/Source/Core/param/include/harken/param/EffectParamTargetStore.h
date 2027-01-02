@@ -140,6 +140,7 @@ public:
                            std::uint32_t slot, std::uint32_t paramIndex,
                            std::uint32_t effectType, double contribution,
                            float* outResolved);
+#if defined(HARKEN_TEST_CORE_INJECTION)
     void SetSeedFailureForTests(bool enabled) {
         m_failSeedForTests = enabled;
     }
@@ -147,6 +148,7 @@ public:
         std::int32_t successfulPreparations) {
         m_prepareSeedFailureAfterForTests = successfulPreparations;
     }
+#endif
     std::uint32_t ReservedRecordCountForTests() const {
         std::uint32_t count = 0;
         for (const Record& record : m_records) {
@@ -457,8 +459,10 @@ private:
     std::uint32_t m_projectionDirtyCount = 0;
     std::uint64_t m_nextRevision = 1;
     std::uint32_t m_dirtyCount = 0;
+#if defined(HARKEN_TEST_CORE_INJECTION)
     bool m_failSeedForTests = false;
     std::int32_t m_prepareSeedFailureAfterForTests = -1;
+#endif
 };
 
 } // namespace harken

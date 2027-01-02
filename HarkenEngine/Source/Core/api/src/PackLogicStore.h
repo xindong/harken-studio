@@ -346,13 +346,8 @@ static_assert(
     std::is_nothrow_move_assignable_v<
         PackLogicStore::PreparedClaimToken>);
 
-// --- test-only fault injection -----------------------------------------
-// Always-compiled internal seam (an integer compare per staging step;
-// never part of the C ABI). A nonzero step forces the v2 loader's
-// staging to fail AT that step, proving the whole-load contract: the
-// refusal surfaces as the step's own result code with zero mutations,
-// and for a replace the old revision survives intact. Cleared manually
-// by the test; production code never sets it.
+#if defined(HARKEN_TEST_CORE_INJECTION)
+// Fail a staging step before mutations so tests can check rollback.
 enum class PackStagingFault : std::uint32_t {
     None = 0,
     AfterParse = 1,       // fail right after image parse/validation
@@ -376,6 +371,7 @@ enum class PackStagingFault : std::uint32_t {
 
 void SetPackStagingFaultForTests(PackStagingFault fault);
 PackStagingFault PackStagingFaultForTests();
+#endif
 
 // --- v2 loader entry points (defined in HarkenApi.cpp beside the shared
 // staging kernel they reuse: topology sort, plan publish, command
@@ -386,13 +382,14 @@ struct Engine;
 bool PeekPackHeader(const char* utf8Path, std::uint32_t* outVersion,
                     std::uint32_t* outHeaderBytes);
 
-// The section-19.4 staged, all-or-nothing v2 load: parse -> closure ->
+// Read a compatibility file and dispatch to immediate media registration
+// or the section-19.4 staged, all-or-nothing v2 load: parse -> closure ->
 // id conflicts -> every capacity (pools, variable table, topology-plan
 // slot, command-queue admission) -> apply. Every failure mode is
 // exhausted before the first mutation; the apply path cannot refuse for
 // business reasons. Logic thread only.
-VnResult LoadPackV2(Engine& engine, const char* utf8Path,
-                    VnPackHandle* outHandle);
+VnResult LoadPackFile(Engine& engine, const char* utf8Path,
+                      VnPackHandle* outHandle);
 
 // The v2 unload: refused on resident packs (dedicated readable
 // refusal) and on providers with loaded consumers (VN_IN_USE, consumer

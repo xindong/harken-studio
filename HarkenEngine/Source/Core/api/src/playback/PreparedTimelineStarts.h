@@ -255,7 +255,8 @@ public:
         return true;
     }
 
-    bool ReserveCommands() noexcept {
+    bool ReserveCommands(bool* backpressure = nullptr) noexcept {
+        if (backpressure != nullptr) *backpressure = false;
         if (!ownsScratch_) return false;
         if (commandsReserved_) return true;
         commandCount_ = extraCommandCount_;
@@ -268,7 +269,10 @@ public:
         if (commandCount_ == 0) return true;
         commandsReserved_ = AdmitCommandBatch(engine_, commandCount_) &&
             engine_.commands.ReserveBatch(commandCount_, &commands_);
-        if (!commandsReserved_) return false;
+        if (!commandsReserved_) {
+            if (backpressure != nullptr) *backpressure = AtomicBatchFitsCapacities(engine_, commandCount_);
+            return false;
+        }
         std::copy_n(extraCommands_.begin(), extraCommandCount_, engine_.playLedBatchScratch.begin());
         std::uint32_t offset = extraCommandCount_;
         for (const auto& start : starts_) {
@@ -298,6 +302,7 @@ public:
 
     bool PermanentFailure() const noexcept { return permanentFailure_; }
     VnRuntimeFaultCategory FailureCategory() const noexcept { return failureCategory_; }
+    bool Published() const noexcept { return committed_; }
     void PublishQueueOnInstallation() noexcept { automaticQueuePublication_ = true; }
 
     void AttachPreparedTree(harken::EngineActionPlayScratch& scratch, bool& published) noexcept {
@@ -439,7 +444,7 @@ public:
         ownsScratch_ = false;
     }
 
-    void Cancel(bool retainStartFailure = false, bool retainQueuePrograms = false) noexcept {
+    void Cancel(bool retainStartFailure = false) noexcept {
         if (!ownsScratch_ || committed_) return;
         for (const auto& start : starts_)
             if (start.arm.Valid()) engine_.originalSourceSubmissions.CancelUnpublishedContinuationPublication(start.arm);
@@ -523,7 +528,6 @@ public:
         }
         controlCount_ = 0;
         committedControlCount_ = 0;
-        if (retainQueuePrograms) return;
         // The stable Engine holder owns the factory baseline and reservation.
         // Unpublished cleanup rejects external loans before consuming those originals.
         assert(queueBank_ == nullptr || !engine_.OriginalQueueBankHasExternalOwners(*queueBank_));

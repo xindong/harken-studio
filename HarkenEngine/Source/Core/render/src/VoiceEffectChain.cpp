@@ -1,6 +1,7 @@
 #include "harken/core/LogicAllocCheckpoint.h"
 #include "harken/render/VoicePool.h"
 #include "harken/render/BuiltinEffects.h"
+#include "harken/render/PreviewEffectTargets.h"
 #include <algorithm>
 #include <limits>
 #include <new>
@@ -52,36 +53,11 @@ VnResult VoicePool::PrepareEffectChainUpdate(VnVoiceHandle handle,
             return VN_STALE_HANDLE;
         }
         for (std::uint32_t i = 0; i < m_fxSlotsPerVoice; ++i) {
-            const auto& target = targets[i];
-            const auto& prior = currentRefs[i];
-            const bool same = prior.type == target.effectType &&
-                (target.effectType == kEffectTypeNone ||
-                 m_effectBank.ObjectIdentity(prior).effectId == target.effectId);
-            if (!same) update->changedMask |= 1u << i;
-            if (target.effectType == kEffectTypeNone) {
-                update->targetRefs[i] = {};
-                continue;
-            }
-            if (!PrepareLimiterParam(kLimiterParamCeilingDb, target.ceilingDb,
-                    m_sampleRate, &update->preparedParams[i][0]) ||
-                !PrepareLimiterParam(kLimiterParamReleaseMs, target.releaseMs,
-                    m_sampleRate, &update->preparedParams[i][1])) {
+            const auto result = PreparePreviewLimiterTarget(m_effectBank, *update, i, m_sampleRate, projectId);
+            if (result != VN_OK) {
                 CancelEffectChainUpdate(*update);
-                return VN_INVALID_ARG;
+                return result;
             }
-            if (same) continue;
-            const auto ref = m_effectBank.Acquire(VN_EFFECT_LIMITER, {target.effectId, projectId});
-            if (ref.type == kEffectTypeNone) {
-                CancelEffectChainUpdate(*update);
-                return VN_NO_EFFECT;
-            }
-            update->targetRefs[i] = ref;
-            update->ownedTargets |= 1u << i;
-            auto* state = m_effectBank.LiveStateFor(ref);
-            auto effect = BuildEffect(ref.type, state);
-            effect.reset(state);
-            LimiterApplyPreparedParam(state, kLimiterParamCeilingDb, update->preparedParams[i][0]);
-            LimiterApplyPreparedParam(state, kLimiterParamReleaseMs, update->preparedParams[i][1]);
         }
         if (update->changedMask != 0 || bypassMask != 0) {
             const auto samples = static_cast<std::size_t>(update->channels) * m_blockFrames;
@@ -113,9 +89,8 @@ void VoicePool::QueueEffectChainUpdate(EffectChainUpdate& update) noexcept {
 void VoicePool::CancelEffectChainUpdate(EffectChainUpdate& update) noexcept {
     if (update.phase.load(std::memory_order_relaxed) == EffectChainUpdate::Phase::Queued)
         m_pendingEffectChains.fetch_sub(1, std::memory_order_relaxed);
-    for (std::uint32_t i = 0; i < kMaxFxSlotsPerVoice; ++i)
-        if ((update.ownedTargets & (1u << i)) != 0) m_effectBank.Recycle(update.targetRefs[i]);
-    update.ownedTargets = update.ownedOld = 0;
+    CancelUnpublishedPreviewTargets(m_effectBank, update);
+    update.ownedOld = 0;
     std::vector<float>().swap(update.scratch);
     update.dry = update.alternate = {};
     update.phase.store(EffectChainUpdate::Phase::Free, std::memory_order_release);

@@ -44,8 +44,8 @@ using PcmSampleBuffer = std::unique_ptr<void, PcmSampleDeleter>;
 
 } // namespace detail
 
+#if defined(HARKEN_TEST_CORE_INJECTION)
 // Deterministic allocation failures for internal registration tests.
-// Production leaves the fault at None.
 enum class PcmRegisterFault : std::uint32_t {
     None = 0,
     SampleBacking = 1,
@@ -54,6 +54,7 @@ enum class PcmRegisterFault : std::uint32_t {
 
 void SetPcmRegisterFaultForTests(PcmRegisterFault fault);
 PcmRegisterFault PcmRegisterFaultForTests();
+#endif
 
 // Semantic facts of a registered sound, independent of which storage
 // representations (resident planes, Pack range) back it.
@@ -68,10 +69,12 @@ struct PcmMediaFacts {
 
 class VorbisCodec;
 class VorbisResident;
+struct VorbisPackPreparation;
 
 class PCMRegistry {
 private:
     VorbisCodec* codec_ = nullptr;
+    VorbisPackPreparation* preparation_ = nullptr;
     struct Entry {
         PCMView view;                     // useCount wired to `uses` below;
                                           // invalid when only a range backs it
@@ -94,7 +97,8 @@ private:
 public:
     PCMRegistry() = default;
     VorbisCodec* RuntimeMediaCodec() const noexcept { return codec_; }
-    explicit PCMRegistry(VorbisCodec& codec) noexcept : codec_(&codec) {}
+    explicit PCMRegistry(VorbisCodec& codec, VorbisPackPreparation* preparation = nullptr)
+        : codec_(&codec), preparation_(preparation) {}
     class PackReference {
     public:
         bool Valid() const noexcept { return entry_ != nullptr; }

@@ -11,6 +11,7 @@
 #include "../PackVariablePublication.h"
 #include "../PlayableRuntime.h"
 #include "../ResidentPackDirectory.h"
+#include "../schedule/TimelineWorker.h"
 #include "../TopologySlotPlan.h"
 #include "../TraceRuntimeMediaSource.h"
 #include "../action/StopControl.h"
@@ -19,6 +20,7 @@
 #include "../control/DiagnosticsSupport.h"
 #include "../playback/VoiceInstallPlan.h"
 #include "../topology/BusEffectConflict.h"
+#include "../topology/BusAudibility.h"
 #include "../topology/TopologyPlan.h"
 #include "PackAdmission.h"
 #include "PackStaging.h"
@@ -53,6 +55,7 @@
 #include <map>
 #include <memory>
 #include <new>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <tuple>
@@ -62,11 +65,26 @@
 using namespace harken_api;
 
 namespace harken {
+const PackComposition::PublishedOwner* FindPublishedOwner(
+    const PackComposition::PublishedView* published, VnPackHandle handle) noexcept {
+    if (published == nullptr) {
+        return nullptr;
+    }
+    for (const auto& owner : published->owners) {
+        if (owner.handle == handle) {
+            return &owner;
+        }
+    }
+    return nullptr;
+}
+
 namespace {
 
+#if defined(HARKEN_TEST_CORE_INJECTION)
 bool PackFault(PackStagingFault fault) {
     return PackFaultHit(fault);
 }
+#endif
 
 bool CatalogLocatorLegal(const char* locator) {
     if (locator == nullptr || locator[0] == '\0' || locator[0] == '/' ||
@@ -151,20 +169,35 @@ VnResult ResolveUnderContainmentRoot(const char* rootUtf8, const char* locator,
 constexpr std::uint32_t kPackLoadFlagByteSource = 0x80000000u;
 
 struct PackByteSourceCall {
-    PackByteSourceCall() noexcept;
-    ~PackByteSourceCall();
-    PackByteSourceCall(const PackByteSourceCall&) = delete;
-    PackByteSourceCall& operator=(const PackByteSourceCall&) = delete;
-    void Arm(StreamManager& streams) noexcept;
+    using Source = std::shared_ptr<detail::CallbackByteSource>;
+    std::vector<std::pair<const VnByteSourceDescV1*, Source>> sources;
 
-    PackByteSourceCall* previous;
-    std::vector<std::pair<const VnByteSourceDescV1*,
-                          std::shared_ptr<detail::CallbackByteSource>>> sources;
+    Source Find(const void* key) const noexcept {
+        for (const auto& entry : sources)
+            if (entry.first == key) return entry.second;
+        return {};
+    }
+
+    void Prepare(const VnCanonicalPackSetMemberV1& member) {
+        if (!(member.flags & VN_CANONICAL_PACK_SET_MEMBER_BYTE_SOURCE) || Find(member.providerUserData)) return;
+        const auto* key = static_cast<const VnByteSourceDescV1*>(member.providerUserData);
+        detail::LogicAllocCheckpoint(detail::LogicAllocSite::PackStorage);
+        auto source = std::make_shared<detail::CallbackByteSource>(*key);
+        detail::CheckedGrow(sources, sources.size() + 1, detail::LogicAllocSite::PackStorage);
+        sources.emplace_back(key, std::move(source));
+    }
+
+    bool Adopt(StreamManager& streams) const {
+        if (sources.empty()) return true;
+        std::vector<std::shared_ptr<const StreamByteSource>> batch;
+        batch.reserve(sources.size());
+        for (const auto& entry : sources) batch.push_back(entry.second);
+        if (!streams.AdoptNewByteSources(batch)) return false;
+        // Both lists pin every wrapper until the entire batch is armed.
+        for (const auto& entry : sources) entry.second->armed.store(true, std::memory_order_release);
+        return true;
+    }
 };
-
-PackByteSourceCall* g_packByteSourceCall = nullptr;
-
-std::shared_ptr<const StreamByteSource> ResolvePackByteSource(const VnPackLoadDesc& desc);
 
 VnResult ResolveRootUtf8Path(const VnPackLoadDesc& desc, std::string* outResolved) {
     if (outResolved == nullptr || desc.utf8ContainmentRoot == nullptr ||
@@ -239,46 +272,11 @@ VnResult ResolveCanonicalFilePath(const VnPackLoadDesc& desc, std::string* resol
 }
 
 } // namespace
-namespace {
-
-PackByteSourceCall::PackByteSourceCall() noexcept : previous(g_packByteSourceCall) {
-    g_packByteSourceCall = this;
-}
-
-PackByteSourceCall::~PackByteSourceCall() {
-    g_packByteSourceCall = previous;
-}
-
-void PackByteSourceCall::Arm(StreamManager& streams) noexcept {
-    for (const auto& entry : sources) {
-        // Exactly-once Release outranks where it runs: if the manager cannot
-        // grow its list, the source is still armed and released by its last
-        // owner.
-        (void)streams.AdoptByteSource(entry.second);
-        entry.second->armed.store(true, std::memory_order_release);
-    }
-}
-
-std::shared_ptr<const StreamByteSource> ResolvePackByteSource(const VnPackLoadDesc& desc) {
-    if ((desc.flags & kPackLoadFlagByteSource) == 0 || g_packByteSourceCall == nullptr ||
-        desc.providerUserData == nullptr) {
-        return nullptr;
-    }
-    const auto* key = static_cast<const VnByteSourceDescV1*>(desc.providerUserData);
-    for (const auto& entry : g_packByteSourceCall->sources) {
-        if (entry.first == key) return entry.second;
-    }
-    auto source = std::make_shared<detail::CallbackByteSource>(*key);
-    g_packByteSourceCall->sources.emplace_back(key, source);
-    return source;
-}
-
-} // namespace
 
 VnResult AcquireCanonicalBytes(const VnPackLoadDesc& desc,
                                PackTable::AlignedBuffer* owned,
                                VnPackByteSpan* span, bool* releaseSpan,
-                               std::uint64_t maxBytes) {
+                               std::uint64_t maxBytes, const StreamByteSource* source) {
     *releaseSpan = false;
     span->structSize = sizeof(VnPackByteSpan);
     span->reserved0 = 0;
@@ -286,7 +284,6 @@ VnResult AcquireCanonicalBytes(const VnPackLoadDesc& desc,
     span->byteCount = 0;
 
     if ((desc.flags & kPackLoadFlagByteSource) != 0) {
-        const auto source = ResolvePackByteSource(desc);
         if (source == nullptr) return VN_INVALID_ARG;
         const std::uint64_t byteCount = source->ByteCount();
         if (byteCount == 0 || byteCount > SIZE_MAX) return VN_PACK_PROVIDER_FAILED;
@@ -346,7 +343,7 @@ void ReleaseCanonicalBytes(const VnPackLoadDesc& desc, VnPackByteSpan span,
 }
 namespace {
 
-bool RequiredCycle(const PackComposition& composition,
+bool RequiredCycle(const PackComposition::PublishedView* published,
                    const std::vector<PackDependencyEdge>& incoming,
                    std::uint64_t selfId) {
     if (selfId == 0) {
@@ -358,7 +355,7 @@ bool RequiredCycle(const PackComposition& composition,
             edges.emplace_back(selfId, edge.prerequisitePackStableId);
         }
     }
-    if (const auto* published = composition.Published()) {
+    if (published) {
         for (const auto& owner : published->owners) {
             if (owner.readiness != PackOwnerReadiness::Active ||
                 owner.packStableId == selfId) {
@@ -470,10 +467,12 @@ VnResult PrepareCanonicalOwners(
     try {
         if (!budget) budget = detail::MakePackDecodeBudget(engine.config.maxPackDecodeStagingBytes);
         prepare = [&]() -> VnResult {
+#if defined(HARKEN_TEST_CORE_INJECTION)
         if (PackFault(PackStagingFault::CompositeReserve) ||
             PackFault(PackStagingFault::CompositionPublish)) {
             return VN_PACK_RESIDENT_CAPACITY;
         }
+#endif
         std::uint64_t definitionBytes = 0;
         for (const auto& owner : owners) {
             if (!CheckedAddU64(definitionBytes, owner.definitionBytes, &definitionBytes)) {
@@ -556,9 +555,11 @@ VnResult PrepareCanonicalOwners(
         if (variables != VN_OK) {
             return variables;
         }
+#if defined(HARKEN_TEST_CORE_INJECTION)
         if (PackFault(PackStagingFault::AfterAllPreparedBeforeCommit)) {
             return VN_PACK_RESIDENT_CAPACITY;
         }
+#endif
         return VN_OK;
         }();
     } catch (const detail::PackDecodeCapacity&) {
@@ -1175,19 +1176,6 @@ VnResult ScreenCanonicalBindingScope(const PackCanonicalImage& image, std::uint3
 
 bool CanonicalBindingEntersTable(std::uint32_t packKind, std::uint32_t scopeKind) {
     return packKind == HK_PACK_KIND_INIT && CanonicalBusTableScope(scopeKind);
-}
-
-const PackComposition::PublishedOwner* FindPublishedOwner(
-    const PackComposition::PublishedView* published, VnPackHandle handle) {
-    if (published == nullptr) {
-        return nullptr;
-    }
-    for (const auto& owner : published->owners) {
-        if (owner.handle == handle) {
-            return &owner;
-        }
-    }
-    return nullptr;
 }
 
 PackBindingManifestV1 MakeBindingManifest(const PackCanonicalImage& image) {
@@ -1832,6 +1820,7 @@ struct PreparedCanonicalPackSetV1 {
     };
     std::vector<CandidateVariableInput> candidateVariableInputs;
     bool volumeOnly = false;
+    std::uint32_t soloCount = 0;
     std::uint32_t planIndex = kInvalidTopologyPlanIndex;
     CommandQueue::BatchReservation reservation{};
     CommandQueue::PreparedBatchProof proof;
@@ -1966,13 +1955,13 @@ VnResult ValidateCanonicalV2InitBusEntries(const PackCanonicalImage& init) {
 
 // Prepare all rows of a mixed memory-backed member together. Pack publication
 // consumes either raw PCM bytes or a complete array of unpublished owners.
-VnResult PrepareMemoryMember(Engine& engine, PackCanonicalImage& image,
+VnResult PrepareMemoryMember(PCMRegistry& registry, std::uint64_t resourceLimit, PackCanonicalImage& image,
     std::span<const std::uint8_t> bytes, std::vector<PCMRegistry::PreparedPackSamples>& samples,
     detail::PackDecodeCharge& staging, ExternalMediaRoot* mediaRoot,
     std::shared_ptr<const std::uint8_t[]> snapshot = {}, PackRuntimeMediaReadObserver* observer = nullptr) {
     if (!image.soundMediaReferences.empty())
-        return PreparePackRuntimeMediaSpan(image, bytes, engine.registry, mediaRoot, samples, staging,
-            engine.config.maxPackResourceBytes ? engine.config.maxPackResourceBytes : UINT64_MAX, std::move(snapshot), observer);
+        return PreparePackRuntimeMediaSpan(image, bytes, registry, mediaRoot, samples, staging,
+            resourceLimit ? resourceLimit : UINT64_MAX, std::move(snapshot), observer);
     if (std::none_of(image.media.begin(), image.media.end(), [](const auto& row) {
             return row.sampleFormat == HK_PACK_SAMPLE_FORMAT_VORBIS_RESIDENT;
         })) return VN_OK;
@@ -1984,7 +1973,7 @@ VnResult PrepareMemoryMember(Engine& engine, PackCanonicalImage& image,
         if (row.sampleFormat == HK_PACK_SAMPLE_FORMAT_VORBIS_RESIDENT) {
             const auto available = staging.Budget()->limit - staging.Budget()->live;
             if (row.blobBytes > available) return VN_PACK_RESIDENT_CAPACITY;
-            result = engine.registry.PrepareResidentVorbis(row.soundId,
+            result = registry.PrepareResidentVorbis(row.soundId,
                 {blob, blob + row.blobBytes}, static_cast<std::size_t>(available), &samples[i], &row.blobChecksum);
             if (result == VN_OK) {
                 const auto view = samples[i].View();
@@ -2003,7 +1992,7 @@ VnResult PrepareMemoryMember(Engine& engine, PackCanonicalImage& image,
             desc.structSize = sizeof(desc); desc.sampleRate = row.sampleRate; desc.channels = row.channelCount;
             desc.frames = row.frameCount; desc.layout = VN_PCM_LAYOUT_PLANAR; desc.policy = VN_PCM_POLICY_COPY;
             desc.samplesPlanar = planes.data();
-            result = engine.registry.PreparePackSamples(row.soundId, &desc, &samples[i],
+            result = registry.PreparePackSamples(row.soundId, &desc, &samples[i],
                 CanonicalPcmLoop(row), &staging);
         }
         if (result != VN_OK) return result;
@@ -2069,7 +2058,13 @@ struct TraceExternalRuntimeMedia final : PackRuntimeMediaReadObserver {
     }
 };
 
-VnResult AcquireCanonicalSetMember(Engine& engine, const VnPackLoadDesc& load,
+struct CanonicalMemberInputs {
+    PCMRegistry& registry;
+    std::uint64_t resourceLimit;
+    const PackByteSourceCall& sources;
+};
+
+VnResult AcquireCanonicalSetMember(const CanonicalMemberInputs& inputs, const VnPackLoadDesc& load,
     const detail::PackDecodeBudget& budget, ExternalMediaRoot* mediaRoot,
     AcquiredCanonicalSetMember* out, std::uint64_t* traceResource = nullptr,
     std::span<const AcquiredCanonicalSetMember> previous = {},
@@ -2080,9 +2075,10 @@ VnResult AcquireCanonicalSetMember(Engine& engine, const VnPackLoadDesc& load,
     VnResult parsed = VN_OK;
     CanonicalByteSpanGuard guard{load};
     const std::uint8_t* preparedBytes = nullptr;
+    const auto byteSource = (load.flags & kPackLoadFlagByteSource) != 0
+        ? inputs.sources.Find(load.providerUserData) : nullptr;
     if ((load.flags & VN_PACK_LOAD_FLAG_PROVIDER) == 0) {
         std::string path;
-        const auto byteSource = ResolvePackByteSource(load);
         if (byteSource == nullptr) {
             const auto rooted = ResolveCanonicalFilePath(load, &path);
             if (rooted != VN_OK) return rooted;
@@ -2100,10 +2096,10 @@ VnResult AcquireCanonicalSetMember(Engine& engine, const VnPackLoadDesc& load,
         bool retry = false;
         if (external) external->packResource = 0;
         parsed = byteSource != nullptr
-            ? ReadPackCanonicalSource(byteSource, engine.registry, &out->image, &out->samples,
+            ? ReadPackCanonicalSource(byteSource, inputs.registry, &out->image, &out->samples,
                   &out->byteCount, &out->hash, budget->limit - budget->live,
                   candidates, &retry, budget, &out->sampleStaging, false, mediaRoot, external)
-            : ReadPackCanonicalFile(path.c_str(), engine.registry, &out->image, &out->samples,
+            : ReadPackCanonicalFile(path.c_str(), inputs.registry, &out->image, &out->samples,
                   &out->byteCount, &out->hash, budget->limit - budget->live,
                   candidates, &retry, nullptr, budget, &out->sampleStaging, false, mediaRoot, external);
         if (external && traceResource) {
@@ -2120,14 +2116,14 @@ VnResult AcquireCanonicalSetMember(Engine& engine, const VnPackLoadDesc& load,
     }
     if (!out->boundedFile) {
         const auto acquired = AcquireCanonicalBytes(load, &out->bytes, &guard.span, &guard.release,
-            budget->limit - budget->live);
+            budget->limit - budget->live, byteSource.get());
         if (acquired != VN_OK) { return acquired; }
         if (guard.span.structSize != sizeof(VnPackByteSpan) || guard.span.reserved0 != 0) {
             return VN_PACK_PROVIDER_FAILED;
         }
         out->encodedStaging.Add(guard.span.byteCount);
         out->byteCount = guard.span.byteCount;
-        const bool recording = traceResource != nullptr && engine.trace != nullptr;
+        const bool recording = traceResource != nullptr && external != nullptr;
         const bool haveImage = !recording &&
             TakeResidentDirectoryImage(load, guard.span, budget, out->image, out->hash);
         // Directory bytes stay immutable until this visit ends. Vorbis preparation
@@ -2143,7 +2139,7 @@ VnResult AcquireCanonicalSetMember(Engine& engine, const VnPackLoadDesc& load,
             preparedBytes = out->bytes.get();
         }
         if (recording) {
-            *traceResource = harken::tracing::RecordPackBytes(engine.trace.get(), out->bytes.get(), out->byteCount);
+            *traceResource = harken::tracing::RecordPackBytes(external->recorder, out->bytes.get(), out->byteCount);
             parsed = ParsePackForResidentPreparation(out->bytes.get(), out->byteCount, &out->image, &out->hash, budget);
         } else if (!haveImage) {
             parsed = ParsePackForResidentPreparation(out->bytes.get(), out->byteCount,
@@ -2160,7 +2156,7 @@ VnResult AcquireCanonicalSetMember(Engine& engine, const VnPackLoadDesc& load,
             snapshot = std::move(out->bytes);
             if (*traceResource) *traceResource |= kTracePackRandomAccess;
         }
-        const auto prepared = PrepareMemoryMember(engine, out->image, {preparedBytes, static_cast<std::size_t>(out->byteCount)},
+        const auto prepared = PrepareMemoryMember(inputs.registry, inputs.resourceLimit, out->image, {preparedBytes, static_cast<std::size_t>(out->byteCount)},
             out->samples, out->sampleStaging, mediaRoot, std::move(snapshot), external);
         if (prepared != VN_OK) return prepared;
         if (!out->samples.empty()) {
@@ -2170,9 +2166,11 @@ VnResult AcquireCanonicalSetMember(Engine& engine, const VnPackLoadDesc& load,
         }
     }
     if (out->image.requirement.storageModelVersion != 2) { return VN_PACK_INCOMPATIBLE; }
+#if defined(HARKEN_TEST_CORE_INJECTION)
     if (PackFault(PackStagingFault::AfterParse) || PackFault(PackStagingFault::PartitionDecode)) {
         return VN_BAD_PACK;
     }
+#endif
     if (out->image.packStableId != load.packStableId) { return VN_UNKNOWN_ID; }
     return VN_OK;
 }
@@ -2405,9 +2403,9 @@ VnResult PreparePackGraphV1(Engine& engine, const PackCanonicalImage* image,
         if (!engine.buses.AliveAt(slot)) {
             continue;
         }
-        const bool own = slot != 0 && engine.busOwnerCookies[slot] == initHandle;
-        if (own && engine.busTopologyOwnerIds[slot] != 0 &&
-            engine.busTopologyOwnerIds[slot] != kCanonicalPackSetMasterOwnerId) {
+        const bool own = slot != 0 && engine.busControl.Cookies()[slot] == initHandle;
+        if (own && engine.busControl.OwnerIds()[slot] != 0 &&
+            engine.busControl.OwnerIds()[slot] != kCanonicalPackSetMasterOwnerId) {
             return VN_IN_USE;
         }
         if (own) {
@@ -2532,21 +2530,8 @@ VnResult PreparePackGraphV1(Engine& engine, const PackCanonicalImage* image,
     }
     out.slotPlan.sends.Swap(remappedSends);
     const auto capacity = engine.BusCapacity();
-    const auto oldCount = engine.buses.BusCount();
-    out.slotPlan.preservesForeign = true;
-    out.slotPlan.ownerId = 0;
-    out.slotPlan.sourceGraphRevision = engine.acceptedBusTopologyRevision;
-    out.slotPlan.sourceBusCount = oldCount;
-    out.slotPlan.busCount = std::max(out.slotPlan.busCount, oldCount);
-    out.slotPlan.busOwnerIds = engine.busTopologyOwnerIds;
-    out.slotPlan.busCookies = engine.busOwnerCookies;
-    out.slotPlan.neutralSlots.assign(capacity, 0);
     if (volumeOnly || (image == nullptr && oldHandle != 0 &&
-        engine.busEffects.HasOwner(0, oldHandle))) out.slotPlan.neutralSlots[0] = 1;
-    out.slotPlan.migrationTargets.assign(capacity, 0);
-    for (std::uint32_t slot = 0; slot < capacity; ++slot) {
-        out.slotPlan.migrationTargets[slot] = slot;
-    }
+        engine.busControl.Effects().HasOwner(0, oldHandle))) out.slotPlan.neutralSlots[0] = 1;
     if (image != nullptr) {
         for (const auto& [id, parent] : snapshotBuses) {
             (void)parent;
@@ -2561,27 +2546,11 @@ VnResult PreparePackGraphV1(Engine& engine, const PackCanonicalImage* image,
             out.slotPlan.busCookies[slot] = initHandle;
             out.slotPlan.neutralSlots[slot] = 1;
         }
-    } else {
-        for (std::uint32_t slot = 1; slot < engine.buses.BusCount(); ++slot) {
-            if (!engine.buses.AliveAt(slot) ||
-                engine.busOwnerCookies[slot] != initHandle) {
-                continue;
-            }
-            SlotAssignmentV1 removed{};
-            removed.id = engine.buses.IdAt(slot);
-            removed.slot = slot;
-            removed.generation = engine.buses.GenerationAt(slot);
-            out.slotPlan.removed.push_back(removed);
-            if (slot < out.slotPlan.alive.size()) {
-                out.slotPlan.alive[slot] = 0;
-            }
-            if (slot < out.slotPlan.busCookies.size()) {
-                out.slotPlan.busCookies[slot] = 0;
-            }
-            if (slot < out.slotPlan.busOwnerIds.size()) {
-                out.slotPlan.busOwnerIds[slot] = 0;
-            }
-        }
+    }
+    for (const auto& removed : out.slotPlan.removed) {
+        if (out.slotPlan.busCookies[removed.slot] != initHandle) return VN_IN_USE;
+        out.slotPlan.busCookies[removed.slot] = 0;
+        out.slotPlan.busOwnerIds[removed.slot] = 0;
     }
     if (engine.acceptedBusTopologyRevision == UINT64_MAX) {
         return VN_RUNTIME_RECREATE_REQUIRED;
@@ -2866,10 +2835,13 @@ bool CanCommitCanonicalVolumesV2(const Engine& engine,
 }
 
 bool FreezeCanonicalPackTopology(Engine& engine, PreparedCanonicalPackSetV1& prepared) noexcept {
+    if (prepared.ownerSlot != UINT32_MAX &&
+        !engine.busControl.MatchesOwner(prepared.ownerSlot, prepared.expectedOwner, prepared.expectedHolder))
+        return false;
     try {
         std::vector<BusEffectSettings::Write> effectWrites;
         if (prepared.busEffects && !prepared.busEffects->AppendSettingsWrites(effectWrites)) return false;
-        if (!engine.busEffects.Prepare(effectWrites)) return false;
+        if (!engine.busControl.PrepareEffects(effectWrites)) return false;
     } catch (...) { harken::detail::RecordCurrentLogicAllocFailure(harken::detail::LogicAllocSite::EngineStorage); return false; }
     bool targetsReady = true;
     for (const auto& assignment : prepared.slotPlan.assignments) {
@@ -2881,9 +2853,18 @@ bool FreezeCanonicalPackTopology(Engine& engine, PreparedCanonicalPackSetV1& pre
     });
     if (!targetsReady) return false;
     if (prepared.planIndex == kInvalidTopologyPlanIndex) return true;
-    if (!engine.PrepareBusRetirements(prepared.slotPlan.removed.size())) return false;
+    const auto& slots = prepared.slotPlan;
+    const CandidateBusAudibility audibility(engine, slots.busCount, slots.alive.data(),
+        slots.generations.data(), slots.parents.data(),
+        prepared.volumeOnly ? slots.neutralSlots.data() : nullptr);
+    if (audibility.ClaimedChange() != kInvalidBusIndex) return false;
+    prepared.soloCount = audibility.SoloCount();
+    audibility.Stamp(engine, prepared.planIndex);
+    if (!engine.busControl.PrepareRetirements(prepared.slotPlan.removed.size())) return false;
     if (prepared.commands.empty() || engine.acceptedBusTopologyRevision == UINT64_MAX) return false;
     const auto acceptedRevision = engine.acceptedBusTopologyRevision + 1;
+    for (const auto& removed : prepared.slotPlan.removed)
+        if (!engine.busControl.CanRetire({removed.slot, removed.generation}, acceptedRevision)) return false;
     auto& command = prepared.commands.front();
     command.opcode = kOpcodeSetBusTopologyPlan;
     command.payload.setBusTopologyPlan.planIndex = prepared.planIndex;
@@ -2906,9 +2887,11 @@ void CommitCanonicalPackSet(Engine& engine, PreparedCanonicalPackSetV1& prepared
     CommitCanonicalOwners(engine, &prepared.publication);
     if (!prepared.preserveInit)
         engine.spatial.CommitPreparedSet(&prepared.attenuation);
-    if (prepared.ownerSlot < engine.busTopologyOwners.size()) {
-        engine.busTopologyOwners[prepared.ownerSlot] = prepared.nextOwner;
-        engine.previewMasterHolders[prepared.ownerSlot] = prepared.nextHolder;
+    if (prepared.ownerSlot < engine.busControl.Owners().size()) {
+        const bool ownerPublished = engine.busControl.PublishOwner(prepared.ownerSlot, prepared.expectedOwner,
+            prepared.expectedHolder, prepared.nextOwner, prepared.nextHolder);
+        assert(ownerPublished);
+        (void)ownerPublished;
     }
     if (!prepared.preserveInit)
         engine.currentWorldBusAdmission.swap(prepared.admission);
@@ -2918,10 +2901,8 @@ void CommitCanonicalPackSet(Engine& engine, PreparedCanonicalPackSetV1& prepared
         const auto acceptedRevision = engine.acceptedBusTopologyRevision + 1;
         for (const auto& removed : prepared.slotPlan.removed) {
             const BusSlotRef ref{removed.slot, removed.generation};
-            if (CanRetireTopologyBusV1(engine, ref, acceptedRevision)) {
-                CommitRetireTopologyBusV1(engine, ref, acceptedRevision);
-                ClearRetiredBusPropertiesV1(engine, ref);
-            }
+            CommitRetireTopologyBusV1(engine, ref, acceptedRevision);
+            ClearRetiredBusPropertiesV1(engine, ref);
         }
         CommitUnpublishedTimelineRoutingV1(engine, prepared.unpublishedRouting);
         CommitMigratedLogicVoiceMirrorsV1(engine, prepared.slotPlan.migrationTargets.data(),
@@ -2965,6 +2946,7 @@ void CommitCanonicalPackSet(Engine& engine, PreparedCanonicalPackSetV1& prepared
                 }
             }
         }
+        engine.busSoloActiveCount = prepared.soloCount;
         if (prepared.busEffects) prepared.busEffects->Commit();
         const auto published = engine.commands.ConsumePreparedBatch(std::move(prepared.proof));
         assert(published.Count() == prepared.commands.size());
@@ -2980,7 +2962,7 @@ void CommitCanonicalPackSet(Engine& engine, PreparedCanonicalPackSetV1& prepared
     prepared.occupied = false;
 }
 
-VnResult PrepareCanonicalSetActivation(Engine& engine,
+VnResult PrepareCanonicalSetActivation(Engine& engine, const PackByteSourceCall& sources,
     const VnCanonicalPackSetActivationDescV1& desc, std::uint64_t semanticKey,
     const PackComposition::PublishedView* previous, PreparedCanonicalPackSetV1* out,
     const std::vector<std::uint32_t>* operations = nullptr,
@@ -3018,7 +3000,8 @@ VnResult PrepareCanonicalSetActivation(Engine& engine,
             }
         } else {
             if (capturedMembers == nullptr) {
-                const auto loaded = AcquireCanonicalSetMember(engine, MemberToLoadDesc(desc.members[i]),
+                const auto loaded = AcquireCanonicalSetMember(
+                    {engine.registry, engine.config.maxPackResourceBytes, sources}, MemberToLoadDesc(desc.members[i]),
                     budget, out->mediaRoot.get(), &captured,
                     nullptr, std::span<const AcquiredCanonicalSetMember>(out->members.data(), i));
                 if (loaded != VN_OK) return loaded;
@@ -3049,7 +3032,9 @@ VnResult PrepareCanonicalSetActivation(Engine& engine,
     if (closure != VN_OK) { return closure; }
     const auto recipeClosure = ValidateCanonicalPackSetVoiceRecipes(out->members, previous);
     if (recipeClosure != VN_OK) { return recipeClosure; }
+#if defined(HARKEN_TEST_CORE_INJECTION)
     if (PackFault(PackStagingFault::AfterClosure)) { return VN_BAD_PACK; }
+#endif
     const auto& init = out->members.front().image;
     out->preserveInit = out->members.front().keptOwner != nullptr;
     const auto profile = ValidateCanonicalVolumeBusProfile(engine, init);
@@ -3134,12 +3119,12 @@ VnResult PrepareCanonicalSetActivation(Engine& engine,
     if (!out->preserveInit) {
         out->ownerSlot = SelectPreviewOwnerDestination(engine, kCanonicalPackSetMasterOwnerId);
         if (out->ownerSlot == UINT32_MAX ||
-            out->ownerSlot >= engine.busTopologyOwners.size() ||
-            out->ownerSlot >= engine.previewMasterHolders.size()) {
+            out->ownerSlot >= engine.busControl.Owners().size() ||
+            out->ownerSlot >= engine.busControl.Holders().size()) {
             return VN_NO_BUS;
         }
-        out->expectedOwner = engine.busTopologyOwners[out->ownerSlot];
-        out->expectedHolder = engine.previewMasterHolders[out->ownerSlot];
+        out->expectedOwner = engine.busControl.Owners()[out->ownerSlot];
+        out->expectedHolder = engine.busControl.Holders()[out->ownerSlot];
         out->nextOwner = out->expectedOwner;
         out->nextOwner.live = true;
         out->nextOwner.ownerId = kCanonicalPackSetMasterOwnerId;
@@ -3309,13 +3294,15 @@ bool ActivationArrayFits(std::size_t count, const T*) noexcept {
 }
 
 VnResult ActivateCanonicalPackSetAttempt(
-    Engine& engine, const VnCanonicalPackSetActivationDescV1* descriptor,
+    Engine& engine, PackByteSourceCall& byteSources, std::uint64_t session,
+    VorbisPackPreparation* codebooks, const VnCanonicalPackSetActivationDescV1* descriptor,
     VnCanonicalPackSetActivationReportV1* outReport,
     const std::vector<std::uint32_t>* operations,
     std::vector<std::uint64_t>* traceResources,
     bool* traceInputMissing, bool widenPrepared, const detail::PackDecodeBudget& outerBudget,
     const std::uint64_t* expectedFileHashes, TraceExternalRuntimeMedia* external) {
-    VariableOperationScope variableOperation(&engine);
+    std::optional<VariableOperationScope> variableOperation;
+    if (!session) variableOperation.emplace(&engine);
     if (descriptor == nullptr || outReport == nullptr ||
         descriptor->structSize != sizeof(VnCanonicalPackSetActivationDescV1) ||
         outReport->structSize != sizeof(VnCanonicalPackSetActivationReportV1) ||
@@ -3414,29 +3401,55 @@ VnResult ActivateCanonicalPackSetAttempt(
                 const bool hasMemberOperations = operations != nullptr;
                 if (previous != nullptr && previous->initHandle != 0 &&
                     previous->setActivated != hasMemberOperations) return VN_AUTHORITY_CONFLICT;
+                for (const auto& member : members) byteSources.Prepare(member);
                 auto semanticKey = HashCanonicalPackSetSemanticKey(desc, !hasMemberOperations);
                 std::vector<AcquiredCanonicalSetMember> captured;
                 if (hasMemberOperations) {
                     detail::DecodeResize(captured, desc.memberCount, prepared.staging);
-                    for (std::uint32_t i = 0; i < desc.memberCount; ++i) {
-                        const auto operation = (*operations)[i];
-                        const std::uint64_t identity[] = {2, operation};
-                        semanticKey = Fnv1a64(identity, sizeof(identity), semanticKey);
-                        if (operation == VN_PACK_MEMBER_KEEP) continue;
-                        const auto result = AcquireCanonicalSetMember(engine,
-                            MemberToLoadDesc(desc.members[i]), prepared.budget, prepared.mediaRoot.get(), &captured[i],
-                            traceResources != nullptr ? &(*traceResources)[i] : nullptr,
-                            std::span<const AcquiredCanonicalSetMember>(captured.data(), i),
-                            external);
-                        if (result != VN_OK) {
-                            if (traceInputMissing != nullptr && traceResources != nullptr)
-                                *traceInputMissing = (*traceResources)[i] == 0;
-                            return result;
+                    const auto generation = engine.packComposition.CompositeGeneration();
+                    const auto init = previous ? previous->initHandle : 0;
+                    const auto root = engine.mediaRoot;
+                    const auto activeRoot = engine.activeMediaRoot;
+                    const auto resourceLimit = engine.config.maxPackResourceBytes;
+                    std::optional<PCMRegistry> stagingRegistry;
+                    if (session) stagingRegistry.emplace(engine.vorbis, codebooks);
+                    const CanonicalMemberInputs inputs{
+                        stagingRegistry ? *stagingRegistry : engine.registry, resourceLimit, byteSources};
+                    {
+                        std::optional<PackPreparationWindow> window;
+                        if (session) window.emplace(engine);
+                        for (std::uint32_t i = 0; i < desc.memberCount; ++i) {
+                            const auto operation = (*operations)[i];
+                            const std::uint64_t identity[] = {2, operation};
+                            semanticKey = Fnv1a64(identity, sizeof(identity), semanticKey);
+                            if (operation == VN_PACK_MEMBER_KEEP) continue;
+                            const auto result = AcquireCanonicalSetMember(inputs,
+                                MemberToLoadDesc(desc.members[i]), prepared.budget, prepared.mediaRoot.get(), &captured[i],
+                                traceResources != nullptr ? &(*traceResources)[i] : nullptr,
+                                std::span<const AcquiredCanonicalSetMember>(captured.data(), i),
+                                external);
+                            if (result != VN_OK) {
+                                if (traceInputMissing != nullptr && traceResources != nullptr)
+                                    *traceInputMissing = (*traceResources)[i] == 0;
+                                return result;
+                            }
+                            if (expectedFileHashes != nullptr &&
+                                (desc.members[i].flags & VN_CANONICAL_PACK_SET_MEMBER_PROVIDER) == 0 &&
+                                captured[i].hash != expectedFileHashes[i]) return VN_PACK_STALE_REVISION;
+                            semanticKey = Fnv1a64(&captured[i].hash, sizeof(captured[i].hash), semanticKey);
                         }
-                        if (expectedFileHashes != nullptr &&
-                            (desc.members[i].flags & VN_CANONICAL_PACK_SET_MEMBER_PROVIDER) == 0 &&
-                            captured[i].hash != expectedFileHashes[i]) return VN_PACK_STALE_REVISION;
-                        semanticKey = Fnv1a64(&captured[i].hash, sizeof(captured[i].hash), semanticKey);
+                    }
+                    if (session) {
+                        if (engine.runtimeRecreateRequired) return VN_RUNTIME_RECREATE_REQUIRED;
+                        if (engine.callbackFatalSticky) return VN_NOT_INITIALIZED;
+                        if (session != detail::PackPreparationSession(engine) || !engine.canonicalPackSetBusy ||
+                            engine.packComposition.Published() != previous ||
+                            engine.packComposition.CompositeGeneration() != generation ||
+                            (previous && init != previous->initHandle) || engine.mediaRoot != root ||
+                            engine.activeMediaRoot != activeRoot || engine.config.maxPackResourceBytes != resourceLimit ||
+                            engine.config.maxPackDecodeStagingBytes != prepared.budget->limit)
+                            return VN_BACKPRESSURE;
+                        variableOperation.emplace(&engine);
                     }
                 }
                 if (previous != nullptr && previous->ledger.setRevision == desc.setRevision &&
@@ -3477,16 +3490,18 @@ VnResult ActivateCanonicalPackSetAttempt(
                     }
                 }
                 const auto preparedResult = PrepareCanonicalSetActivation(
-                    engine, desc, semanticKey, previous, &prepared, operations,
+                    engine, byteSources, desc, semanticKey, previous, &prepared, operations,
                     hasMemberOperations ? &captured : nullptr);
                 if (preparedResult != VN_OK) {
                     return preparedResult;
                 }
                 const auto signals = PrepareCanonicalSignals(engine, prepared.publication, prepared.planIndex);
                 if (signals != VN_OK) return signals;
+#if defined(HARKEN_TEST_CORE_INJECTION)
                 if (PackFault(PackStagingFault::AfterAllPreparedBeforeCommit)) {
                     return VN_PACK_RESIDENT_CAPACITY;
                 }
+#endif
                 for (const auto& member : prepared.members)
                     if (PreviewBusEffectAttachmentConflict(engine, member.image.bindingAttachments))
                         return VN_IN_USE;
@@ -3518,6 +3533,8 @@ VnResult ActivateCanonicalPackSetAttempt(
         } catch (...) { harken::detail::RecordCurrentLogicAllocFailure(harken::detail::LogicAllocSite::EngineStorage);
             result = VN_DEVICE_ERROR;
         }
+        // This is the final fallible gate for both commit and exact retry.
+        if (result == VN_OK && !byteSources.Adopt(engine.streams)) return VN_BACKPRESSURE;
         if (commit) {
             if (widenPrepared) {
                 // Provider spans have been released. Only new, unpublished
@@ -3560,10 +3577,26 @@ VnResult ActivateCanonicalPackSetAttempt(
 }
 
 namespace {
+template<class F> VnResult WithDetachedPackCodebooks(Engine& engine, bool replayable, F&& attempt) {
+    VorbisPackPreparation codebooks{detail::TimelineControlMutex(),
+#if defined(HARKEN_TEST_CORE_INJECTION)
+        PackStagingFaultForTests() != PackStagingFault::None ||
+#endif
+        engine.vorbis.settings.PrefersCompact() || !replayable};
+    const auto result = attempt(&codebooks);
+    if (result != VN_PACK_RESIDENT_CAPACITY || !codebooks.wideRequested) return result;
+    codebooks.compact = true;
+    return attempt(&codebooks);
+}
+
 template<class F> VnResult WithPackCodebookFallback(Engine& engine, bool replayable, F&& attempt) {
     auto& cache = engine.vorbis.settings;
     if (cache.PrefersCompact()) return attempt();
-    if (!replayable || engine.trace || PackStagingFaultForTests() != PackStagingFault::None) {
+    if (
+#if defined(HARKEN_TEST_CORE_INJECTION)
+        PackStagingFaultForTests() != PackStagingFault::None ||
+#endif
+        !replayable || engine.trace) {
         VorbisSettingsCache::CodebookScope compact(cache, true);
         return attempt();
     }
@@ -3583,7 +3616,8 @@ VnResult ActivateCanonicalPackSetImpl(
     const std::vector<std::uint32_t>* operations = nullptr,
     std::vector<std::uint64_t>* traceResources = nullptr,
     bool* traceInputMissing = nullptr, const detail::PackDecodeBudget& outerBudget = {},
-    const std::uint64_t* expectedFileHashes = nullptr, TraceExternalRuntimeMedia* external = nullptr) {
+    const std::uint64_t* expectedFileHashes = nullptr, TraceExternalRuntimeMedia* external = nullptr,
+    std::uint64_t session = 0) {
     bool replayable = descriptor && descriptor->structSize == sizeof(*descriptor) &&
         descriptor->members && descriptor->memberStructSize == sizeof(VnCanonicalPackSetMemberV1) &&
         descriptor->memberCount != 0 && ActivationArrayFits(descriptor->memberCount, descriptor->members);
@@ -3599,25 +3633,22 @@ VnResult ActivateCanonicalPackSetImpl(
             }
         }
     }
-    const bool widenPrepared = operations != nullptr && !replayable &&
-        engine.config.maxPackResourceBytes == 0 && !engine.trace &&
-        PackStagingFaultForTests() == PackStagingFault::None;
+    const bool widenPrepared =
+#if defined(HARKEN_TEST_CORE_INJECTION)
+        PackStagingFaultForTests() == PackStagingFault::None &&
+#endif
+        operations != nullptr && !replayable &&
+        engine.config.maxPackResourceBytes == 0 && !engine.trace;
     // Byte sources opened by any attempt stay alive for the whole call, so a
     // codebook retry re-reads the same host source. VN_OK transfers them.
     PackByteSourceCall byteSources;
-    const VnResult result = WithPackCodebookFallback(engine, replayable, [&] {
-        return ActivateCanonicalPackSetAttempt(engine, descriptor, outReport, operations,
-                                              traceResources, traceInputMissing, widenPrepared, outerBudget, expectedFileHashes, external);
-    });
-    if (result == VN_OK) {
-        for (std::uint32_t i = 0; i < descriptor->memberCount; ++i) {
-            (void)ResolvePackByteSource(MemberToLoadDesc(descriptor->members[i]));
-        }
-        // The stream manager keeps the last reference and drops it on an I/O
-        // lane, so Release does not run on this call's stack.
-        byteSources.Arm(engine.streams);
-    }
-    return result;
+    const auto attempt = [&](VorbisPackPreparation* codebooks) {
+        return ActivateCanonicalPackSetAttempt(engine, byteSources, session, codebooks, descriptor,
+            outReport, operations, traceResources, traceInputMissing, widenPrepared, outerBudget,
+            expectedFileHashes, external);
+    };
+    if (!session) return WithPackCodebookFallback(engine, replayable, [&] { return attempt(nullptr); });
+    return WithDetachedPackCodebooks(engine, replayable, attempt);
 }
 
 VnResult ActivateCanonicalPackSetV1(
@@ -3629,7 +3660,9 @@ VnResult ActivateCanonicalPackSetV1(
 VnResult ActivateCanonicalPackSetV2(
     Engine& engine, const VnCanonicalPackSetActivationDescV2* input,
     VnCanonicalPackSetActivationReportV1* outReport) try {
-    VariableOperationScope variableOperation(&engine);
+    const auto session = detail::PackPreparationSession(engine);
+    std::optional<VariableOperationScope> variableOperation;
+    if (!session) variableOperation.emplace(&engine);
     const auto refuse = [&](VnResult result) {
         auto trace = ::TraceStateful(&engine, kTraceCallActivateCanonicalPackSetV2);
         trace.MarkUnreplayable();
@@ -3684,7 +3717,7 @@ VnResult ActivateCanonicalPackSetV2(
     bool missingInput = false;
     TraceExternalRuntimeMedia external(engine.trace.get());
     const auto result = ActivateCanonicalPackSetImpl(engine, &desc, outReport, &operations,
-        recording ? &resources : nullptr, recording ? &missingInput : nullptr, budget, hashes, recording ? &external : nullptr);
+        recording ? &resources : nullptr, recording ? &missingInput : nullptr, budget, hashes, recording ? &external : nullptr, session);
     if (!recording) return result;
     external.CommitReads(result);
     auto trace = ::TraceStateful(&engine, kTraceCallActivateCanonicalPackSetV2);
@@ -3802,9 +3835,9 @@ VnResult UnloadCanonicalPackSetV1(Engine& engine,
                 return published;
             }
             std::uint32_t ownerSlot = UINT32_MAX;
-            for (std::uint32_t i = 0; i < engine.busTopologyOwners.size(); ++i) {
-                if (engine.busTopologyOwners[i].live &&
-                    engine.busTopologyOwners[i].ownerId == kCanonicalPackSetMasterOwnerId) {
+            for (std::uint32_t i = 0; i < engine.busControl.Owners().size(); ++i) {
+                if (engine.busControl.Owners()[i].live &&
+                    engine.busControl.Owners()[i].ownerId == kCanonicalPackSetMasterOwnerId) {
                     ownerSlot = i;
                     break;
                 }
@@ -3814,13 +3847,13 @@ VnResult UnloadCanonicalPackSetV1(Engine& engine,
                     engine, kCanonicalPackSetMasterOwnerId);
             }
             if (ownerSlot == UINT32_MAX ||
-                ownerSlot >= engine.busTopologyOwners.size() ||
-                ownerSlot >= engine.previewMasterHolders.size()) {
+                ownerSlot >= engine.busControl.Owners().size() ||
+                ownerSlot >= engine.busControl.Holders().size()) {
                 return VN_NO_BUS;
             }
             prepared.ownerSlot = ownerSlot;
-            prepared.expectedOwner = engine.busTopologyOwners[ownerSlot];
-            prepared.expectedHolder = engine.previewMasterHolders[ownerSlot];
+            prepared.expectedOwner = engine.busControl.Owners()[ownerSlot];
+            prepared.expectedHolder = engine.busControl.Holders()[ownerSlot];
             prepared.nextOwner = prepared.expectedOwner;
             prepared.nextOwner.live = false;
             prepared.nextHolder = {};
@@ -3853,9 +3886,11 @@ VnResult UnloadCanonicalPackSetV1(Engine& engine,
             }
             const auto signals = PrepareCanonicalSignals(engine, prepared.publication, prepared.planIndex);
             if (signals != VN_OK) return signals;
+#if defined(HARKEN_TEST_CORE_INJECTION)
             if (PackFault(PackStagingFault::AfterAllPreparedBeforeCommit)) {
                 return VN_PACK_RESIDENT_CAPACITY;
             }
+#endif
             if (!CanCommitCanonicalVolumesV2(engine, prepared) ||
                 !FreezeCanonicalPackTopology(engine, prepared)) return VN_BACKPRESSURE;
             commit = true;
@@ -3883,6 +3918,7 @@ VnResult UnloadCanonicalPackSetV1(Engine& engine,
 
 void JournalCanonicalPackFileRef(TraceCallScribe& trace, const Engine& engine,
                                  const VnPackLoadDesc& load) {
+    if (!engine.trace || !tracing::Active(engine.trace.get())) return;
     std::string resolved;
     const char* path = CanonicalPackJournalPath(load, &resolved);
     if (path != nullptr) {
@@ -3916,37 +3952,40 @@ VnResult LoadCanonicalPackImpl(Engine& engine, const VnPackLoadDesc* desc,
     const auto budget = detail::MakePackDecodeBudget(engine.config.maxPackDecodeStagingBytes);
     detail::PackDecodeCharge staging(budget);
     PackTable::AlignedBuffer owned;
-    CanonicalByteSpanGuard spanGuard{*desc};
-    const VnPackByteSpan& span = spanGuard.span;
     if (const auto* published = engine.packComposition.Published()) {
         if (published->setActivated) return VN_AUTHORITY_CONFLICT;
     }
-    const VnResult acquired = AcquireCanonicalBytes(
-        *desc, &owned, &spanGuard.span, &spanGuard.release,
-        engine.config.maxPackDecodeStagingBytes);
-    if (acquired != VN_OK) {
-        return acquired;
-    }
-    staging.Add(span.byteCount);
+    const auto limit = engine.config.maxPackDecodeStagingBytes;
     PackCanonicalImage image;
-    const VnResult parsed =
-        ParsePackCanonicalImageWithBudget(span.bytes, span.byteCount, &image, nullptr, budget);
-    if (parsed != VN_OK) {
-        return parsed;
+    const auto read = [&](CanonicalByteSpanGuard& guard) -> VnResult {
+        const auto acquired = AcquireCanonicalBytes(*desc, &owned, &guard.span, &guard.release, limit);
+        if (acquired != VN_OK) return acquired;
+        staging.Add(guard.span.byteCount);
+        return ParsePackCanonicalImageWithBudget(guard.span.bytes, guard.span.byteCount,
+                                                 &image, nullptr, budget);
+    };
+    if (mode == CanonicalLoadMode::Public) {
+        // This descriptor can identify Init or Content but cannot install
+        // either outside a set. Return the borrow in the same read window.
+        return PrepareSinglePackInput(engine, [&]() -> VnResult {
+            CanonicalByteSpanGuard guard{*desc};
+            const auto parsed = read(guard);
+            if (parsed != VN_OK) return parsed;
+            return image.packKind == HK_PACK_KIND_INIT || image.packKind == HK_PACK_KIND_CANONICAL_CONTENT
+                ? VN_PACK_INIT_LIFECYCLE : VN_BAD_PACK;
+        });
     }
-    if (mode == CanonicalLoadMode::Public &&
-        (image.packKind == HK_PACK_KIND_INIT ||
-         image.packKind == HK_PACK_KIND_CANONICAL_CONTENT)) {
-        return VN_PACK_INIT_LIFECYCLE;
-    }
-    if (mode == CanonicalLoadMode::ProvisionalContent &&
-        image.packKind != HK_PACK_KIND_CANONICAL_CONTENT) {
-        return VN_PACK_INIT_LIFECYCLE;
-    }
+    CanonicalByteSpanGuard spanGuard{*desc};
+    const auto parsed = read(spanGuard);
+    if (parsed != VN_OK) return parsed;
+    const auto& span = spanGuard.span;
+    if (image.packKind != HK_PACK_KIND_CANONICAL_CONTENT) return VN_PACK_INIT_LIFECYCLE;
+#if defined(HARKEN_TEST_CORE_INJECTION)
     if (PackFault(PackStagingFault::AfterParse) ||
         PackFault(PackStagingFault::PartitionDecode)) {
         return VN_BAD_PACK;
     }
+#endif
     if (image.packKind != HK_PACK_KIND_INIT &&
         image.packKind != HK_PACK_KIND_CANONICAL_CONTENT) {
         return VN_BAD_PACK;
@@ -3973,7 +4012,7 @@ VnResult LoadCanonicalPackImpl(Engine& engine, const VnPackLoadDesc* desc,
             VN_PACK_RESIDENT_CAPACITY);
         return VN_PACK_RESIDENT_CAPACITY;
     }
-    if (RequiredCycle(engine.packComposition, image.dependencyEdges,
+    if (RequiredCycle(engine.packComposition.Published(), image.dependencyEdges,
                       image.packStableId)) {
         return VN_PACK_CYCLE;
     }
@@ -4006,7 +4045,7 @@ VnResult LoadCanonicalPackImpl(Engine& engine, const VnPackLoadDesc* desc,
         MakeCanonicalRevisionKey(token.Handle(), image);
     std::vector<PCMRegistry::PreparedPackSamples> decoded;
     if (samples == nullptr) {
-        const auto result = PrepareMemoryMember(engine, image, {owned.get(), static_cast<std::size_t>(span.byteCount)}, decoded, staging, (engine.mediaRoot ? engine.mediaRoot : engine.activeMediaRoot).get());
+        const auto result = PrepareMemoryMember(engine.registry, engine.config.maxPackResourceBytes, image, {owned.get(), static_cast<std::size_t>(span.byteCount)}, decoded, staging, (engine.mediaRoot ? engine.mediaRoot : engine.activeMediaRoot).get());
         if (result != VN_OK) return result;
         if (!decoded.empty()) samples = &decoded;
     }
@@ -4093,10 +4132,7 @@ VnResult LoadCanonicalPackImpl(Engine& engine, const VnPackLoadDesc* desc,
 
 VnResult LoadCanonicalPack(Engine& engine, const VnPackLoadDesc* desc,
                            VnPackHandle* outHandle) {
-    const bool file = desc && desc->structSize == sizeof(*desc) && !(desc->flags & VN_PACK_LOAD_FLAG_PROVIDER);
-    return WithPackCodebookFallback(engine, file, [&] {
-        return LoadCanonicalPackImpl(engine, desc, outHandle, CanonicalLoadMode::Public);
-    });
+    return LoadCanonicalPackImpl(engine, desc, outHandle, CanonicalLoadMode::Public);
 }
 
 VnResult LoadProvisionalCanonicalContentForTests(
@@ -4112,13 +4148,7 @@ VnResult UnloadCanonicalPack(Engine& engine, VnPackHandle handle,
     if (published == nullptr) {
         return VN_STALE_HANDLE;
     }
-    const PackComposition::PublishedOwner* owner = nullptr;
-    for (const auto& candidate : published->owners) {
-        if (candidate.handle == handle) {
-            owner = &candidate;
-            break;
-        }
-    }
+    const auto* owner = FindPublishedOwner(published, handle);
     if (owner == nullptr) {
         return VN_STALE_HANDLE;
     }
@@ -4244,92 +4274,95 @@ VnResult UnloadCanonicalPack(Engine& engine, VnPackHandle handle,
 }
 
 static VnResult ReplaceCanonicalPackAttempt(Engine& engine, VnPackHandle handle,
-                              const VnPackLoadDesc* desc, std::vector<PCMRegistry::PreparedPackSamples>* supplied = nullptr) try {
-    if (desc == nullptr) {
-        return VN_INVALID_ARG;
-    }
-    const auto* published = engine.packComposition.Published();
-    if (published == nullptr) {
-        return VN_STALE_HANDLE;
-    }
-    if (published->setActivated) return VN_AUTHORITY_CONFLICT;
-    for (const auto& owner : published->owners) {
-        if (owner.handle == handle &&
-            owner.packStableId == published->initPackStableId) {
-            return VN_PACK_INIT_LIFECYCLE;
+    const VnPackLoadDesc* desc, std::vector<PCMRegistry::PreparedPackSamples>* supplied = nullptr,
+    VorbisPackPreparation* codebooks = nullptr) try {
+    if (!desc) return VN_INVALID_ARG;
+    // The provider observes the completed replacement or rollback. Return
+    // its single borrow after all mutation guards have gone out of scope.
+    struct ReplacementBorrow {
+        Engine& engine;
+        std::optional<CanonicalByteSpanGuard> span;
+        ~ReplacementBorrow() {
+            if (!span || !span->release || !engine.canonicalPackSetBusy ||
+                !detail::PackPreparationSession(engine)) return;
+            PackPreparationWindow window(engine);
+            span.reset();
         }
+    } borrow{engine, {}};
+    const auto previous = engine.packComposition.PublishedHandle();
+    if (!previous) return VN_STALE_HANDLE;
+    if (previous->setActivated) return VN_AUTHORITY_CONFLICT;
+    for (const auto& owner : previous->owners) {
+        if (owner.handle == handle && owner.packStableId == previous->initPackStableId)
+            return VN_PACK_INIT_LIFECYCLE;
     }
-    const auto budget = detail::MakePackDecodeBudget(engine.config.maxPackDecodeStagingBytes);
+    const auto limit = engine.config.maxPackDecodeStagingBytes;
+    const auto resourceLimit = engine.config.maxPackResourceBytes;
+    const auto root = engine.mediaRoot ? engine.mediaRoot : engine.activeMediaRoot;
+    const auto budget = detail::MakePackDecodeBudget(limit);
     detail::PackDecodeCharge staging(budget);
     PackTable::AlignedBuffer owned;
-    CanonicalByteSpanGuard spanGuard{*desc};
-    const VnPackByteSpan& span = spanGuard.span;
     PackCanonicalImage image;
     detail::PackDecodeCharge sampleStaging(budget);
     std::vector<PCMRegistry::PreparedPackSamples> samples;
     std::uint64_t byteCount = 0, artifactHash = 0;
     bool boundedFile = false;
-    if (!supplied && (desc->flags & VN_PACK_LOAD_FLAG_PROVIDER) == 0 && engine.trace == nullptr) {
-        std::string path;
-        const auto rooted = ResolveCanonicalFilePath(*desc, &path);
-        if (rooted != VN_OK) return rooted;
-        bool retry = false;
-        const auto read = ReadPackCanonicalFile(path.c_str(), engine.registry, &image, &samples,
-            &byteCount, &artifactHash, engine.config.maxPackDecodeStagingBytes, {}, &retry, nullptr, budget, &sampleStaging,
-            false, (engine.mediaRoot ? engine.mediaRoot : engine.activeMediaRoot).get());
-        if (read == VN_OK) boundedFile = true;
-        else if (!retry) return read;
-    }
-    if (!boundedFile) {
-        const VnResult acquired = AcquireCanonicalBytes(
-            *desc, &owned, &spanGuard.span, &spanGuard.release,
-            engine.config.maxPackDecodeStagingBytes);
-        if (acquired != VN_OK) return acquired;
-        staging.Add(span.byteCount);
-        const VnResult parsed =
-            ParsePackCanonicalImageWithBudget(span.bytes, span.byteCount, &image, &artifactHash, budget);
-        if (parsed != VN_OK) return parsed;
-    }
-    if (image.packKind != HK_PACK_KIND_CANONICAL_CONTENT) {
-        return VN_PACK_INIT_LIFECYCLE;
-    }
-    const PackComposition::PublishedOwner* liveOwner = nullptr;
-    for (const auto& existing : published->owners) {
-        if (existing.handle == handle &&
-            existing.readiness == PackOwnerReadiness::Active) {
-            liveOwner = &existing;
-            break;
+    const bool tryFile = !supplied && !(desc->flags & VN_PACK_LOAD_FLAG_PROVIDER) && !engine.trace;
+    std::optional<PCMRegistry> local;
+    if (codebooks) local.emplace(engine.vorbis, codebooks);
+    auto& registry = local ? *local : engine.registry;
+    const auto read = PrepareSinglePackInput(engine, [&]() -> VnResult {
+        if (tryFile) {
+            std::string path;
+            const auto rooted = ResolveCanonicalFilePath(*desc, &path);
+            if (rooted != VN_OK) return rooted;
+            bool retry = false;
+            const auto result = ReadPackCanonicalFile(path.c_str(), registry, &image, &samples,
+                &byteCount, &artifactHash, limit, {}, &retry, nullptr, budget, &sampleStaging,
+                false, root.get());
+            if (result == VN_OK) boundedFile = true;
+            else if (!retry) return result;
         }
-    }
-    if (liveOwner == nullptr) {
-        return VN_STALE_HANDLE;
-    }
-    if (image.packStableId != liveOwner->packStableId) {
-        return VN_UNKNOWN_ID;
-    }
-    if (RequiredCycle(engine.packComposition, image.dependencyEdges,
-                      image.packStableId)) {
-        return VN_PACK_CYCLE;
-    }
-    if (!boundedFile) {
-        const VnResult adopted = AdoptOwnedPackBytes(span, &owned);
+        auto& guard = borrow.span.emplace(*desc);
+        if (!boundedFile) {
+            const auto acquired = AcquireCanonicalBytes(*desc, &owned, &guard.span, &guard.release, limit);
+            if (acquired != VN_OK) return acquired;
+            byteCount = guard.span.byteCount;
+            staging.Add(byteCount);
+            const auto parsed = ParsePackCanonicalImageWithBudget(guard.span.bytes, byteCount,
+                                                                   &image, &artifactHash, budget);
+            if (parsed != VN_OK) return parsed;
+        }
+        // The pinned view is immutable. Validate against it before copying
+        // borrowed bytes, then require the same publication on reentry.
+        if (image.packKind != HK_PACK_KIND_CANONICAL_CONTENT) return VN_PACK_INIT_LIFECYCLE;
+        const auto owner = std::find_if(previous->owners.begin(), previous->owners.end(),
+            [&](const auto& row) {
+                return row.handle == handle && row.readiness == PackOwnerReadiness::Active;
+            });
+        if (owner == previous->owners.end()) return VN_STALE_HANDLE;
+        if (image.packStableId != owner->packStableId) return VN_UNKNOWN_ID;
+        if (RequiredCycle(previous.get(), image.dependencyEdges, image.packStableId))
+            return VN_PACK_CYCLE;
+        if (boundedFile) return VN_OK;
+        const auto adopted = AdoptOwnedPackBytes(guard.span, &owned);
         if (adopted != VN_OK) return adopted;
-    }
-    if (supplied) {
-        samples = std::move(*supplied);
+        if (supplied) {
+            samples = std::move(*supplied);
+        } else {
+            const auto prepared = PrepareMemoryMember(registry, resourceLimit, image,
+                {owned.get(), static_cast<std::size_t>(byteCount)}, samples, sampleStaging, root.get());
+            if (prepared != VN_OK) return prepared;
+            if (samples.empty()) return VN_OK;
+        }
         owned.reset();
         staging.Reset();
         boundedFile = true;
-    }
-    if (!boundedFile) {
-        const auto prepared = PrepareMemoryMember(engine, image, {owned.get(), static_cast<std::size_t>(span.byteCount)}, samples, sampleStaging, (engine.mediaRoot ? engine.mediaRoot : engine.activeMediaRoot).get());
-        if (prepared != VN_OK) return prepared;
-        if (!samples.empty()) {
-            owned.reset();
-            staging.Reset();
-            boundedFile = true;
-        }
-    }
+        return VN_OK;
+    });
+    if (read != VN_OK) return read;
+    VariableOperationScope variableOperation(&engine);
+    const auto* published = engine.packComposition.Published();
     std::vector<PackEntry> mediaEntries = MakeCanonicalMediaEntries(image.media);
     const VnResult canReplace = engine.packs.CanReplacePreparedV2(
         handle, image.media, engine.registry);
@@ -4431,8 +4464,13 @@ VnResult ReplaceProvisionalCanonicalContentForTests(Engine& engine, VnPackHandle
 
 VnResult ReplaceCanonicalPack(Engine& engine, VnPackHandle handle, const VnPackLoadDesc* desc) {
     const bool file = desc && desc->structSize == sizeof(*desc) && !(desc->flags & VN_PACK_LOAD_FLAG_PROVIDER);
-    return WithPackCodebookFallback(engine, file, [&] {
-        return ReplaceCanonicalPackAttempt(engine, handle, desc);
+    if (!detail::PackPreparationSession(engine) || !engine.canonicalPackSetBusy) {
+        return WithPackCodebookFallback(engine, file, [&] {
+            return ReplaceCanonicalPackAttempt(engine, handle, desc);
+        });
+    }
+    return WithDetachedPackCodebooks(engine, file, [&](VorbisPackPreparation* codebooks) {
+        return ReplaceCanonicalPackAttempt(engine, handle, desc, nullptr, codebooks);
     });
 }
 

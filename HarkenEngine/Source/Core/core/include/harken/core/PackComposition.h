@@ -301,7 +301,9 @@ public:
         originalLeaseRecords_.SetCommitPageLimitForTests(originals);
         frozenClosures_.SetCommitPageLimitForTests(closures);
     }
+#if defined(HARKEN_TEST_CORE_INJECTION)
     bool refuseRetagForTests = false;
+#endif
 #if defined(HARKEN_TEST_TIMELINE_CAPACITY_OVERRIDE)
     mutable bool refuseOriginalLeaseCommitOnceForTest = false;
 #endif

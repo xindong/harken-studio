@@ -13,8 +13,7 @@ namespace harken_api {
 void BeginQueueSuccessorAbort(
     harken::Engine& engine,
     harken::EnginePlayableServiceRow& row,
-    const harken::MonitorControlCause* cause = nullptr,
-    const harken::EngineQueueProgramBank* privateBank = nullptr) noexcept;
+    const harken::MonitorControlCause* cause = nullptr) noexcept;
 
 const harken::TransitionRuleViewV1* ResolveBasicTransitionRule(
     const harken::TransitionProgramViewV1* transition,

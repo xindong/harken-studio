@@ -104,6 +104,8 @@ bool PrepareImmediateActionPlayScratchResourceReset(
 
 bool PrepareImmediateActionPlayScratchReset(harken::Engine& engine,
     harken::EngineActionPlayScratch* scratch, harken::Engine::NativeBackingReturnPlan* plan) noexcept {
+    if (!plan) return false;
+    *plan = {};
     // Resetting frees the queue records, so no registered entry may still point into them.
     for (std::uint32_t index = 0; scratch != nullptr && index < engine.initialQueueEntryDecisionOwnerCount; ++index)
         if (BorrowsInitialQueueCurrentFrom(
@@ -111,8 +113,17 @@ bool PrepareImmediateActionPlayScratchReset(harken::Engine& engine,
     return PrepareImmediateActionPlayScratchResourceReset(scratch) && engine.PrepareNativeBackingReturn(*scratch, plan);
 }
 
-void CommitImmediateActionPlayScratchReset(harken::Engine& engine,
+bool CommitImmediateActionPlayScratchReset(harken::Engine& engine,
     harken::EngineActionPlayScratch* scratch, const harken::Engine::NativeBackingReturnPlan& plan) noexcept {
+    // A deferred step can settle other owners after the preflight. Never use
+    // saved destinations to reclaim a reused slot or a newly published attempt.
+    return scratch && plan.Matches(engine, *scratch) && ResetImmediateActionPlayScratch(engine, scratch);
+}
+
+bool ResetImmediateActionPlayScratch(harken::Engine& engine,
+    harken::EngineActionPlayScratch* scratch) noexcept {
+    harken::Engine::NativeBackingReturnPlan plan;
+    if (!PrepareImmediateActionPlayScratchReset(engine, scratch, &plan)) return false;
     auto& storage = scratch->storage;
     const bool producerReturned = storage.originalPendingVariableProducer.ForgetAfterOwnLoansReturned();
     assert(producerReturned);
@@ -166,13 +177,6 @@ void CommitImmediateActionPlayScratchReset(harken::Engine& engine,
     std::destroy_at(scratch);
     std::construct_at(scratch, storage);
     storage.phase = harken::EngineFrontierAttemptPhase::Free;
-}
-
-bool ResetImmediateActionPlayScratch(harken::Engine& engine,
-    harken::EngineActionPlayScratch* scratch) noexcept {
-    harken::Engine::NativeBackingReturnPlan plan;
-    if (!PrepareImmediateActionPlayScratchReset(engine, scratch, &plan)) return false;
-    CommitImmediateActionPlayScratchReset(engine, scratch, plan);
     return true;
 }
 
@@ -199,8 +203,7 @@ harken::EngineActionPlayScratch* AcquireFrontierAttempt(
             storage.phase = harken::EngineFrontierAttemptPhase::Quarantined;
             continue;
         }
-        const auto nativeWidth = engine.nativeRuntimeBackingInUse ? engine.nativeRuntimeBackingInUse->width : 0u;
-        const auto width = std::max(engine.borrowedTreeWidth, nativeWidth);
+        const auto width = engine.BorrowedActionPlayWidth();
         if (width != 0 && !engine.FitsDeferredTree(storage, width)) continue;
         if (!engine.EnsureActionPlaySlot(index, needsContainerState)) return nullptr;
         if (!engine.ProtectActionPlayBackingForAcquire(index)) return nullptr;
@@ -488,7 +491,7 @@ bool TransferFrontierQueueFutureResponsibilities(harken::Engine& engine,
         }
         if (!child->playableTreeExecutor.ReleasePublishedOwnership() ||
             !child->storage.ownerLedger.Transfer(child->storage.generation)) return false;
-        engine.CommitNativeBackingTransferEnd(*child, nativeTransfer);
+        if (!engine.CommitNativeBackingTransferEnd(*child, nativeTransfer)) return false;
         if (!child->storage.originalPendingVariableProducer.ReclaimReady()) return false;
         child->pendingVariableReplacementTopology.ReturnOriginalLifetimes();
         child->storage.phase = harken::EngineFrontierAttemptPhase::Free;
@@ -564,11 +567,13 @@ bool TransferFrontierAttempt(harken::Engine& engine,
         scratch.frontierResourceService = {};
     }
     PublishPlayableServiceOwnership(engine, scratch.row);
+#if defined(HARKEN_TEST_CORE_INJECTION)
     if (scratch.storage.deferredContainerOwner.active &&
         engine.forceDeferredFrontierPostHelperFailureForTest) {
         engine.forceDeferredFrontierPostHelperFailureForTest = false;
         return false;
     }
+#endif
     for (std::uint32_t index = 0; index < scratch.frontierServiceCount; ++index) {
         auto* service = engine.ResolvePlayableService(scratch.storage.frontierServices[index].service);
         if (service == nullptr || !engine.playablePartitions.Publish(service->partition, service->identity))
@@ -820,7 +825,7 @@ bool TransferScheduleChildResponsibilities(harken::Engine& engine,
         if (!engine.PrepareNativeBackingReturn(*child, &transfer)) return false;
         child->storage.phase = harken::EngineFrontierAttemptPhase::Published;
         if (!TransferFrontierAttempt(engine, *child)) return false;
-        engine.CommitNativeBackingTransferEnd(*child, transfer);
+        if (!engine.CommitNativeBackingTransferEnd(*child, transfer)) return false;
         if (child->packLeaseBorrowed && !child->packLeaseOwned &&
             !ReleaseImmediateActionPlayableLease(engine, child, true)) return false;
         if (!ResetImmediateActionPlayScratch(engine, child)) return false;
@@ -895,12 +900,14 @@ engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
         if (lease.state != harken::AudioSliceState::SliceInvalidated ||
             (lease.pendingReasonBits & ~harken::AudioSliceReasonSupersede) == 0) continue;
         if (engine.decisions.Invalidate(decision) == harken::DecisionInvalidationDisposition::DeferredByFrontier) return;
-        // A rejected replacement never acquired the committed side. Retire
-        // its arms and restore that side through the existing supersede path.
+        // A newer write can invalidate an entrance, an exit or a weight
+        // change after the previous decision retired. The applied bank
+        // still identifies the side that must be restored.
+        harken::VariableControlInstanceSnapshot controller{};
         if (lease.pendingReasonBits == harken::AudioSliceReasonCancel &&
-            (discrete ? row.variableControlDiscreteRetargetReplacement &&
-                !row.variableControlDiscreteRetargetApplied : row.variableControlContinuousDecision.Valid() &&
-                !row.variableControlRetargetApplied)) {
+            !(discrete ? row.variableControlDiscreteRetargetApplied : row.variableControlRetargetApplied) &&
+            engine.variableControlInstances.Capture(row.variableControlInstance, &controller) &&
+            (discrete ? controller.discrete : controller.continuous).lastApplied.Valid()) {
             if (discrete) row.variableControlDiscreteRetargetSuperseded = true;
             else row.variableControlRetargetSuperseded = true;
             WakePlayableServiceTree(engine, row);
@@ -2276,11 +2283,13 @@ bool ServicePrivateInitialQueuePinGroupCleanup(
     }
     if (attempt.privateCleanupPhase == Phase::RootReaders) {
         const auto completed = engine.mixer.BlocksRendered();
+#if defined(HARKEN_TEST_CORE_INJECTION)
         if (engine.forceInitialQueuePrivateRootReaderYieldAfterForTest == UINT32_MAX - 1u) {
             if (completed <= engine.forceInitialQueuePrivateRootReaderYieldSequenceForTest)
                 return false;
             engine.forceInitialQueuePrivateRootReaderYieldAfterForTest = UINT32_MAX;
         }
+#endif
         for (std::uint32_t i = 0; i < attempt.privateVoiceCount; ++i) {
             auto& voice = attempt.privateVoices[i];
             if (voice.rootArmComplete) continue;
@@ -2331,6 +2340,7 @@ bool ServicePrivateInitialQueuePinGroupCleanup(
             row->reservation.clear(std::memory_order_release);
             if (!rootComplete) return false;
             voice.rootArmComplete = true;
+#if defined(HARKEN_TEST_CORE_INJECTION)
             if (engine.forceInitialQueuePrivateRootReaderYieldAfterForTest == i) {
                 engine.forceInitialQueuePrivateRootReaderYieldSequenceForTest =
                     completed;
@@ -2338,6 +2348,7 @@ bool ServicePrivateInitialQueuePinGroupCleanup(
                     UINT32_MAX - 1u;
                 return false;
             }
+#endif
         }
         attempt.privateCleanupPhase = Phase::Bindings;
     }
@@ -2378,6 +2389,7 @@ bool ServicePrivateInitialQueuePinGroupCleanup(
                 continue;
             if (!engine.voices.IsAlive(voice.render) ||
                 engine.ledger.IsTerminating(voice.render)) continue;
+#if defined(HARKEN_TEST_CORE_INJECTION)
             if (engine.forceInitialQueuePrivateStopPushFailureAtForTest == i) {
                 harken::CommandRecord filler{};
                 filler.opcode = harken::kOpcodeStop;
@@ -2396,6 +2408,7 @@ bool ServicePrivateInitialQueuePinGroupCleanup(
                     return false;
                 engine.forceInitialQueuePrivateStopPushFailureAtForTest = UINT32_MAX;
             }
+#endif
             harken::CommandRecord stop{};
             stop.opcode = harken::kOpcodeStop;
             stop.payload.stop.handle = voice.render;

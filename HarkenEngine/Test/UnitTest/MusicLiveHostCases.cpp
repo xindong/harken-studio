@@ -1,3 +1,4 @@
+#include "container/MusicRuntime.h"
 #include "Common/MusicScore.h"
 #if HARKEN_ENGINE_DEV
 #include <harken/HarkenDevelopment.h>
@@ -1316,7 +1317,7 @@ TEST(MusicLiveHost, SeekingIntoAPostponedRowPreservesItsPickupAndFollowingSeam) 
     }
 }
 
-TEST(MusicLiveHost, ANewExitDuringRecoveryStartsAtTheCurrentSourceLevel) {
+void CheckExitDuringRecovery([[maybe_unused]] bool competingClaim) {
     Scene host;
     auto& s = host.score;
     s.Range(2);
@@ -1330,6 +1331,49 @@ TEST(MusicLiveHost, ANewExitDuringRecoveryStartsAtTheCurrentSourceLevel) {
     ASSERT_NO_FATAL_FAILURE(host.Start(root));
     ASSERT_NO_FATAL_FAILURE(host.Change(2.25, 1));
     ASSERT_NO_FATAL_FAILURE(host.Change(3.25, 0));
+#if HARKEN_ENGINE_DEV && defined(HARKEN_TEST_CORE_INJECTION)
+    if (competingClaim) {
+        auto& engine = *host.session->Engine();
+        auto& tree = *engine.musicSession->trees.front();
+        auto& queue = engine.voices.MusicAudio();
+        const auto prior = std::find_if(tree.operations.begin(), tree.operations.end(), [&](const auto& op) {
+            return op->published && !op->cancelled && !op->retired &&
+                op->purpose == harken::EngineMusicPurpose::Transition &&
+                op->desc.sourceFrame < host.pcm.size() && op->desc.targetFrame > host.pcm.size();
+        });
+        ASSERT_NE(tree.operations.end(), prior);
+        auto& fade = **prior;
+        // A silent clock competes immediately after the real source fade
+        // is withdrawn. A later retry must not move that first reversal.
+        auto clock = std::make_unique<harken::EngineMusicOperation>();
+        clock->attempt = fade.attempt;
+        clock->attempt.op.sequence = tree.nextOperation + 1024;
+        clock->anchor = host.pcm.size() + block;
+        clock->desc.key = fade.desc.key;
+        clock->desc.key.sequence = tree.nextOperation++;
+        clock->desc.targetFrame = clock->anchor;
+        clock->desc.transport = &tree.transport;
+        ASSERT_EQ(VN_OK, clock->audio.Prepare(clock->desc));
+        ASSERT_EQ(VN_OK, queue.Publish(clock->audio));
+        clock->published = true;
+        auto& joined = *clock;
+        tree.operations.push_back(std::move(clock));
+        tree.afterWithdrawalForTest = [](auto& owner, auto&) {
+            owner.afterWithdrawalForTest = nullptr;
+            auto& engine = *harken::detail::ActiveEngine();
+            engine.voices.MusicAudio().BeginQuantum(engine.mixer.BlocksRendered() * block, block);
+        };
+        ASSERT_NO_FATAL_FAILURE(host.Render(1));
+        ASSERT_FALSE(tree.afterWithdrawalForTest);
+        EXPECT_TRUE(fade.cancelled);
+        EXPECT_TRUE(joined.audio.Receipt().locked);
+        EXPECT_TRUE(tree.claim && tree.claim->key == joined.desc.key);
+        EXPECT_EQ(VN_OK, Vn_Update());
+        EXPECT_TRUE(tree.claim);
+        queue.EndQuantum();
+        EXPECT_EQ(joined.anchor, joined.audio.Receipt().targetStarted);
+    }
+#endif
     ASSERT_NO_FATAL_FAILURE(host.Change(3.375, 2));
     ASSERT_NO_FATAL_FAILURE(host.Through(4.5));
     const auto at = host.FirstRight();
@@ -1345,6 +1389,16 @@ TEST(MusicLiveHost, ANewExitDuringRecoveryStartsAtTheCurrentSourceLevel) {
     }
     host.Stop();
 }
+
+TEST(MusicLiveHost, ANewExitDuringRecoveryStartsAtTheCurrentSourceLevel) {
+    CheckExitDuringRecovery(false);
+}
+
+#if HARKEN_ENGINE_DEV
+TEST(MusicLiveHost, ClaimingASiblingDoesNotMoveAnAlreadyReversingFade) {
+    CheckExitDuringRecovery(true);
+}
+#endif
 
 constexpr m::Fade beforeBar{.enabled = 1, .offsetNs = -1000000000, .durationNs = 1000000000};
 
@@ -1444,8 +1498,22 @@ TEST(MusicLiveHost, AnExitTakesOverTheRecoveryOnANewClipWithoutMultiplyingItTwic
         {.from = firstChild, .to = secondChild, .exitAt = Exit::NextBar, .fadeOut = beforeBar},
         {.from = firstChild, .to = thirdChild, .exitAt = Exit::Immediate, .fadeOut = oneSecond}, {}})));
     ASSERT_NO_FATAL_FAILURE(host.Change(2.25, 1));
+    auto& engine = *host.session->Engine();
+    const auto& tree = *engine.musicSession->trees.front();
+    const auto entered = std::find_if(tree.leaves.begin(), tree.leaves.end(), [&](const auto& leaf) {
+        return leaf->binding.render && leaf->planned.need.leaf.sound == first.stableId;
+    });
+    ASSERT_NE(tree.leaves.end(), entered);
+    const auto oldRender = (*entered)->binding.render;
     ASSERT_NO_FATAL_FAILURE(host.Change(3.375, 0));
     ASSERT_NO_FATAL_FAILURE(host.Change(3.625, 2));
+    // The previous render is gone. Recovery now belongs to the next
+    // clip's binding, and cannot depend on reversing the retired voice.
+    EXPECT_EQ(nullptr, engine.voices.Resolve(oldRender));
+    ASSERT_TRUE(std::any_of(tree.leaves.begin(), tree.leaves.end(), [&](const auto& leaf) {
+        return leaf->planned.need.leaf.sound == second.stableId && leaf->binding.render &&
+            leaf->binding.render != oldRender && engine.voices.Resolve(leaf->binding.render);
+    }));
     ASSERT_NO_FATAL_FAILURE(host.Through(4.75));
     const auto at = host.FirstRight();
     ASSERT_GE(at, host.start + frame(3.625));

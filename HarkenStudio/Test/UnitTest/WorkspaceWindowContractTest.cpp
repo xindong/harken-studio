@@ -261,6 +261,12 @@ TEST_F(WorkspaceToolLifecycleTest, RestoringLayoutWithoutAToolClosesItAndEndsIts
     url->setText(QStringLiteral("https://draft.example/v1"));
     ASSERT_TRUE(page->hasPendingChanges());
 
+    // The legacy layout detaches omitted docks from the window. Restore their
+    // original dock areas before the fixture destroys its window.
+    const auto originalLayout = window_->currentLayoutName();
+    const auto restoreLayout = qScopeGuard([&] {
+        EXPECT_TRUE(window_->switchToLayout(originalLayout));
+    });
     ASSERT_TRUE(window_->loadNamedLayout(name));
     EXPECT_TRUE(tool->isClosed());
     EXPECT_FALSE(page->hasPendingChanges());

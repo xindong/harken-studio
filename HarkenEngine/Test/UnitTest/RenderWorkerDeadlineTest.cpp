@@ -235,7 +235,11 @@ TEST(RenderWorkerDeadline, StalledWorkerDefersWithoutAcceptingAnotherBatch) {
     EXPECT_EQ(result.unfinishedJobs, unfinished)
         << "the reported count and the pending job set disagree";
 
+    EXPECT_TRUE(pool.MustDeferFold(result));
     ReleaseAndQuiesce(probe);
+    ASSERT_TRUE(WaitUntil([&] { return pool.PendingJobsCompleted(); }));
+    EXPECT_FALSE(pool.MustDeferFold(result));
+    EXPECT_GT(result.unfinishedJobs, 0u);
     pool.Stop();
 }
 
@@ -256,6 +260,7 @@ TEST(RenderWorkerDeadline, CompletedPayloadWaitsForIdleWorkerBeforeDescriptorReu
         StallBudgetTicks());
     EXPECT_TRUE(result.deferred);
     EXPECT_EQ(0u, result.unfinishedJobs);
+    EXPECT_FALSE(pool.MustDeferFold(result));
     EXPECT_TRUE(pool.PendingJobsCompleted());
     EXPECT_FALSE(pool.TryReserveBatch());
     EXPECT_EQ(probe.jobCount, probe.totalRuns.load(std::memory_order_acquire));
@@ -267,21 +272,54 @@ TEST(RenderWorkerDeadline, CompletedPayloadWaitsForIdleWorkerBeforeDescriptorReu
     pool.Stop();
 }
 
-TEST(RenderWorkerDeadline, ExpiredAbsoluteCutoffDoesNotRestartWaiting) {
+TEST(RenderWorkerDeadline, ExpiredAbsoluteCutoffKeepsWorkLocalAndReleasesReservation) {
+    harken::RenderWorkerPool pool;
+    wake_test::ArmBeforeFirstEpochLoadGate(1);
+    ASSERT_TRUE(pool.Start(1, 8));
+    ASSERT_TRUE(pool.EnableOffline());
+    const auto gate = wake_test::TestGatePoint::BeforeFirstEpochLoad;
+    EXPECT_TRUE(WaitUntil([&] { return wake_test::GateEnteredCount(gate) == 1; }));
+
+    StallProbe probe;
+    probe.coordinator = std::this_thread::get_id();
+    probe.jobCount = 8;
+    probe.ran.assign(probe.jobCount, 0);
+    EXPECT_TRUE(pool.TryReserveBatch());
+    const auto result = pool.RunUntil(probe.jobCount, &StallProbe::Job, &probe,
+        harken::CpuClockTicks() - 1);
+    EXPECT_TRUE(result.accepted);
+    EXPECT_FALSE(result.deferred);
+    EXPECT_EQ(0u, result.unfinishedJobs);
+    EXPECT_EQ(probe.jobCount, probe.coordinatorJobs.load());
+    for (auto count : probe.ran) EXPECT_EQ(1u, count);
+    const bool ready = pool.TryReserveBatch();
+    EXPECT_TRUE(ready);
+    if (ready) pool.CancelReservedBatch();
+    wake_test::ReleaseGate(gate);
+    EXPECT_TRUE(WaitUntil([&] { return pool.TryCompletePendingBatch(); }));
+    EXPECT_FALSE(RunPlainBatch(pool, probe).deferred);
+    EXPECT_EQ(1u, pool.WorkerCount());
+    pool.Stop();
+}
+
+TEST(RenderWorkerDeadline, AbsoluteCutoffRetainsAnAlreadyClaimedJob) {
     harken::RenderWorkerPool pool;
     ASSERT_TRUE(pool.Start(1, 8));
     ASSERT_TRUE(pool.EnableOffline());
     StallProbe probe;
     probe.coordinator = std::this_thread::get_id();
     probe.jobCount = 2;
-    probe.ran.assign(2, 0);
-    probe.awaitStall = true;
+    probe.ran.assign(probe.jobCount, 0);
+    probe.slowCoordinator = true;
     wake_test::ArmBeforeJobFunctionGate(1, wake_test::TestGateOrdering::Ordered);
-    const auto result = pool.RunUntil(2, &StallProbe::Job, &probe,
-        harken::CpuClockTicks() - 1);
-    EXPECT_TRUE(result.deferred);
+    const auto result = pool.RunUntil(probe.jobCount, &StallProbe::Job, &probe,
+        harken::CpuClockTicks() + CoordinatorBudgetTicks());
+    EXPECT_TRUE(pool.MustDeferFold(result));
     EXPECT_EQ(1u, result.unfinishedJobs);
+    EXPECT_FALSE(pool.TryCompletePendingBatch());
     ReleaseAndQuiesce(probe);
+    EXPECT_TRUE(WaitUntil([&] { return pool.TryCompletePendingBatch(); }));
+    for (auto count : probe.ran) EXPECT_EQ(1u, count);
     pool.Stop();
 }
 

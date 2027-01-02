@@ -300,6 +300,8 @@ void RowOrder(const ResolvedNode& node, Work& work) {
 // the version from before the first of these draws.
 void Collect(std::vector<Draw>& draws, Draw next) {
     for (auto& old : draws) if (old.proposed.key == next.proposed.key) {
+        old.replay.prefix.push_back({old.row, old.proposed.cursor});
+        old.replay.prefix.insert(old.replay.prefix.end(), next.replay.prefix.begin(), next.replay.prefix.end());
         old.proposed = std::move(next.proposed);
         old.row = next.row;
         return;
@@ -314,6 +316,9 @@ void Collect(std::vector<Draw>& draws, std::vector<Draw>& later) {
 
 Draw Settle(const Container& config, U32 row, SelectionState state, U64 at, bool heard) {
     Draw draw{std::move(state), 0, 0, at, row};
+    draw.replay.avoidLastN = config.avoidLastN;
+    draw.replay.rotation = config.order == Order::Random && config.discipline == RandomDisciplineV1::Rotation;
+    draw.replay.heard = heard;
     draw.expectedVersion = draw.proposed.version;
     draw.expectedTrail = draw.proposed.trail;
     Record(config, row, draw.proposed, heard);
@@ -324,6 +329,8 @@ Draw Settle(const Container& config, U32 row, SelectionState state, U64 at, bool
 void Attach(std::vector<Draw>& silent, Draft& next) {
     if (next.proposal) std::erase_if(silent, [&](const auto& draw) {
         if (draw.proposed.key != next.proposal->proposed.key) return false;
+        next.proposal->replay.prefix = draw.replay.prefix;
+        next.proposal->replay.prefix.push_back({draw.row, draw.proposed.cursor});
         next.proposal->expectedVersion = draw.expectedVersion;
         next.proposal->expectedTrail = draw.expectedTrail;
         return true;
@@ -1911,11 +1918,14 @@ void AddTicket(const SelectionHistory& history, const Layout& layout, const Draf
         t.proposed.remaining = draw.proposed.remaining;
         t.proposed.cursor = draw.proposed.cursor;
         t.proposed.stopped = draw.proposed.stopped;
+        t.replay.avoidLastN = draw.replay.avoidLastN;
+        t.replay.rotation = draw.replay.rotation;
         Record(*Config(*replayed), draw.row, t.proposed);
     } else {
         // Keep the state that actually chose this row. Re-projecting only
         // the version on mount can silently certify an out-of-order selection.
         t.proposed = draw.proposed;
+        t.replay = draw.replay;
         t.expectedVersion = draw.expectedVersion;
         t.expectedTrail = draw.expectedTrail;
     }

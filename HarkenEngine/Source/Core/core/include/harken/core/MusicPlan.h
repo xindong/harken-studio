@@ -147,6 +147,18 @@ struct SelectionState {
     bool stopped = false;
     bool operator==(const SelectionState&) const = default;
 };
+// A Start can settle empty rows from selectors with no surviving instance.
+// Keep their choices, not pointers into the discarded planning layout.
+struct SelectionReplay {
+    struct EmptyRow {
+        U32 row, cursor;
+        bool operator==(const EmptyRow&) const = default;
+    };
+    std::vector<EmptyRow> prefix;
+    U32 avoidLastN = 0;
+    bool rotation = false, heard = true;
+    bool operator==(const SelectionReplay&) const = default;
+};
 struct SelectionTicket {
     Attempt attempt{};
     InstanceId instance = 0;
@@ -160,6 +172,7 @@ struct SelectionTicket {
     // that follows it at the same frame, and the inner lists end first.
     U32 depth = 0;
     InstanceId within = 0;
+    SelectionReplay replay;
 };
 struct SelectionReset {
     SelectionKey key{};
@@ -249,6 +262,8 @@ struct Change {
     // Where a Queue row ended when its handoff was planned.
     U64 seam = forever;
     U64 sourceEnd = forever, hardEnd = forever, actualStart = forever, actualSync = forever;
+    // An earlier gate in a partially adopted plan has already reversed.
+    U64 committedWithdrawal = forever;
     I64 targetPosition = 0;
     std::vector<InstanceId> locked;
     DecisionFrames physical{};
@@ -354,6 +369,7 @@ VnResult ReserveSelections(const TreePlan&, SelectionHistory&) noexcept;
 bool SelectionNeedsRefresh(const TreePlan&, const SelectionHistory&, U64 through = 0) noexcept;
 VnResult RefreshSelections(const ReadContext&, const TreePlan&, Service,
                            const SelectionHistory&, TreePlan&) noexcept;
+void AbandonSelection(const Event& start, SelectionHistory&) noexcept;
 void AbandonSelections(const Attempt&, SelectionHistory&, U64 atOrAfter = 0) noexcept;
 VnResult ResetSelection(const SelectionKey&, SelectionHistory&) noexcept;
 SelectionKey SelectionKeyFor(const Identity&, const ResolvedNode&) noexcept;

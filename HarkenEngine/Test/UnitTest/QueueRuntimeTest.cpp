@@ -2358,6 +2358,73 @@ TEST(QueueRuntime, CancelPreparedAndNegativeAcceptedSignalPreserveOriginalResetI
     }
 }
 
+static void PublishSignalPair(FutureQueueResetFixture& fixture,
+    harken::AcceptedQueueSignalAdvanceV1& first, harken::AcceptedQueueSignalAdvanceV1& second) {
+    harken::EffectiveQueueState initial{};
+    ASSERT_TRUE(fixture.table.ResolveEffective(fixture.queue, &initial));
+    const harken::EffectiveQueueState middle{2, 1, 5, 0, 2};
+    const harken::EffectiveQueueState last{3, 0, 3, 1, 3};
+    harken::PreparedQueueSignalAdvanceV1 prepared;
+    ASSERT_EQ(harken::QueueSignalStatusV1::Ok,
+        fixture.table.PrepareSignalAdvance(fixture.queue, initial, middle, {64, 41, 0}, 0, &prepared));
+    ASSERT_TRUE(fixture.table.CommitPreparedSignalAdvance(&prepared));
+    ASSERT_TRUE(fixture.table.PublishPreparedSignalAdvance(&prepared, &first));
+    ASSERT_EQ(harken::QueueSignalStatusV1::Ok,
+        fixture.table.PrepareFollowingSignalAdvance(first, middle, last, {128, 42, 0}, &prepared));
+    ASSERT_TRUE(fixture.table.CommitPreparedSignalAdvance(&prepared));
+    ASSERT_TRUE(fixture.table.PublishPreparedSignalAdvance(&prepared, &second));
+}
+
+TEST(QueueRuntime, SignalChainRejectsWrongPredecessorAndOutOfOrderApply) {
+    using Outcome = harken::QueueSignalOutcomeV1;
+    FutureQueueResetFixture fixture;
+    harken::AcceptedQueueSignalAdvanceV1 first{}, second{};
+    ASSERT_NO_FATAL_FAILURE(PublishSignalPair(fixture, first, second));
+    auto& table = fixture.table;
+    harken::PreparedQueueSignalAdvanceV1 fork;
+    EXPECT_EQ(harken::QueueSignalStatusV1::Stale, table.PrepareFollowingSignalAdvance(
+        first, {3, 0, 3, 1, 3}, {4, 1, 5, 1, 4}, {192, 43, 0}, &fork));
+    EXPECT_FALSE(fork.Valid());
+    EXPECT_TRUE(table.SettleSignalAdvance(second, Outcome::InFlight));
+    EXPECT_FALSE(table.SettleSignalAdvance(second, Outcome::Applied));
+    harken::EffectiveQueueState current{};
+    ASSERT_TRUE(table.ResolveEffective(fixture.queue, &current));
+    EXPECT_EQ(1u, current.version);
+    ASSERT_TRUE(table.SettleSignalAdvance(first, Outcome::Applied));
+    ASSERT_TRUE(table.ResolveEffective(fixture.queue, &current));
+    EXPECT_EQ(2u, current.version);
+    EXPECT_EQ(5u, current.currentChildOrdinal);
+    ASSERT_TRUE(table.SettleSignalAdvance(second, Outcome::Applied));
+    ASSERT_TRUE(table.ResolveEffective(fixture.queue, &current));
+    EXPECT_EQ(3u, current.version);
+    EXPECT_EQ(3u, current.currentChildOrdinal);
+    EXPECT_TRUE(table.Release(fixture.queue));
+}
+
+TEST(QueueRuntime, SignalChainDrainsRejectedSuffixBeforeReuse) {
+    using Outcome = harken::QueueSignalOutcomeV1;
+    FutureQueueResetFixture fixture;
+    harken::AcceptedQueueSignalAdvanceV1 first{}, second{};
+    ASSERT_NO_FATAL_FAILURE(PublishSignalPair(fixture, first, second));
+    auto& table = fixture.table;
+    EXPECT_FALSE(table.SettleSignalAdvance(second, Outcome::DefinitivelyNotApplied));
+    ASSERT_TRUE(table.SettleSignalAdvance(first, Outcome::DefinitivelyNotApplied));
+    EXPECT_FALSE(table.SettleSignalAdvance(second, Outcome::Applied));
+    EXPECT_FALSE(table.Release(fixture.queue));
+    ASSERT_TRUE(table.SettleSignalAdvance(second, Outcome::DefinitivelyNotApplied));
+    harken::EffectiveQueueState current{};
+    ASSERT_TRUE(table.ResolveEffective(fixture.queue, &current));
+    EXPECT_EQ(1u, current.version);
+    harken::AcceptedQueueSignalAdvanceV1 retry{}, following{};
+    ASSERT_NO_FATAL_FAILURE(PublishSignalPair(fixture, retry, following));
+    EXPECT_FALSE(table.SettleSignalAdvance(first, Outcome::Applied));
+    ASSERT_TRUE(table.SettleSignalAdvance(retry, Outcome::Applied));
+    ASSERT_TRUE(table.SettleSignalAdvance(following, Outcome::Applied));
+    ASSERT_TRUE(table.ResolveEffective(fixture.queue, &current));
+    EXPECT_EQ(3u, current.version);
+    EXPECT_TRUE(table.Release(fixture.queue));
+}
+
 TEST(QueueRuntime, EarlierSignalSettlementAfterResetDueDoesNotConsumeFutureReset) {
     FutureQueueResetFixture fixture;
     fixture.AcceptReset128();

@@ -315,8 +315,10 @@ bool Engine::JoinOriginalQueueFactoryLifetime(const PreparedQueueInstanceV1& pre
             !playableInstances.MatchesPreparedOriginalAncestry(links, service->reference_.owner, queueRoot)) ||
             ResolveOriginalPlayableBaseline(this, playableInstances, queueRoot) == nullptr) return false;
     factory.state_ = OriginalQueueFactoryLifetimeHolder::State::Joined;
+#if defined(HARKEN_TEST_CORE_INJECTION)
     if (originalQueueFactoryLifetimeHookForTest != nullptr)
         originalQueueFactoryLifetimeHookForTest(*this, factory, originalQueueFactoryLifetimeContextForTest);
+#endif
     return true;
 }
 
@@ -495,8 +497,8 @@ bool Engine::PrepareBusDefinitionCapacity(std::uint64_t required) noexcept {
             rows.reserve(count); rows.resize(count, value);
         };
         grow(influenceVisited, 0); grow(influenceStack, 0);
-        grow(busOwnerCookies, 0); grow(busTopologyOwnerIds, 0);
-        grow(busVolumePublished, 0); grow(busEffectSlotBypass, 0);
+        busControl.GrowDefinitions(count);
+        grow(busVolumePublished, 0);
         grow(busFaderAfterSlots, config.fxSlotsPerBus);
         grow(busMuted, 0); grow(busSoloed, 0); grow(busOutputLayout, config.mixChannelLayout);
         if (!busTargets.PrepareBusCapacity(count) ||
@@ -518,11 +520,11 @@ bool Engine::PrepareBusOwnerCapacity(std::uint64_t required) noexcept {
             detail::CheckedGrow(rows, count, detail::LogicAllocSite::BusOwnerStorage);
             rows.reserve(count);
         };
-        reserve(busTopologyOwners); reserve(previewMasterHolders);
         reserve(currentWorldBusAdmission); reserve(preparedOwnerClaims);
         reserve(preparedPreviewOwnerSlots);
         const auto grow = [count](auto& rows) { if (rows.size() < count) rows.resize(count); };
-        grow(busTopologyOwners); grow(previewMasterHolders); grow(currentWorldBusAdmission);
+        busControl.GrowOwners(count);
+        grow(currentWorldBusAdmission);
         grow(preparedOwnerClaims);
         if (preparedPreviewOwnerSlots.size() < count) preparedPreviewOwnerSlots.resize(count, UINT32_MAX);
         return true;

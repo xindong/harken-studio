@@ -62,6 +62,9 @@ bool ResolveNativeEntryPublicIdentity(harken::Engine& engine,
     const harken::EnginePlayableServiceRow& row,
     harken::PlayableInstanceHandle* instance, std::uint64_t* epoch) noexcept;
 
+harken::FrontierOwnerIdentity NativeEntryOwnerIdentity(harken::Engine& engine,
+    const harken::EnginePlayableServiceRow& service) noexcept;
+
 bool OwnsScheduledSelectionReadCut(const harken::EngineActionPlayScratch& scratch) noexcept;
 
 bool PrepareQueueSignalEntryDependencies(harken::Engine& engine,

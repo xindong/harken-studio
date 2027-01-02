@@ -5,8 +5,13 @@
 #include "Engine.h"
 #include "CommandQueueSubmissionTestAccess.h"
 #include "VoicePoolReleaseTestAccess.h"
+#if defined(HARKEN_TEST_TIMELINE_CAPACITY_OVERRIDE) && HARKEN_ENGINE_DEV
+#include "Common/HostPacing.h"
 #include "MonitorCaptureHub.h"
 #include "MonitorCaptureHubTestHooks.h"
+#include "MonitorIdentityCodec.h"
+#include <cstring>
+#endif
 #include "harken/render/BuiltinEffects.h"
 #include "harken/core/PrivateOriginalQueueGroupClockProof.h"
 #include "harken/core/PrivateSelectedQueueFutureSpan.h"
@@ -1354,8 +1359,14 @@ TEST(OriginalSourceSubmission, GenuineBodyQuarantineRetainsSelfLoanUntilActualJo
     ASSERT_NO_FATAL_FAILURE(PumpOriginalBodyInstall(engine, body));
     EXPECT_TRUE(engine.voices.IsOriginalSourceBodyCurrent(original));
     const auto uses = engine.registry.Lookup(kSound).useCount->load();
+    using Access = harken::detail::VoicePoolReleaseTestAccess;
+    const auto slot = static_cast<std::uint32_t>(body.source);
+    engine.voices.BeginAudioBlock(engine.mixer.BlocksRendered());
+    ASSERT_TRUE(Access::ObserveOriginalCallback(engine.voices, slot).reader);
     harken::detail::VoicePoolReleaseTestAccess::QuarantineOriginalSlot(engine.voices,
         engine.notifications, static_cast<std::uint32_t>(body.source), engine.mixer.BlocksRendered());
+    engine.voices.EndAudioBlock();
+    EXPECT_TRUE(Access::ObserveOriginalCallback(engine.voices, slot).storageHeld);
     EXPECT_FALSE(engine.voices.IsOriginalSourceBodyCurrent(original));
     EXPECT_FALSE(engine.voices.ReleaseObserved(body.release));
     source.Release();
@@ -1375,7 +1386,13 @@ TEST(OriginalSourceSubmission, GenuineBodyQuarantineRetainsSelfLoanUntilActualJo
     EXPECT_EQ(1u, engine.registry.Lookup(kSound).useCount->load());
     engine.voices.DisableRenderWorkers();
     (void)engine.voices.UnbindRealtimeWorkerDomain();
+    EXPECT_TRUE(Access::ObserveOriginalCallback(engine.voices, slot).reader);
     engine.voices.ShutdownOriginalSourceBodiesAfterQuiescence();
+    const auto joined = Access::ObserveOriginalCallback(engine.voices, slot);
+    EXPECT_FALSE(joined.reader);
+    EXPECT_FALSE(joined.storageHeld);
+    EXPECT_FALSE(joined.actor);
+    EXPECT_TRUE(joined.loanReturned);
     EXPECT_FALSE(engine.timelineArms.RowAt(body.arm.slot)->originalLifetimePinned.load());
     EXPECT_EQ(0u, harken::detail::VoicePoolReleaseTestAccess::OriginalOwnerCount(engine.voices));
     EXPECT_FALSE(engine.voices.ReleaseObserved(body.release));
@@ -3773,6 +3790,32 @@ TEST(OriginalSourceSubmission, NativeCallbackTrueFinishHandoffAndRenderingProgre
     ASSERT_NO_FATAL_FAILURE(RetireCallbackSingleEpisode(engine, episode));
 }
 
+TEST(OriginalSourceSubmission, SuspendedDrainsReturnEveryReaderAtTheSameBlockSequence) {
+    harkentest::EngineSession session(SourceBodyConfig());
+    ASSERT_EQ(VN_OK, session.InitResult());
+    auto& engine = *session.Engine();
+    const std::vector<float> samples(kRate, 0.25f);
+    SourceBody body;
+    ASSERT_NO_FATAL_FAILURE(StartIndependent(engine, body, samples));
+    Registry::OriginalSourceLifetimePin source;
+    BodyPin original;
+    ASSERT_NO_FATAL_FAILURE(PublishOriginalBodyEpisode(engine, body, false, false, &source, &original));
+    ASSERT_NO_FATAL_FAILURE(PumpOriginalBodyInstall(engine, body));
+    ASSERT_EQ(VN_OK, Vn_Suspend());
+    const auto block = engine.mixer.BlocksRendered();
+    const auto before = SourceOriginAccess::Observe(engine.originalSourceSubmissions, body.arm);
+    engine.mixer.DrainQueuedCommands(3);
+    EXPECT_EQ(block, engine.mixer.BlocksRendered());
+    const auto after = SourceOriginAccess::Observe(engine.originalSourceSubmissions, body.arm);
+    EXPECT_EQ(before.epoch + 3u, after.epoch);
+    EXPECT_EQ(0u, after.count);
+    ASSERT_NO_FATAL_FAILURE(CheckActualNativeCallbackReturned(engine, body));
+    ASSERT_EQ(VN_OK, Vn_Resume());
+    ASSERT_NO_FATAL_FAILURE(StopOriginalBodyEpisode(engine, body));
+    ASSERT_NO_FATAL_FAILURE(ReturnActualOriginTail(engine, body, source, original));
+    ASSERT_NO_FATAL_FAILURE(RetireIndependent(engine, body));
+}
+
 TEST(OriginalSourceSubmission, NativeCallbackRenderingHeldRefusesLogicCancelAndTrueAudioStopBlocksSameBlockReuse) {
     harkentest::EngineSession session(SourceBodyConfig());
     ASSERT_EQ(VN_OK, session.InitResult());
@@ -5675,6 +5718,245 @@ void DeferRegisteredVariableWorkerSource(harken::Engine& engine,
     EXPECT_EQ(0u, engine.mixer.Arena().QuarantinedHighBytes());
 }
 
+#if HARKEN_ENGINE_DEV
+// Drain exactly this pump's public records. A matching peak or a retained plane
+// alone cannot distinguish a missing tap, a stale quantum or the previous voice.
+void CheckDeferredCapturePoll(harken::Engine& engine, VnMonitorSessionHandle capture,
+    const VnMonitorEffectiveCapturePlan& plan, const float* expected = nullptr,
+    std::uint64_t tapGeneration = 0) {
+    using namespace harken::monitor;
+    const auto execute = ExecuteFrameForTests();
+    SCOPED_TRACE(execute);
+    ASSERT_TRUE(harkentest::WaitFor(DrainSettledForTests));
+    std::vector<std::uint8_t> bytes(65536);
+    VnMonitorPollDesc poll{sizeof(poll), 0, bytes.data(), bytes.size()};
+    VnMonitorPollResult result{};
+    result.structSize = sizeof(result);
+    ASSERT_EQ(VN_OK, Vn_MonitorPoll(capture, &poll, &result));
+    ASSERT_EQ(0u, result.recordsRemaining);
+    ASSERT_LE(result.bytesWritten, bytes.size());
+    unsigned activations = 0, pre = 0, post = 0;
+    for (std::size_t at = 0; at < result.bytesWritten;) {
+        const auto* record = bytes.data() + at;
+        ASSERT_GE(result.bytesWritten - at, kPackedEnvelopeBytes);
+        std::uint64_t size = 0;
+        ExecutionPayloadReader{record + 16}(size);
+        ASSERT_LE(size, result.bytesWritten - at);
+        VnMonitorRecordHeader header{};
+        ASSERT_TRUE(ReadIdentityHeader(record, size, header));
+        at += size;
+        ASSERT_NE(VN_MONITOR_RECORD_DROP_SUMMARY, header.recordKind);
+        if (header.recordKind == VN_MONITOR_RECORD_CAPTURE_PLAN_ACTIVATED) {
+            ++activations;
+            EXPECT_EQ(plan.capturePlanGeneration, header.capturePlanGeneration);
+            EXPECT_EQ(plan.effectiveFromExecuteFrame, header.executeFrame);
+        }
+        if (header.recordKind != VN_MONITOR_RECORD_AUDIO_CHUNK) continue;
+        ASSERT_NE(nullptr, expected);
+        EXPECT_EQ(execute, header.executeFrame);
+        EXPECT_EQ(plan.capturePlanGeneration, header.capturePlanGeneration);
+        VnMonitorAudioChunk chunk{};
+        std::array<float, kFrames> pcm{};
+        ASSERT_EQ(sizeof(chunk) + sizeof(pcm), header.payloadBytes);
+        std::memcpy(&chunk, record + kPackedEnvelopeBytes, sizeof(chunk));
+        ASSERT_EQ(1u, chunk.channelCount);
+        EXPECT_EQ(kRate, chunk.sampleRate);
+        EXPECT_EQ((engine.mixer.BlocksRendered() - 1) * kFrames, chunk.sourceFrameBegin);
+        EXPECT_EQ(engine.mixer.BlocksRendered() * kFrames, chunk.sourceFrameEnd);
+        EXPECT_EQ(header.instanceHandle, chunk.tapDescriptorId);
+        EXPECT_EQ(header.instanceGeneration, chunk.tapDescriptorGeneration);
+        EXPECT_EQ(tapGeneration, chunk.tapDescriptorGeneration);
+        if (chunk.tapDescriptorId == VN_MONITOR_TAP_VOICE_PRE_CHAIN) ++pre;
+        else if (chunk.tapDescriptorId == VN_MONITOR_TAP_VOICE_POST_CHAIN) ++post;
+        else FAIL() << chunk.tapDescriptorId;
+        std::memcpy(pcm.data(), record + kPackedEnvelopeBytes + sizeof(chunk), sizeof(pcm));
+        for (std::uint32_t i = 0; i < kFrames; ++i) EXPECT_FLOAT_EQ(expected[i], pcm[i]);
+    }
+    EXPECT_EQ(plan.effectiveFromExecuteFrame == execute ? 1u : 0u, activations);
+    EXPECT_EQ(expected ? 1u : 0u, pre);
+    EXPECT_EQ(expected ? 1u : 0u, post);
+}
+
+void CheckDeferredVoiceCapture(bool cancelFirst) {
+    using namespace harken::monitor;
+    RegisteredVariableWorkerProgram storage;
+    RegisteredSourceClaimStall gate;
+    std::vector<float> samples(kRate);
+    for (std::size_t i = 0; i < samples.size(); ++i)
+        samples[i] = 0.25f + static_cast<float>(i % 1024u) / 2048.0f;
+    harkentest::EngineSession session(RegisteredVariableWorkerConfig());
+    ASSERT_EQ(VN_OK, session.InitResult());
+    auto& engine = *session.Engine();
+    ReleaseRegisteredSourceClaimBeforeTerm release{gate};
+    RegisteredVariableWorkerEpisode episode;
+    ASSERT_NO_FATAL_FAILURE(PublishRegisteredVariableWorkerSource(engine, storage, episode, samples));
+    ASSERT_NO_FATAL_FAILURE(StartRegisteredVariableWorkerSource(engine, episode));
+    const auto voice = episode.body.source;
+    const auto slot = static_cast<std::uint32_t>(voice);
+    ASSERT_EQ(0u, NativeCallbackAccess::MonitorPreChainStorageBytes(engine.voices));
+    ASSERT_EQ(nullptr, NativeCallbackAccess::MonitorPreChainBacking(engine.voices, slot));
+    ASSERT_FALSE(AudioLiveArmed());
+
+    VnMonitorSessionDescV2 desc{};
+    desc.structSize = sizeof(desc);
+    desc.requestedStreamKindMask = VN_MONITOR_STREAM_EVENT | VN_MONITOR_STREAM_STATE |
+        VN_MONITOR_STREAM_OPTIONAL_AUDIO;
+    desc.requestedPermissionMask = VN_MONITOR_PERM_OBSERVE_EVENTS |
+        VN_MONITOR_PERM_OBSERVE_STATE | VN_MONITOR_PERM_OBSERVE_MEASUREMENTS |
+        VN_MONITOR_PERM_CAPTURE_CONTROL | VN_MONITOR_PERM_RAW_AUDIO;
+    desc.consumerQueueBytes = 65536;
+    desc.requestRawAudio = 1;
+    desc.requestedExecutionFactVersion = 1;
+    VnMonitorSessionHandle capture = 0;
+    ASSERT_EQ(VN_OK, Vn_MonitorOpenSession(reinterpret_cast<const VnMonitorSessionDesc*>(&desc),
+        &capture));
+    VnMonitorCaptureControlStatus lease{};
+    lease.structSize = sizeof(lease);
+    ASSERT_EQ(VN_OK, Vn_MonitorAcquireCaptureControl(capture, &lease));
+    VnMonitorTapDescriptor taps[2]{};
+    taps[0].tapKind = VN_MONITOR_TAP_VOICE_PRE_CHAIN;
+    taps[1].tapKind = VN_MONITOR_TAP_VOICE_POST_CHAIN;
+    for (auto& tap : taps) {
+        tap.structSize = sizeof(tap);
+        tap.ownerKind = VN_MONITOR_ENTITY_VOICE;
+        tap.selectorMode = VN_MONITOR_TAP_SELECTOR_FOLLOW_SLOT;
+        tap.slotId = slot;
+    }
+    VnMonitorCapturePlan plan{};
+    plan.structSize = sizeof(plan);
+    plan.streamKindMask = VN_MONITOR_STREAM_OPTIONAL_AUDIO;
+    plan.tapCount = 2;
+    plan.downsample = 1;
+    plan.taps = taps;
+    VnMonitorEffectiveCapturePlan pending{};
+    pending.structSize = sizeof(pending);
+    const auto apply = [&] {
+        ASSERT_EQ(VN_OK, Vn_MonitorApplyCapturePlan(capture, lease.leaseGeneration, &plan, &pending));
+        ASSERT_EQ(VN_MONITOR_PLAN_PENDING, pending.activationState);
+        ASSERT_EQ(ExecuteFrameForTests() + 1, pending.effectiveFromExecuteFrame);
+    };
+    // Only the allocation history differs. Neither plan is live at dispatch.
+    if (cancelFirst) {
+        ASSERT_NO_FATAL_FAILURE(apply());
+        VnMonitorEffectiveCapturePlan cancelled{};
+        cancelled.structSize = sizeof(cancelled);
+        ASSERT_EQ(VN_OK, Vn_MonitorStopCapture(capture, lease.leaseGeneration, &cancelled));
+        ASSERT_EQ(pending.previousGeneration, cancelled.capturePlanGeneration);
+        ASSERT_EQ(VN_MONITOR_PLAN_ACTIVE, cancelled.activationState);
+        ASSERT_EQ(0u, cancelled.accepted.tapCount);
+    }
+    engine.nullBackend.Pump(1);
+    const auto completed = engine.mixer.BlocksRendered();
+    ASSERT_NO_FATAL_FAILURE(DeferRegisteredVariableWorkerSource(engine, episode, gate));
+    ASSERT_FALSE(AudioLiveArmed());
+    const auto* context = engine.voices.Resolve(voice);
+    ASSERT_NE(nullptr, context);
+    const auto* dispatched = context->monitorPreChain[0];
+    ASSERT_EQ(cancelFirst, dispatched != nullptr);
+    if (!cancelFirst) {
+        NativeCallbackAccess::SetMonitorPreChainCommitPageLimit(engine.voices, 0);
+        EXPECT_EQ(VN_MONITOR_BUDGET_EXCEEDED,
+            Vn_MonitorApplyCapturePlan(capture, lease.leaseGeneration, &plan, &pending));
+        EXPECT_FALSE(AudioLiveArmed());
+        NativeCallbackAccess::SetMonitorPreChainCommitPageLimit(
+            engine.voices, std::numeric_limits<std::size_t>::max());
+    }
+    ASSERT_NO_FATAL_FAILURE(apply());
+    const auto* plane = NativeCallbackAccess::MonitorPreChainBacking(engine.voices, slot);
+    ASSERT_NE(nullptr, plane);
+    EXPECT_GT(NativeCallbackAccess::MonitorPreChainStorageBytes(engine.voices), 0u);
+    const auto activate = [&](bool armed) {
+        engine.nullBackend.Pump(1);
+        VnMonitorEffectiveCapturePlan active{};
+        active.structSize = sizeof(active);
+        ASSERT_TRUE(harkentest::WaitFor([&] {
+            return Vn_MonitorGetEffectiveCapturePlan(capture, pending.capturePlanGeneration,
+                &active) == VN_OK && active.activationState == VN_MONITOR_PLAN_ACTIVE &&
+                AudioLiveArmed() == armed;
+        }));
+        ASSERT_EQ(pending.capturePlanGeneration, active.capturePlanGeneration);
+        ASSERT_EQ(pending.effectiveFromExecuteFrame, active.effectiveFromExecuteFrame);
+        ASSERT_EQ(ExecuteFrameForTests(), active.effectiveFromExecuteFrame);
+        ASSERT_NO_FATAL_FAILURE(CheckDeferredCapturePoll(engine, capture, active));
+    };
+    ASSERT_NO_FATAL_FAILURE(activate(true));
+    ASSERT_EQ(completed, engine.mixer.BlocksRendered());
+    ASSERT_FALSE(gate.leftClaimGate.load(std::memory_order_acquire));
+    EXPECT_EQ(dispatched, context->monitorPreChain[0]);
+    EXPECT_TRUE(NativeCallbackAccess::OriginalCallbackStorageReader(engine.voices, slot));
+    gate.release.store(true, std::memory_order_release);
+    ASSERT_TRUE(harkentest::WaitFor([&] { return engine.voices.DeferredRenderReady(); }));
+    ASSERT_TRUE(gate.leftClaimGate.load(std::memory_order_acquire));
+
+    const auto pumpVoice = [&](VnVoiceHandle handle, std::size_t offset, std::uint64_t generation) {
+        const auto before = engine.mixer.BlocksRendered();
+        engine.nullBackend.Pump(1);
+        ASSERT_EQ(before + 1, engine.mixer.BlocksRendered());
+        const auto* live = engine.voices.Resolve(handle);
+        ASSERT_NE(nullptr, live);
+        const auto* expected = samples.data() + offset;
+        ASSERT_EQ(2u, engine.nullBackend.Channels());
+        const auto* output = engine.nullBackend.LastBlock();
+        ASSERT_NE(nullptr, output);
+        for (std::uint32_t i = 0; i < kFrames; ++i) {
+            EXPECT_FLOAT_EQ(expected[i], output[2 * i]);
+            EXPECT_FLOAT_EQ(expected[i], output[2 * i + 1]);
+        }
+        ASSERT_NO_FATAL_FAILURE(CheckDeferredCapturePoll(engine, capture, pending,
+            generation ? expected : nullptr, generation));
+        if (generation) {
+            ASSERT_EQ(plane, live->monitorPreChain[0]);
+            ASSERT_EQ(kFrames, live->monitorPreChainFrames);
+            for (std::uint32_t i = 0; i < kFrames; ++i) EXPECT_FLOAT_EQ(expected[i], plane[i]);
+        }
+    };
+    const auto source = completed * kFrames - episode.startFrame;
+    ASSERT_EQ(2u * kFrames, source);
+    ASSERT_NO_FATAL_FAILURE(pumpVoice(voice, source, 1));
+    ASSERT_NO_FATAL_FAILURE(CheckActualNativeCallbackReturned(engine, episode.body));
+    ASSERT_NO_FATAL_FAILURE(pumpVoice(voice, source + kFrames, 1));
+    ASSERT_NO_FATAL_FAILURE(CheckActualNativeCallbackReturned(engine, episode.body));
+
+    episode.originalBody.Release();
+    episode.source.Release();
+    harken::CommandRecord stop{};
+    stop.opcode = harken::kOpcodeStop;
+    stop.payload.stop.handle = voice;
+    ASSERT_TRUE(engine.commands.TryPush(stop));
+    engine.nullBackend.Pump(1);
+    ASSERT_TRUE(engine.voices.ReleaseObserved(episode.body.release));
+    ASSERT_EQ(nullptr, engine.voices.Resolve(voice));
+    ASSERT_NO_FATAL_FAILURE(CheckDeferredCapturePoll(engine, capture, pending));
+    VnVoiceHandle replacement = 0;
+    ASSERT_EQ(VN_OK, PrepareAtOriginalBodySlot(engine, episode.body, &replacement));
+    ASSERT_EQ(slot, static_cast<std::uint32_t>(replacement));
+    ASSERT_NE(voice, replacement);
+    harken::VoiceReleaseObserver receipt{};
+    ASSERT_TRUE(engine.voices.CaptureReleaseObserver(replacement, &receipt));
+    ASSERT_TRUE(engine.voices.CommitPreparedVoice(replacement));
+    engine.voices.ApplyPlay(replacement, replacement, 0, engine.mixer.BlocksRendered());
+    ASSERT_NO_FATAL_FAILURE(pumpVoice(replacement, 0, 2));
+    ASSERT_TRUE(engine.commands.TryPush(stop)); // Stale Stop must not affect the new voice.
+    ASSERT_NO_FATAL_FAILURE(pumpVoice(replacement, kFrames, 2));
+    ASSERT_FALSE(engine.voices.ReleaseObserved(receipt));
+
+    const auto activeGeneration = pending.capturePlanGeneration;
+    ASSERT_EQ(VN_OK, Vn_MonitorStopCapture(capture, lease.leaseGeneration, &pending));
+    ASSERT_EQ(VN_MONITOR_PLAN_PENDING, pending.activationState);
+    ASSERT_EQ(activeGeneration, pending.previousGeneration);
+    ASSERT_NE(activeGeneration, pending.capturePlanGeneration);
+    ASSERT_NO_FATAL_FAILURE(activate(false));
+    ASSERT_NO_FATAL_FAILURE(pumpVoice(replacement, 3u * kFrames, 0));
+    engine.voices.ApplyStop(replacement, 0, 0, engine.notifications, engine.mixer.BlocksRendered());
+    engine.nullBackend.Pump(1);
+    EXPECT_TRUE(engine.voices.ReleaseObserved(receipt));
+    EXPECT_EQ(nullptr, engine.voices.Resolve(replacement));
+    EXPECT_EQ(0.0f, CurrentPeak(engine));
+    EXPECT_EQ(0u, engine.mixer.Arena().QuarantinedHighBytes());
+    EXPECT_EQ(VN_OK, Vn_MonitorCloseSession(capture));
+}
+#endif
+
 void CheckRegisteredDeferredRecovery(int mode) {
     const bool suspend = mode == 1 || mode == 3;
     RegisteredVariableWorkerProgram storage;
@@ -5690,56 +5972,6 @@ void CheckRegisteredDeferredRecovery(int mode) {
     ASSERT_NO_FATAL_FAILURE(DeferRegisteredVariableWorkerSource(engine, episode, gate));
     const auto completed = engine.mixer.BlocksRendered();
     const auto slot = static_cast<std::uint32_t>(episode.body.source);
-    VnMonitorSessionHandle capture = 0;
-    float* originalPreChain = nullptr;
-    if (mode == 0) {
-        EXPECT_EQ(0u, NativeCallbackAccess::MonitorPreChainStorageBytes(engine.voices));
-        ASSERT_FALSE(harken::monitor::AudioLiveArmed());
-        const auto* context = engine.voices.Resolve(episode.body.source);
-        ASSERT_NE(nullptr, context);
-        originalPreChain = context->monitorPreChain[0];
-        ASSERT_NE(nullptr, originalPreChain);
-        VnMonitorSessionDesc desc{};
-        desc.structSize = sizeof(desc);
-        desc.requestedStreamKindMask = VN_MONITOR_STREAM_EVENT | VN_MONITOR_STREAM_STATE |
-            VN_MONITOR_STREAM_OPTIONAL_AUDIO;
-        desc.requestedPermissionMask = VN_MONITOR_PERM_OBSERVE_EVENTS |
-            VN_MONITOR_PERM_OBSERVE_STATE | VN_MONITOR_PERM_OBSERVE_MEASUREMENTS |
-            VN_MONITOR_PERM_CAPTURE_CONTROL | VN_MONITOR_PERM_RAW_AUDIO;
-        desc.consumerQueueBytes = 65536;
-        ASSERT_EQ(VN_OK, Vn_MonitorOpenSession(&desc, &capture));
-        VnMonitorCaptureControlStatus lease{};
-        lease.structSize = sizeof(lease);
-        ASSERT_EQ(VN_OK, Vn_MonitorAcquireCaptureControl(capture, &lease));
-        VnMonitorTapDescriptor tap{};
-        tap.structSize = sizeof(tap);
-        tap.tapKind = VN_MONITOR_TAP_VOICE_PRE_CHAIN;
-        tap.ownerKind = VN_MONITOR_ENTITY_VOICE;
-        tap.selectorMode = VN_MONITOR_TAP_SELECTOR_FOLLOW_SLOT;
-        tap.slotId = slot;
-        VnMonitorCapturePlan plan{};
-        plan.structSize = sizeof(plan);
-        plan.streamKindMask = VN_MONITOR_STREAM_OPTIONAL_AUDIO;
-        plan.tapCount = 1;
-        plan.downsample = 1;
-        plan.taps = &tap;
-        VnMonitorEffectiveCapturePlan accepted{};
-        accepted.structSize = sizeof(accepted);
-        NativeCallbackAccess::SetMonitorPreChainCommitPageLimit(engine.voices, 0);
-        EXPECT_EQ(VN_MONITOR_BUDGET_EXCEEDED,
-            Vn_MonitorApplyCapturePlan(capture, lease.leaseGeneration, &plan, &accepted));
-        EXPECT_FALSE(harken::monitor::AudioLiveArmed());
-        NativeCallbackAccess::SetMonitorPreChainCommitPageLimit(
-            engine.voices, std::numeric_limits<std::size_t>::max());
-        ASSERT_EQ(VN_OK,
-            Vn_MonitorApplyCapturePlan(capture, lease.leaseGeneration, &plan, &accepted));
-        EXPECT_GT(NativeCallbackAccess::MonitorPreChainStorageBytes(engine.voices), 0u);
-        EXPECT_EQ(originalPreChain, context->monitorPreChain[0]);
-        harken::monitor::AdvanceExecuteFrameForTests(1);
-        ASSERT_TRUE(harken::monitor::AudioLiveArmed());
-        EXPECT_EQ(completed, engine.mixer.BlocksRendered());
-        EXPECT_FALSE(gate.leftClaimGate.load(std::memory_order_acquire));
-    }
     const bool queuedStop = mode == 2 || mode == 3;
     const auto consumedBefore = engine.commands.ConsumedCount();
     if (queuedStop) {
@@ -5775,15 +6007,6 @@ void CheckRegisteredDeferredRecovery(int mode) {
         std::this_thread::yield();
     }
     ASSERT_EQ(completed + 1u, engine.mixer.BlocksRendered());
-    if (capture != 0) {
-        const auto* context = engine.voices.Resolve(episode.body.source);
-        ASSERT_NE(nullptr, context);
-        EXPECT_EQ(originalPreChain, context->monitorPreChain[0]);
-        ASSERT_EQ(kFrames, context->monitorPreChainFrames);
-        for (std::uint32_t frame = 0; frame < kFrames; ++frame)
-            EXPECT_NEAR(0.25f, originalPreChain[frame], 1.0e-5f);
-        EXPECT_EQ(VN_OK, Vn_MonitorCloseSession(capture));
-    }
     if (queuedStop) EXPECT_EQ(consumedBefore, engine.commands.ConsumedCount());
     EXPECT_GT(CurrentPeak(engine), 0.1f);
     EXPECT_EQ(static_cast<std::uint32_t>(episode.body.source >> 32),
@@ -5923,6 +6146,16 @@ void CheckRegisteredSourceTermJoinsActualClaim() {
 TEST(OriginalSourceSubmission, RegisteredVariableSourceWorkerDeadlineResumesAndReusesCapacity) {
     CheckRegisteredDeferredRecovery(0);
 }
+
+#if HARKEN_ENGINE_DEV
+TEST(OriginalSourceSubmission, RegisteredVariableSourceWorkerDeadlineCapturesAfterClaim) {
+    CheckDeferredVoiceCapture(false);
+}
+
+TEST(OriginalSourceSubmission, RegisteredVariableSourceWorkerDeadlineCapturesAfterCancelledPlan) {
+    CheckDeferredVoiceCapture(true);
+}
+#endif
 
 TEST(OriginalSourceSubmission, RegisteredVariableSourceWorkerDeadlineSurvivesSuspendResume) {
     CheckRegisteredDeferredRecovery(1);

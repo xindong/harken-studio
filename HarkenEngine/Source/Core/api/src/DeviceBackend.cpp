@@ -136,8 +136,10 @@ ma_result RenderAvailableWasapiFrames(ma_device* device) {
 }
 #endif
 
+#if defined(HARKEN_TEST_CORE_INJECTION)
 DeviceStartFault g_deviceStartFault = DeviceStartFault::None;
 DeviceBackendTestState* g_deviceBackendTestState = nullptr;
+#endif
 
 #if defined(HARKEN_RT_PROBE_DEVICE_CALLBACK)
 template <std::size_t N>
@@ -167,6 +169,7 @@ std::uint64_t HashProbeBytes(const void* data, std::size_t size) noexcept {
 
 } // namespace
 
+#if defined(HARKEN_TEST_CORE_INJECTION)
 void SetDeviceStartFaultForTests(DeviceStartFault fault) noexcept {
     g_deviceStartFault = fault;
 }
@@ -178,6 +181,7 @@ DeviceStartFault DeviceStartFaultForTests() noexcept {
 void SetDeviceBackendTestState(DeviceBackendTestState* state) noexcept {
     g_deviceBackendTestState = state;
 }
+#endif
 
 // Render state outlives each platform device instance. A stopped device may
 // have consumed only part of the current mixer block, so both the samples and
@@ -224,7 +228,9 @@ struct DeviceBackend::Impl {
 #if defined(_WIN32)
     void* workerAvrtHandles[kMaxRenderWorkerCount]{};
 #endif
+#if defined(HARKEN_TEST_CORE_INJECTION)
     DeviceBackendTestState* testState = nullptr;
+#endif
 
     static void DataCallback(ma_device* device, void* output,
                              const void* input, ma_uint32 frameCount);
@@ -263,6 +269,7 @@ RealtimeWorkerJoinResult DeviceBackend::Impl::JoinWorkerDomain(
         impl->workerJoined[workerId]) {
         return RealtimeWorkerJoinResult::FailedClean;
     }
+#if defined(HARKEN_TEST_CORE_INJECTION)
     if (impl->testState != nullptr) {
         DeviceBackendTestState& state = *impl->testState;
         ++state.workerJoinCount[workerId];
@@ -273,6 +280,7 @@ RealtimeWorkerJoinResult DeviceBackend::Impl::JoinWorkerDomain(
         impl->workerJoined[workerId] = true;
         return RealtimeWorkerJoinResult::Joined;
     }
+#endif
 #if defined(_WIN32)
     if (!impl->contextReady || !impl->deviceReady ||
         impl->context.backend != ma_backend_wasapi ||
@@ -332,6 +340,7 @@ bool DeviceBackend::Impl::LeaveWorkerDomain(
     if (!impl->workerJoined[workerId]) {
         return true;
     }
+#if defined(HARKEN_TEST_CORE_INJECTION)
     if (impl->testState != nullptr) {
         DeviceBackendTestState& state = *impl->testState;
         ++state.workerLeaveCount[workerId];
@@ -344,6 +353,7 @@ bool DeviceBackend::Impl::LeaveWorkerDomain(
         impl->workerJoined[workerId] = false;
         return true;
     }
+#endif
 #if defined(_WIN32)
     HANDLE handle = static_cast<HANDLE>(impl->workerAvrtHandles[workerId]);
     if (handle == nullptr ||
@@ -595,6 +605,7 @@ VnResult StopImplCallback(DeviceBackend::Impl* impl) {
     // Revoke before asking the platform to stop. A callback that begins during
     // stop can only write silence and cannot advance the engine timeline.
     impl->renderAdmission.store(0, std::memory_order_release);
+#if defined(HARKEN_TEST_CORE_INJECTION)
     if (impl->testState != nullptr) {
         DeviceBackendTestState* state = impl->testState;
         VnResult result = VN_OK;
@@ -610,6 +621,7 @@ VnResult StopImplCallback(DeviceBackend::Impl* impl) {
         state->callbackRunning = false;
         return result;
     }
+#endif
     VnResult result = VN_OK;
     if (impl->started) {
         if (ma_device_stop(&impl->device) != MA_SUCCESS) {
@@ -646,6 +658,7 @@ bool ReleaseImpl(DeviceBackend::Impl* impl) noexcept {
         assert(false && "device domain released before callback exit");
         return false;
     }
+#if defined(HARKEN_TEST_CORE_INJECTION)
     if (impl->testState != nullptr) {
         DeviceBackendTestState* state = impl->testState;
         state->releaseSawAllWorkersLeft = !impl->AnyWorkerJoined();
@@ -653,6 +666,7 @@ bool ReleaseImpl(DeviceBackend::Impl* impl) noexcept {
         delete impl;
         return true;
     }
+#endif
     if (impl->contextReady) {
         ma_context_uninit(&impl->context);
     }
@@ -724,6 +738,7 @@ bool QueryDefaultDeviceFormat(DeviceQueryResult* out) {
         return false;
     }
     *out = DeviceQueryResult{};
+#if defined(HARKEN_TEST_CORE_INJECTION)
     if (g_deviceBackendTestState != nullptr) {
         DeviceBackendTestState& state = *g_deviceBackendTestState;
         ++state.queryCount;
@@ -740,6 +755,7 @@ bool QueryDefaultDeviceFormat(DeviceQueryResult* out) {
         }
         return true;
     }
+#endif
     // A build with no real device backend (an OUT platform) never opens a
     // context: the query fails so the caller keeps its fallbacks, exactly as an
     // unavailable device would.
@@ -828,7 +844,7 @@ VnResult DeviceBackend::Prepare(const EngineConfig& config,
         rateObservation.knownFields |=
             kDeviceRateQueriedDefaultEndpointKnown;
     }
-#if defined(_WIN32)
+#if defined(_WIN32) && defined(HARKEN_TEST_CORE_INJECTION)
     if (g_deviceBackendTestState && !endpointObservation && g_deviceBackendTestState->querySucceeds &&
         g_deviceBackendTestState->querySampleRate) {
         rateObservation.queriedDefaultEndpointRate = g_deviceBackendTestState->querySampleRate;
@@ -836,9 +852,11 @@ VnResult DeviceBackend::Prepare(const EngineConfig& config,
     }
 #endif
     m_rateObservation = rateObservation;
+#if defined(HARKEN_TEST_CORE_INJECTION)
     if (DeviceStartFaultForTests() == DeviceStartFault::BeforeBackend) {
         throw std::bad_alloc{};
     }
+#endif
     if (m_renderState == nullptr) {
         std::unique_ptr<RenderState> renderState(new RenderState());
         renderState->blockFrames = config.blockFrames;
@@ -849,9 +867,11 @@ VnResult DeviceBackend::Prepare(const EngineConfig& config,
                 config.deviceChannelCount,
             0.0f);
         m_renderState = renderState.release();
+#if defined(HARKEN_TEST_CORE_INJECTION)
         if (g_deviceBackendTestState != nullptr) {
             ++g_deviceBackendTestState->renderStateCreateCount;
         }
+#endif
     }
     std::unique_ptr<Impl, ImplDeleter> impl(new Impl());
     impl->mixer = nullptr;
@@ -864,6 +884,7 @@ VnResult DeviceBackend::Prepare(const EngineConfig& config,
     }
     impl->domainGeneration = m_nextDomainGeneration;
 
+#if defined(HARKEN_TEST_CORE_INJECTION)
     if (g_deviceBackendTestState != nullptr) {
         impl->testState = g_deviceBackendTestState;
         ++impl->testState->createCount;
@@ -889,6 +910,7 @@ VnResult DeviceBackend::Prepare(const EngineConfig& config,
         m_impl = impl.release();
         return VN_OK;
     }
+#endif
 
     // A build with no real device backend (an OUT platform: Linux/other) fails
     // the real-device request here rather than opening anything, so Vn_Init
@@ -1115,6 +1137,7 @@ VnResult DeviceBackend::StartPrepared(
         *admissionGeneration = m_impl->domainGeneration;
         return VN_OK;
     }
+#if defined(HARKEN_TEST_CORE_INJECTION)
     if (m_impl->testState != nullptr) {
         DeviceBackendTestState& state = *m_impl->testState;
         ++state.startCount;
@@ -1158,6 +1181,7 @@ VnResult DeviceBackend::StartPrepared(
         *admissionGeneration = m_impl->domainGeneration;
         return VN_OK;
     }
+#endif
 
 #if defined(HARKEN_RT_PROBE_DEVICE_CALLBACK) || \
     defined(HARKEN_RT_PROBE_MIX_PUBLICATION) || \
@@ -1260,9 +1284,11 @@ bool DeviceBackend::CallbackRealtimeDomainReady() const noexcept {
         return false;
     }
 #if defined(_WIN32)
-    if (m_impl->testState == nullptr &&
-        VnMiniaudioWasapiPublishedAvrtTaskIndex(&m_impl->device) !=
-            m_impl->mmcssTaskIndex) {
+#if defined(HARKEN_TEST_CORE_INJECTION)
+    if (m_impl->testState != nullptr) return true;
+#endif
+    if (VnMiniaudioWasapiPublishedAvrtTaskIndex(&m_impl->device) !=
+        m_impl->mmcssTaskIndex) {
         return false;
     }
 #endif
@@ -1273,9 +1299,11 @@ bool DeviceBackend::Running() const {
     if (m_impl == nullptr || !m_impl->started) {
         return false;
     }
+#if defined(HARKEN_TEST_CORE_INJECTION)
     if (m_impl->testState != nullptr) {
         return m_impl->testState->callbackRunning;
     }
+#endif
     return m_impl->deviceReady &&
            ma_device_get_state(&m_impl->device) == ma_device_state_started;
 }
@@ -1330,6 +1358,7 @@ VnResult DeviceBackend::Stop() {
     return result;
 }
 
+#if defined(HARKEN_TEST_CORE_INJECTION)
 bool DeviceBackend::SetRenderStateForTests(
     const float* data, std::uint32_t sampleCount, std::uint32_t readFrames,
     std::uint32_t availFrames) noexcept {
@@ -1404,5 +1433,6 @@ bool DeviceBackend::PumpCallbackForTests(
     Impl::DataCallback(&m_impl->device, output, nullptr, frameCount);
     return true;
 }
+#endif
 
 } // namespace harken

@@ -50,6 +50,10 @@ public:
 
 private:
     friend struct detail::CompletionProgressTestAccess;
+    friend class OccurrenceStatePool;
+    bool MatchesPinnedBinding(OccurrenceToken occurrence, std::uint32_t renderGeneration,
+                              std::uint64_t playbackFactsRevision) const noexcept;
+
     friend bool InitializeCompletionProgress(
         CompletionProgressRow&, const CompletionProgressSnapshot&) noexcept;
     friend CompletionProgressPublishStatus PublishCompletionProgressBlock(

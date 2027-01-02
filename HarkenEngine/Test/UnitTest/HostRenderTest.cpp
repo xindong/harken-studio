@@ -1,6 +1,10 @@
 #include "Common/ObjectIdTestSupport.h"
 #include "Common/TestUtil.h"
 #include "UnitTest/AllocationProbe.h"
+#include "schedule/TimelineWorker.h"
+#include "harken/core/AllocGuard.h"
+
+#include <new>
 #include "harken/core/FloatMode.h"
 #include <harken/Harken.h>
 #include <harken/HarkenDevelopment.h>
@@ -202,6 +206,43 @@ TEST(HostRender, RefusedCallsWriteSilence) {
     EXPECT_TRUE(AllSilent(buffer));
 }
 
+TEST(HostRender, CallerProbeSeesOnlyEnabledCppAllocationsInsideThePull) {
+    EngineSession session(HostConfig());
+    ASSERT_EQ(VN_OK, session.InitResult());
+    ASSERT_FALSE(allocation_probe::enabled);
+    ASSERT_EQ(nullptr, allocation_probe::countIf);
+    // Isolate the existing TLS probe. The CRT guard aborts on the first hit.
+    const bool armed = harken::memguard::IsArmed();
+    harken::memguard::Uninstall();
+    auto& mixer = session.Engine()->mixer;
+    mixer.SetTimelineFinalizedHookForTest([](void*, std::uint64_t) noexcept {
+        constexpr auto alignment = std::align_val_t{64};
+        ::operator delete(::operator new(11));
+        ::operator delete[](::operator new[](13));
+        ::operator delete(::operator new(17, alignment), alignment);
+        ::operator delete[](::operator new[](19, alignment), alignment);
+    }, nullptr);
+    float buffer[kBlock * kChannels]{};
+    const auto before = allocation_probe::count;
+    const auto bytes = allocation_probe::bytes;
+    const auto first = Vn_RenderHostOutput(buffer, kBlock, kChannels);
+    const auto firstCount = allocation_probe::count;
+    allocation_probe::enabled = true;
+    const auto measured = Vn_RenderHostOutput(buffer, kBlock, kChannels);
+    allocation_probe::enabled = false;
+    const auto measuredCount = allocation_probe::count;
+    const auto last = Vn_RenderHostOutput(buffer, kBlock, kChannels);
+    mixer.SetTimelineFinalizedHookForTest(nullptr, nullptr);
+    if (armed) harken::memguard::Install();
+    EXPECT_EQ(VN_OK, first);
+    EXPECT_EQ(VN_OK, measured);
+    EXPECT_EQ(VN_OK, last);
+    EXPECT_EQ(before, firstCount);
+    EXPECT_EQ(before + 4, measuredCount);
+    EXPECT_EQ(measuredCount, allocation_probe::count);
+    EXPECT_EQ(bytes + 60, allocation_probe::bytes);
+}
+
 TEST(HostRender, RenderingAllocatesNothingOnTheCallingThread) {
     EngineSession session(HostConfig());
     ASSERT_EQ(VN_OK, session.InitResult());
@@ -306,6 +347,75 @@ TEST(HostRender, TermInsideACallbackRevokesRenderingBeforeItReturns) {
     EXPECT_EQ(VN_NOT_INITIALIZED, state.renderAfterTerm);
     EXPECT_TRUE(state.silentAfterTerm);
     EXPECT_EQ(VN_NOT_INITIALIZED, Vn_Term());
+}
+
+TEST(HostRender, SessionReleaseAllowsControlProgressAndReopenAfterDirectAndCallbackTerm) {
+    VnVoiceHandle previous = 0;
+    for (const bool deferred : {false, true, false}) {
+        SCOPED_TRACE(deferred);
+        struct Probe {
+            unsigned releases = 0;
+            bool detached = false;
+            bool controlAvailable = false;
+        } probe;
+        VnMediaSourceResolverV1 resolver{sizeof(resolver), 0, &probe,
+            +[](void*, VnObjectId, const char*, VnByteSourceDescV1*) -> VnResult { return VN_CONTENT_NOT_LOADED; },
+            +[](void* context) {
+                auto& result = *static_cast<Probe*>(context);
+                ++result.releases;
+                // A release may depend on another thread finishing a control
+                // borrow. A bounded observation also detects recursive ownership.
+                std::thread observer([&] {
+                    std::unique_lock lock(harken::detail::TimelineControlMutex(), std::try_to_lock);
+                    result.controlAvailable = lock.owns_lock();
+                    if (lock) result.detached = harken::detail::EngineForCurrentOperation() == nullptr;
+                });
+                observer.join();
+            }};
+        TermInCallback callback;
+        auto config = HostConfig();
+        if (deferred) {
+            config.onNotification = &TermFromNotification;
+            config.notificationUserData = &callback;
+        }
+        EngineSession session(config);
+        ASSERT_EQ(VN_OK, session.InitResult());
+        {
+            std::lock_guard lock(harken::detail::TimelineControlMutex());
+            const auto* engine = harken::detail::EngineForCurrentOperation();
+            ASSERT_NE(nullptr, engine);
+            ASSERT_NE(nullptr, harken::detail::TimelineWorkerFor(*engine));
+            ASSERT_FALSE(engine->callerOwnsTimeline);
+        }
+        ASSERT_EQ(VN_OK, Vn_SetMediaSourceResolverV1(&resolver));
+        const auto sound = harkentest::ObjectId(1);
+        const auto click = harkentest::MakeDC(64, .5f);
+        const auto pcm = MonoDesc(click, kRate);
+        ASSERT_EQ(VN_OK, Vn_RegisterPCM(sound, &pcm));
+        const auto play = MakePlayDesc(sound);
+        VnVoiceHandle handle = 0;
+        ASSERT_EQ(VN_OK, harkentest::PlayRaw(&play, &handle));
+        if (previous) {
+            EXPECT_NE(previous, handle);
+            EXPECT_EQ(VN_STALE_HANDLE, Vn_Stop(previous, 0));
+        }
+        previous = handle;
+        float buffer[kBlock * kChannels]{};
+        ASSERT_EQ(VN_OK, Vn_RenderHostOutput(buffer, kBlock, kChannels));
+        ASSERT_EQ(0u, probe.releases);
+        if (deferred) {
+            EXPECT_EQ(VN_OK, Vn_Update());
+            ASSERT_EQ(VN_OK, callback.term);
+            EXPECT_EQ(1, callback.calls);
+        } else {
+            EXPECT_EQ(VN_OK, Vn_Term());
+        }
+        session.Release();
+        EXPECT_EQ(VN_NOT_INITIALIZED, Vn_Term());
+        EXPECT_EQ(1u, probe.releases);
+        EXPECT_TRUE(probe.controlAvailable);
+        if (probe.controlAvailable) EXPECT_TRUE(probe.detached);
+    }
 }
 
 void ThrowFromNotification(const VnNotification*, void* userData) {

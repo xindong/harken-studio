@@ -5,6 +5,7 @@
 #include "AllocationProbe.h"
 #include "Common/ObjectIdTestSupport.h"
 #include "Common/TestTempPath.h"
+#include "Common/TestPackWriter.h"
 #include "Common/TestUtil.h"
 #include "Common/VariableOutcomeCapture.h"
 #include "Common/VorbisFixture.h"
@@ -14,6 +15,7 @@
 #include "TestSupport/OrdinaryTransactionProbe.h"
 #include "ActionAdmission.h"
 #include "TimelineControl.h"
+#include "schedule/TimelineWorker.h"
 #include "PlayableRuntime.h"
 #include "PackVariablePublication.h"
 #include "EngineNativeBackingEnvelope.h"
@@ -54,6 +56,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <iostream>
 #include <limits>
 #include <memory>
@@ -63,6 +66,7 @@
 #include <string>
 #include <thread>
 #include <type_traits>
+#include <tuple>
 #include <vector>
 
 #ifndef HARKEN_TEMP_DIR
@@ -5395,7 +5399,7 @@ TEST(PackCompositionContract, ProviderSpanReleasedAfterAllocationException) {
     EXPECT_EQ(2u, provider.released);
 }
 
-TEST(PackCompositionContract, TraceOffReplacementTailCannotFailAfterCommit) {
+static void CheckTraceOffReplacementTail(VnConfig config) {
     const auto oldBytes = BuildContentPack(
         22, 1, 7, harkentest::ObjectId(2002), harkentest::ObjectId(7), 33);
     const auto providerBytes = BuildContentPack(
@@ -5405,9 +5409,15 @@ TEST(PackCompositionContract, TraceOffReplacementTailCannotFailAfterCommit) {
         WriteTemp("trace-tail-init.pack", initBytes),
         WriteTemp("trace-tail-consumer.pack", oldBytes),
         WriteTemp("trace-tail-provider.pack", providerBytes)};
-    EngineSession session(MakeNullConfig());
+    EngineSession session(config);
     ASSERT_EQ(VN_OK, session.InitResult());
-    ASSERT_EQ(nullptr, session.Engine()->trace);
+    const auto lookup = [] {
+        // Inspect the live view without transferring the timeline to the test.
+        std::lock_guard lock(detail::TimelineControlMutex());
+        auto* engine = detail::EngineForCurrentOperation();
+        EXPECT_EQ(nullptr, engine->trace);
+        return engine->packComposition.Lookup(harkentest::ObjectId(2002));
+    };
     VnCanonicalPackSetMemberV1 members[3]{};
     VnCanonicalPackSetMemberResultV1 rows[3]{};
     const std::uint64_t stableIds[] = {11, 22, 33};
@@ -5422,8 +5432,7 @@ TEST(PackCompositionContract, TraceOffReplacementTailCannotFailAfterCommit) {
     VnCanonicalPackSetActivationReportV1 report{};
     ASSERT_EQ(VN_OK, harkentest::ActivateCanonicalMembersV1(
                           members, 3, rows, report));
-    const auto before = session.Engine()->packComposition.Lookup(
-        harkentest::ObjectId(2002));
+    const auto before = lookup();
     ASSERT_EQ(1u, before.lease.contentRevision);
     ASSERT_EQ(7u, before.lease.partitionRevision);
 
@@ -5466,10 +5475,20 @@ TEST(PackCompositionContract, TraceOffReplacementTailCannotFailAfterCommit) {
     EXPECT_EQ(1u, provider.released);
     EXPECT_EQ(0u, tailAllocations);
     EXPECT_EQ(1u, pendingFault);
-    const auto after = session.Engine()->packComposition.Lookup(
-        harkentest::ObjectId(2002));
+    const auto after = lookup();
     EXPECT_EQ(2u, after.lease.contentRevision);
     EXPECT_EQ(8u, after.lease.partitionRevision);
+}
+
+TEST(PackCompositionContract, TraceOffReplacementTailCannotFailAfterCommit) {
+    CheckTraceOffReplacementTail(MakeNullConfig());
+}
+
+TEST(PackCompositionContract, SinglePackWorkerReturnsBorrowAfterCommitWithoutAllocating) {
+    auto config = MakeNullConfig(8, 256, 48000);
+    config.deviceMode = VN_DEVICE_HOST;
+    config.deviceChannelLayout = VN_CHANNEL_LAYOUT_STEREO;
+    CheckTraceOffReplacementTail(config);
 }
 
 TEST(PackCompositionContract, TraceOnReplacementPreservesRequiredClosureOrder) {
@@ -8441,7 +8460,7 @@ std::vector<std::uint8_t> BuildImmediateContainerPlayPack(
     std::vector<float> planar, bool mismatchTargetFingerprint = false,
     MemoryScopeV1 memoryScope = MemoryScopeV1::Global,
     std::uint32_t playCount = 1, std::uint64_t* actionFingerprint = nullptr,
-    ContainerBatchShape shape = ContainerBatchShape::Direct) {
+    ContainerBatchShape shape = ContainerBatchShape::Direct, bool initDependency = false) {
     const float* channels[1] = {planar.data()};
     std::uint64_t mediaRevision = 0;
     EXPECT_TRUE(ComputeMediaPcmContentRevisionV1(
@@ -8456,6 +8475,8 @@ std::vector<std::uint8_t> BuildImmediateContainerPlayPack(
                          packStableId, partitionRevision, actionId, containerId,
                          soundId, mediaRevision, mismatchTargetFingerprint,
                           memoryScope, playCount, actionFingerprint, shape));
+    if (initDependency) builder.AddEntry(HK_PACK_ENTRY_KIND_PACK_DEPENDENCY_EDGE, 0,
+        RequiredEdgePayload(11, 1, HK_PACK_DEPENDENCY_EDGE_KIND_INIT));
     builder.AddMedia(soundId, std::move(planar));
     return builder.Build();
 }
@@ -8784,7 +8805,7 @@ std::vector<std::uint8_t> BuildImmediateSequenceQueuePlayPack(
     VnBusId route = VN_BUS_MASTER,
     std::uint32_t firstRate = 48000,
     std::uint32_t secondRate = 48000,
-    DeferredChildPath path = DeferredChildPath::None) {
+    DeferredChildPath path = DeferredChildPath::None, bool initDependency = false) {
     const float* firstChannels[1] = {firstPlanar.data()};
     const float* secondChannels[1] = {secondPlanar.data()};
     std::uint64_t firstRevision = 0;
@@ -8805,6 +8826,8 @@ std::vector<std::uint8_t> BuildImmediateSequenceQueuePlayPack(
                          firstSoundId, secondSoundId, firstRevision,
                          secondRevision, cycleCount, memoryScope,
                          delayNanoseconds, route, path));
+    if (initDependency) builder.AddEntry(HK_PACK_ENTRY_KIND_PACK_DEPENDENCY_EDGE, 0,
+        RequiredEdgePayload(11, 1, HK_PACK_DEPENDENCY_EDGE_KIND_INIT));
     builder.AddMedia(firstSoundId, std::move(firstPlanar), 1, firstRate);
     builder.AddMedia(secondSoundId, std::move(secondPlanar), 1, secondRate);
     return builder.Build();
@@ -10277,7 +10300,7 @@ std::vector<std::uint8_t> BuildImmediateSegmentPlayPack(
     std::uint64_t loopEndFrame = 0,
     std::int64_t authoredDuration = 0,
     std::uint32_t musicLoopCount = UINT32_MAX,
-    std::uint32_t authoredOrderBase = 0) {
+    std::uint32_t authoredOrderBase = 0, bool initDependency = false) {
     const float* channels[1] = {planar.data()};
     std::uint64_t mediaRevision = 0;
     EXPECT_TRUE(ComputeMediaPcmContentRevisionV1(
@@ -10292,6 +10315,8 @@ std::vector<std::uint8_t> BuildImmediateSegmentPlayPack(
                          packStableId, partitionRevision, actionId, segmentId,
                          trackId, soundId, mediaRevision, loopCount,
                          authoredDuration, musicLoopCount, authoredOrderBase));
+    if (initDependency) builder.AddEntry(HK_PACK_ENTRY_KIND_PACK_DEPENDENCY_EDGE, 0,
+        RequiredEdgePayload(11, 1, HK_PACK_DEPENDENCY_EDGE_KIND_INIT));
     builder.AddMedia(soundId, std::move(planar), 1, 48000,
                      loopStartFrame, loopEndFrame);
     return builder.Build();
@@ -11338,14 +11363,193 @@ void ActivateHostActionPacks(const std::string (&paths)[2]) {
     ASSERT_EQ(VN_OK, Vn_Update());
 }
 
-void CheckHostActionWithoutUpdates(ContainerBatchShape shape, bool stop, bool inspect = false) {
+struct HostPackSet {
+    VnCanonicalPackSetMemberV2 members[3]{};
+    VnCanonicalPackSetMemberResultV1 rows[3]{};
+    VnCanonicalPackSetActivationReportV1 report{};
+
+    static std::vector<std::uint8_t> Addition() {
+        ImageBuilder builder(HK_PACK_KIND_CANONICAL_CONTENT);
+        builder.AddEntry(HK_PACK_ENTRY_KIND_PACK_REQUIREMENT_BLOCK, 22, RequirementPayload(22, 1, 1));
+        builder.AddEntry(HK_PACK_ENTRY_KIND_CANONICAL_DEFINITION_PARTITION, 22, EmptyPartitionPayload(22, 1));
+        builder.AddEntry(HK_PACK_ENTRY_KIND_PACK_DEPENDENCY_EDGE, 0,
+            RequiredEdgePayload(11, 1, HK_PACK_DEPENDENCY_EDGE_KIND_INIT));
+        return builder.Build();
+    }
+
+    VnResult Activate(const std::string (&paths)[2], const VnPackLoadDesc* addition = nullptr) {
+        VnCanonicalPackSetActivationDescV2 desc{};
+        desc.structSize = sizeof(desc);
+        desc.expectedCurrentInitHandle = report.initHandle;
+        desc.baseSetRevision = addition ? 1 : 0;
+        desc.setRevision = desc.baseSetRevision + 1;
+        desc.memberCount = addition ? 3 : 2;
+        desc.memberStructSize = sizeof(*members);
+        desc.members = members;
+        desc.outputMemberCapacity = desc.memberCount;
+        desc.outputMemberStructSize = sizeof(*rows);
+        desc.outputMembers = rows;
+        report.structSize = sizeof(report);
+        for (unsigned i = 0; i < desc.memberCount; ++i) {
+            const bool append = addition && i == 1;
+            const unsigned old = addition && i == 2 ? 1 : i;
+            auto& member = members[i];
+            member = {};
+            member.structSize = sizeof(member);
+            member.operation = addition && !append ? VN_PACK_MEMBER_KEEP : VN_PACK_MEMBER_CONTENT;
+            auto& source = member.source;
+            source.structSize = sizeof(source);
+            source.packStableId = append ? 22u : old ? 33u : 11u;
+            source.packKind = i ? VN_CANONICAL_PACK_SET_MEMBER_CONTENT : VN_CANONICAL_PACK_SET_MEMBER_INIT;
+            if (append) {
+                source.flags = VN_CANONICAL_PACK_SET_MEMBER_PROVIDER;
+                source.provide = addition->provide;
+                source.release = addition->release;
+                source.providerUserData = addition->providerUserData;
+            } else if (addition) source.expectedHandle = rows[old].handle;
+            else source.utf8Path = paths[i].c_str();
+            rows[i].structSize = sizeof(rows[i]);
+        }
+        return Vn_ActivateCanonicalPackSetV2(&desc, &report);
+    }
+};
+
+enum class HostLoad { None, Inspect, Activate, Queue, Music };
+enum class SinglePackCall { None, Load, Replace, LoadMedia, ReplaceMedia };
+
+std::string IndependentPackPath(bool mediaOnly) {
+    const auto sound = harkentest::ObjectId(4598);
+    if (mediaOnly) {
+        harkentest::testpack::Media media{};
+        media.id = sound;
+        media.sampleRate = 48000;
+        media.channels = 1;
+        media.frames = 128;
+        media.planar = harkentest::MakeDC(128, .125f);
+        return WriteTemp("host-single-media.pack", harkentest::testpack::MediaOnlyImage({media}));
+    }
+    ImageBuilder pack(HK_PACK_KIND_CONTENT);
+    pack.AddMedia(sound, harkentest::MakeDC(128, .125f));
+    return WriteTemp("host-single-content.pack", pack.Build());
+}
+
+TEST(PackCompositionContract, SinglePackCompactReplaceRejectsEachSetMemberBeforeRead) {
+    constexpr auto sound = harkentest::ObjectId(4511);
+    const auto content = BuildImmediateContainerPlayPack(
+        33, 1, 9, harkentest::ObjectId(3003), harkentest::ObjectId(4510), sound,
+        harkentest::MakeDC(256, .125f), false, MemoryScopeV1::Global, 1, nullptr,
+        ContainerBatchShape::Direct, true);
+    const std::string paths[] = {WriteTemp("compact-replace-init.pack", BuildInit()),
+                                 WriteTemp("compact-replace-content.pack", content)};
+    const auto file = IndependentPackPath(true);
+    VnPackDesc desc{sizeof(desc)};
+    desc.utf8Path = file.c_str();
+    for (unsigned member : {0u, 1u}) {
+        SCOPED_TRACE(member);
+        auto config = MakeNullConfig(8, 256, 48000);
+        config.deviceMode = VN_DEVICE_HOST;
+        config.deviceChannelLayout = VN_CHANNEL_LAYOUT_STEREO;
+        EngineSession session(config);
+        ASSERT_EQ(VN_OK, session.InitResult());
+        HostPackSet packs;
+        ASSERT_EQ(VN_OK, packs.Activate(paths));
+        ASSERT_EQ(VN_OK, Vn_Update());
+        const auto handle = packs.rows[member].handle;
+        const auto init = packs.rows[0].handle;
+        const auto active = packs.rows[1].handle;
+        const auto identity = [&] {
+            std::lock_guard lock(detail::TimelineControlMutex());
+            auto& engine = *detail::EngineForCurrentOperation();
+            PackRevisionKey revision{};
+            PackResourceRevisionToken token = 0;
+            EXPECT_TRUE(engine.packs.ActiveRevisionIdentity(handle, &revision, &token));
+            EXPECT_NE(0u, token);
+            EXPECT_EQ(0u, engine.registry.CookieOf(harkentest::ObjectId(4598)));
+            const auto cookie = engine.registry.CookieOf(sound);
+            EXPECT_NE(0u, cookie);
+            return std::tuple{revision, token, cookie};
+        };
+        const auto original = identity();
+        VnPackDesc invalid{sizeof(invalid)};
+        EXPECT_EQ(VN_INVALID_ARG, Vn_ReplacePack(handle, &invalid));
+        EXPECT_EQ(VN_STALE_HANDLE, Vn_ReplacePack(UINT64_MAX, &desc));
+        unsigned reads = 0;
+        harken::packFileReadProbe = {[](void* ctx) { ++*static_cast<unsigned*>(ctx); }, &reads};
+        const auto replaced = Vn_ReplacePack(handle, &desc);
+        harken::packFileReadProbe = {};
+        EXPECT_EQ(VN_AUTHORITY_CONFLICT, replaced);
+        EXPECT_EQ(0u, reads);
+        EXPECT_EQ(original, identity());
+
+        // Enter the locked preparation with an already-read valid input.
+        PackTable::MediaFile media;
+        ASSERT_EQ(VN_OK, PackTable::ReadMediaFile(file.c_str(), media));
+        {
+            std::lock_guard lock(detail::TimelineControlMutex());
+            auto& engine = *detail::EngineForCurrentOperation();
+            PackTable::PreparedReplaceToken prepared;
+            EXPECT_EQ(VN_AUTHORITY_CONFLICT, engine.packs.PrepareReplace(
+                handle, std::move(media), engine.registry, nullptr, nullptr, &prepared));
+        }
+
+        auto bytes = HostPackSet::Addition();
+        VnPackLoadDesc addition{sizeof(addition)};
+        addition.providerUserData = &bytes;
+        addition.provide = ProviderReturnsOwnedBytes;
+        addition.release = [](void*, std::uint64_t, VnPackByteSpan) {};
+        ASSERT_EQ(VN_OK, packs.Activate(paths, &addition));
+        EXPECT_EQ(2u, packs.report.resultSetRevision);
+        EXPECT_EQ(init, packs.rows[0].handle);
+        EXPECT_EQ(active, packs.rows[2].handle);
+        EXPECT_EQ(original, identity());
+
+        VnPostActionDesc post{sizeof(post)};
+        post.actionId = harkentest::ObjectId(3003);
+        VnActionFiringHandle firing = 0;
+        ASSERT_EQ(VN_OK, Vn_PostAction(&post, &firing));
+        std::array<float, 512> block{};
+        unsigned audible = 0;
+        for (unsigned i = 0; i < 12; ++i) {
+            ASSERT_EQ(VN_OK, Vn_Update());
+            ASSERT_EQ(VN_OK, Vn_RenderHostOutput(block.data(), 256, 2));
+            harkentest::ElapseHostFrames(256);
+            for (float sample : block) {
+                if (sample == 0.f) continue;
+                ASSERT_NEAR(.125f, sample, .0001f);
+                ++audible;
+            }
+        }
+        EXPECT_EQ(512u, audible);
+        ASSERT_EQ(VN_OK, Vn_Update());
+        EXPECT_EQ(VN_OK, Vn_ReleaseActionFiring(firing));
+    }
+}
+
+void CheckHostActionWithoutUpdates(ContainerBatchShape shape, bool stop,
+                                   HostLoad loadMode = HostLoad::None, std::size_t* referenceOnset = nullptr,
+                                   SinglePackCall single = SinglePackCall::None) {
     constexpr auto actionId = harkentest::ObjectId(3003);
     constexpr std::uint32_t frames = 256;
     constexpr std::uint32_t horizon = 16384;
     constexpr std::uint32_t blocks = horizon / frames + 20;
-    const auto child = BuildImmediateContainerPlayPack(
-        33, 1, 9, actionId, harkentest::ObjectId(4510), harkentest::ObjectId(4511),
-        harkentest::MakeDC(4096, 0.125f), false, MemoryScopeV1::Global, 4, nullptr, shape);
+    const bool activate = loadMode != HostLoad::None && loadMode != HostLoad::Inspect;
+    const auto child = [&] {
+        if (loadMode == HostLoad::Queue)
+            return BuildImmediateSequenceQueuePlayPack(33, 1, 9, actionId, harkentest::ObjectId(4510),
+                harkentest::ObjectId(4511), harkentest::ObjectId(4512), harkentest::MakeDC(17024, .125f),
+                harkentest::MakeDC(2048, -.25f), 1, MemoryScopeV1::Global, 0, VN_BUS_MASTER,
+                48000, 48000, DeferredChildPath::None, true);
+        if (loadMode == HostLoad::Music) {
+            auto samples = harkentest::MakeDC(1600, .25f);
+            std::fill_n(samples.begin(), 400, .125f);
+            std::fill(samples.begin() + 1200, samples.end(), -.125f);
+            return BuildImmediateSegmentPlayPack(33, 1, 9, actionId, harkentest::ObjectId(4510),
+                harkentest::ObjectId(4512), harkentest::ObjectId(4511), samples, 1, 0, 0, 64, 21, 0, true);
+        }
+        return BuildImmediateContainerPlayPack(
+            33, 1, 9, actionId, harkentest::ObjectId(4510), harkentest::ObjectId(4511),
+            harkentest::MakeDC(4096, 0.125f), false, MemoryScopeV1::Global, 4, nullptr, shape, activate);
+    }();
     const std::string paths[] = {
         WriteTemp("host-autonomous-init.pack", BuildInit()),
         WriteTemp("host-autonomous-action.pack", child)};
@@ -11366,7 +11570,33 @@ void CheckHostActionWithoutUpdates(ContainerBatchShape shape, bool stop, bool in
     };
     EngineSession session(config);
     ASSERT_EQ(VN_OK, session.InitResult());
-    ASSERT_NO_FATAL_FAILURE(ActivateHostActionPacks(paths));
+    HostPackSet packs;
+    if (activate) {
+        ASSERT_EQ(VN_OK, packs.Activate(paths));
+        ASSERT_EQ(VN_OK, Vn_Update());
+    } else {
+        ASSERT_NO_FATAL_FAILURE(ActivateHostActionPacks(paths));
+    }
+    const auto setSound = harkentest::ObjectId(4511);
+    std::uint64_t setCookie = 0;
+    std::shared_ptr<const PackComposition::PublishedView> setView;
+    std::string singlePath;
+    VnPackDesc singleDesc{sizeof(singleDesc)};
+    VnPackHandle singleHandle = 0;
+    const bool replacing = single == SinglePackCall::Replace || single == SinglePackCall::ReplaceMedia;
+    if (single != SinglePackCall::None) {
+        // ActiveEngine would transfer the worker clock to this thread.
+        {
+            std::lock_guard lock(detail::TimelineControlMutex());
+            const auto& engine = *detail::EngineForCurrentOperation();
+            setCookie = engine.registry.CookieOf(setSound);
+            setView = engine.packComposition.PublishedHandle();
+        }
+        singlePath = IndependentPackPath(single == SinglePackCall::LoadMedia || single == SinglePackCall::ReplaceMedia);
+        singleDesc.utf8Path = singlePath.c_str();
+        if (replacing)
+            ASSERT_EQ(VN_OK, Vn_LoadPack(&singleDesc, &singleHandle));
+    }
     callbacks.delivered = 0;
     // Scheduled container voices are private. End a silent public voice
     // in the same block stream to exercise the notification queue.
@@ -11381,22 +11611,65 @@ void CheckHostActionWithoutUpdates(ContainerBatchShape shape, bool stop, bool in
     post.structSize = sizeof(post);
     post.actionId = actionId;
     VnActionFiringHandle firing = 0;
-    std::vector<float> pcm(blocks * frames * 2);
+    // Settle the queue or music startup before measuring its handoff. The
+    // provider still spans 84 more blocks, beyond a full scheduling horizon.
+    const auto preRoll = referenceOnset ? 10u : 0u;
+    std::vector<float> pcm((preRoll + blocks) * frames * 2);
     ASSERT_EQ(VN_OK, Vn_PostAction(&post, &firing));
-    // A paced host keeps rendering past the entire scheduling window.
-    // Do not access the worker's mutable engine state from the test.
+    for (unsigned block = 0; block < preRoll; ++block) {
+        ASSERT_EQ(VN_OK, Vn_RenderHostOutput(pcm.data() + block * frames * 2, frames, 2));
+        harkentest::ElapseHostFrames(frames);
+    }
+    if (preRoll) ASSERT_NE(0.f, pcm[preRoll * frames * 2 - 1]);
+    std::uint64_t before = 0;
+    if (activate) {
+        std::lock_guard lock(harken::detail::TimelineControlMutex());
+        before = harken::detail::EngineForCurrentOperation()->scheduleSourceObservedAudioSequence;
+    }
     const auto render = [&] {
-        for (std::uint32_t block = 0; block < blocks; ++block) {
+        std::uint64_t serviced = 0;
+        for (std::uint32_t block = preRoll; block < preRoll + blocks; ++block) {
+            if (activate) {
+                std::unique_lock lock(harken::detail::TimelineControlMutex(), std::try_to_lock);
+                if (lock) serviced = harken::detail::EngineForCurrentOperation()->scheduleSourceObservedAudioSequence;
+            }
             if (stop && block == 28) ASSERT_EQ(VN_OK, Vn_StopActionFiring(firing, 0));
             ASSERT_EQ(VN_OK, Vn_RenderHostOutput(pcm.data() + block * frames * 2, frames, 2));
-            harkentest::ElapseHostFrames(frames);
+            // Synthetic host pacing itself takes the control lock. Use the real
+            // block interval here so a blocked worker cannot hold the gate open.
+            if (activate) std::this_thread::sleep_for(std::chrono::microseconds(5334));
+            else harkentest::ElapseHostFrames(frames);
         }
+        if (activate) EXPECT_GT(serviced, before);
     };
-    if (inspect) {
+    const bool reference = referenceOnset && *referenceOnset == 0;
+    if (single != SinglePackCall::None && !reference) {
+        struct Gate {
+            const decltype(render)& pull;
+            std::future<void> host;
+            unsigned reads = 0;
+        } gate{render, {}};
+        harken::packFileReadProbe = {[](void* data) {
+            auto& g = *static_cast<Gate*>(data);
+            if (++g.reads != 1) return;
+            g.host = std::async(std::launch::async, g.pull);
+            EXPECT_EQ(std::future_status::ready, g.host.wait_for(std::chrono::seconds(5)));
+        }, &gate};
+        const auto result = replacing ? Vn_ReplacePack(singleHandle, &singleDesc)
+                                      : Vn_LoadPack(&singleDesc, &singleHandle);
+        harken::packFileReadProbe = {};
+        if (gate.host.valid()) gate.host.get();
+        ASSERT_EQ(VN_OK, result);
+        EXPECT_NE(0u, singleHandle);
+        EXPECT_EQ(1u, gate.reads);
+    } else if (loadMode != HostLoad::None && !reference) {
         struct Provider {
             const decltype(render)& pull;
             std::vector<std::uint8_t> bytes;
-        } provider{render, BuildInit()};
+            std::future<void> host;
+            unsigned reads = 0, releases = 0;
+        } provider{render, loadMode == HostLoad::Inspect ? BuildInit() :
+            HostPackSet::Addition(), {}};
         VnPackLoadDesc load{};
         load.structSize = sizeof(load);
         load.flags = VN_PACK_LOAD_FLAG_PROVIDER;
@@ -11404,17 +11677,30 @@ void CheckHostActionWithoutUpdates(ContainerBatchShape shape, bool stop, bool in
         load.provide = [](void* context, uint64_t, const char*, uint32_t, uint64_t,
                           VnPackByteSpan* span) -> VnResult {
             auto& reader = *static_cast<Provider*>(context);
-            std::thread host(reader.pull);
-            host.join();
+            ++reader.reads;
+            reader.host = std::async(std::launch::async, reader.pull);
+            if (reader.host.wait_for(std::chrono::seconds(5)) != std::future_status::ready)
+                return VN_PACK_PROVIDER_FAILED;
+            reader.host.get();
             span->structSize = sizeof(*span);
             span->bytes = reader.bytes.data();
             span->byteCount = reader.bytes.size();
             return VN_OK;
         };
-        VnInitPackInspectReport report{};
-        report.structSize = sizeof(report);
-        ASSERT_EQ(VN_OK, Vn_InspectInitPack(&load, &report));
-        ASSERT_EQ(VN_OK, report.result);
+        load.release = [](void* context, uint64_t, VnPackByteSpan) {
+            ++static_cast<Provider*>(context)->releases;
+        };
+        if (loadMode == HostLoad::Inspect) {
+            VnInitPackInspectReport report{};
+            report.structSize = sizeof(report);
+            ASSERT_EQ(VN_OK, Vn_InspectInitPack(&load, &report));
+            ASSERT_EQ(VN_OK, report.result);
+        } else {
+            ASSERT_EQ(VN_OK, packs.Activate(paths, &load));
+            EXPECT_NE(0u, packs.rows[1].handle);
+        }
+        EXPECT_EQ(1u, provider.reads);
+        EXPECT_EQ(1u, provider.releases);
     } else {
         render();
     }
@@ -11422,13 +11708,28 @@ void CheckHostActionWithoutUpdates(ContainerBatchShape shape, bool stop, bool in
     const bool timed = shape == ContainerBatchShape::TimedSibling;
     const auto first = std::find_if(pcm.begin(), pcm.end(), [](float value) { return value != 0.0f; });
     ASSERT_NE(pcm.end(), first);
-    constexpr auto origin = 4u * frames;
-    EXPECT_EQ(origin, (first - pcm.begin()) / 2);
+    const auto onset = static_cast<std::size_t>(first - pcm.begin()) / 2;
+    if (reference) *referenceOnset = onset;
+    const auto origin = referenceOnset ? *referenceOnset : 4u * frames;
+    EXPECT_EQ(origin, onset);
+    if (referenceOnset) {
+        ASSERT_GT(origin, 0u);
+        ASSERT_LE(origin + 19072u, pcm.size() / 2);
+    }
     for (std::size_t index = 0; index < pcm.size(); ++index) {
         const auto frame = index / 2;
         float expected = 0;
-        if (frame >= origin && frame < origin + 4096) expected = timed ? 0.375f : 0.5f;
-        if (!stop && timed && frame >= origin + 9600 && frame < origin + 9600 + 4096) expected = 0.125f;
+        if (loadMode == HostLoad::Queue) {
+            if (frame >= origin && frame < origin + 17024) expected = .125f;
+            if (frame >= origin + 17024 && frame < origin + 19072) expected = -.25f;
+        } else if (loadMode == HostLoad::Music) {
+            if (frame >= origin && frame < origin + 400) expected = .125f;
+            if (frame >= origin + 400 && frame < origin + 17200) expected = .25f;
+            if (frame >= origin + 17200 && frame < origin + 17600) expected = -.125f;
+        } else {
+            if (frame >= origin && frame < origin + 4096) expected = timed ? 0.375f : 0.5f;
+            if (!stop && timed && frame >= origin + 9600 && frame < origin + 9600 + 4096) expected = 0.125f;
+        }
         ASSERT_NEAR(expected, pcm[index], 0.0001f) << frame;
     }
     ASSERT_EQ(VN_OK, Vn_Update());
@@ -11440,6 +11741,68 @@ void CheckHostActionWithoutUpdates(ContainerBatchShape shape, bool stop, bool in
     ASSERT_EQ(VN_ACTION_FIRING_TERMINAL_RETAINED, info.state);
     EXPECT_EQ(stop ? VN_ACTION_OUTCOME_CANCELLED : VN_ACTION_OUTCOME_SUCCEEDED, info.outcome);
     ASSERT_EQ(VN_OK, Vn_ReleaseActionFiring(firing));
+    if (single != SinglePackCall::None) {
+        const auto independentSound = harkentest::ObjectId(4598);
+        const auto registration = [&] {
+            std::lock_guard lock(detail::TimelineControlMutex());
+            const auto& engine = *detail::EngineForCurrentOperation();
+            return std::pair{engine.registry.CookieOf(independentSound),
+                             engine.packs.OwnerOfSound(independentSound, engine.registry)};
+        };
+        const auto [cookie, owner] = registration();
+        EXPECT_EQ(singleHandle, owner);
+        ASSERT_NE(0u, cookie);
+        EXPECT_EQ(VN_INVALID_ARG, Vn_UnloadPackEx(singleHandle, UINT32_MAX));
+        EXPECT_EQ(VN_PACK_INIT_LIFECYCLE, Vn_UnloadPack(packs.rows[0].handle));
+        const auto independent = harkentest::MakePlayDesc(independentSound);
+        ASSERT_EQ(VN_OK, harkentest::PlayRaw(&independent, &voice));
+        EXPECT_EQ(VN_IN_USE, Vn_UnloadPackEx(singleHandle, VN_PACK_UNLOAD_REFUSE_IF_USED));
+        EXPECT_EQ(cookie, registration().first);
+        std::uint64_t replacement = 0;
+        if (replacing) {
+            // The caller now owns a silent registration, but the old voice
+            // still reads the original Pack's non-silent samples.
+            ASSERT_EQ(VN_OK, Vn_ReplacePCM(independentSound, &desc));
+            replacement = registration().first;
+            ASSERT_NE(0u, replacement);
+            ASSERT_NE(cookie, replacement);
+            EXPECT_EQ(VN_IN_USE, Vn_UnloadPack(singleHandle));
+        }
+        bool heard = false;
+        for (unsigned i = 0; i < 12; ++i) {
+            ASSERT_EQ(VN_OK, Vn_Update());
+            ASSERT_EQ(VN_OK, Vn_RenderHostOutput(pcm.data(), frames, 2));
+            harkentest::ElapseHostFrames(frames);
+            heard |= std::any_of(pcm.begin(), pcm.begin() + frames * 2, [](float x) { return x > .01f; });
+        }
+        ASSERT_TRUE(heard);
+        ASSERT_EQ(VN_OK, Vn_Update());
+        ASSERT_EQ(VN_OK, Vn_UnloadPack(singleHandle));
+        EXPECT_EQ(replacement, registration().first);
+        if (replacing) ASSERT_EQ(VN_OK, Vn_UnregisterPCM(independentSound));
+        EXPECT_EQ(VN_STALE_HANDLE, Vn_UnloadPack(singleHandle));
+        VnPackHandle again = 0;
+        ASSERT_EQ(VN_OK, Vn_LoadPack(&singleDesc, &again));
+        EXPECT_NE(singleHandle, again);
+        EXPECT_EQ(VN_STALE_HANDLE, Vn_UnloadPackEx(singleHandle, VN_PACK_UNLOAD_REFUSE_IF_USED));
+        EXPECT_EQ(again, registration().second);
+        ASSERT_EQ(VN_OK, Vn_UnregisterPCM(independentSound));
+        ASSERT_EQ(VN_OK, Vn_RegisterPCM(independentSound, &desc));
+        const auto callerCookie = registration().first;
+        ASSERT_NE(0u, callerCookie);
+        ASSERT_EQ(VN_OK, Vn_UnloadPackEx(again, VN_PACK_UNLOAD_REFUSE_IF_USED));
+        EXPECT_EQ(callerCookie, registration().first);
+        std::lock_guard lock(detail::TimelineControlMutex());
+        const auto& engine = *detail::EngineForCurrentOperation();
+        const auto& registry = engine.registry;
+        EXPECT_EQ(setView, engine.packComposition.PublishedHandle());
+        EXPECT_EQ(setCookie, registry.CookieOf(setSound));
+        EXPECT_EQ(packs.rows[1].handle, engine.packs.OwnerOfSound(setSound, registry));
+        const auto original = registry.Lookup(setSound);
+        ASSERT_TRUE(original.Valid());
+        ASSERT_NE(nullptr, original.channels[0]);
+        EXPECT_NEAR(.125f, original.ReadSample(0, 0), .0001f);
+    }
 }
 
 TEST(PackCompositionContract, HostRunsNestedLayersAndDefersCallbacksUntilUpdate) {
@@ -11452,7 +11815,137 @@ TEST(PackCompositionContract, HostStartsDelayedSiblingWithoutUpdatesAndHonorsSto
 }
 
 TEST(PackCompositionContract, InspectInitProviderCannotDelayHostAction) {
-    CheckHostActionWithoutUpdates(ContainerBatchShape::TimedSibling, false, true);
+    CheckHostActionWithoutUpdates(ContainerBatchShape::TimedSibling, false, HostLoad::Inspect);
+}
+
+TEST(PackCompositionContract, ActivatingAdditionalPackCannotDelayHostAction) {
+    CheckHostActionWithoutUpdates(ContainerBatchShape::TimedSibling, false, HostLoad::Activate);
+}
+
+TEST(PackCompositionContract, ActivatingAdditionalPackPreservesQueueSuccessorAndMusicLoop) {
+    for (auto mode : {HostLoad::Queue, HostLoad::Music}) {
+        SCOPED_TRACE(static_cast<int>(mode));
+        // Queue and music have different start leads. Compare each with its own
+        // uninterrupted host run and check every frame across the handoff.
+        std::size_t onset = 0;
+        ASSERT_NO_FATAL_FAILURE(CheckHostActionWithoutUpdates(ContainerBatchShape::Direct, false, mode, &onset));
+        CheckHostActionWithoutUpdates(ContainerBatchShape::Direct, false, mode, &onset);
+    }
+}
+
+TEST(PackCompositionContract, SinglePackProviderReturnsBorrowOutsideControlAndRecovers) {
+    struct Provider {
+        std::vector<std::uint8_t> bytes = BuildInit();
+        std::thread::id caller = std::this_thread::get_id();
+        unsigned reads = 0, releases = 0;
+        void Check() {
+            EXPECT_EQ(caller, std::this_thread::get_id());
+            ASSERT_EQ(VN_IN_USE, Vn_Update());
+            EXPECT_EQ(VN_IN_USE, Vn_Term());
+            // The control mutex is recursive. A second thread observes only
+            // the lock and never issues a concurrent foreground call.
+            auto observer = std::async(std::launch::async, [] {
+                return harkentest::WaitFor([] {
+                    std::unique_lock lock(detail::TimelineControlMutex(), std::try_to_lock);
+                    return lock && detail::EngineForCurrentOperation()->variableOperationDepth == 0;
+                }, std::chrono::seconds(1));
+            });
+            EXPECT_TRUE(observer.get());
+        }
+    } provider;
+    VnPackLoadDesc input{sizeof(input)};
+    input.flags = VN_PACK_LOAD_FLAG_PROVIDER;
+    input.providerUserData = &provider;
+    input.provide = [](void* ctx, uint64_t, const char*, uint32_t, uint64_t, VnPackByteSpan* span) {
+        auto& p = *static_cast<Provider*>(ctx);
+        ++p.reads;
+        p.Check();
+        span->bytes = p.bytes.data();
+        span->byteCount = p.reads == 1 ? 8 : p.bytes.size();
+        return VnResult{VN_OK};
+    };
+    input.release = [](void* ctx, uint64_t, VnPackByteSpan) {
+        auto& p = *static_cast<Provider*>(ctx);
+        ++p.releases;
+        p.Check();
+    };
+    auto config = MakeNullConfig(8, 256, 48000);
+    config.deviceMode = VN_DEVICE_HOST;
+    config.deviceChannelLayout = VN_CHANNEL_LAYOUT_STEREO;
+    EngineSession session(config);
+    ASSERT_EQ(VN_OK, session.InitResult());
+    const auto* desc = reinterpret_cast<const VnPackDesc*>(&input);
+    VnPackHandle handle = 19;
+    EXPECT_EQ(VN_BAD_PACK, Vn_LoadPack(desc, &handle));
+    EXPECT_EQ(0u, handle);
+    EXPECT_EQ(VN_PACK_INIT_LIFECYCLE, Vn_LoadPack(desc, &handle));
+    EXPECT_EQ(0u, handle);
+    const auto dir = std::filesystem::path(HARKEN_TEMP_DIR) / "host-single-provider";
+    std::filesystem::create_directories(dir);
+    const auto init = harkentest::ActivateInitPathV1(dir);
+    ASSERT_EQ(VN_OK, init.result);
+    EXPECT_EQ(VN_PACK_INIT_LIFECYCLE, Vn_ReplacePack(init.initHandle, desc));
+    EXPECT_EQ(VN_PACK_INIT_LIFECYCLE, Vn_ReplacePack(UINT64_MAX, desc));
+    provider.bytes = HostPackSet::Addition();
+    EXPECT_EQ(VN_PACK_INIT_LIFECYCLE, Vn_LoadPack(desc, &handle));
+    EXPECT_EQ(0u, handle);
+    EXPECT_EQ(VN_STALE_HANDLE, Vn_ReplacePack(UINT64_MAX, desc));
+    EXPECT_EQ(5u, provider.reads);
+    EXPECT_EQ(5u, provider.releases);
+    EXPECT_EQ(VN_OK, Vn_Update());
+    ASSERT_EQ(VN_OK, Vn_Term());
+    session.Release();
+}
+
+TEST(PackCompositionContract, SinglePackCannotMutateAnActivatedSet) {
+    const auto contentBytes = BuildImmediateContainerPlayPack(
+        33, 1, 9, harkentest::ObjectId(3003), harkentest::ObjectId(4510), harkentest::ObjectId(4511),
+        harkentest::MakeDC(256, .125f), false, MemoryScopeV1::Global, 1, nullptr,
+        ContainerBatchShape::Direct, true);
+    const std::string paths[] = {
+        WriteTemp("host-set-init.pack", BuildInit()),
+        WriteTemp("host-set-content.pack", contentBytes)};
+    auto config = MakeNullConfig(8, 256, 48000);
+    config.deviceMode = VN_DEVICE_HOST;
+    config.deviceChannelLayout = VN_CHANNEL_LAYOUT_STEREO;
+    EngineSession session(config);
+    ASSERT_EQ(VN_OK, session.InitResult());
+    HostPackSet packs;
+    ASSERT_EQ(VN_OK, packs.Activate(paths));
+    VnPackLoadDesc content{sizeof(content)};
+    content.utf8Path = paths[1].c_str();
+    const auto* desc = reinterpret_cast<const VnPackDesc*>(&content);
+    VnPackHandle output = 123;
+    EXPECT_EQ(VN_AUTHORITY_CONFLICT, Vn_LoadPack(desc, &output));
+    EXPECT_EQ(0u, output);
+    EXPECT_EQ(VN_AUTHORITY_CONFLICT, Vn_ReplacePack(packs.rows[1].handle, desc));
+    // A retry of the original activation must still resolve both handles.
+    const auto init = packs.rows[0].handle;
+    const auto active = packs.rows[1].handle;
+    HostPackSet retry;
+    ASSERT_EQ(VN_OK, retry.Activate(paths));
+    EXPECT_EQ(init, retry.rows[0].handle);
+    EXPECT_EQ(active, retry.rows[1].handle);
+    EXPECT_EQ(VN_OK, Vn_Update());
+}
+
+TEST(PackCompositionContract, SinglePackFileReadKeepsHostTimelineRunning) {
+    for (auto call : {SinglePackCall::Load, SinglePackCall::Replace,
+                      SinglePackCall::LoadMedia, SinglePackCall::ReplaceMedia}) {
+        SCOPED_TRACE(static_cast<int>(call));
+        CheckHostActionWithoutUpdates(ContainerBatchShape::TimedSibling, false,
+                                      HostLoad::Activate, nullptr, call);
+    }
+}
+
+TEST(PackCompositionContract, SinglePackReadPreservesQueueAndMusicHandoffs) {
+    for (auto mode : {HostLoad::Queue, HostLoad::Music}) {
+        SCOPED_TRACE(static_cast<int>(mode));
+        std::size_t onset = 0;
+        ASSERT_NO_FATAL_FAILURE(CheckHostActionWithoutUpdates(ContainerBatchShape::Direct, false, mode, &onset));
+        CheckHostActionWithoutUpdates(ContainerBatchShape::Direct, false, mode, &onset,
+            mode == HostLoad::Queue ? SinglePackCall::Load : SinglePackCall::Replace);
+    }
 }
 
 TEST(PackCompositionContract, PostedTrackKeepsRepeatedAudioOnItsSampleBoundary) {
@@ -23323,7 +23816,8 @@ void ExpectNestedQueueAction(ContainerMatrixEntry entry, std::uint32_t frames,
         EXPECT_TRUE(stopped);
         EXPECT_EQ(VN_ACTION_OUTCOME_CANCELLED, info.outcome);
         EXPECT_EQ(VN_ACTION_TERMINAL_STOP_REQUESTED, info.terminalReason);
-        EXPECT_EQ(stop == NestedQueueStop::AfterFirstAudio ? 256u : 0u, audible);
+        constexpr auto ramp = 48u * harken::kTimelineStopDeclickMs;
+        EXPECT_EQ(stop == NestedQueueStop::AfterFirstAudio ? 256u + ramp - 1u : 0u, audible);
     }
     EXPECT_EQ(0u, engine.playableInstances.LiveCount());
     EXPECT_EQ(0u, engine.playablePartitions.OccupiedCount());
@@ -25219,10 +25713,11 @@ void ExpectMultiLeafContainerLoopCompletesAndReclaims(
                 renderedMono->push_back(output[2 * frame]);
         }
         if (authoredStop && stopped && !authoredStopRenderChecked &&
-            engine->mixer.BlocksRendered() > authoredStopSequence) {
+            (engine->mixer.BlocksRendered() - authoredStopSequence) * engine->config.blockFrames >=
+                48u * harken::kTimelineStopDeclickMs) {
             for (const auto render : authoredStoppedRenders) {
                 EXPECT_EQ(nullptr, engine->voices.Resolve(render))
-                    << "authored Stop left render " << render << " live after the next block";
+                    << "authored Stop left render " << render << " live after the declick";
             }
             EXPECT_EQ(voiceBaseline, engine->voices.ActiveCount());
             authoredStopRenderChecked = true;

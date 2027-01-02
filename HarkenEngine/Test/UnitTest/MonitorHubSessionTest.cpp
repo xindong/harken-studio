@@ -428,3 +428,63 @@ TEST(MonitorHubSession, SessionRetirementCap) {
     EXPECT_NE(0u, restored);
     EXPECT_EQ(VN_OK, Vn_MonitorCloseSession(restored));
 }
+
+TEST(MonitorHubSession, PollAcrossTermRetirement) {
+    const auto config = harkentest::MakeNullConfig();
+    harkentest::EngineSession engine(config);
+    ASSERT_EQ(VN_OK, engine.InitResult());
+    auto desc = MakeSessionDesc();
+    desc.requestedStreamKindMask = VN_MONITOR_STREAM_TIME_SERIES;
+    desc.requestedPermissionMask = VN_MONITOR_PERM_OBSERVE_MEASUREMENTS;
+    VnMonitorSessionHandle oldHandle = 0;
+    ASSERT_EQ(VN_OK, Vn_MonitorOpenSession(&desc, &oldHandle));
+    harken::monitor::StopDrainForTests();
+    ASSERT_TRUE(harken::monitor::PublishSyntheticTimeSeriesForTests(2));
+    harken::monitor::DrainOnceForTests();
+
+    std::array<unsigned char, 4096> oldBytes{};
+    PollArgs oldPoll;
+    oldPoll.desc.buffer = oldBytes.data();
+    oldPoll.desc.bufferBytes = oldBytes.size();
+    VnResult status = VN_IN_USE;
+    VnMonitorSessionHandle fresh = 0;
+    {
+        // Unblock before joining, including on a fatal assertion.
+        std::jthread poller;
+        struct ResumePoll {
+            ~ResumePoll() { harken::monitor::SetPollStallForTests(false); }
+        } resume;
+        harken::monitor::ResetPollEnteredForTests();
+        harken::monitor::SetPollStallForTests(true);
+        poller = std::jthread([&] {
+            status = Vn_MonitorPoll(oldHandle, &oldPoll.desc, &oldPoll.result);
+        });
+        WaitPollEntered(1);
+        ASSERT_EQ(1u, harken::monitor::PollEnteredForTests());
+        ASSERT_EQ(VN_OK, Vn_Term());
+        PollArgs stale;
+        EXPECT_EQ(VN_NOT_INITIALIZED, Vn_MonitorPoll(oldHandle, &stale.desc, &stale.result));
+        ASSERT_EQ(VN_OK, Vn_Init(&config));
+        ASSERT_EQ(VN_OK, Vn_MonitorOpenSession(&desc, &fresh));
+        ASSERT_NE(oldHandle, fresh);
+        harken::monitor::StopDrainForTests();
+        ASSERT_TRUE(harken::monitor::PublishSyntheticTimeSeriesForTests(1));
+        harken::monitor::DrainOnceForTests();
+    }
+
+    // The retired poll must drain exactly the old pair, leaving the new record untouched.
+    ASSERT_EQ(VN_OK, status);
+    EXPECT_EQ(2u, oldPoll.result.recordsWritten);
+    EXPECT_EQ(0u, oldPoll.result.recordsRemaining);
+    EXPECT_EQ(2u * harken::monitor::PackedTimeSeriesBytesForTests(), oldPoll.result.bytesWritten);
+    EXPECT_EQ(oldPoll.result.firstDeliverySequence + 1, oldPoll.result.lastDeliverySequence);
+    PollArgs current;
+    current.desc.buffer = oldBytes.data();
+    current.desc.bufferBytes = oldBytes.size();
+    EXPECT_EQ(VN_MONITOR_STALE_SESSION, Vn_MonitorPoll(oldHandle, &current.desc, &current.result));
+    ASSERT_EQ(VN_OK, Vn_MonitorPoll(fresh, &current.desc, &current.result));
+    EXPECT_EQ(1u, current.result.recordsWritten);
+    EXPECT_EQ(0u, current.result.recordsRemaining);
+    EXPECT_EQ(harken::monitor::PackedTimeSeriesBytesForTests(), current.result.bytesWritten);
+    EXPECT_EQ(VN_OK, Vn_MonitorCloseSession(fresh));
+}

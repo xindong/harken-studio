@@ -830,9 +830,9 @@ TEST(BuiltinEffectPool, VariableOwnerBlocksVoiceReplaceAndClearWithoutMutation) 
         engine->effectParamTargets.LiveRecordCount();
     const std::uint32_t renderSlot = static_cast<std::uint32_t>(render);
     const harken::EffectInstanceRef instanceBefore =
-        engine->voiceEffectInstanceRefs[renderSlot][0];
-    const harken::Engine::VoiceEffectSlotConfig configBefore =
-        engine->effectSlotConfig[renderSlot][0];
+        engine->voiceMirror.Effects(renderSlot).refs[0];
+    const harken::VoiceControlMirror::Config configBefore =
+        engine->voiceMirror.Effects(renderSlot).config[0];
     const std::uint32_t demandBefore =
         engine->effectParamTargets.DemandCount();
     const std::uint32_t reservedBefore =
@@ -863,7 +863,7 @@ TEST(BuiltinEffectPool, VariableOwnerBlocksVoiceReplaceAndClearWithoutMutation) 
     const std::uint32_t toneRefusalsBefore =
         engine->effectBank.RefusalCountOf(VN_EFFECT_THREE_BAND_TONE);
     ASSERT_EQ(VN_EFFECT_FEEDBACK_DELAY,
-              engine->effectSlotTypes[renderSlot][0]);
+              engine->voiceMirror.Effects(renderSlot).refs[0].type);
     const VnThreeBandToneDesc tone =
         ToneDesc(6.0f, 200.0f, 0.0f, 1000.0f, 1.0f, 0.0f, 6000.0f);
     EXPECT_EQ(VN_BACKPRESSURE,
@@ -878,14 +878,14 @@ TEST(BuiltinEffectPool, VariableOwnerBlocksVoiceReplaceAndClearWithoutMutation) 
     EXPECT_EQ(retiringBefore,
               engine->effectParamTargets.RetiringRecordCountForTests());
     EXPECT_EQ(VN_EFFECT_FEEDBACK_DELAY,
-              engine->effectSlotTypes[renderSlot][0]);
+              engine->voiceMirror.Effects(renderSlot).refs[0].type);
     const harken::EffectInstanceRef instanceAfter =
-        engine->voiceEffectInstanceRefs[renderSlot][0];
+        engine->voiceMirror.Effects(renderSlot).refs[0];
     EXPECT_EQ(instanceBefore.type, instanceAfter.type);
     EXPECT_EQ(instanceBefore.poolIndex, instanceAfter.poolIndex);
     EXPECT_EQ(instanceBefore.generation, instanceAfter.generation);
-    const harken::Engine::VoiceEffectSlotConfig& configAfter =
-        engine->effectSlotConfig[renderSlot][0];
+    const harken::VoiceControlMirror::Config& configAfter =
+        engine->voiceMirror.Effects(renderSlot).config[0];
     EXPECT_EQ(configBefore.bypass, configAfter.bypass);
     for (std::uint32_t param = 0; param < harken::kDelayParamCount; ++param) {
         EXPECT_FLOAT_EQ(configBefore.params[param], configAfter.params[param]);

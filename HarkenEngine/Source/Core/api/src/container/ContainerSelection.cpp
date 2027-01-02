@@ -196,8 +196,10 @@ bool ResolveSharedQueueFrontier(
             return false;
         if (initializeSequenceChild) initial->currentChildOrdinal = sequenceOrder[initial->cursor];
     }
+#if defined(HARKEN_TEST_CORE_INJECTION)
     if (engine.queueInputHookForTest != nullptr)
         engine.queueInputHookForTest(program, seed, *initial, engine.selectionInputContextForTest);
+#endif
     if (!buildPermutation(*initial)) {
         return false;
     }
@@ -709,6 +711,19 @@ bool ResolveNativeEntryPublicIdentity(harken::Engine& engine,
         : row.Invocation().schedulePublicRoot == *instance ? row.Invocation().schedulePublicRootEpoch
         : row.Invocation().variableControlOuterRootInstance == *instance ? row.Invocation().variableControlOuterRootEpoch : 0;
     return *instance != 0 && *epoch != 0;
+}
+
+harken::FrontierOwnerIdentity NativeEntryOwnerIdentity(harken::Engine& engine,
+    const harken::EnginePlayableServiceRow& service) noexcept {
+    const auto view = engine.playableInstances.Classify(service.ownerInstance);
+    const auto parent = engine.playableInstances.Classify(view.parent);
+    harken::PlayableInstanceHandle invocation = 0;
+    std::uint64_t invocationEpoch = 0;
+    if (!ResolveNativeEntryPublicIdentity(engine, service, &invocation, &invocationEpoch))
+        return harken::FrontierOwnerIdentity{};
+    return harken::FrontierOwnerIdentity{service.ownerInstance, service.ownerEpoch,
+        view.parent, view.parent == 0 ? 0 : parent.scheduleEpoch,
+        invocation, invocationEpoch, service.identity.slot, service.identity.generation};
 }
 
 bool OwnsScheduledSelectionReadCut(const harken::EngineActionPlayScratch& scratch) noexcept {

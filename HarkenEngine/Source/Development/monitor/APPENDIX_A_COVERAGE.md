@@ -13,9 +13,9 @@ Columns:
 
 - `category`: `RuntimeVerified` | `ContractVerified` | `ModelOnly` | `deferred`
 - `testId`: exact `Suite.Case`. Substring match is forbidden.
-- `producingPackage`: M0 pack that submitted the fixture / pin.
+- `producingPackage`: package that submitted the fixture, pin or runtime test.
 - `fixturePath`: checked-in bytes relative to `HarkenEngine/Test/UnitTest/`,
-  or empty when the row is a compile-time pin.
+  or empty for direct runtime tests and compile-time pins.
 
 | Later milestone fact | Header field | category | testId | producingPackage | fixturePath | deferredOwner | deferredTarget | deferredReason |
 |---|---|---|---|---|---|---|---|---|
@@ -36,6 +36,6 @@ Columns:
 | Capacity default / hard / overflow result | `VN_MONITOR_DEFAULT_*`; `VN_MONITOR_HARD_*` | ContractVerified | `MonitorFixture.PlanCapacityConstantsMatchContract` | m0-3 | monitor/plan/capacity.expected.json |  |  |  |
 | Remote LocalAcl / LanMtls / allowlist / multi-client drop stage | `VN_MONITOR_SECURITY_*`; handshake / frame counter / remote op / drop stage | ContractVerified | `MonitorFixture.RemoteLocalAclAndLanMtlsRoundTrip` | m0-5 | monitor/remote/handshake_local_acl.bin |  |  |  |
 | Open G-gaps stay Unsupported | `VnMonitorCapabilities.monitorImplemented`; LUFS supported fields | RuntimeVerified | `MonitorAbiPin.OpenGGapsStayUnsupportedWhenEngineExistsWithoutWriting` | m0-6 |  |  |  |  |
-| Stop / lease live slot run | CapturePlan slot execution | deferred |  |  |  | M1 | M1-4 | Live plan slots belong to Hub CapturePlan, not M0 static fixtures. |
-| Poll across Term | `Vn_MonitorPoll` retirement | deferred |  |  |  | M1 | M1-1 | Cross-Term Poll is a Hub session lifetime fact. Listed in MonitorModelOnlyTests.txt so it cannot enter the Runtime exit door. |
+| Stop / lease live slot run | CapturePlan slot execution | RuntimeVerified | `MonitorHubPlan.CapturePlanLiveSlotRun` | m1-4 |  |  |  |  |
+| Poll across Term | `Vn_MonitorPoll` retirement | RuntimeVerified | `MonitorHubSession.PollAcrossTermRetirement` | m1-1 |  |  |  |  |
 | Measurement algorithms | Waveform / Scope / Spectrum / Meter workers | deferred |  |  |  | M3 | M3-2 | Algorithms stay Unsupported until M3 workers. M0 only froze payload fields. |

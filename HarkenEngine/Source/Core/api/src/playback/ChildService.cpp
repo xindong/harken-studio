@@ -13,6 +13,7 @@
 #include "../container/OrdinarySuccessor.h"
 #include "../container/QueueContinuation.h"
 #include "../container/RandomSequencePlayback.h"
+#include "../container/VariableControlPlayback.h"
 #include "../playback/ChildHandoff.h"
 #include "../schedule/MaterializedSchedule.h"
 #include "CompletionRecords.h"
@@ -133,6 +134,8 @@ RowStep ServiceActiveFrontier(PlaybackVisit& visit) noexcept {
             return RowStep::Next;
         }
         if (IsOrdinaryContainerStart(row)) {
+            if (child != nullptr && child->variableControlInstance.Valid() && !child->partitionRetiring)
+                return RowStep::Next;
             if (ContinueContainerLoopIfNeeded(engine, row)) return RowStep::Next;
             row.frontierChildService = {};
             row.controlLifecycle = harken::PlayableControlLifecycle::LogicalComplete;
@@ -152,18 +155,26 @@ RowStep ServiceActiveFrontier(PlaybackVisit& visit) noexcept {
                 engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
                 return RowStep::Next;
             }
+#if defined(HARKEN_TEST_CORE_INJECTION)
             const bool deferRetirementForTest =
                 engine.queueNaturalEndRetirementHookForTest != nullptr &&
                 engine.queueNaturalEndRetirementHookForTest(engine, row);
+#endif
             row.frontierChildService = {};
             row.phase = harken::EnginePlayableStartPhase::Started;
             row.controlLifecycle = harken::PlayableControlLifecycle::LogicalComplete;
             row.controlReason = harken::PlayableControlReason::Natural;
             row.pendingFutureCount = 0;
-            if (!deferRetirementForTest) {
-                ReleaseAdmissionOccupancyAndRetire(
-                    engine, row, observedAudioSequence);
-            }
+#if defined(HARKEN_TEST_CORE_INJECTION)
+            if (!deferRetirementForTest)
+#endif
+                ReleaseAdmissionOccupancyAndRetire(engine, row, observedAudioSequence);
+            return RowStep::Next;
+        }
+        // Ancestor controllers can still observe this Queue's first source.
+        // The successor needs its service released before the controller ends.
+        if (child != nullptr && child->partitionRetiring && !ReleaseAncestorVariableMembers(engine, *child)) {
+            engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
             return RowStep::Next;
         }
         if (row.scheduleTerminalChild != nullptr) {

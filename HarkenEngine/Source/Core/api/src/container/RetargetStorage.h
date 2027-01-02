@@ -300,6 +300,7 @@ struct EngineActionQueueReplacementScratch {
     bool successorHasZeroWorkCompletion = false;
     bool successorOccurrencePrepared = false;
     bool successorHasContinuation = false;
+    bool terminalSound = false;
     bool oldDecisionCommitted = false;
     bool prepared = false;
 };

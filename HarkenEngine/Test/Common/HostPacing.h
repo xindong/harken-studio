@@ -140,6 +140,17 @@ struct HostPacingTestAccess {
         return &engine->streams;
     }
 
+    static bool OpenBackpressured() {
+        std::unique_lock lock(TimelineControlMutex(), std::try_to_lock);
+        if (!lock) return false;
+        const auto* engine = EngineForCurrentOperation();
+        const auto* worker = engine ? TimelineWorkerFor(*engine) : nullptr;
+        return worker && std::any_of(worker->opens_.begin(), worker->opens_.end(), [](const auto& entry) {
+            return entry.job && entry.job->complete.load(std::memory_order_acquire) &&
+                entry.job->result == VN_BACKPRESSURE;
+        });
+    }
+
     static bool WakeConsumed(const StreamServiceWake& wake) noexcept {
         return !wake.m_pending.load(std::memory_order_acquire);
     }

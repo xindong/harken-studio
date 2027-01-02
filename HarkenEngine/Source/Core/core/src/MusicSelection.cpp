@@ -1,4 +1,5 @@
 #include "MusicSelection.h"
+#include "harken/core/detail/MusicSelectionRecovery.h"
 
 #include "harken/core/CurrentSelection.h"
 #include "harken/core/MediaContentRevision.h"
@@ -12,9 +13,19 @@
 namespace harken::music {
 namespace {
 
-// One start can settle the draws of several selectors.
+bool SameStart(const SelectionTicket& a, const SelectionTicket& b) noexcept {
+    return a.instance == b.instance && a.attempt == b.attempt;
+}
+
+// One start can settle several selectors, but a retained start cannot
+// silently exchange one selector's reservation for a different key.
 bool SameTicket(const SelectionTicket& a, const SelectionTicket& b) noexcept {
-    return a.instance == b.instance && a.attempt == b.attempt && a.proposed.key == b.proposed.key;
+    return SameStart(a, b) && a.proposed.key == b.proposed.key;
+}
+
+bool UnexpectedSelector(const TreePlan& plan, const SelectionTicket& pending) noexcept {
+    return std::none_of(plan.selections.begin(), plan.selections.end(),
+        [&](const auto& t) { return SameTicket(t, pending); });
 }
 
 bool SameEvent(const Event& a, const Event& b) noexcept {
@@ -28,6 +39,15 @@ auto StateFor(auto& states, const SelectionKey& key) {
 
 auto OrderAt(const SelectionTicket& t) noexcept {
     return std::tuple{t.mixFrame == forever ? t.start : t.mixFrame, t.sequence, t.ordinal};
+}
+
+// A retained draw can outlive a revision change elsewhere on its key.
+// Match its own reservation, including both logical onset and physical order.
+bool SameReservation(const SelectionTicket& a, const SelectionTicket& b) noexcept {
+    return SameTicket(a, b) && a.row == b.row && a.depth == b.depth && a.within == b.within &&
+        a.revision == b.revision && a.expectedVersion == b.expectedVersion &&
+        a.expectedTrail == b.expectedTrail && a.start == b.start && OrderAt(a) == OrderAt(b) &&
+        a.replay == b.replay;
 }
 
 auto OrderAt(const SelectionReset& r) noexcept {
@@ -289,14 +309,20 @@ const SelectionState* PriorSelection(const SelectionHistory& history, const Sele
     return &*committed;
 }
 
-SelectionState Project(const Identity& id, const ResolvedNode& node, const SelectionHistory& history,
-                       const SelectionTicket& at, const TreePlan* plan) {
-    const auto& config = node.program->containers[node.handle->detail];
-    const auto key = SelectionKeyFor(id, node);
+static SelectionState ProjectKey(const SelectionKey& key, const SelectionHistory& history,
+                                 const SelectionTicket& at, const TreePlan* plan) {
     SelectionState state;
     state.key = key;
     if (const auto* prior = PriorSelection(history, key, at, plan)) state = *prior;
     else if (const auto* reset = PreviousReset(history, key, at)) state.resetInterval = reset->interval;
+    return state;
+}
+
+SelectionState Project(const Identity& id, const ResolvedNode& node, const SelectionHistory& history,
+                       const SelectionTicket& at, const TreePlan* plan) {
+    const auto& config = node.program->containers[node.handle->detail];
+    const auto key = SelectionKeyFor(id, node);
+    auto state = ProjectKey(key, history, at, plan);
     if (!state.draws) state.cursor = config.initialCursor;
     return state;
 }
@@ -365,21 +391,25 @@ VnResult PickRandom(const Identity& id, const ResolvedNode& node, RowsView<Music
     return VN_INVALID_ARG;
 }
 
-void Record(const Container& config, U32 row, SelectionState& state, bool heard) {
+static void RecordDraw(U32 avoidLastN, U32 row, SelectionState& state, bool heard) {
     ++state.draws;
     ++state.version;
     // A list resumes at the row it last played.
     if (heard) state.lastRow = row;
     std::erase(state.remaining, row);
     std::erase(state.recent, row);
-    if (config.avoidLastN) state.recent.push_back(row);
-    if (state.recent.size() > config.avoidLastN) state.recent.erase(state.recent.begin());
+    if (avoidLastN) state.recent.push_back(row);
+    if (state.recent.size() > avoidLastN) state.recent.erase(state.recent.begin());
     constexpr char domain[] = "Harken.Music.Trail.1";
     MediaContentRevisionHasherV1 hash(domain, sizeof domain);
     hash.AddU64(state.trail);
     for (const auto value : {row, state.lastRow, state.cursor}) hash.AddU32(value);
     for (const auto next : state.remaining) hash.AddU32(next);
     state.trail = hash.Finish();
+}
+
+void Record(const Container& config, U32 row, SelectionState& state, bool heard) {
+    RecordDraw(config.avoidLastN, row, state, heard);
 }
 
 } // namespace detail
@@ -389,16 +419,17 @@ bool detail::StaleChoice(const TreePlan& plan, const SelectionHistory& history,
     const auto* instance = InstanceAt(plan, t.instance);
     if (!instance || instance->attempt != t.attempt) return true;
     if (instance->actualStart != forever) return false;
+    // A displaced published draw still has a receipt identity, but cannot
+    // serve as a fresh prediction while its gate is open.
+    if (t.revision == forever) return true;
     const auto& key = t.proposed.key;
     bool reserved = false;
     for (const auto& other : history.pending) {
         if (SameTicket(other, t)) {
-            if (other.revision != t.revision || other.row != t.row || other.start != t.start ||
-                OrderAt(other) != OrderAt(t) || other.expectedVersion != t.expectedVersion)
-                return true;
+            if (!SameReservation(other, t)) return true;
             // A later request can insert an earlier draw in this same root.
             reserved = true;
-        }
+        } else if (SameStart(other, t) && UnexpectedSelector(plan, other)) return true;
     }
     if (!reserved && RevisionFor(history, key) != t.revision) return true;
     return !Continues(t, PriorSelection(history, key, t, &plan));
@@ -441,8 +472,7 @@ const SelectionHistory& detail::ActiveHistory(const TreePlan& plan, const Select
     const auto removed = [&](const SelectionTicket& ticket) {
         return ticket.attempt.op.root == plan.origin.identity.root &&
                ticket.attempt.transport == plan.origin.identity.transport &&
-               std::none_of(plan.selections.begin(), plan.selections.end(),
-                   [&](const auto& t) { return SameTicket(t, ticket); });
+               UnexpectedSelector(plan, ticket);
     };
     if (std::none_of(history.pending.begin(), history.pending.end(), removed)) return history;
     trial = history;
@@ -454,6 +484,11 @@ VnResult ReserveSelections(const TreePlan& plan, SelectionHistory& published) no
     if (plan.paused || plan.moreWork) return VN_BACKPRESSURE;
     std::optional<SelectionHistory> trial;
     const auto& history = detail::ActiveHistory(plan, published, trial);
+    if (trial) {
+        for (const auto& draw : published.pending)
+            if (UnexpectedSelector(plan, draw) && std::any_of(plan.selections.begin(), plan.selections.end(),
+                    [&](const auto& t) { return SameStart(draw, t); })) return VN_STALE_HANDLE;
+    }
     if (plan.selections.empty()) {
         if (trial) published = std::move(*trial);
         return VN_OK;
@@ -488,10 +523,9 @@ VnResult ReserveSelections(const TreePlan& plan, SelectionHistory& published) no
                 ++stamp->value;
             }
             pending.push_back(ticket);
-        } else if (found->revision != ticket.revision ||
-                 found->expectedVersion != ticket.expectedVersion || found->row != ticket.row ||
-                 found->start != ticket.start || OrderAt(*found) != OrderAt(ticket))
+        } else if (!SameReservation(*found, ticket)) {
             return VN_STALE_HANDLE;
+        }
     }
     std::sort(pending.begin(), pending.end(), detail::Earlier);
     // Check the full proposed sequence, including older forecasts for other roots.
@@ -512,6 +546,83 @@ VnResult ReserveSelections(const TreePlan& plan, SelectionHistory& published) no
     }
     published.pending.swap(pending);
     published.revisions.swap(revisions);
+    return VN_OK;
+} catch (...) { return VN_OUT_OF_MEMORY; }
+
+void AbandonSelection(const Event& start, SelectionHistory& history) noexcept {
+    if (start.kind != EventKind::Start || start.leaf) return;
+    AbandonMatching(history, [&](const auto& ticket) {
+        return ticket.attempt == start.attempt && ticket.instance == start.instance && ticket.start == start.frame;
+    });
+}
+
+VnResult detail::WithdrawSelection(const Event& start, SelectionHistory& history,
+                                    RowsView<PublishedStart> starts) noexcept try {
+    if (start.kind != EventKind::Start || start.leaf) return VN_OK;
+    const auto matches = [](const Event& event, const SelectionTicket& t) {
+        return event.attempt == t.attempt && event.instance == t.instance && event.frame == t.start;
+    };
+    auto& pending = history.pending;
+
+    // Keep the actual published row and cursor, but rebuild draws and
+    // exclusions from the surviving prefix in physical Start order.
+    struct Repair {
+        SelectionTicket* ticket;
+        SelectionTicket plan, reservation;
+        bool claimed;
+    };
+    std::vector<Repair> repairs;
+    for (auto first = pending.begin(); first != pending.end(); ++first) {
+        if (!matches(start, *first)) continue;
+        const auto before = repairs.size();
+        const auto& key = first->proposed.key;
+        for (auto it = std::next(first); it != pending.end(); ++it) {
+            if (it->proposed.key != key || !SameSelectionInterval(history, *first, *it)) continue;
+            const auto published = std::find_if(starts.begin(), starts.end(),
+                [&](const auto& c) { return matches(*c.event, *it); });
+            if (published == starts.end()) continue;
+            auto& plan = *published->plan;
+            const auto ticket = std::find_if(plan.selections.begin(), plan.selections.end(),
+                [&](const auto& t) { return SameReservation(t, *it); });
+            const auto instance = std::find_if(plan.instances.begin(), plan.instances.end(),
+                [&](const auto& i) { return i.id == it->instance && i.attempt == it->attempt; });
+            if (ticket == plan.selections.end() || ticket->proposed != it->proposed ||
+                instance == plan.instances.end() || instance->actualStart != forever) return VN_STALE_HANDLE;
+            auto actual = repairs.size() == before ? ProjectKey(key, history, *first, nullptr)
+                                                   : repairs.back().reservation.proposed;
+            if (it->replay.rotation && actual.remaining.empty()) {
+                // Restore the bag before the first unplayed row.
+                for (const auto& empty : first->replay.prefix) actual.remaining.push_back(empty.row);
+                actual.remaining.push_back(first->row);
+                actual.remaining.insert(actual.remaining.end(), first->proposed.remaining.begin(),
+                                        first->proposed.remaining.end());
+            }
+            auto revised = *it;
+            revised.expectedVersion = actual.version;
+            revised.expectedTrail = actual.trail;
+            for (const auto& empty : it->replay.prefix) {
+                actual.cursor = empty.cursor;
+                RecordDraw(it->replay.avoidLastN, empty.row, actual, false);
+            }
+            actual.cursor = it->proposed.cursor;
+            actual.stopped = it->proposed.stopped;
+            RecordDraw(it->replay.avoidLastN, it->row, actual, it->replay.heard);
+            revised.proposed = std::move(actual);
+            repairs.push_back({&*ticket, revised, std::move(revised), published->claimed});
+        }
+    }
+    // All copies precede mutation. Erasing the suffix leaves room to
+    // restore each published reservation without growing the pending list.
+    AbandonSelection(start, history);
+    for (auto& repair : repairs) {
+        // Use the same stale revision as a clock rebase. Both copies still
+        // match for an intervening Start; an unstarted draw must replan.
+        repair.plan.revision = repair.reservation.revision =
+            repair.claimed ? RevisionFor(history, repair.plan.proposed.key) : forever;
+        *repair.ticket = std::move(repair.plan);
+        const auto pos = std::lower_bound(pending.begin(), pending.end(), repair.reservation, Earlier);
+        pending.insert(pos, std::move(repair.reservation));
+    }
     return VN_OK;
 } catch (...) { return VN_OUT_OF_MEMORY; }
 
@@ -637,22 +748,20 @@ static VnResult RecordReceipt(TreePlan& plan, const Receipt& receipt, SelectionH
                 });
             };
             // Either all draws settled by this start are committed, or none.
-            std::size_t count = 0;
+            std::size_t newKeys = 0;
             for (const auto& t : plan.selections) {
                 if (!settled(t)) continue;
                 const auto& key = t.proposed.key;
                 if (PreviousReset(history, key, t)) return VN_BACKPRESSURE;
                 const auto it = next(t);
-                if (it == history.pending.end() || !SameTicket(t, *it) || it->row != t.row ||
-                    it->start != t.start || it->expectedVersion != t.expectedVersion ||
-                    it->revision != t.revision || OrderAt(*it) != OrderAt(t))
+                if (it == history.pending.end() || !SameReservation(*it, t))
                     return VN_STALE_HANDLE;
                 const auto state = StateFor(history.committed, key);
-                if (it->expectedVersion != (state == history.committed.end() ? 0 : state->version))
+                if (!Continues(*it, state == history.committed.end() ? nullptr : &*state))
                     return VN_STALE_HANDLE;
-                ++count;
+                if (state == history.committed.end()) ++newKeys;
             }
-            history.committed.reserve(history.committed.size() + count);
+            history.committed.reserve(history.committed.size() + newKeys);
             for (const auto& t : plan.selections) {
                 if (!settled(t)) continue;
                 const auto it = next(t);

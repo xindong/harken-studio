@@ -773,6 +773,45 @@ TEST(BusActivity, PendingVoiceDetectorSurvivesProducerWithdrawalUntilNextBank) {
     routes.ReleaseRouteTap(route);
 }
 
+TEST(BusActivity, SilentInputKeepsTheDelayedBlockUntilItsLastSample) {
+    EngineSession session(MakeNullConfig(2, 64, 48000));
+    ASSERT_EQ(VN_OK, session.InitResult());
+    auto& engine = *session.Engine();
+    const auto id = harkentest::ObjectId(301);
+    ASSERT_EQ(VN_OK, Vn_CreateBus(id, VN_BUS_MASTER));
+    VnFeedbackDelayDesc delay{};
+    delay.structSize = sizeof(delay);
+    delay.delayMs = 2; // 96 samples at 48 kHz.
+    delay.wet = 1;
+    ASSERT_EQ(VN_OK, Vn_SetBusEffect(id, 0, VN_EFFECT_FEEDBACK_DELAY,
+        reinterpret_cast<const VnEffectDesc*>(&delay)));
+    const auto samples = harkentest::MakeDC(64, .25f);
+    const auto pcm = MonoDesc(samples, 48000);
+    ASSERT_EQ(VN_OK, Vn_RegisterPCM(harkentest::ObjectId(302), &pcm));
+    auto play = MakePlayDesc(harkentest::ObjectId(302));
+    play.busId = id;
+    VnVoiceHandle voice = 0;
+    ASSERT_EQ(VN_OK, harkentest::PlayRaw(&play, &voice));
+    const auto render = engine.ledger.Classify(voice).renderHandle;
+    ASSERT_NE(0u, render);
+    const auto bus = engine.buses.FindRef(id);
+    for (unsigned block = 0; block < 3; ++block) {
+        Capture out;
+        harkentest::PumpAndCapture(&engine, 1, out);
+        ASSERT_EQ(64u, out.left.size());
+        ASSERT_EQ(64u, out.right.size());
+        for (unsigned frame = 0; frame < 64; ++frame) {
+            const auto offset = 64 * block + frame;
+            const auto expected = offset >= 96 && offset < 160 ? .25f : 0.0f;
+            ASSERT_NEAR(expected, out.left[frame], 1e-6f) << offset;
+            ASSERT_NEAR(expected, out.right[frame], 1e-6f) << offset;
+        }
+        ASSERT_EQ(VN_OK, Vn_Update());
+        ASSERT_FALSE(engine.voices.IsAlive(render));
+        EXPECT_EQ(bus, engine.buses.FindRef(id));
+    }
+}
+
 TEST(BusActivity, ExactDelayRecoveryProbeBacksOffAfterFiniteTail) {
     using namespace harken;
     auto config = MakeNullConfig(2, 64, 48000);
@@ -1609,6 +1648,54 @@ void SleepSettingsBus(harken::Engine& engine, harken::BusSlotRef bus) {
     ASSERT_FALSE(engine.buses.AcceptedWorkRef(bus).Valid());
 }
 
+TEST(BusSettings, WakeRejectsDormantEffectFromAnOlderTargetRevision) {
+    using namespace harken;
+    EngineSession session(MakeNullConfig(2, 64, 48000));
+    ASSERT_EQ(VN_OK, session.InitResult());
+    auto& engine = *session.Engine();
+    engine.buses.SetAutomaticSleepEnabledForTest(false);
+    const auto id = harkentest::ObjectId(713);
+    ASSERT_EQ(VN_OK, Vn_CreateBus(id, VN_BUS_MASTER));
+    VnGainDesc gain{};
+    gain.structSize = sizeof(gain);
+    gain.gainDb = -6.f;
+    ASSERT_EQ(VN_OK, Vn_SetBusEffect(id, 0, VN_EFFECT_GAIN,
+                                    reinterpret_cast<const VnEffectDesc*>(&gain)));
+    const auto bus = engine.buses.FindRef(id);
+    engine.nullBackend.Pump(800);
+    ASSERT_EQ(VN_OK, Vn_Update());
+    ASSERT_NO_FATAL_FAILURE(SleepSettingsBus(engine, bus));
+    ASSERT_EQ(1u, engine.buses.DormantSourceFor(bus).effects.mask);
+    EXPECT_EQ(0u, engine.buses.DormantSourceFor({bus.index, bus.generation + 1}).effects.mask);
+
+    // Replace the installed seed without waking the bus, leaving the old capture in place.
+    constexpr auto scope = EffectParamTargetStore::Scope::Bus;
+    const auto revision = [&] {
+        return engine.effectParamTargets.InstalledSlotRevision(
+            scope, bus.index, bus.generation, 0, VN_EFFECT_GAIN);
+    };
+    const auto old = revision();
+    const float db = -12.f;
+    ASSERT_TRUE(engine.effectParamTargets.SeedInstalledEffect(
+        scope, bus.index, bus.generation, 0, VN_EFFECT_GAIN, &db, 1));
+    ASSERT_NE(old, revision());
+    EXPECT_EQ(0u, engine.buses.DormantSourceFor(bus).effects.mask);
+    const auto pcm = harkentest::MakeDC(256, .25f);
+    const auto descriptor = MonoDesc(pcm, 48000);
+    ASSERT_EQ(VN_OK, Vn_RegisterPCM(harkentest::ObjectId(714), &descriptor));
+    auto play = MakePlayDesc(harkentest::ObjectId(714));
+    play.busId = id;
+    VnVoiceHandle voice = 0;
+    ASSERT_EQ(VN_OK, harkentest::PlayRaw(&play, &voice));
+    Capture out;
+    harkentest::PumpAndCapture(&engine, 1, out);
+    ASSERT_EQ(64u, out.left.size());
+    ASSERT_EQ(64u, out.right.size());
+    const float expected = .25f * std::pow(10.f, db / 20.f);
+    for (auto sample : out.left) EXPECT_NEAR(expected, sample, 1e-6f);
+    for (auto sample : out.right) EXPECT_NEAR(expected, sample, 1e-6f);
+}
+
 enum class BusGainActivity { Silent, ColdSetting, ChangeAfterWake };
 
 void CheckBusGainActivity(BusGainActivity scenario) {
@@ -1897,19 +1984,19 @@ TEST(BusCapacityGrowth, OwnerAllocationFailureKeepsAllPublishedLengthsAndCanRetr
         harkentest::EngineSession session(harkentest::MakeNullConfig(2, 256));
         ASSERT_EQ(VN_OK, session.InitResult());
         auto& engine = *session.Engine();
-        const auto before = engine.busTopologyOwners.size();
+        const auto before = engine.busControl.Owners().size();
         harken::detail::ArmLogicAllocFaultForTests(nth, harken::detail::LogicAllocSite::BusOwnerStorage);
         const bool prepared = engine.PrepareBusOwnerCapacity(before + 1);
         harken::detail::DisarmLogicAllocFaultForTests();
         EXPECT_FALSE(prepared) << nth;
-        EXPECT_EQ(before, engine.busTopologyOwners.size());
-        EXPECT_EQ(before, engine.previewMasterHolders.size());
+        EXPECT_EQ(before, engine.busControl.Owners().size());
+        EXPECT_EQ(before, engine.busControl.Holders().size());
         EXPECT_EQ(before, engine.currentWorldBusAdmission.size());
         EXPECT_EQ(before, engine.preparedOwnerClaims.size());
         EXPECT_EQ(before, engine.preparedPreviewOwnerSlots.size());
         ASSERT_TRUE(engine.PrepareBusOwnerCapacity(before + 1));
-        EXPECT_EQ(before + 1, engine.busTopologyOwners.size());
-        EXPECT_EQ(before + 1, engine.previewMasterHolders.size());
+        EXPECT_EQ(before + 1, engine.busControl.Owners().size());
+        EXPECT_EQ(before + 1, engine.busControl.Holders().size());
         EXPECT_EQ(before + 1, engine.currentWorldBusAdmission.size());
         EXPECT_EQ(before + 1, engine.preparedOwnerClaims.size());
         EXPECT_EQ(before + 1, engine.preparedPreviewOwnerSlots.size());

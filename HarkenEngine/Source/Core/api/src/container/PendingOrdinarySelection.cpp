@@ -625,7 +625,10 @@ Engine::PendingOrdinarySelectionResult Engine::ServicePendingOrdinarySelections(
             return Result::Refused;
         }
         producer->voiceStarts[0] = std::move(start);
-        CommitNativeBackingTransferEnd(*child, nativeTransfer);
+        if (!CommitNativeBackingTransferEnd(*child, nativeTransfer)) {
+            RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
+            return Result::Refused;
+        }
         child->storage.phase = EngineFrontierAttemptPhase::Free;
         holder->replacement = {};
         return Result::Waiting;

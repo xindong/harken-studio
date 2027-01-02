@@ -811,6 +811,10 @@ VnResult RejoinHeld(TreePlan& p, const Continuation& c, Continuation::Held& held
 }
 
 VnResult Cancel(TreePlan& p, Continuation& c, const Change& change, U64 now) {
+    // A sibling can win its claim after this gate has been cancelled.
+    // Only the new decision moves to the next writable frame. Rejoining
+    // clips must continue the reversal from its original logical frame.
+    if (change.committedWithdrawal != forever) now = change.committedWithdrawal;
     if (change.sync == forever && std::erase_if(c.waitingBlends, [&](const auto& wait) {
         return wait.op == change.attempt.op;
     })) {
@@ -1521,6 +1525,7 @@ VnResult ReconsiderRow(const ReadContext& read, const SelectionHistory& history,
     for (const auto& change : p.changes) {
         if (change.attempt.op.owner != owner || Cancelled(change) || Started(change) ||
             change.source < sourceId) continue;
+        if (change.committedWithdrawal != forever) changed = true;
         if (change.target && !changed) {
             const auto rc = TargetChanged(read, p, c, change.target, changed);
             if (rc != VN_OK) return rc;
@@ -1731,11 +1736,12 @@ VnResult Respond(const ReadContext& read, const SelectionHistory& history, TreeP
                     changed = true;
                 }
             }
-            if (!changed && !pending.targetReleased && previous.attempt == pending.attempt) return VN_OK;
+            if (!changed && !pending.targetReleased && pending.committedWithdrawal == forever &&
+                previous.attempt == pending.attempt) return VN_OK;
             // The hand-over stays where it is. If it begins before the first
             // writable frame, the change inside of it follows right after.
             if (pending.lock < now && pending.target && !pending.targetReleased && !motive.mediaReadyAt &&
-                previous.attempt == pending.attempt && previous.sync == pending.sync) {
+                pending.committedWithdrawal == forever && previous.attempt == pending.attempt && previous.sync == pending.sync) {
                 bool moved = false;
                 if (const auto rc = PathChanged(read, p, c, pending.target, moved); rc != VN_OK) return rc;
                 if (!moved) {

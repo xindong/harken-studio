@@ -205,20 +205,25 @@ public:
         if (count > pageGroups_.size()) {
             return false;
         }
+        std::size_t liveCount = 0;
         for (std::size_t index = 0; index < count; ++index) {
             const SchedulePageGroupView& view = pageGroups_[index];
             if (!view.identity.decision.Valid() || view.lease == nullptr ||
                 view.identity.decision.slot >= decisions_->Capacity()) {
                 return false;
             }
-            currentSlices_[index] = {view.identity.decision,
-                view.lease->Capture().state == AudioSliceState::SliceClaimed};
+            const auto state = view.lease->Capture().state;
+            // A withdrawn Queue can retire and reuse its Decision slot while
+            // the invalidated slice is still on this page. It cannot claim audio.
+            if (state == AudioSliceState::SliceInvalidated && !decisions_->Contains(view.identity.decision))
+                continue;
+            currentSlices_[liveCount++] = {view.identity.decision, state == AudioSliceState::SliceClaimed};
         }
         // Multiple slices of one decision contribute a single claim for this quantum.
-        std::sort(currentSlices_.begin(), currentSlices_.begin() + count,
+        std::sort(currentSlices_.begin(), currentSlices_.begin() + liveCount,
             [](const auto& a, const auto& b) { return a.decision.slot < b.decision.slot; });
         std::uint32_t decisionsInPage = 0;
-        for (std::size_t i = 0; i < count; ++i) {
+        for (std::size_t i = 0; i < liveCount; ++i) {
             const auto slice = currentSlices_[i];
             if (decisionsInPage != 0) {
                 auto& previous = currentSlices_[decisionsInPage - 1u];

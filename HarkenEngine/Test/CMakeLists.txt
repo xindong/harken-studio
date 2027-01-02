@@ -42,7 +42,7 @@ target_include_directories(harken_object_identity_tests PRIVATE
     ${HARKEN_CORE_DIR}/render/include
     ${CMAKE_SOURCE_DIR}/HarkenEngine/Tool/HostControl/include
     ${CMAKE_SOURCE_DIR}/HarkenEngine/Tool/HostControl/generated)
-target_link_libraries(harken_object_identity_tests PRIVATE harken_core harken_buildinfo GTest::gtest_main)
+target_link_libraries(harken_object_identity_tests PRIVATE harken_core_test harken_buildinfo GTest::gtest_main)
 if(WIN32 AND TARGET harken_host)
     add_dependencies(harken_object_identity_tests harken_host)
     target_compile_definitions(harken_object_identity_tests PRIVATE
@@ -55,7 +55,7 @@ add_executable(harken_remote_runtime_tests
     UnitTest/AllocationProbe.cpp
     UnitTest/RuntimeRemoteTest.cpp
     UnitTest/MonitorFixtureDecode.cpp)
-target_link_libraries(harken_remote_runtime_tests PRIVATE harken_core harken_buildinfo harken_preview GTest::gtest_main)
+target_link_libraries(harken_remote_runtime_tests PRIVATE harken_core_test harken_buildinfo harken_preview_test GTest::gtest_main)
 target_include_directories(harken_remote_runtime_tests PRIVATE
     ${HARKEN_CORE_DIR}/api/src
     ${HARKEN_DEVELOPMENT_PRIVATE_INCLUDES}
@@ -84,7 +84,7 @@ add_executable(harken_monitor_runtime_tests
     UnitTest/MonitorRemoteAuthTest.cpp
     UnitTest/MonitorFixtureDecode.cpp
     UnitTest/MonitorRemoteCodec.cpp)
-target_link_libraries(harken_monitor_runtime_tests PRIVATE harken_core harken_buildinfo GTest::gtest_main)
+target_link_libraries(harken_monitor_runtime_tests PRIVATE harken_core_test harken_buildinfo GTest::gtest_main)
 target_include_directories(harken_monitor_runtime_tests PRIVATE
     ${CMAKE_SOURCE_DIR}/HarkenEngine/Tool/HostControl/generated
     ${HARKEN_CORE_DIR}/api/src
@@ -109,7 +109,7 @@ add_executable(harken_pack_storage_tests
     UnitTest/AllocationProbe.cpp
     UnitTest/CanonicalPackSetStorageTest.cpp
     UnitTest/CanonicalAttenuationGenerationTest.cpp)
-target_link_libraries(harken_pack_storage_tests PRIVATE harken_core harken_buildinfo GTest::gtest_main)
+target_link_libraries(harken_pack_storage_tests PRIVATE harken_core_test harken_buildinfo GTest::gtest_main)
 target_include_directories(harken_pack_storage_tests PRIVATE
     ${HARKEN_CORE_DIR}/core/include
     ${HARKEN_CORE_DIR}/media/include
@@ -192,7 +192,6 @@ add_executable(harken_runtime_tests
     UnitTest/RenameAbiPinTest.cpp
     UnitTest/MonitorAbiPinTest.cpp
     UnitTest/MonitorAbiPinC.c
-    UnitTest/MonitorModelOnlyTest.cpp
     UnitTest/MonitorFixtureDecode.cpp
     UnitTest/MonitorRemoteCodec.cpp
     UnitTest/MonitorFixtureRecordTest.cpp
@@ -312,6 +311,7 @@ add_executable(harken_runtime_tests
     UnitTest/QueueRuntimeTest.cpp
     UnitTest/VariableControlGridTest.cpp
     UnitTest/VariableControlRuntimeTest.cpp
+    UnitTest/NestedContainerPlaybackTest.cpp
     UnitTest/ProgramGenerationRegistryTest.cpp
     UnitTest/CurrentSelectionTest.cpp
     UnitTest/CurrentWorldInstallTest.cpp
@@ -325,6 +325,7 @@ add_executable(harken_runtime_tests
     UnitTest/ResourceFactsTest.cpp
     UnitTest/ResolvedSlotTicketTest.cpp
     UnitTest/LogicCommitBundleTest.cpp
+    UnitTest/ActionBackingTest.cpp
     UnitTest/ActionFiringTableTest.cpp
     UnitTest/RuntimeWorkIndexTest.cpp
     UnitTest/SourceTerminalRecordTest.cpp
@@ -371,17 +372,13 @@ add_executable(harken_runtime_tests
     E2E/TraceReplayTest.cpp
     E2E/PackLogicRoundtripTest.cpp
 )
-target_link_libraries(harken_runtime_tests PRIVATE harken_vorbis_decoder harken_test_vorbis_fixture harken_core harken_buildinfo harken_host_control
+target_link_libraries(harken_runtime_tests PRIVATE harken_vorbis_decoder harken_test_vorbis_fixture harken_core_test harken_buildinfo harken_host_control_test
                       harken_program_registration
-                      harken_preview GTest::gtest_main)
-if(HARKEN_TEST_TIMELINE_CAPACITY_OVERRIDE)
-    target_compile_definitions(harken_runtime_tests PRIVATE
-        HARKEN_TEST_TIMELINE_CAPACITY_OVERRIDE)
-endif()
+                      harken_preview_test GTest::gtest_main)
 if(MSVC)
     target_compile_options(harken_runtime_tests PRIVATE /FS /MP1 /bigobj)
 endif()
-# Matches harken_core's stage-tap opt-in: test assertions branch on the
+# Matches harken_core_test's stage-tap opt-in: test assertions branch on the
 # same macro and MUST agree with the library about whether measurement
 # is live — an unconditional define here against an undefined library
 # would make Release assert live per-voice taps the library never
@@ -474,6 +471,7 @@ add_executable(harken_release_runtime_tests
     UnitTest/ActionCooldownTableTest.cpp
     UnitTest/ActionDeferredRecordTableTest.cpp
     UnitTest/ActionFiringAbiTest.cpp
+    UnitTest/ActionBackingTest.cpp
     UnitTest/ActionFiringTableTest.cpp
     UnitTest/ActionSeekTableTest.cpp
     UnitTest/AirAbsorptionGoldenTest.cpp
@@ -560,7 +558,6 @@ add_executable(harken_release_runtime_tests
     UnitTest/MixRateConfigTest.cpp
     UnitTest/MonitorFixturePlanTest.cpp
     UnitTest/MonitorFixtureRecordTest.cpp
-    UnitTest/MonitorModelOnlyTest.cpp
     UnitTest/MultichannelPanGoldenTest.cpp
     UnitTest/MusicPlaybackTimelineTest.cpp
     UnitTest/MusicProgramTest.cpp
@@ -650,6 +647,7 @@ add_executable(harken_release_runtime_tests
     UnitTest/VariableCatalogTest.cpp
     UnitTest/VariableControlGridTest.cpp
     UnitTest/VariableControlRuntimeTest.cpp
+    UnitTest/NestedContainerPlaybackTest.cpp
     UnitTest/VariableCurrentSliceTest.cpp
     UnitTest/VariableExecutionFingerprintTest.cpp
     UnitTest/VariableQueryTest.cpp
@@ -668,7 +666,7 @@ add_executable(harken_release_runtime_tests
     UnitTest/MonitorRemoteCodec.cpp
     ${HARKEN_DEVELOPMENT_DIR}/api/SnapshotApi.cpp
 )
-target_link_libraries(harken_release_runtime_tests PRIVATE harken_core_release harken_buildinfo harken_test_vorbis_fixture
+target_link_libraries(harken_release_runtime_tests PRIVATE harken_core_release_test harken_buildinfo harken_test_vorbis_fixture
                       GTest::gtest_main)
 if(MSVC)
     target_compile_options(harken_release_runtime_tests PRIVATE /FS /MP1 /bigobj)
@@ -713,7 +711,7 @@ gtest_discover_tests(harken_release_runtime_tests
 add_executable(harken_pack_schema_tests
     UnitTest/PackFoundationQualificationTest.cpp)
 target_link_libraries(harken_pack_schema_tests PRIVATE
-    harken_core harken_buildinfo GTest::gtest_main)
+    harken_core_test harken_buildinfo GTest::gtest_main)
 target_include_directories(harken_pack_schema_tests PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}
     ${HARKEN_CORE_DIR}/api/src

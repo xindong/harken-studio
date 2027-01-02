@@ -28,7 +28,7 @@ void EndParkedVoice(harken::Engine& engine, std::uint32_t ledgerSlot,
 void DrainStreamParkMailboxes(harken::Engine& engine);
 
 void RecordPlayFacts(harken::Engine& engine, VnVoiceHandle renderHandle,
-                     VnSoundId originPlayable, VnSoundId leaf, bool isStream,
+                     VnSoundId originPlayable, VnSoundId leaf, bool isStream, bool hasEffects,
                      const harken::PCMView& view,
                      const harken::StreamManager::StreamFacts& streamFacts,
                      std::uint32_t busIndex, std::uint64_t loopStart,

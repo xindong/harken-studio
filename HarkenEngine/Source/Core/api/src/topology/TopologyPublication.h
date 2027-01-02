@@ -75,10 +75,6 @@ bool PrepareBusSendTopology(harken::Engine& engine, std::uint32_t index,
 std::uint32_t ReserveTopologyChange(harken::Engine& engine,
                                     std::uint32_t extraCommands = 0);
 
-void ResetVoiceSendMirror(harken::Engine& engine, std::uint32_t slot);
-
-void ResetFreeVoiceSendMirror(harken::Engine& engine, std::uint32_t slot);
-
 std::uint64_t NextVoiceSendIncarnation(harken::Engine& engine);
 
 void CommitVoiceSendMirror(harken::Engine& engine, VnVoiceHandle render,

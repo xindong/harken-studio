@@ -11,6 +11,10 @@
 #include "Engine.h"
 #include "harken/core/AllocGuard.h"
 #include "DeviceBackend.h"
+#if HARKEN_ENGINE_DEV
+#include "MonitorCaptureHubTestHooks.h"
+#include "TimelineControl.h"
+#endif
 #include "../../../HarkenEngine/ThirdParty/miniaudio/miniaudio.h"
 
 #include <gtest/gtest.h>
@@ -954,6 +958,58 @@ TEST(RealBackendLifecycle, DirectDeviceStopRefusesBoundWorkerDomain) {
     EXPECT_TRUE(deviceState.releaseSawAllWorkersLeft);
     EXPECT_EQ(VN_OK, Vn_Term());
 }
+
+#if HARKEN_ENGINE_DEV
+TEST(RealBackendLifecycle, LateInitFailureAndDeferredTermCloseEachWorkerDomainOnce) {
+    harken::DeviceBackendTestState device{};
+    DeviceBackendTestGuard seam(device);
+    auto config = MakeRealConfig();
+    config.renderWorkerCount = 2;
+    config.notificationUserData = &device;
+    config.onNotification = [](const VnNotification* notification, void* context) {
+        if (notification->type != VN_NOTIFY_RUNTIME_RECREATE_REQUIRED) return;
+        auto& state = *static_cast<harken::DeviceBackendTestState*>(context);
+        EXPECT_EQ(VN_OK, Vn_Term());
+        EXPECT_EQ(nullptr, harken::detail::EngineForCurrentOperation());
+        // The old session has detached, but this callback still owns Update.
+        EXPECT_EQ(1u, state.stopCount);
+        EXPECT_EQ(1u, state.destroyCount);
+    };
+    const auto expectClosed = [&](unsigned generationCount) {
+        EXPECT_EQ(nullptr, harken::detail::EngineForCurrentOperation());
+        EXPECT_FALSE(harken::memguard::IsArmed());
+        EXPECT_FALSE(harken::monitor::DrainRunningForTests());
+        EXPECT_EQ(generationCount, device.startCount);
+        EXPECT_EQ(generationCount, device.stopCount);
+        EXPECT_EQ(generationCount, device.destroyCount);
+        EXPECT_TRUE(device.releaseSawAllWorkersLeft);
+        for (unsigned worker = 0; worker < config.renderWorkerCount; ++worker) {
+            EXPECT_EQ(generationCount, device.workerJoinCount[worker]);
+            EXPECT_EQ(generationCount, device.workerLeaveCount[worker]);
+            EXPECT_EQ(device.openGeneration, device.workerLeaveGeneration[worker]);
+            EXPECT_TRUE(device.workerLeaveSawCallbackStopped[worker]);
+        }
+    };
+
+    // Fail after callback admission and worker binding, before publication.
+    harken::monitor::SetFailInitAfterThreadForTests(true);
+    const auto result = Vn_Init(&config);
+    harken::monitor::SetFailInitAfterThreadForTests(false);
+    ASSERT_EQ(VN_IN_USE, result);
+    expectClosed(1);
+    ASSERT_EQ(VN_OK, Vn_Init(&config));
+    {
+        harken::detail::TimelineControlScope control;
+        auto* engine = harken::detail::EngineForCurrentOperation();
+        ASSERT_NE(nullptr, engine);
+        ASSERT_FALSE(engine->callerOwnsTimeline);
+        engine->RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
+    }
+    EXPECT_EQ(VN_OK, Vn_Update());
+    expectClosed(2);
+    EXPECT_EQ(VN_NOT_INITIALIZED, Vn_Term());
+}
+#endif
 
 TEST(RealBackendLifecycle, TermCleansSuspendedAndRetryFailedStates) {
     harken::DeviceBackendTestState deviceState{};

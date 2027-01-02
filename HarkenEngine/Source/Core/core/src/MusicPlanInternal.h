@@ -87,6 +87,7 @@ struct Draw {
     SelectionState proposed{};
     U64 expectedVersion = 0, expectedTrail = 0, projectedAt = forever;
     U32 row = absent;
+    SelectionReplay replay;
 };
 struct Cursor {
     U64 loop = 0, repeat = 0;

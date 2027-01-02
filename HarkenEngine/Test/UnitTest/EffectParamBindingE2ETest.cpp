@@ -409,7 +409,7 @@ static void CheckOrderedRecipeFirstPcm(std::uint32_t type, bool refuseArena) {
         const auto* voice = engine.voices.Resolve(render);
         ASSERT_NE(nullptr, voice);
         EXPECT_FLOAT_EQ(1, voice->pan);
-        const auto effect = engine.voiceEffectInstanceRefs[static_cast<std::uint32_t>(render)][0];
+        const auto effect = engine.voiceMirror.Effects(static_cast<std::uint32_t>(render)).refs[0];
         void* state = engine.effectBank.LiveStateFor(effect);
         ASSERT_NE(nullptr, state);
         if (type == VN_EFFECT_GAIN) {
@@ -961,12 +961,12 @@ TEST(EffectParamBindingE2E, PreviewBusParameterVectorPreservesBindingsAcrossDire
     compressor.releaseMs = 5.0f;
     ASSERT_EQ(VN_OK, Vn_SetBusEffect(busId, kSlot, VN_EFFECT_COMPRESSOR, AsBase(&compressor)));
     const auto bus = engine.buses.FindIndex(busId);
-    engine.busTopologyOwnerIds[bus] = ownerId;
-    auto ownedSetting = engine.busEffects.Get(bus, kSlot);
+    engine.busControl.Assign(engine.buses.RefAt(bus), ownerId, 0);
+    auto ownedSetting = engine.busControl.Effects().Get(bus, kSlot);
     ownedSetting.owner = ownerId;
     const harken::BusEffectSettings::Write ownedWrite{bus, kSlot, ownedSetting};
-    ASSERT_TRUE(engine.busEffects.Prepare({&ownedWrite, 1}));
-    engine.busEffects.Set(bus, kSlot, ownedSetting);
+    ASSERT_TRUE(engine.busControl.PrepareEffects({&ownedWrite, 1}));
+    engine.busControl.PublishEffect(engine.buses.RefAt(bus), kSlot, ownedSetting, engine.BusEffectRefs(bus)[kSlot]);
     const auto binding = EffectParamBinding(VN_TARGET_SCOPE_BUS_EFFECT_PARAM,
         VN_EFFECT_COMPRESSOR, harken::kCompressorParamThresholdDb, -12.0f, -12.0f);
     ASSERT_EQ(VN_OK, Vn_RegisterBinding(bindingId, &binding));

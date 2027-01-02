@@ -835,7 +835,7 @@ bool EnsurePlayableTimelineWindowAtFrame(harken::Engine& engine,
     for (auto page = frontier; page < rendered; ++page) {
         if (pool.PageStamp(page) != page) return false;
     }
-#if !defined(HARKEN_RT_QUALIFICATION)
+#if defined(HARKEN_TEST_CORE_INJECTION) && !defined(HARKEN_RT_QUALIFICATION)
     if (actionRecheck && engine.actionAdmissionRecheckHookForTest != nullptr)
         engine.actionAdmissionRecheckHookForTest(engine, engine.actionAdmissionRecheckContextForTest);
 #else
@@ -3073,7 +3073,8 @@ engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
         harken::StableStoragePreparation futureInstances;
         // Each delayed Play reuses the same batch workspace. Prepare it for the
         // largest retained tree, independently of other pending Play steps.
-        const auto futureEvents = futureTrees && futureTrees->width ? 2ull * futureTrees->width - 1u : 0u;
+        const auto futureWidth = futureTrees ? futureTrees->Width() : 0u;
+        const auto futureEvents = futureWidth ? 2ull * futureWidth - 1u : 0u;
         if ((futurePlays != 0 || futureTrees) && ((futureTrees && (futureEvents > UINT32_MAX ||
                 !engine.PrepareInitialFrontierStorage(static_cast<std::uint32_t>(futureEvents)) ||
                 !engine.PrepareDeferredTrees(*futureTrees))) ||
@@ -3890,6 +3891,7 @@ VnResult SubmitImmediateAction(harken::Engine* engine, const VnPostActionDesc* d
                     bundle.Abandon();
                     return engine->runtimeRecreateRequired ? VN_RUNTIME_RECREATE_REQUIRED : VN_BACKPRESSURE;
                 }
+#if defined(HARKEN_TEST_CORE_INJECTION)
                 if (plan.variableWriteCount != 0 && plan.playCount == 1 &&
                     plan.stopCount == 0 && !plan.materializingDeferred) {
                     auto* play = FindImmediateActionPlay(plan, 0);
@@ -3903,6 +3905,7 @@ VnResult SubmitImmediateAction(harken::Engine* engine, const VnPostActionDesc* d
                         return VN_RUNTIME_RECREATE_REQUIRED;
                     }
                 }
+#endif
                 if (!SealImmediateActionVariableSources(plan)) {
                     bundle.Abandon();
                     return plan.result;

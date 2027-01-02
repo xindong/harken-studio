@@ -7,9 +7,8 @@
 //      sends, and spatial panning so every fold path is covered.
 //   2. Observability: renderWorkerBusyPeakUs is nonzero when workers carry a
 //      real load and stays exactly 0 in serial rendering (no fabricated figure).
-//   3. Allocation guard on workers: the guard is genuinely armed on the worker
-//      threads (a clean guard is only evidence if it was watching), and no
-//      worker touches the system heap across a parallel render.
+//   3. Worker jobs run tagged. On MSVC Debug, death tests exercise alloc
+//      and realloc on an actual worker before checking the clean batch.
 //   4. Zero new vocabulary: the M3 command-vocabulary assert (D-174) re-run on
 //      the parallel scene observes no opcode beyond the frozen set.
 #include "Common/ObjectIdTestSupport.h"
@@ -20,6 +19,8 @@
 #include "Common/TestUtil.h"
 #include "VoicePoolReleaseTestAccess.h"
 #include "DeviceBackend.h"
+#include "MemguardControl.h"
+#include "AudioAllocationReport.h"
 
 #include "harken/core/AllocGuard.h"
 #include "harken/core/CommandQueue.h"
@@ -56,6 +57,14 @@ using harkentest::MonoDesc;
 using harkentest::PumpAndCaptureMulti;
 
 namespace {
+
+void CheckRenderGuard(const harkenhost::AudioAllocationWindow& window) {
+    const auto report = window.Finish(true);
+    if (report.begin.supported) {
+        EXPECT_TRUE(report.Covered());
+        EXPECT_FALSE(report.Hit());
+    }
+}
 
 constexpr std::uint32_t kBlock = 256;
 constexpr std::uint32_t kRate = 48000;
@@ -226,10 +235,10 @@ void RenderScene(std::uint32_t workerCount, std::uint32_t mixLayout,
     // after preparation to exercise the independent render degradation path.
     engine->mixer.ArenaForTests().SetCapacityForTests(arenaBytes);
     const auto before = engine->mixer.BlocksRendered();
+    const harkenhost::AudioAllocationWindow allocations(engine);
     PumpAndCaptureMulti(engine, blocks, out);
     EXPECT_EQ(before + blocks, engine->mixer.BlocksRendered());
-    EXPECT_EQ(0u, harken::memguard::HitCount())
-        << "the allocation guard fired during the render";
+    CheckRenderGuard(allocations);
     if (outOverflow != nullptr || outParallelUnavailable != nullptr) {
         const VnSnapshot snap = CaptureFull();
         ASSERT_EQ(before + blocks - 1u, snap.blockIndex);
@@ -485,6 +494,7 @@ void RenderSidechainScene(std::uint32_t workerCount, SidechainWorkerResult& out,
     // extra update drains those silent detector records so each compared run
     // starts dialogue from the same empty meter transport state.
     ASSERT_EQ(VN_OK, Vn_Update());
+    const harkenhost::AudioAllocationWindow allocations(engine);
     engine->nullBackend.Pump(2);
     ASSERT_EQ(VN_OK, Vn_Update());
     VnSnapshot snapshot{};
@@ -520,8 +530,7 @@ void RenderSidechainScene(std::uint32_t workerCount, SidechainWorkerResult& out,
     }
     ASSERT_EQ(VN_OK, Vn_CaptureSnapshot(&snapshot));
     out.attenuatedPeak = snapshot.busPeaks[musicBusIndex];
-    EXPECT_EQ(0u, harken::memguard::HitCount())
-        << "the allocation guard fired during the sidechain render";
+    CheckRenderGuard(allocations);
     if (outUnavailable != nullptr) {
         *outUnavailable = ParallelRenderUnavailable(workerCount, snapshot);
     }
@@ -629,6 +638,7 @@ void RenderRawVoiceSidechainScene(
               Vn_SetBusEffectDynamicRoute(
                   kRawTargetBus, 0, 0, &route));
 
+    const harkenhost::AudioAllocationWindow allocations(engine);
     PumpAndCaptureMulti(engine, 8, out.capture);
     const std::uint32_t targetIndex =
         engine->buses.FindIndex(kRawTargetBus);
@@ -639,8 +649,7 @@ void RenderRawVoiceSidechainScene(
             bus->fxSlots[0].state);
     ASSERT_NE(nullptr, state);
     out.detectorPeak = state->telemetry.detectorPeak;
-    EXPECT_EQ(0u, harken::memguard::HitCount())
-        << "the allocation guard fired during raw Voice sidechain render";
+    CheckRenderGuard(allocations);
     if (outUnavailable != nullptr) {
         *outUnavailable = ParallelRenderUnavailable(workerCount, CaptureFull());
     }
@@ -764,14 +773,14 @@ void RenderStarveScene(std::uint32_t workerCount, std::uint32_t arenaBytes,
     engine->streams.SetThrottled(true);
 
     ASSERT_EQ(VN_OK, Vn_Update());
+    const harkenhost::AudioAllocationWindow allocations(engine);
     PumpAndCaptureMulti(engine, blocks, out.capture);
 
     const VnSnapshot snap = CaptureFull();
     out.overflow = snap.arenaOverflowCount;
     out.highWater = snap.arenaHighWaterBytes;
     out.starved = snap.voiceStarvedCount;
-    EXPECT_EQ(0u, harken::memguard::HitCount())
-        << "the allocation guard fired during the starvation render";
+    CheckRenderGuard(allocations);
     if (outUnavailable != nullptr) {
         *outUnavailable = ParallelRenderUnavailable(workerCount, snap);
     }
@@ -891,6 +900,7 @@ TEST(RenderWorkerBusyPeak, NonzeroUnderLoadAndZeroWhenSerial) {
             ASSERT_EQ(VN_OK, harkentest::PlayRaw(&play, &h));
         }
         ASSERT_EQ(VN_OK, Vn_Update());
+        const harkenhost::AudioAllocationWindow allocations(session.Engine());
         PumpAndCaptureMulti(session.Engine(), 200, discard);
         const VnSnapshot snap = CaptureFull();
         // A failed worker setup/wake disables the pool. Even with workers,
@@ -909,7 +919,7 @@ TEST(RenderWorkerBusyPeak, NonzeroUnderLoadAndZeroWhenSerial) {
         EXPECT_EQ(4u, snap.renderWorkerCount);
         EXPECT_GT(snap.renderWorkerBusyPeakUs, 0u)
             << "workers carried a load but reported zero busy time";
-        EXPECT_EQ(0u, harken::memguard::HitCount());
+        CheckRenderGuard(allocations);
     }
 }
 
@@ -1116,6 +1126,8 @@ TEST(RenderWorkerDeadlineBudget, DeviceRequestSharesBudgetAndResumesRetainedQuan
 namespace {
 
 struct GuardProbe {
+    harkentest::MemguardControl* injection = nullptr;
+    std::atomic<bool> fired{false};
     std::atomic<std::uint32_t> started{0};
     std::vector<char> tagged;
     std::uint32_t jobCount = 0;
@@ -1124,8 +1136,11 @@ struct GuardProbe {
         auto* p = static_cast<GuardProbe*>(userData);
         // Recorded before the barrier so the observation is the running thread's
         // own tag state, not a post-release artifact.
-        p->tagged[jobIndex] =
+        p->tagged[jobIndex] = harken::RenderWorkerPool::CurrentRenderThread() != 0 &&
             harken::memguard::IsAudioTagged() ? 1 : 0;
+        if (p->injection && p->tagged[jobIndex] && !p->fired.exchange(true)) {
+            p->injection->Fire();
+        }
         // Start-barrier: no participant leaves its job until every job has
         // begun. The coordinator, stuck in the first job it claims, cannot then
         // drain the rest — so at least jobCount-1 jobs run on worker threads,
@@ -1139,7 +1154,7 @@ struct GuardProbe {
 
 } // namespace
 
-TEST(RenderWorkerPool, WorkersRunTaggedAsAudioThreads) {
+void RunGuardProbe(harkentest::MemguardControl* injection) {
     // The test thread is deliberately NOT inside an AudioThreadScope, so a job
     // that observes IsAudioTagged() == true can only be executing on a worker
     // (whose RunBatch entered the scope). If that scope were ever removed the
@@ -1151,9 +1166,17 @@ TEST(RenderWorkerPool, WorkersRunTaggedAsAudioThreads) {
     ASSERT_EQ(4u, pool.WorkerCount());
 
     GuardProbe probe;
+    probe.injection = injection;
     probe.jobCount = 4;
     probe.tagged.assign(probe.jobCount, 0);
+    const bool wasArmed = harken::memguard::IsArmed();
+    harken::memguard::Install();
+    const auto begin = harken::memguard::ReadGuard();
+    pool.Run(0, &GuardProbe::Job, &probe);
+    EXPECT_EQ(0u, probe.started.load());
     pool.Run(probe.jobCount, &GuardProbe::Job, &probe);
+    const auto end = harken::memguard::ReadGuard();
+    if (!wasArmed) harken::memguard::Uninstall();
 
     std::uint32_t taggedOnWorker = 0;
     for (char t : probe.tagged) {
@@ -1163,9 +1186,29 @@ TEST(RenderWorkerPool, WorkersRunTaggedAsAudioThreads) {
     // jobCount-1 jobs ran tagged on workers.
     EXPECT_GE(taggedOnWorker, probe.jobCount - 1u)
         << "worker threads were not tagged as audio threads";
-    EXPECT_EQ(0u, harken::memguard::HitCount());
-
+    if (begin.supported) {
+        EXPECT_TRUE(begin.installed && end.installed);
+        EXPECT_EQ(begin.installation, end.installation);
+        EXPECT_EQ(begin.hits, end.hits);
+    }
     pool.Stop();
+}
+
+#if GTEST_HAS_DEATH_TEST && defined(_MSC_VER) && defined(_DEBUG)
+TEST(RenderWorkerPoolDeathTest, ClaimedWorkerJobCatchesBothCrtEvents) {
+    EXPECT_EXIT(
+        { harkentest::MemguardControl alloc(false); RunGuardProbe(&alloc); },
+        ::testing::ExitedWithCode(harkentest::MemguardControl::kViolationExit),
+        harkentest::MemguardControl::kAllocReport);
+    EXPECT_EXIT(
+        { harkentest::MemguardControl resize(true); RunGuardProbe(&resize); },
+        ::testing::ExitedWithCode(harkentest::MemguardControl::kViolationExit),
+        harkentest::MemguardControl::kReallocReport);
+}
+#endif
+
+TEST(RenderWorkerPool, WorkersRunTaggedAsAudioThreads) {
+    RunGuardProbe(nullptr);
 }
 
 TEST(RenderWorkerPool, RunsEveryJobExactlyOnce) {
@@ -1317,6 +1360,7 @@ TEST(RenderWorkerVocabulary, ParallelSceneAddsNoOpcode) {
     ASSERT_EQ(VN_OK, Vn_Update());
 
     CaptureMulti discard;
+    const harkenhost::AudioAllocationWindow allocations(engine);
     PumpAndCaptureMulti(engine, 64, discard);
 
     // The narrow-waist claim (§4 / §11.4): job-parallel rendering changes only
@@ -1328,7 +1372,7 @@ TEST(RenderWorkerVocabulary, ParallelSceneAddsNoOpcode) {
         << "the parallel scene used an opcode beyond the frozen vocabulary";
     EXPECT_FALSE(engine->commands.OpcodeOverflowSeen())
         << "the parallel scene pushed an opcode the seen-mask cannot represent";
-    EXPECT_EQ(0u, harken::memguard::HitCount());
+    CheckRenderGuard(allocations);
 }
 
 } // namespace

@@ -26,6 +26,7 @@
 #include <deque>
 #include <memory>
 #include <mutex>
+#include <span>
 #include <thread>
 #include <vector>
 #include "harken/core/GrowingRowStorage.h"
@@ -35,6 +36,7 @@ namespace harken {
 namespace detail { struct StreamManagerTestAccess; struct HostPacingTestAccess; }
 class VorbisCodec;
 
+#if defined(HARKEN_TEST_CORE_INJECTION)
 // Deterministic streaming-thread failures for internal boundary tests.
 // Enqueue fails the request handoff itself; WorkerStartup makes the streaming
 // thread die before it can serve anything; WorkerLoop makes it die after it has
@@ -60,6 +62,7 @@ void SetStreamWorkerStallReleaseForTests(bool release) noexcept;
 // Counts how many times the streaming thread has entered the stall, so a test
 // can wait for the window to actually open instead of sleeping and hoping.
 std::uint32_t StreamWorkerStallEntriesForTests() noexcept;
+#endif
 
 // Streaming-thread lifecycle, published by that thread and read by the logic
 // thread. The audio thread never reads it: its only contact with streaming is
@@ -289,6 +292,8 @@ public:
     // held at shutdown are destroyed with the other cleanup after the lanes
     // join. False only when the list cannot grow.
     bool AdoptByteSource(std::shared_ptr<const StreamByteSource> source) noexcept;
+    // A transaction supplies unique, newly created wrappers. All or none enter the list.
+    bool AdoptNewByteSources(std::span<const std::shared_ptr<const StreamByteSource>> sources) noexcept;
 
     // Actual private storage for prefetch and the selected verified chunk.
     std::uint64_t ReadWindowBytes() const noexcept;

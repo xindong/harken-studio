@@ -338,10 +338,7 @@ TEST(VoicePool, ReleaseObserverSurvivesNaturalExitAndSlotReuse) {
     EXPECT_EQ(0u, engine.voiceOriginPlayable.RequestedBytes());
     EXPECT_EQ(0u, engine.voicePlayFacts.RequestedBytes());
     EXPECT_EQ(0u, engine.playbackPaths.RequestedBytes());
-    EXPECT_EQ(0u, engine.effectSlotTypes.RequestedBytes());
-    EXPECT_EQ(0u, engine.voiceEffectInstanceRefs.RequestedBytes());
-    EXPECT_EQ(0u, engine.effectSlotConfig.RequestedBytes());
-    EXPECT_EQ(0u, engine.voiceSendConfig.RequestedBytes());
+    EXPECT_EQ(0u, engine.voiceMirror.RequestedBytes());
     EXPECT_EQ(0u, engine.params.VoiceStorageBytes());
     const auto emptyStartBytes = engine.timelineSink.VariableStartStorageBytes();
     engine.voices.SetHighRatioCommitPageLimitForTests(0);
@@ -391,8 +388,9 @@ TEST(VoicePool, ReleaseObserverSurvivesNaturalExitAndSlotReuse) {
     engine.voices.SetProfessionalCommitPageLimitForTests(SIZE_MAX);
     ASSERT_EQ(VN_OK, ClaimObserverVoice(engine, &first));
     EXPECT_GT(engine.params.VoiceStorageBytes(), 0u);
-    ASSERT_EQ(1u, engine.effectSlotTypes.size());
-    for (const auto type : engine.effectSlotTypes[0]) EXPECT_EQ(harken::kEffectTypeNone, type);
+    ASSERT_EQ(1u, engine.voiceMirror.Size());
+    EXPECT_FALSE(engine.voiceMirror.HasEffects(0));
+    EXPECT_TRUE(engine.voiceMirror.Sends(0).empty());
     EXPECT_GT(engine.timelineSink.VariableStartStorageBytes(), emptyStartBytes);
     EXPECT_EQ(engine.timelineSink.VariableStartStorageBytes(), secondSink.VariableStartStorageBytes());
     {

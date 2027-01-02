@@ -587,7 +587,7 @@ MixerLoop::CurrentSliceStagePlan MixerLoop::StageCurrentSlices(
 
 void MixerLoop::ApplyConsumedCurrentSlices(std::uint64_t blockIndex,
                                            const TimelineExecutionResult& result) noexcept {
-#if !defined(HARKEN_RT_QUALIFICATION)
+#if defined(HARKEN_TEST_CORE_INJECTION) && !defined(HARKEN_RT_QUALIFICATION)
     if (m_currentSliceFrontierHookForTest != nullptr) {
         m_currentSliceFrontierHookForTest(m_currentSliceFrontierHookContextForTest,
             CurrentSliceHookPhaseForTest::AfterExecuteBeforeApply, blockIndex,
@@ -1834,7 +1834,7 @@ void MixerLoop::RenderBlock(float* interleavedOut, std::uint32_t frames,
             StageCurrentSlices(blockIndex);
         m_activeCurrentSlicePlan = currentSlicePlan;
         m_currentSlicesAppliedInExecutor = false;
-    #if !defined(HARKEN_RT_QUALIFICATION)
+#if defined(HARKEN_TEST_CORE_INJECTION) && !defined(HARKEN_RT_QUALIFICATION)
         if (m_currentSliceFrontierHookForTest != nullptr) {
             m_currentSliceFrontierHookForTest(
                 m_currentSliceFrontierHookContextForTest,
@@ -1864,7 +1864,7 @@ void MixerLoop::RenderBlock(float* interleavedOut, std::uint32_t frames,
         }
         if (!m_currentSlicesAppliedInExecutor)
             ApplyConsumedCurrentSlices(blockIndex, timelineResult);
-    #if !defined(HARKEN_RT_QUALIFICATION)
+#if (defined(HARKEN_TEST_CORE_INJECTION) || defined(HARKEN_TEST_HEAP_INTERCEPT)) && !defined(HARKEN_RT_QUALIFICATION)
         if (m_timelineFinalizedHookForTest != nullptr)
             m_timelineFinalizedHookForTest(m_timelineFinalizedHookContextForTest, blockIndex);
     #endif

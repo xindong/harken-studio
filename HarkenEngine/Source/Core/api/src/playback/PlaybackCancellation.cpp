@@ -69,8 +69,9 @@ void RecordDecisionMemberTombstone(
             exactMember.token.renderSlot != token.renderSlot ||
             exactMember.token.renderGeneration != token.renderGeneration) return;
         (void)engine.armGroups.BeginRetire(group);
-        const bool recorded = engine.armGroups.Tombstone(
+        [[maybe_unused]] const bool recorded = engine.armGroups.Tombstone(
             group, token, member.tombstoneAudioSequence);
+#if defined(HARKEN_TEST_CORE_INJECTION)
         if (recorded && engine.armGroupTombstoneObservationHookForTest != nullptr) {
             harken::ArmGroupSnapshot snapshot{};
             harken::ArmGroupMemberSnapshot exact{};
@@ -88,6 +89,7 @@ void RecordDecisionMemberTombstone(
                     member.tombstoneAudioSequence,
                     engine.armGroupTombstoneObservationContextForTest);
         }
+#endif
     };
     harken::DecisionCommittedSnapshot committed{};
     if (engine.decisions.CaptureCommitted(decision, &committed)) record(decision, committed.armGroup);
@@ -397,8 +399,10 @@ engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
         return std::tie(a.identity.decision.slot, a.identity.decision.generation, a.identity.sliceIndex) <
             std::tie(b.identity.decision.slot, b.identity.decision.generation, b.identity.sliceIndex);
     });
+#if defined(HARKEN_TEST_CORE_INJECTION)
     if (engine.cancellationPrescanHookForTest != nullptr)
         engine.cancellationPrescanHookForTest(engine, engine.cancellationPrescanContextForTest);
+#endif
     for (std::size_t index = 0; index < captured; ++index) {
         const auto& group = groups[index];
         if (ownedOnly && !ownsDecision(group.identity.decision)) continue;
@@ -781,20 +785,29 @@ bool CaptureNativeQueueResetStopSource(harken::Engine& engine,
 
 bool CancelDirectFrontierAttempt(harken::Engine& engine,
     harken::EngineActionPlayScratch& scratch) noexcept {
+    auto& ledger = scratch.storage.ownerLedger;
     if (!BeginCancellingFrontierAttempt(engine, scratch)) return false;
     harken::MonitorControlCause cause{};
     if (scratch.cancellationCauseAccepted)
         RecordPreparedControlCause(engine, scratch, scratch.cancellationCause);
     else if (scratch.row != nullptr && CaptureServiceControlCause(engine, *scratch.row, &cause))
         RecordPreparedControlCause(engine, scratch, cause);
-    if ((scratch.queueCurrentStartTransactions.Valid() || !scratch.queueCurrentDeferredStarts.empty() || (scratch.initialForestPublication &&
-        (scratch.frontierDescriptor.entry.Valid() || scratch.initialQueueSignalAdmission != nullptr ||
-         !scratch.initialSourceAdmissions.empty()))) &&
-        !CancelPreparedDirectExposureOwner(&scratch.directExposureOwnerContext)) return false;
+    // A schedule child can have a complete owner ledger while the command
+    // reservation still belongs to the preparer.
+    const bool withdrawExposure = !scratch.frontierOwnerLedgerComplete ||
+        scratch.directCommandsReserved ||
+        scratch.queueCurrentStartTransactions.Valid() || !scratch.queueCurrentDeferredStarts.empty() ||
+        (scratch.initialForestPublication &&
+         (scratch.frontierDescriptor.entry.Valid() || scratch.initialQueueSignalAdmission != nullptr ||
+          !scratch.initialSourceAdmissions.empty()));
+    const auto cancelLocal = [&](auto& owner, auto cancel) noexcept {
+        return ledger.Registered(&owner) || cancel(&owner);
+    };
+    if (withdrawExposure &&
+        !cancelLocal(scratch.directExposureOwnerContext, CancelPreparedDirectExposureOwner)) return false;
     if (!scratch.frontierOwnerLedgerComplete) {
-        // Incomplete registration still owns contexts outside the ledger.
-        // Clear all dependents before the ledger can release their selections.
-        if (!CancelPreparedDirectExposureOwner(&scratch.directExposureOwnerContext)) return false;
+        // Preparation owns only the outputs it could not register. The ledger
+        // keeps the rest in dependency order, including across a refused cancel.
         for (std::uint32_t index = scratch.queueFutureAttemptCount; index-- > 0;)
             if (!CancelQueueFutureAttemptOwner(&scratch.storage.queueFutureOwners[index])) return false;
         // A root queue can be refused before the initial owner ledger is built,
@@ -806,7 +819,11 @@ bool CancelDirectFrontierAttempt(harken::Engine& engine,
             }
             if (scratch.queueInstance.Valid() && scratch.queueInstanceOwnerContext.prepared == nullptr) {
                 scratch.queueInstanceOwnerContext = {&engine.queueInstances, &scratch.queueInstance,
-                    &scratch.queueInstanceCommitted, &engine.actionQueueInstanceOwnerCancelAttemptsForTest, false};
+                    &scratch.queueInstanceCommitted,
+#if defined(HARKEN_TEST_CORE_INJECTION)
+                    &engine.actionQueueInstanceOwnerCancelAttemptsForTest,
+#endif
+                    false};
                 scratch.queueInstanceOwnerContext.engine = &engine;
                 scratch.queueInstanceOwnerContext.service = scratch.row;
             }
@@ -854,6 +871,7 @@ bool CancelDirectFrontierAttempt(harken::Engine& engine,
         for (std::uint32_t index = scratch.voiceStartCount; index-- > 0;) {
             auto& voice = scratch.voiceStarts[index];
             auto& owner = scratch.voiceStarts.Owners()[index];
+            if (ledger.Registered(&owner)) continue;
             if (owner.engine != nullptr || owner.token != nullptr) {
                 if (owner.engine != &engine || owner.token != &voice ||
                     !CancelPreparedTimelineVoiceOwner(&owner)) return false;
@@ -865,9 +883,9 @@ bool CancelDirectFrontierAttempt(harken::Engine& engine,
                 if (voice.renderHandle != 0 || voice.arm.Valid() || voice.sourceTerminal.Valid()) return false;
             }
         }
-        if (!CancelPreparedCompositeOwner(&scratch.queueCurrentCompositeOwnerContext)) return false;
+        if (!cancelLocal(scratch.queueCurrentCompositeOwnerContext, CancelPreparedCompositeOwner)) return false;
         for (std::uint32_t index = scratch.queueCurrentLeafOccurrenceCount; index-- > 0;)
-            if (!CancelPreparedOccurrenceOwner(&scratch.queueCurrentLeafOccurrenceOwnerContexts[index])) return false;
+            if (!cancelLocal(scratch.queueCurrentLeafOccurrenceOwnerContexts[index], CancelPreparedOccurrenceOwner)) return false;
         for (std::uint32_t index = scratch.frontierQueueCount; index-- > 0;) {
             auto& queue = scratch.storage.frontierQueues[index];
             if (!queue.current.canonicalInitial) continue;
@@ -875,14 +893,14 @@ bool CancelDirectFrontierAttempt(harken::Engine& engine,
                 !CancelFrontierQueueCurrentOwner(&queue.current) ||
                 !CancelFrontierQueueInitialDecision(&queue.current.initialDecisionContext)) return false;
         }
-        if (!CancelPreparedOccurrenceOwner(&scratch.queueCurrentOccurrenceOwnerContext) ||
+        if (!cancelLocal(scratch.queueCurrentOccurrenceOwnerContext, CancelPreparedOccurrenceOwner) ||
             !CancelPreparedQueueInstanceOwner(&scratch.queueInstanceOwnerContext) ||
             !CancelPreparedQueueInstanceOwner(&scratch.queueParentInstanceOwnerContext) ||
             !CancelPreparedDecisionOwner(&scratch.queueDecisionOwnerContext)) return false;
         for (std::uint32_t index = scratch.directSelectionOwnerCount; index-- > 0;)
-            if (!CancelPreparedDirectSelectionOwner(&scratch.directSelectionOwnerContexts[index])) return false;
+            if (!cancelLocal(scratch.directSelectionOwnerContexts[index], CancelPreparedDirectSelectionOwner)) return false;
         for (std::uint32_t index = scratch.selectionPlayCount; index-- > 0;)
-            if (!CancelPreparedSelectionOwner(&scratch.selectionOwnerContexts[index])) return false;
+            if (!cancelLocal(scratch.selectionOwnerContexts[index], CancelPreparedSelectionOwner)) return false;
         if (!scratch.storage.musicSelection.CancelPrepared(engine.selectionMemory)) return false;
     }
     if (scratch.pendingScheduleChild != nullptr && scratch.row != nullptr &&
@@ -894,7 +912,7 @@ bool CancelDirectFrontierAttempt(harken::Engine& engine,
             !CaptureOrdinaryUnpublishedStartProof(engine, row)) return false;
         if (!ServiceOrdinaryUnpublishedStartExit(engine, row)) return false;
     }
-    if (!scratch.storage.ownerLedger.Cancel(scratch.storage.generation)) return false;
+    if (!ledger.Cancel(scratch.storage.generation)) return false;
     if (!scratch.playableTreeExecutor.RollbackCommitted(engine.playableInstances)) return false;
     if (!ReleaseCancelledFrontierServices(engine, scratch)) return false;
     if (!CancelQueueProgramBank(engine, scratch.frontierProgramBank)) return false;
@@ -2398,6 +2416,7 @@ bool ServiceFullyPrivateAbortVoices(harken::Engine& engine,
             voice.stopQueuedAudioSequence = observedAudioSequence;
             continue;
         }
+#if defined(HARKEN_TEST_CORE_INJECTION)
         if (engine.forceInitialQueuePrivateStopPushFailureAtForTest == index) {
             harken::CommandRecord filler{};
             filler.opcode = harken::kOpcodeStop;
@@ -2416,6 +2435,7 @@ bool ServiceFullyPrivateAbortVoices(harken::Engine& engine,
                 return false;
             engine.forceInitialQueuePrivateStopPushFailureAtForTest = UINT32_MAX;
         }
+#endif
         harken::CommandRecord stop{};
         stop.opcode = harken::kOpcodeStop;
         stop.payload.stop.handle = voice.render;
@@ -3350,10 +3370,12 @@ bool ServiceAbortingVariableControlProducer(harken::Engine& engine,
             : CaptureFullyPrivateAbortVoices(engine, attempt))) return false;
     if (attempt.producerAbortPartialArmPublished &&
         !CaptureFullyPrivateAbortVoices(engine, attempt, true)) return false;
+#if defined(HARKEN_TEST_CORE_INJECTION)
     if (attempt.producerAbortPartialArmPublished &&
         engine.initialQueuePartialPublishAbortHookForTest != nullptr)
         engine.initialQueuePartialPublishAbortHookForTest(engine, attempt,
             engine.initialQueuePartialPublishAbortContextForTest);
+#endif
     if (attempt.lane.Valid()) {
         if (!engine.immediateActionLane.Cancel(attempt.lane)) return false;
         if (attempt.producerAbortPartialArmPublished) {

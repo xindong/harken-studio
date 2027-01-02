@@ -75,7 +75,8 @@ bool PrepareNativeScheduleTransition(harken::Engine& engine,
     const harken::ContainerChildProgramViewV2& desired, std::uint32_t ordinal,
     std::uint32_t firstMember, std::uint64_t startFrame, harken::DecisionToken decision, bool fromEntry,
     const harken::TimelineEventPayload* targetFade,
-    MaterializedScheduleSet* schedule, NativeScheduleTransitionPreparation& native) noexcept {
+    MaterializedScheduleSet* schedule, NativeScheduleTransitionPreparation& native,
+    bool* deferSelectedControl) noexcept {
     native.engine = &engine;
     if (!native.HasPreparationAuthority() || !decision.Valid() ||
         native.scratch != nullptr || (!parent.variableControlInstance.Valid() && !parent.queueMode)) return false;
@@ -165,6 +166,7 @@ bool PrepareNativeScheduleTransition(harken::Engine& engine,
     context.claimedResetOrder = native.borrowedReset;
     context.deferredParentFiring = native.deferredParent;
     context.privateScheduleOwner = &scratch;
+    context.deferSelectedControl = deferSelectedControl;
     context.initialForestReadCutOwner = &scratch.storage;
     context.initialAdmissionGroup = harken::ParentAudioGroupRef{decision};
     auto memberCursor = firstMember;
@@ -180,7 +182,9 @@ bool PrepareNativeScheduleTransition(harken::Engine& engine,
     auto& selectionCursor = native.selectionEventCursor != nullptr ? *native.selectionEventCursor : localSelectionCursor;
     if (native.selectionEventCursor != nullptr) context.initialSelectionEventCursor = &selectionCursor;
     if (desired.playable.kind == harken::PlayableKindV1::Container || desired.playable.kind == harken::PlayableKindV1::Sound) {
-        context.callerSeed = native.Sequence();
+        // Keep the invocation seed when a natural queue handoff moves
+        // between advance preparation and a signal-driven start.
+        if (!nativeQueue || program.transitionProgramIndex != UINT32_MAX) context.callerSeed = native.Sequence();
         context.selectionEventBegin = selectionCursor;
         selectionCursor += harken::kSelectionPathNodeCapacity;
         context.initialSelectionEventCursor = &selectionCursor;
@@ -356,6 +360,7 @@ bool CanPublishNativeScheduleTransition(NativeScheduleTransitionPreparation& nat
                 child->frontierLifetimePin.Valid()) return true;
             if (!engine.decisions.CloneFuturePin(parent.frontierLifetimePin, &child->frontierLifetimePin)) return false;
             child->frontierLifetimeEntry = parent.frontierLifetimeEntry;
+            child->QueuePayload().inheritedTransitionLifetime = true;
             return true;
         })) return false;
     native.publicationPrepared = ready && VisitNativeTransitionQueueResources(engine, scratch, [&](auto& attempt) noexcept {
@@ -400,8 +405,8 @@ bool PublishNativeScheduleTransition(NativeScheduleTransitionPreparation& native
     auto& record = parent.scheduleVariableChildren->back();
     if (!TransferFrontierAttempt(engine, scratch)) return false;
     record.lifecycleOwned = true;
-    engine.CommitNativeBackingTransferEnd(scratch, native.backing);
-    if ((scratch.packLeaseBorrowed && !ReleaseImmediateActionPlayableLease(engine, &scratch, true)) ||
+    if (!engine.CommitNativeBackingTransferEnd(scratch, native.backing) ||
+        (scratch.packLeaseBorrowed && !ReleaseImmediateActionPlayableLease(engine, &scratch, true)) ||
         !ResetImmediateActionPlayScratch(engine, &scratch)) return false;
     native.scratch = nullptr;
     return true;
@@ -560,23 +565,39 @@ bool PrepareNativeQueueMusicCandidate(harken::Engine& engine,
     auto* musicSource = ResolveTransparentMusicSource(engine, source,
         rule->sourceExit == harken::TransitionSourceExitV1::NaturalEnd);
     std::uint64_t boundaryFrame = 0;
-    if (defaultNatural && (pack ? QueueTargetEntersControl(row.Invocation().packPlaybackView, desired->playable)
-                                : QueueTargetEntersControl(world, desired->playable))) {
+    const auto deferControl = [&]() noexcept {
         // Read the control at the upcoming entry. Keep the outgoing service
         // active until the audio thread acknowledges the replacement.
-        if (!following && !replacement && !resetIntent && !row.frontierEntry.Valid() &&
+        if (!following && !replacement && !resetIntent && !row.frontierAcceptedSignal.Valid() &&
             row.scheduleTerminalChild && !row.scheduleTerminalChild->logicalComplete &&
-            ResolvePreparedChildEnd(engine, source, boundaryFrame, 0) &&
-            boundaryFrame >= QueueEarliestContinuationFrame(engine) && boundaryFrame < ControlPreparationLimit(engine)) {
+            ResolveQueueSignalSourceEnd(engine, row, source, boundaryFrame)) {
             candidate.signalBoundary = boundaryFrame;
             candidate.signalOrdinal = next.currentChildOrdinal;
         }
+    };
+    const auto nestedControl = [&]() noexcept {
+        auto* nested = &source;
+        while (nested && nested->queueMode && nested->scheduleTerminalChild) {
+            if (nested->frontierAcceptedSignal.Valid() || !nested->QueuePayload().stagedSignals.empty()) return true;
+            nested = engine.ResolvePlayableService(nested->scheduleTerminalChild->service);
+        }
+        return nested && nested->variableControlInstance.Valid();
+    };
+    if (defaultNatural && source.queueMode && desired->playable.kind == harken::PlayableKindV1::Container &&
+        nestedControl()) {
+        deferControl();
+        return false;
+    }
+    if (defaultNatural && (pack ? QueueTargetEntersControl(row.Invocation().packPlaybackView, desired->playable)
+                                : QueueTargetEntersControl(world, desired->playable))) {
+        deferControl();
         return false;
     }
     if (defaultNatural && source.root.kind == harken::PlayableKindV1::Container && !source.queueMode && !source.variableControlInstance.Valid() &&
         (pack ? ReadPlayableLoopCount(row.Invocation().packPlaybackView, source.root.stableId) : ReadPlayableLoopCount(world, source.root.stableId)) != 1) return false;
     if (defaultNatural && musicSource == nullptr && !sourceComposite.Valid() &&
-        (!ResolvePreparedChildEnd(engine, source, boundaryFrame, 0) || boundaryFrame <= source.startFrame)) return false;
+        (!ResolvePreparedChildEnd(engine, source, boundaryFrame, 0, following && source.queueMode) ||
+         boundaryFrame <= source.startFrame)) return false;
     const bool soundSource = source.root.kind == harken::PlayableKindV1::Sound && sourceComposite.Valid();
     if (musicSource == nullptr && !soundSource && !boundaryFrame) return false;
     if (soundSource && rule->sourceExit != harken::TransitionSourceExitV1::NaturalEnd) return false;
@@ -649,10 +670,15 @@ bool PrepareNativeQueueMusicCandidate(harken::Engine& engine,
     key.arrangingInstance = row.ownerInstance;
     key.clipId = desired->playable.stableId;
     key.occurrenceOrdinal = next.currentChildOrdinal;
-    if (!engine.PrepareOriginalOccurrence(key, &candidate.successorOccurrence) ||
-        !PrepareNativeScheduleTransition(engine, row, program, *desired, next.currentChildOrdinal, 0,
+    if (!engine.PrepareOriginalOccurrence(key, &candidate.successorOccurrence)) return false;
+    bool selectedControl = false;
+    if (!PrepareNativeScheduleTransition(engine, row, program, *desired, next.currentChildOrdinal, 0,
             targetFrame, candidate.decision, !defaultNatural && rule->targetEntry == harken::TransitionTargetEntryV1::FromEntryMarker,
-            rule->targetFade.active != 0 ? &targetFade : nullptr, nullptr, native)) return false;
+            rule->targetFade.active != 0 ? &targetFade : nullptr, nullptr, native,
+            defaultNatural ? &selectedControl : nullptr)) {
+        if (selectedControl) deferControl();
+        return false;
+    }
     if (desired->playable.kind == harken::PlayableKindV1::Sound && candidate.successorHasContinuation &&
         !PrepareQueueSoundTargetCompletion(engine, native, candidate.successorOccurrence)) return false;
     native.scratch->continuationScheduleChild->queueSelectionVersion = next.version;
@@ -876,8 +902,12 @@ bool PrepareFollowingNativeQueueMusicTransition(harken::Engine& engine,
     candidate.predecessor = &predecessor;
     if (!PrepareNativeQueueMusicCandidate(engine, row, program, world, source, candidate, false)) return false;
     harken::QueueInstanceTable::ContinuationSourceBinding proof;
+    // An earlier handoff can already be frozen. Clone the exact admission
+    // reader when it is also the source slice, preserving its audio fence.
     if (!engine.decisions.AcquireFuturePin(predecessor.lifetime.Token(), &candidate.exit->sourceAdmissionLifetime) ||
-        !engine.timelinePool.AcquireScheduleGroupReader(predecessor.targetAdmission, &candidate.exit->sourceAdmissionReader) ||
+        !(predecessor.reader.Identity() == predecessor.targetAdmission
+            ? engine.timelinePool.CloneScheduleGroupReader(predecessor.reader, &candidate.exit->sourceAdmissionReader)
+            : engine.timelinePool.AcquireScheduleGroupReader(predecessor.targetAdmission, &candidate.exit->sourceAdmissionReader)) ||
         !engine.queueInstances.ProveFollowingPageSource(predecessor.queueChain.original, engine.decisions,
             candidate.exit->sourceAdmissionLifetime, candidate.exit->sourceAdmissionReader, engine.timelinePool,
             candidate.exit->control.source, &proof)) return false;
@@ -991,7 +1021,7 @@ QueueContinuationPrepareStatus PrepareQueueScheduleSuccessor(
         ((parent.scheduleLeafCount != 0 || parent.arm.Valid() || parent.renderHandle != 0) &&
          (retiring == nullptr || retiring->slot == UINT32_MAX ||
           engine.ordinaryRetiringSources[retiring->slot].queueCurrent == nullptr)) ||
-        parent.frontierEntry.Valid() ||
+        (!staged && (parent.frontierEntry.Valid() || !parent.QueuePayload().stagedSignals.empty())) ||
         scratch.continuationParentSnapshot.instance != parent.ownerInstance ||
         scratch.continuationParentSnapshot.expectedScheduleEpoch != parent.ownerEpoch ||
         selectedOrdinals.empty() || selectedOrdinals.size() != selectedPath.size() ||
@@ -1040,6 +1070,8 @@ QueueContinuationPrepareStatus PrepareQueueScheduleSuccessor(
         if (staged) {
             if (!parent.scheduleVariableChildren)
                 parent.scheduleVariableChildren = std::make_unique<std::vector<harken::EngineScheduleAggregateChild>>();
+            auto& signals = parent.QueuePayload().stagedSignals;
+            if (signals.size() == signals.capacity()) signals.reserve(std::max<std::size_t>(1, signals.size() * 2u));
             auto& records = *parent.scheduleVariableChildren;
             if (records.size() == records.capacity()) records.reserve(std::max<std::size_t>(1, records.size() * 2u));
         }
@@ -1085,15 +1117,21 @@ QueueContinuationPrepareStatus PrepareQueueScheduleSuccessor(
     } catch (const std::bad_alloc&) { return Status::Deferred; }
     auto& signal = *scratch.initialQueueSignalAdmission;
     signal.service = PlayableServiceReference(parent);
+    signal.staged = staged;
     harken::DecisionReserveRequest admission{};
     admission.ticket.sequence = ticket;
     admission.world = parent.Invocation().worldGeneration;
     admission.transport = scratch.continuationTransportEpoch;
     admission.expectedContinuationGeneration = scratch.storage.generation;
     admission.sliceCount = 1;
-    if (!engine.decisions.Reserve(admission, &signal.decision) ||
-        engine.queueInstances.PrepareSignalAdvance(parent.queueInstance, current, next, order, resetIntent,
-            &scratch.frontierSignal) != harken::QueueSignalStatusV1::Ok) return Status::Deferred;
+    if (!engine.decisions.Reserve(admission, &signal.decision)) return Status::Deferred;
+    auto& signals = parent.QueuePayload().stagedSignals;
+    const auto& predecessor = signals.empty() ? parent.frontierAcceptedSignal : signals.back().accepted;
+    const auto reserved = staged && predecessor.Valid()
+        ? engine.queueInstances.PrepareFollowingSignalAdvance(predecessor, current, next, order, &scratch.frontierSignal)
+        : engine.queueInstances.PrepareSignalAdvance(parent.queueInstance, current, next, order, resetIntent,
+            &scratch.frontierSignal);
+    if (reserved != harken::QueueSignalStatusV1::Ok) return Status::Deferred;
     context.initialAdmissionGroup = {signal.decision};
     context.initialAdmissionMemberCursor = &signal.memberCount;
     std::uint64_t duration = UINT64_MAX;
@@ -1120,8 +1158,10 @@ QueueContinuationPrepareStatus PrepareQueueScheduleSuccessor(
     auto& entry = *scratch.row;
     if (!PrepareInitialSourceGroups(engine, scratch) ||
         !PrepareQueueSignalNativeGroup(engine, scratch)) return Status::Failed;
+#if defined(HARKEN_TEST_CORE_INJECTION)
     if (engine.queueContinuationFinalOnsetHookForTest != nullptr)
         engine.queueContinuationFinalOnsetHookForTest(engine, parent.rootInstance);
+#endif
     const auto finalOnset = QueueEarliestContinuationFrame(engine);
     const auto stopSlot = FindAuthoredStopOperation(engine, parent.rootInstance);
     if (stopSlot != UINT32_MAX && finalOnset >=
@@ -1177,7 +1217,7 @@ QueueContinuationPrepareStatus PrepareQueueScheduleSuccessor(
             !TransferDecisionRetirement(engine, parent.QueueFiling().queueDecision, true)) return Status::Failed;
         parent.QueueFiling().queueDecision = {};
     }
-    if (parent.frontierAcceptedSignal.Valid() || scratch.initialForestCancellationSealed ||
+    if ((!staged && parent.frontierAcceptedSignal.Valid()) || scratch.initialForestCancellationSealed ||
         !engine.queueInstances.ValidatePreparedSignalAdvance(scratch.frontierSignal) ||
         !CanCommitQueueScheduleReadUses(engine, scratch) ||
         !CanPublishInitialScheduleFrontiers(engine, scratch)) return Status::Failed;
@@ -1185,7 +1225,8 @@ QueueContinuationPrepareStatus PrepareQueueScheduleSuccessor(
     // The shared publication step commits leaf uses and transfers every cut.
     if (!staged && !harken::PlayableTreeExecutor::ServiceActiveChild(engine.playableInstances, engine.containerPlayback,
             parent.ownerInstance, entry.ownerInstance)) return Status::Failed;
-    if (!engine.queueInstances.PublishPreparedSignalAdvance(&scratch.frontierSignal, &parent.frontierAcceptedSignal)) {
+    harken::AcceptedQueueSignalAdvanceV1 accepted{};
+    if (!engine.queueInstances.PublishPreparedSignalAdvance(&scratch.frontierSignal, &accepted)) {
         engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
         return Status::Failed;
     }
@@ -1201,11 +1242,12 @@ QueueContinuationPrepareStatus PrepareQueueScheduleSuccessor(
         parent.ticket = ticket;
         parent.startFrame = startFrame;
     }
-    parent.QueueNextState() = next;
     parent.QueuePayload().queueCurrentCompletion = {};
     if (staged) {
-        parent.QueueFiling().queueSuccessorSignalOnlyNoOverlap = afterNextStatus != harken::QueueSequenceStepStatus::NaturalEnd;
+        signals.push_back({{}, {}, accepted, next, afterNextStatus != harken::QueueSequenceStepStatus::NaturalEnd});
     } else {
+        parent.frontierAcceptedSignal = accepted;
+        parent.QueueNextState() = next;
         parent.queueNaturalEnd = afterNextStatus == harken::QueueSequenceStepStatus::NaturalEnd;
         parent.queueSignalOnlyNoOverlap = !parent.queueNaturalEnd;
     }
@@ -1248,8 +1290,8 @@ QueueContinuationPrepareStatus PrepareQueueScheduleSuccessor(
         parent.scheduleVariableChildren->push_back(std::move(record));
         preparedRecord.reset();
     }
-    engine.CommitNativeBackingTransferEnd(scratch, nativeTransfer);
-    if ((scratch.packLeaseBorrowed && !ReleaseImmediateActionPlayableLease(engine, &scratch, true)) ||
+    if (!engine.CommitNativeBackingTransferEnd(scratch, nativeTransfer) ||
+        (scratch.packLeaseBorrowed && !ReleaseImmediateActionPlayableLease(engine, &scratch, true)) ||
         !ResetImmediateActionPlayScratch(engine, &scratch)) {
         engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
         return Status::Failed;

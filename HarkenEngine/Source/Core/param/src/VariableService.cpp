@@ -1,7 +1,7 @@
 #include "harken/param/VariableService.h"
 
 #include "Engine.h"
-#include "container/MusicPlanService.h"
+#include "control/ParameterTargets.h"
 #include "SignalPublication.h"
 #include "MonitorSeam.h"
 #include "harken/core/CommandQueue.h"
@@ -52,140 +52,12 @@ auto FindVariableDefinition(Rows& definitions, VnVariableId id) noexcept {
     return found != definitions.end() && found->definition.variableId == id ? &*found : nullptr;
 }
 
-class VariableProjectionGuard {
-public:
-    explicit VariableProjectionGuard(Engine& engine) noexcept : engine_(engine) {
-        params_ = engine_.params.BeginVariableProjection();
-        if (params_) emitters_ = engine_.emitters.BeginVariableProjection();
-        if (emitters_) bindings_ = engine_.bindings.BeginVariableProjection();
-        if (bindings_) buses_ = engine_.busTargets.BeginVariableProjection();
-        if (buses_) effects_ = engine_.effectParamTargets.BeginVariableProjection();
-    }
-    VariableProjectionGuard(const VariableProjectionGuard&) = delete;
-    VariableProjectionGuard& operator=(const VariableProjectionGuard&) = delete;
-    ~VariableProjectionGuard() { Restore(); }
-    bool Valid() const noexcept { return effects_; }
-    void Restore() noexcept {
-        if (effects_) engine_.effectParamTargets.RestoreVariableProjection();
-        if (buses_) engine_.busTargets.RestoreVariableProjection();
-        if (bindings_) engine_.bindings.RestoreVariableProjection();
-        if (emitters_) engine_.emitters.RestoreVariableProjection();
-        if (params_) engine_.params.RestoreVariableProjection();
-        params_ = emitters_ = bindings_ = buses_ = effects_ = false;
-    }
-private:
-    Engine& engine_;
-    bool params_ = false, emitters_ = false, bindings_ = false;
-    bool buses_ = false, effects_ = false;
-};
-
 } // namespace
 
 // The default bank occupies the first entry even before any public emitter exists.
 std::uint32_t VariableServiceV1::BankIndex(std::uint32_t slot) noexcept {
     if (slot == EmitterTable::kDefaultSlot) return 0;
     return slot < EmitterTable::kDefaultSlot ? slot + 1u : slot;
-}
-
-
-WorldInstallResult InstallContainerWorldV1(
-    Engine& engine, const ContainerWorldInstallViewV1& install,
-    CurrentWorldTraceOwnerV1 traceOwner) noexcept {
-    VariableOperationScope variableOperation(
-        traceOwner == CurrentWorldTraceOwnerV1::Internal ? &engine : nullptr);
-    harken::monitor::IdentityMutationScope identityMutation;
-    try {
-        if (ValidateCurrentWorldV1(install) == WorldInstallStatus::Ok &&
-            (!engine.params.PrepareVariableStorage(install.variableCount) ||
-             !engine.PrepareQueueSelectionStorage(install))) {
-            throw harken::detail::LogicPreparationFailure{};
-        }
-        const bool signalOnly = engine.variables.SignalOnlyWorld(install);
-        const bool hasCurrentConsumers =
-            HasCurrentWorldPlayableConsumers(engine);
-        const auto attemptInstall = [&](bool replacementAdmitted) {
-            if ((!replacementAdmitted && !signalOnly) || ValidateCurrentWorldV1(install) != WorldInstallStatus::Ok ||
-                engine.variables.SemanticIdenticalWorld(install))
-                return engine.variables.InstallWithReplacementAdmission(install, replacementAdmitted);
-            WorldInstallResult failed{};
-            failed.priorGeneration = engine.variables.CurrentWorldGeneration();
-            failed.status = WorldInstallStatus::GenerationExhausted;
-            if (failed.priorGeneration == UINT64_MAX && !signalOnly) return failed;
-            PreparedSignalPublication signals;
-            failed.status = PrepareWorldSignals(engine, install, failed.priorGeneration + (signalOnly ? 0 : 1), nullptr, signals);
-            if (failed.status != WorldInstallStatus::Ok) return failed;
-            PrivateSignalTopology topology(engine);
-            if (!topology.Prepare(signals)) {
-                failed.status = WorldInstallStatus::Backpressure;
-                return failed;
-            }
-            auto installed = engine.variables.InstallWithReplacementAdmission(install, true);
-            if (installed.status == WorldInstallStatus::Ok && !installed.idempotent) {
-                assert(installed.resultGeneration == failed.priorGeneration + (signalOnly ? 0 : 1));
-                CommitSignals(engine, signals);
-                topology.Commit();
-            }
-            return installed;
-        };
-        WorldInstallResult result =
-            attemptInstall(!hasCurrentConsumers);
-        if (hasCurrentConsumers && !signalOnly &&
-            result.status == WorldInstallStatus::Backpressure) {
-            AdvanceCurrentWorldReplacementDrain(engine);
-            (void)CancelActionDeferredForWorldReplacement(
-                engine, engine.variables.CurrentWorldGeneration());
-            if (HasCurrentWorldPlayableConsumers(engine)) {
-                engine.currentWorldReplacementAdmissionClosed = true;
-                engine.variables.SetEngineAdmissionClosed(true);
-            } else {
-                result = attemptInstall(true);
-                if (result.status == WorldInstallStatus::Ok &&
-                    result.resultGeneration != result.priorGeneration) {
-                    (void)CancelActionDeferredForWorldReplacement(
-                        engine, result.priorGeneration);
-                    engine.queueCheckpoints.ClearWorld(result.priorGeneration);
-                }
-                engine.currentWorldReplacementAdmissionClosed = false;
-                engine.variables.SetEngineAdmissionClosed(false);
-            }
-        } else if (result.status == WorldInstallStatus::Ok &&
-                   result.resultGeneration != result.priorGeneration) {
-            (void)CancelActionDeferredForWorldReplacement(
-                engine, result.priorGeneration);
-            engine.queueCheckpoints.ClearWorld(result.priorGeneration);
-            engine.currentWorldReplacementAdmissionClosed = false;
-            engine.variables.SetEngineAdmissionClosed(false);
-            ObserveMonitorCurrentWorld(result.resultGeneration);
-        }
-        engine.statefulCallSeen = true;
-        if (engine.trace == nullptr || !harken::tracing::Active(engine.trace.get())) {
-            engine.traceOriginWorldProbeOnly =
-                engine.traceOriginWorldProbeOnly &&
-                result.status == WorldInstallStatus::Ok;
-        }
-        if (result.status == WorldInstallStatus::Ok && result.resultGeneration != result.priorGeneration) {
-            ReclaimRetiredSelectionMemory(engine);
-            engine.variables.ProjectCurrentWorld(
-                engine.params, engine.emitters, engine.bindings,
-                engine.busTargets);
-        }
-        if (traceOwner == CurrentWorldTraceOwnerV1::Internal &&
-            engine.trace != nullptr && harken::tracing::Active(engine.trace.get())) {
-            const std::uint32_t encoding =
-                result.status == WorldInstallStatus::Ok ? 0u : 1u;
-            harken::tracing::RecordCurrentWorldInstall(engine.trace.get(), install, result, encoding);
-        }
-        return result;
-    } catch (...) { harken::detail::RecordCurrentLogicAllocFailure(harken::detail::LogicAllocSite::VariableValueStorage);
-        WorldInstallResult result{};
-        result.status = WorldInstallStatus::Capacity;
-        result.priorGeneration = engine.variables.CurrentWorldGeneration();
-        if (traceOwner == CurrentWorldTraceOwnerV1::Internal &&
-            engine.trace != nullptr && harken::tracing::Active(engine.trace.get())) {
-            harken::tracing::RecordCurrentWorldInstall(engine.trace.get(), install, result, 1);
-        }
-        return result;
-    }
 }
 
 WorldInstallResult InstallContainerWorldV2Replay(
@@ -222,17 +94,6 @@ WorldInstallResult InstallContainerWorldV4Replay(
         result.priorGeneration = engine.variables.CurrentWorldGeneration();
         return result;
     }
-}
-
-WorldInstallResult InstallContainerWorldV1(
-    const ContainerWorldInstallViewV1& install) noexcept {
-    Engine* engine = detail::ActiveEngine();
-    if (engine == nullptr) {
-        WorldInstallResult result{};
-        result.status = WorldInstallStatus::Backpressure;
-        return result;
-    }
-    return InstallContainerWorldV1(*engine, install);
 }
 
 VariableServiceV1::VariableServiceV1(
@@ -1645,8 +1506,7 @@ void VariableServiceV1::CommitPreparedActionSourcesImpl(const LogicCommitCoordin
         (void)released;
         row.placementHeld = false;
         row.preparedEngine = nullptr;
-        pendingPlaybackPublicationThrough_ = std::max(pendingPlaybackPublicationThrough_,
-            SlicePublicationEnd(timeline_, row.committedFrame));
+        engine_.timelineService->RequestPublication(SlicePublicationEnd(timeline_, row.committedFrame));
     }
 }
 
@@ -2311,91 +2171,12 @@ void VariableServiceV1::ReleaseEmitterOverrideReservation(
 template <typename Visitor>
 void VariableServiceV1::ForEachTarget(Engine& engine, WriteRow& batchRow,
                                       Visitor&& visitor) noexcept {
-    for (const WriteRow *member : BatchRows(batchRow)) {
-        if (member == nullptr)
-            continue;
-        const WriteRow &row = *member;
-        const VnEmitterHandle exactEmitter =
-            (static_cast<std::uint64_t>(row.scope.emitterGeneration) << 32) |
-            row.scope.emitterSlot;
-        const auto voiceScopeMatches = [&](VnEmitterHandle emitter) {
-            if (row.scope.scope == VariableScopeV1::Emitter) {
-                return emitter == exactEmitter &&
-                       engine.emitters.IsLive(emitter);
-            }
-            if (emitter == 0) {
-                return true;
-            }
-            return engine.emitters.IsLive(emitter);
-        };
-
-        engine.params.ForEachVariableTarget(
-            row.variableId, [&](VnVoiceHandle handle, VnEmitterHandle emitter,
-                                std::uint32_t targetId) {
-                if (!voiceScopeMatches(emitter) ||
-                    !engine.voices.IsAlive(handle)) {
-                    return;
-                }
-                VariableTargetLocator locator{};
-                locator.scope = VariableTargetScope::Voice;
-                locator.object = handle;
-                locator.objectGeneration =
-                    static_cast<std::uint32_t>(handle >> 32);
-                locator.targetId = targetId;
-                visitor(locator, engine.params.TargetRevision(handle, targetId), row);
-            });
-        if (row.scope.scope == VariableScopeV1::Global) {
-            engine.bindings.ForEachBusVariableTarget(
-                row.variableId,
-                [&](std::uint32_t busIndex, std::uint32_t targetId) {
-                    VariableTargetLocator locator{};
-                    locator.scope = VariableTargetScope::Bus;
-                    locator.object = busIndex;
-                    locator.objectGeneration =
-                        engine.buses.GenerationAt(busIndex);
-                    locator.targetId = targetId;
-                    visitor(locator,
-                        engine.busTargets.TargetRevision(
-                            busIndex, locator.objectGeneration, targetId), row);
-                });
-        }
-        engine.bindings.ForEachEffectVariableTarget(
-            row.variableId,
-            [&](EffectParamTargetStore::Scope scope, std::uint64_t object,
-                std::uint32_t slot, std::uint32_t paramIndex,
-                std::uint32_t effectType) {
-                if (scope == EffectParamTargetStore::Scope::Voice) {
-                    const VnVoiceHandle handle =
-                        static_cast<VnVoiceHandle>(object);
-                    if (!engine.voices.IsAlive(handle) ||
-                        !voiceScopeMatches(
-                            engine.params.EmitterHandleOf(handle))) {
-                        return;
-                    }
-                } else if (row.scope.scope != VariableScopeV1::Global) {
-                    return;
-                }
-                std::uint32_t revision = 0;
-                const std::uint32_t objectGeneration =
-                    scope == EffectParamTargetStore::Scope::Voice
-                        ? static_cast<std::uint32_t>(object >> 32)
-                        : engine.buses.GenerationAt(
-                              static_cast<std::uint32_t>(object));
-                if (!engine.effectParamTargets.ExactTargetRevision(
-                        scope, object, objectGeneration, slot, paramIndex,
-                        effectType, &revision)) {
-                    return;
-                }
-                VariableTargetLocator locator{};
-                locator.scope = scope == EffectParamTargetStore::Scope::Voice
-                                    ? VariableTargetScope::VoiceEffect
-                                    : VariableTargetScope::BusEffect;
-                locator.object = object;
-                locator.objectGeneration = objectGeneration;
-                locator.effectSlot = slot;
-                locator.paramIndex = paramIndex;
-                locator.effectType = effectType;
-                visitor(locator, revision, row);
+    const ParameterTargetView targets(engine);
+    for (const auto* member : BatchRows(batchRow)) {
+        if (member == nullptr) continue;
+        targets.ForEachVariableTarget(member->variableId, member->scope,
+            [&](const VariableTargetLocator& locator, std::uint32_t revision) {
+                visitor(locator, revision, *member);
             });
     }
 }
@@ -2418,16 +2199,6 @@ bool VariableServiceV1::SharesPhysicalTargets(Engine& engine, WriteRow& prior,
     return overlaps;
 }
 
-bool VariableServiceV1::ScopeAppliesToTarget(const Engine& engine, const WriteRow& row,
-                                            const VariableTargetLocator& target) noexcept {
-    if (row.scope.scope == VariableScopeV1::Global) return true;
-    if (target.scope != VariableTargetScope::Voice &&
-        target.scope != VariableTargetScope::VoiceEffect) return false;
-    const auto emitter = engine.params.EmitterHandleOf(target.object);
-    return row.scope.emitterSlot == static_cast<std::uint32_t>(emitter) &&
-           row.scope.emitterGeneration == static_cast<std::uint32_t>(emitter >> 32);
-}
-
 bool VariableServiceV1::CaptureCandidateSources(Engine& engine, WriteRow& row,
                                                 WriteRow* const* prefix,
                                                 std::size_t count) noexcept {
@@ -2443,7 +2214,7 @@ bool VariableServiceV1::CaptureCandidateSources(Engine& engine, WriteRow& row,
                 if (target == nullptr || !SamePhysicalTarget(target->locator, locator)) continue;
                 const auto overwrites = [&](const WriteRow* later) {
                     return later != nullptr && later->variableId == input.variableId &&
-                           ScopeAppliesToTarget(engine, *later, target->locator);
+                           ParameterTargetView(engine).MatchesScope(later->scope, target->locator);
                 };
                 bool overwritten = std::any_of(ownMembers.begin(), ownMembers.end(), overwrites);
                 for (std::size_t later = index + 1; later < count && !overwritten; ++later) {
@@ -2566,90 +2337,101 @@ bool VariableServiceV1::RecensusMatches(Engine& engine,
     return true;
 }
 
-void VariableServiceV1::ProjectCandidate(Engine& engine,
-                                         const WriteRow& row) {
-    if (row.scope.scope == VariableScopeV1::Global) {
-        (void)engine.params.SetInstalledValue(row.variableId, row.value);
-        for (std::uint32_t slot = 0; slot < emitterBanks_.size(); ++slot) {
-            const EmitterBank& bank = emitterBanks_[slot];
-            if (!bank.live) continue;
-            const VnEmitterHandle emitter =
-                (static_cast<std::uint64_t>(bank.generation) << 32) | BankEmitterSlot(slot);
-            (void)engine.emitters.ClearLocalValue(emitter, row.variableId);
-        }
-        engine.params.NoteVariableWrite(row.variableId);
-        engine.bindings.NoteBusVariableWrite(row.variableId,
-                                             engine.busTargets);
-        return;
-    }
-    const VnEmitterHandle emitter =
-        (static_cast<std::uint64_t>(row.scope.emitterGeneration) << 32) |
-        row.scope.emitterSlot;
-    (void)engine.emitters.SetLocalValue(emitter, row.variableId, row.value);
-    engine.params.NoteVariableWrite(row.variableId, emitter);
-    engine.bindings.Dependencies().NotifyVariable(row.variableId, emitter);
-}
+// Candidate writes use a reversible projection. Applied writes read the bank
+// after commitment and notify the live dependency index through ParamSystem.
+class VariableServiceV1::BindingProjection {
+public:
+    explicit BindingProjection(Engine& engine) noexcept
+        : params_(engine.params), emitters_(engine.emitters), bindings_(engine.bindings),
+          buses_(engine.busTargets), effects_(engine.effectParamTargets) {}
+    BindingProjection(const BindingProjection&) = delete;
+    BindingProjection& operator=(const BindingProjection&) = delete;
+    ~BindingProjection() { Restore(); }
 
-void VariableServiceV1::ProjectCurrentApplied(Engine& engine,
-                                              const WriteRow& row) {
-    if (row.scope.scope == VariableScopeV1::Global) {
-        const DefinitionRow* definition = FindDefinition(row.variableId);
-        if (definition != nullptr) {
-            (void)engine.params.SetInstalledValue(row.variableId,
-                                                  definition->currentGlobal);
-            for (std::uint32_t slot = 0; slot < emitterBanks_.size(); ++slot) {
-                const EmitterBank& bank = emitterBanks_[slot];
+    bool BeginCandidate() noexcept {
+        projectedParams_ = params_.BeginVariableProjection();
+        if (projectedParams_) projectedEmitters_ = emitters_.BeginVariableProjection();
+        if (projectedEmitters_) projectedBindings_ = bindings_.BeginVariableProjection();
+        if (projectedBindings_) projectedBuses_ = buses_.BeginVariableProjection();
+        if (projectedBuses_) projectedEffects_ = effects_.BeginVariableProjection();
+        return projectedEffects_;
+    }
+
+    void Restore() noexcept {
+        if (projectedEffects_) effects_.RestoreVariableProjection();
+        if (projectedBuses_) buses_.RestoreVariableProjection();
+        if (projectedBindings_) bindings_.RestoreVariableProjection();
+        if (projectedEmitters_) emitters_.RestoreVariableProjection();
+        if (projectedParams_) params_.RestoreVariableProjection();
+        projectedParams_ = projectedEmitters_ = projectedBindings_ = projectedBuses_ = projectedEffects_ = false;
+    }
+
+    void Evaluate() {
+        bindings_.EvaluateDirtyBusAttachments(params_, buses_);
+        bindings_.EvaluateDirtyEffectParamBindings(params_, effects_, &emitters_);
+        params_.EvaluateDirtyBindings(&emitters_);
+    }
+
+    void Project(const VariableServiceV1& service, const WriteRow& row) {
+        const auto id = row.variableId;
+        const bool candidate = projectedEffects_;
+        if (row.scope.scope == VariableScopeV1::Global) {
+            float value = row.value;
+            if (!candidate) {
+                const auto* definition = service.FindDefinition(id);
+                if (definition == nullptr) return;
+                value = definition->currentGlobal;
+            }
+            (void)params_.SetInstalledValue(id, value);
+            for (std::uint32_t slot = 0; slot < service.emitterBanks_.size(); ++slot) {
+                const auto& bank = service.emitterBanks_[slot];
                 if (!bank.live) continue;
                 const VnEmitterHandle emitter =
                     (static_cast<std::uint64_t>(bank.generation) << 32) | BankEmitterSlot(slot);
-                const OverrideRow* override = FindCurrentOverride(bank, row.variableId);
-                if (override == nullptr) {
-                    (void)engine.emitters.ClearLocalValue(emitter, row.variableId);
-                } else {
-                    (void)engine.emitters.SetLocalValue(emitter, row.variableId,
-                                                       override->currentValue);
-                }
+                SetOverride(emitter, id, candidate ? nullptr : service.FindCurrentOverride(bank, id));
             }
-            engine.params.NoteVariableWrite(row.variableId);
-            engine.bindings.NoteBusVariableWrite(row.variableId,
-                                                 engine.busTargets);
+            params_.NoteVariableWrite(id);
+            bindings_.NoteBusVariableWrite(id, buses_);
+            return;
         }
-        return;
+        const VnEmitterHandle emitter =
+            (static_cast<std::uint64_t>(row.scope.emitterGeneration) << 32) | row.scope.emitterSlot;
+        if (candidate) {
+            (void)emitters_.SetLocalValue(emitter, id, row.value);
+        } else {
+            const auto* bank = service.FindEmitterBank(row.scope);
+            SetOverride(emitter, id, bank ? service.FindCurrentOverride(*bank, id) : nullptr);
+        }
+        params_.NoteVariableWrite(id, emitter);
+        if (candidate) bindings_.Dependencies().NotifyVariable(id, emitter);
     }
-    const VnEmitterHandle emitter =
-        (static_cast<std::uint64_t>(row.scope.emitterGeneration) << 32) |
-        row.scope.emitterSlot;
-    const EmitterBank* bank = FindEmitterBank(row.scope);
-    const OverrideRow* override =
-        bank == nullptr ? nullptr
-                        : FindCurrentOverride(*bank, row.variableId);
-    if (override == nullptr) {
-        (void)engine.emitters.ClearLocalValue(emitter, row.variableId);
-    } else {
-        (void)engine.emitters.SetLocalValue(emitter, row.variableId,
-                                            override->currentValue);
-    }
-    engine.params.NoteVariableWrite(row.variableId, emitter);
-}
 
-void VariableServiceV1::RunVariableEvaluators(Engine& engine) {
-    engine.bindings.EvaluateDirtyBusAttachments(engine.params, engine.busTargets);
-    engine.bindings.EvaluateDirtyEffectParamBindings(
-        engine.params, engine.effectParamTargets, &engine.emitters);
-    engine.params.EvaluateDirtyBindings(&engine.emitters);
-}
+private:
+    void SetOverride(VnEmitterHandle emitter, VnVariableId id, const OverrideRow* value) {
+        if (value) (void)emitters_.SetLocalValue(emitter, id, value->currentValue);
+        else (void)emitters_.ClearLocalValue(emitter, id);
+    }
+
+    ParamSystem& params_;
+    EmitterTable& emitters_;
+    BindingTable& bindings_;
+    BusTargetStore& buses_;
+    EffectParamTargetStore& effects_;
+    bool projectedParams_ = false, projectedEmitters_ = false, projectedBindings_ = false;
+    bool projectedBuses_ = false, projectedEffects_ = false;
+};
 
 VariableServiceV1::CandidateCaptureResult
 VariableServiceV1::CaptureCandidateSlice(Engine& engine, WriteRow& row, WorkSpan work) {
     row.state = RowState::TargetsClaimed;
-    RunVariableEvaluators(engine);
+    BindingProjection projection(engine);
+    projection.Evaluate();
     if (!RecensusMatches(engine, row)) {
         return CandidateCaptureResult::Retry;
     }
     // Bank-only writes still await their slice; they have no physical snapshot or sources to project.
     if (slices_.TargetCount(row.slice) == 0) return CandidateCaptureResult::Ready;
-    VariableProjectionGuard projection(engine);
-    if (!projection.Valid()) {
+    if (!projection.BeginCandidate()) {
         return CandidateCaptureResult::Retry;
     }
     auto& prefix = prefixRows_;
@@ -2675,15 +2457,15 @@ VariableServiceV1::CaptureCandidateSlice(Engine& engine, WriteRow& row, WorkSpan
     for (std::size_t i = 0; i < prefixCount; ++i) {
         SetSliceRampSuppressed(engine, *prefix[i], true);
         for (const WriteRow* member : BatchRows(*prefix[i])) {
-            if (member != nullptr) ProjectCandidate(engine, *member);
+            if (member != nullptr) projection.Project(*this, *member);
         }
-        RunVariableEvaluators(engine);
+        projection.Evaluate();
     }
     SetSliceRampSuppressed(engine, row, false);
     for (const WriteRow* member : BatchRows(row)) {
-        if (member != nullptr) ProjectCandidate(engine, *member);
+        if (member != nullptr) projection.Project(*this, *member);
     }
-    RunVariableEvaluators(engine);
+    projection.Evaluate();
     bool valid = true;
     std::uint32_t rejectedTargets = 0;
     const std::uint32_t count = slices_.TargetCount(row.slice);
@@ -2768,16 +2550,8 @@ VariableServiceV1::CaptureCandidateSlice(Engine& engine, WriteRow& row, WorkSpan
                         engine, scope, target.locator.object,
                         target.locator.effectSlot, target.locator.paramIndex,
                         resolved, effectType, &target.command, 0, &target.toneBand);
-            if (valid && scope == EffectParamTargetStore::Scope::Voice) {
-                const auto voiceSlot = static_cast<std::uint32_t>(target.locator.object);
-                if (voiceSlot >= engine.voiceEffectInstanceRefs.size() ||
-                    target.locator.effectSlot >= engine.voiceEffectInstanceRefs[voiceSlot].size()) {
-                    valid = false;
-                } else {
-                    const auto& effect = engine.voiceEffectInstanceRefs[voiceSlot][target.locator.effectSlot];
-                    target.nativeEffect = {effect.type, effect.poolIndex, effect.generation};
-                }
-            }
+            if (valid && scope == EffectParamTargetStore::Scope::Voice)
+                valid = ParameterTargetView(engine).CaptureVoiceEffect(target.locator, target.nativeEffect);
             break;
         }
         }
@@ -3560,30 +3334,28 @@ void VariableServiceV1::PrepareClaimedSlicesImpl(Engine& engine, WorkSpan work,
         if (preparingReadCut || row.writer != VariableWriterIdentityV1::Action || row.committedFrame <= nextOpenFrame)
             publishThrough = std::max(publishThrough, SlicePublicationEnd(timeline_, row.committedFrame));
     }
-    pendingPlaybackPublicationThrough_ = std::max(pendingPlaybackPublicationThrough_, publishThrough);
+    engine_.timelineService->RequestPublication(publishThrough);
     if (publishPages) PublishPreparedPlaybackPages();
 }
 
 void VariableServiceV1::PublishPreparedPlaybackPages(std::uint64_t requestedPublishThrough) noexcept {
-    pendingPlaybackPublicationThrough_ = std::max(pendingPlaybackPublicationThrough_, requestedPublishThrough);
-    if (pendingPlaybackPublicationThrough_ != 0) {
-        auto publishThrough = pendingPlaybackPublicationThrough_;
-        const auto quantum = timeline_.QuantumFrames();
-        // A shared source page must not outrun its fixed voice installation.
-        for (std::uint32_t index = 0; quantum != 0 && index < timelineReadUses_.ConstructedCount(); ++index) {
-            const auto& use = timelineReadUses_[index];
-            if (use.state.load(std::memory_order_acquire) != TimelineReadUseState::Published ||
-                use.initializer.load(std::memory_order_acquire) != TimelineInitializerState::None) continue;
-            const auto* cut = ResolveReadCut(use.cut);
-            TimelineArmObservation arm{};
-            if (cut == nullptr || !use.lifetime.Owner()->Observe(use.lifetime.Token(), &arm)) continue;
-            if (arm.state == ArmState::PendingApply || arm.state == ArmState::Armed)
-                publishThrough = std::min(publishThrough, (cut->executeFrame / quantum) * quantum);
-        }
-        timeline_.Publish(harken_api::LimitMusicStartPublication(engine_, publishThrough));
-        if (timeline_.PublishCutoffFrame() >= pendingPlaybackPublicationThrough_)
-            pendingPlaybackPublicationThrough_ = 0;
+    engine_.timelineService->PublishRequestedPages(requestedPublishThrough);
+}
+
+std::uint64_t VariableServiceV1::LimitPlaybackPublication(std::uint64_t publishThrough) const noexcept {
+    const auto quantum = timeline_.QuantumFrames();
+    // A shared source page must not outrun its fixed voice installation.
+    for (std::uint32_t index = 0; quantum != 0 && index < timelineReadUses_.ConstructedCount(); ++index) {
+        const auto& use = timelineReadUses_[index];
+        if (use.state.load(std::memory_order_acquire) != TimelineReadUseState::Published ||
+            use.initializer.load(std::memory_order_acquire) != TimelineInitializerState::None) continue;
+        const auto* cut = ResolveReadCut(use.cut);
+        TimelineArmObservation arm{};
+        if (cut == nullptr || !use.lifetime.Owner()->Observe(use.lifetime.Token(), &arm)) continue;
+        if (arm.state == ArmState::PendingApply || arm.state == ArmState::Armed)
+            publishThrough = std::min(publishThrough, (cut->executeFrame / quantum) * quantum);
     }
+    return publishThrough;
 }
 
 void VariableServiceV1::EndService(Engine& engine) {
@@ -3633,22 +3405,23 @@ void VariableServiceV1::EndService(Engine& engine) {
         if (state != VariableSliceState::SliceApplied) {
             continue;
         }
+        BindingProjection projection(engine);
         if (!row.emitterDestroyedBeforeApplied) {
             SetSliceRampSuppressed(engine, row, true);
             for (WriteRow* member : BatchRows(row)) {
                 if (member == nullptr) continue;
                 CommitAppliedBank(*member);
-                ProjectCurrentApplied(engine, *member);
+                projection.Project(*this, *member);
             }
-            RunVariableEvaluators(engine);
+            projection.Evaluate();
             SetSliceRampSuppressed(engine, row, false);
             CommitSliceTargets(engine, row);
         } else {
             CommitSliceTargets(engine, row);
             for (const WriteRow* member : BatchRows(row)) {
-                if (member != nullptr) ProjectCurrentApplied(engine, *member);
+                if (member != nullptr) projection.Project(*this, *member);
             }
-            RunVariableEvaluators(engine);
+            projection.Evaluate();
         }
         const std::uint64_t appliedBlock =
             slices_.AppliedBlockSequence(row.slice);
@@ -4025,6 +3798,7 @@ bool VariableServiceV1::ResetTransport(std::uint64_t resetFrame) {
             ++emitterBankVersionGenerations_[slot];
         }
     }
+    engine_.timelineService->ResetPublication();
     serviceAudioFrame_ = transportDrainFrame_;
     transportDrainState_ = TransportDrainState::Idle;
     transportDrainEpoch_ = 0;
@@ -5081,7 +4855,7 @@ bool VariableServiceV1::CommitNativeReadCut(const VariableNativeStartIdentity& i
         std::memory_order_release, std::memory_order_relaxed)) return false;
     if (cut.nativeCalendarRequired) {
         const auto quantum = timeline_.QuantumFrames();
-        pendingPlaybackPublicationThrough_ = std::max(pendingPlaybackPublicationThrough_,
+        engine_.timelineService->RequestPublication(
             cut.executeFrame > UINT64_MAX - quantum ? UINT64_MAX : cut.executeFrame + quantum);
     }
     return true;
@@ -5392,7 +5166,7 @@ bool VariableServiceV1::BeginPendingVariableGroupPlacement(Engine& engine,
             !RebuildPendingReadCut(*cut, anchor)) return false;
         for (std::uint32_t index = 0; index < group->leafCount; ++index) {
             const auto arm = group->leafArms[index];
-            auto* use = ResolveTimelineReadUse(engine.voices.TimelineVariableSourceRead(arm.renderSlot, arm.renderGeneration));
+            auto* use = ResolveTimelineReadUse(ParameterTargetView(engine).TimelineRead(arm));
             use->logicalFrame = anchor;
             use->onsetFrame = anchor + use->authoredStartOffset;
             use->initialCommandCount = 0;
@@ -5432,24 +5206,23 @@ bool VariableServiceV1::OriginalPendingVariableGroupUsesMatch(Engine& engine,
         cut->transport != transport_.Current() || cut->emitter != row.Invocation().invocationEmitter ||
         cut->sequence != row.ticket || cut->executionOrdinalExclusive != row.Invocation().actionExecutionOrdinal ||
         cut->preparationFailed.load(std::memory_order_acquire)) return false;
+    const ParameterTargetView targets(engine);
     for (std::uint32_t index = 0; index < group->leafCount; ++index) {
         if (!engine.MatchesPendingVariableGroupLeaf(*group, index)) return false;
         const auto arm = group->leafArms[index];
         const auto& source = engine.pendingVariableLeafSources[arm.slot];
-        const auto ref = engine.voices.TimelineVariableSourceRead(arm.renderSlot, arm.renderGeneration);
+        const auto ref = targets.TimelineRead(arm);
         const auto* use = ResolveTimelineReadUse(ref);
         std::uint64_t logical = 0, onset = 0;
         if (source.preparedStartFrame < row.startFrame || use == nullptr ||
             use->state.load(std::memory_order_acquire) != TimelineReadUseState::Published ||
             use->cut != group->cut || use->nativeHandle != source.sourceIdentity ||
-            use->nativeHandle != ((static_cast<std::uint64_t>(arm.renderGeneration) << 32) | arm.renderSlot) ||
             use->authoredStartOffset != source.preparedStartFrame - row.startFrame ||
             use->lifetime.Owner() != &engine.timelineArms ||
             !OriginalSourceSubmissionRegistry::SameToken(use->lifetime.Token(), arm) ||
             use->sourceOwner != &engine.originalSourceSubmissions ||
             !engine.originalSourceSubmissions.IsOriginalSourceLifetimePinFor(use->originalSource, arm) ||
-            !engine.originalSourceSubmissions.IsOriginalInstalledSourceCurrent(source.source, source.sourceIdentity) ||
-            !engine.voices.IsOriginalSourceBodyCurrent(source.body)) return false;
+            !targets.MatchesOriginalVoice(source, arm)) return false;
         if (!engine.immediateActionLane.CapturePrivateUnboundVariableStartGeometry(placement,
                 engine.timelineArms, arm, use->authoredStartOffset, &logical, &onset)) return false;
         const auto initializer = use->initializer.load(std::memory_order_acquire);
@@ -5457,7 +5230,7 @@ bool VariableServiceV1::OriginalPendingVariableGroupUsesMatch(Engine& engine,
             initializer != TimelineInitializerState::Staged) return false;
         for (std::uint32_t prior = 0; prior < index; ++prior) {
             const auto previous = group->leafArms[prior];
-            const auto previousUse = engine.voices.TimelineVariableSourceRead(previous.renderSlot, previous.renderGeneration);
+            const auto previousUse = targets.TimelineRead(previous);
             if (previous.slot == arm.slot ||
                 (previous.renderSlot == arm.renderSlot && previous.renderGeneration == arm.renderGeneration) ||
                 (previousUse.slot == ref.slot && previousUse.generation == ref.generation)) return false;
@@ -5474,7 +5247,7 @@ bool VariableServiceV1::StageOriginalPendingVariableGroupInitializer(Engine& eng
     const auto* group = engine.OriginalPendingVariableGroupForPlacement(producer, attempt, placement);
     if (leaf >= group->leafCount) return false;
     const auto arm = group->leafArms[leaf];
-    auto* use = ResolveTimelineReadUse(engine.voices.TimelineVariableSourceRead(arm.renderSlot, arm.renderGeneration));
+    auto* use = ResolveTimelineReadUse(ParameterTargetView(engine).TimelineRead(arm));
     if (use->initializer.load(std::memory_order_acquire) != TimelineInitializerState::Building ||
         !TimelineInitializerCommandsMatch(use->nativeHandle, commands)) return false;
     std::copy(commands.begin(), commands.end(), use->initialCommands.begin());
@@ -5493,7 +5266,7 @@ bool VariableServiceV1::OriginalPendingVariableGroupReadyToFreeze(Engine& engine
     if (!placement.CaptureAnchorFrame(&anchor) || ResolveReadCut(group->cut)->executeFrame != anchor) return false;
     for (std::uint32_t index = 0; index < group->leafCount; ++index) {
         const auto arm = group->leafArms[index];
-        const auto* use = ResolveTimelineReadUse(engine.voices.TimelineVariableSourceRead(arm.renderSlot, arm.renderGeneration));
+        const auto* use = ResolveTimelineReadUse(ParameterTargetView(engine).TimelineRead(arm));
         if (use->initializer.load(std::memory_order_acquire) != TimelineInitializerState::Staged ||
             use->logicalFrame != anchor || use->onsetFrame != anchor + use->authoredStartOffset) return false;
     }
@@ -5511,7 +5284,7 @@ bool VariableServiceV1::FreezeOriginalPendingVariableGroup(Engine& engine,
         cut->state.load(std::memory_order_acquire) != ReadCutState::Published) return false;
     for (std::uint32_t index = 0; index < group->leafCount; ++index) {
         const auto arm = group->leafArms[index];
-        ResolveTimelineReadUse(engine.voices.TimelineVariableSourceRead(arm.renderSlot, arm.renderGeneration))->initializer.store(
+        ResolveTimelineReadUse(ParameterTargetView(engine).TimelineRead(arm))->initializer.store(
             TimelineInitializerState::Frozen, std::memory_order_release);
     }
     return true;

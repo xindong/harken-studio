@@ -354,7 +354,41 @@ struct FrontierTimelineFinalizer::Impl {
     QueueFrontierSourceWaitContext SourceWaitContext() const noexcept {
         return {immediateLane, immediateLaneBucket, decisions, immediateLaneSlot};
     }
-    const Group* SameBucketInitialFor(const FrontierGroupBinding& binding) const noexcept {
+    struct QueueSourceStart {
+        TimelineArmToken arm{};
+        bool variable = false;
+    };
+
+    // A variable entry can start several queues and ordinary voices together.
+    // Match the exact occurrence and the arm on the side that selected it.
+    bool IsVariableQueueSource(const FrontierGroupBinding& initial, const FrontierGroupBinding& target,
+        const ConsumedEvent& event) const noexcept {
+        const auto arm = event.armToken;
+        const auto* voice = voices.Resolve(static_cast<std::uint64_t>(arm.renderSlot) |
+            (static_cast<std::uint64_t>(arm.renderGeneration) << 32));
+        const auto current = target.queueConditional.current;
+        if (voice == nullptr || voice->completionOccurrence.slot != current.slot ||
+            voice->completionOccurrence.generation != current.generation) return false;
+        const auto index = FindGroup(event.frontier.group);
+        if (index == UINT32_MAX) return false;
+        const auto& view = groups[index].view;
+        const auto& side = *view.frontier;
+        if (side.role != FrontierGroupRole::EntryMember || !side.variableSide.Valid() ||
+            side.entry != initial.entry || side.primary != initial.primary ||
+            side.operation.owner != event.frontier.owner || view.members == nullptr) return false;
+        const auto& descendant = initial.queueDescendant;
+        if (descendant.Valid()) {
+            if (descendant.selectedSideMember.Expand() != view.identity ||
+                descendant.selectedSide != side.variableSide) return false;
+        } else if (initial.operation.owner.parent != side.operation.owner.child ||
+            initial.operation.owner.parentEpoch != side.operation.owner.childEpoch) return false;
+        for (std::uint32_t member = 0; member < view.memberCount; ++member)
+            if (SameArm(arm, view.members[member])) return true;
+        return false;
+    }
+
+    const Group* SameBucketInitialFor(const FrontierGroupBinding& binding,
+        QueueSourceStart* matched = nullptr) const noexcept {
         if (!laneOnly || immediateLaneBucket == nullptr || frames == 0 ||
             !binding.Valid() || binding.transition.Valid() || binding.variableSide.Valid()) return nullptr;
         const auto primary = binding.role == FrontierGroupRole::Coordinator
@@ -369,7 +403,7 @@ struct FrontierTimelineFinalizer::Impl {
         const auto initialPrimary = FindGroup(initial.primary);
         if (initial.role != FrontierGroupRole::EntryMember || !initial.queueInitial.Valid() ||
             initial.queueConditional.Valid() || initial.transition.Valid() || initial.variableSide.Valid() ||
-            !initial.queueDescendant.Empty() || !control.queueDescendant.Empty() ||
+            (!initial.queueDescendant.Empty() && !initial.queueDescendant.Valid()) || !control.queueDescendant.Empty() ||
             source.view.memberCount != 0u || source.view.sourceControlCount != 0u ||
             initialPrimary == UINT32_MAX ||
             groups[initialPrimary].view.frontier->role != FrontierGroupRole::Coordinator ||
@@ -418,8 +452,14 @@ struct FrontierTimelineFinalizer::Impl {
                 program->role != TimelineProgramRole::Voice ||
                 program->generation != event.program.programGeneration) return nullptr;
             if (sourceEntry) {
-                if (original.futureGroupedStart || event.frontier.group != initial.primary ||
-                    event.executeFrame != initial.operation.order.executeFrame) return nullptr;
+                const bool variable = event.frontier.group != initial.primary;
+                if (variable) {
+                    if (initial.operation.owner == initial.entry.owner) return nullptr;
+                    if (!IsVariableQueueSource(initial, *target->view.frontier, event)) continue;
+                } else if (!initial.queueDescendant.Empty()) return nullptr;
+                if (original.futureGroupedStart || event.executeFrame != initial.operation.order.executeFrame)
+                    return nullptr;
+                if (matched != nullptr) *matched = {event.armToken, variable};
                 ++sourceStarts;
             } else {
                 if (!original.futureGroupedStart || event.frontier.group != target->view.identity ||
@@ -431,7 +471,8 @@ struct FrontierTimelineFinalizer::Impl {
         return sourceStarts == 1u && targetStarts == 1u ? &source : nullptr;
     }
 
-    bool SameBucketSourceProved(const Group& source, const FrontierGroupBinding& target) const noexcept {
+    bool SameBucketSourceProved(const Group& source, const FrontierGroupBinding& target,
+        const QueueSourceStart& matched) const noexcept {
         const auto& initial = *source.view.frontier;
         const auto primary = FindGroup(initial.primary);
         if (primary == UINT32_MAX || !source.queueProof.Valid() ||
@@ -440,14 +481,13 @@ struct FrontierTimelineFinalizer::Impl {
         std::uint32_t starts = 0;
         for (std::uint32_t index = 0; index < eventCount; ++index) {
             const auto& event = events[index];
-            if (event.source.frontier.entry != initial.entry || event.voice.Kind() != TimelineEventKind::Start)
-                continue;
+            if (event.source.frontier.entry != initial.entry || event.voice.Kind() != TimelineEventKind::Start ||
+                !SameArm(event.source.armToken, matched.arm)) continue;
             const auto arm = event.source.armToken;
             const auto* voice = voices.Resolve(static_cast<std::uint64_t>(arm.renderSlot) |
                 (static_cast<std::uint64_t>(arm.renderGeneration) << 32));
             const auto current = target.queueConditional.current;
-            if (event.source.frontier.group != initial.primary || event.group != primary ||
-                !event.appendProof.Valid() || !event.armProof.Valid() ||
+            if (event.group != primary || !event.appendProof.Valid() || !event.armProof.Valid() ||
                 event.source.executeFrame != initial.operation.order.executeFrame ||
                 voice == nullptr || voice->completionOccurrence.slot != current.slot ||
                 voice->completionOccurrence.generation != current.generation ||
@@ -2404,8 +2444,9 @@ struct FrontierTimelineFinalizer::Impl {
         if (queue) return queues->ProveFrontierInitial(binding, *member.view.lease, quantum + 1u, &member.queueProof);
         if (signal) return queues->ProveFrontierSignal(binding, *member.view.lease, quantum + 1u, &member.signalProof);
         const auto sourceWait = SourceWaitContext();
-        const auto* stagedInitial = SameBucketInitialFor(binding);
-        if (stagedInitial != nullptr && !SameBucketSourceProved(*stagedInitial, binding)) return false;
+        QueueSourceStart matched{};
+        const auto* stagedInitial = SameBucketInitialFor(binding, &matched);
+        if (stagedInitial != nullptr && !SameBucketSourceProved(*stagedInitial, binding, matched)) return false;
         QueueConditionalProof proof{};
         if (quantum > UINT64_MAX / frames || quantum * frames > UINT64_MAX - frames ||
             !queues->ProveFrontierConditional(binding, *member.view.lease, *occurrences, composites,
@@ -4156,11 +4197,13 @@ bool FrontierTimelineFinalizer::FinishLaneContinuationBucket(
         if (ordinaryEvents != 0u || ordinaryMembers != 0u || ordinaryCollected != 0u) return false;
         return FinishLaneBucketImpl(claimBucket, claimContext, lane, bucket, laneSlot, laneGeneration, true);
     }
-    if (ordinaryGroups == 4u && self.groupCount == 4u) {
+    if (ordinaryGroups >= 4u && self.groupCount == ordinaryGroups) {
         for (std::uint32_t index = 0; index < self.groupCount; ++index) {
             const auto& control = *self.groups[index].view.frontier;
-            if (control.role != FrontierGroupRole::Coordinator || self.SameBucketInitialFor(control) == nullptr)
-                continue;
+            Impl::QueueSourceStart matched{};
+            if (control.role != FrontierGroupRole::Coordinator ||
+                self.SameBucketInitialFor(control, &matched) == nullptr ||
+                (ordinaryGroups != 4u && !matched.variable)) continue;
             // Both entries and their original Starts remain inside one captured
             // bucket. The common path proves every member before its one claim.
             return FinishLaneBucketImpl(claimBucket, claimContext, lane, bucket, laneSlot, laneGeneration, true);

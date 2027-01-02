@@ -140,7 +140,9 @@ void ServicePendingImmediateEntries(
             if (stopCaptureWaiting) continue;
             if (engine.RegisteredPendingVariableCohortRepreparePending(*original)) {
                 if (!original->producerAbortPending && engine.ServiceRegisteredPendingVariableCohortReprepare(*original) &&
+#if defined(HARKEN_TEST_CORE_INJECTION)
                     !engine.deferRegisteredPendingVariableSelectionReplacementForTest &&
+#endif
                     ServiceRegisteredPendingVariableGroupSelectionReplacement(engine, *original) ==
                         PendingVariableGroupSelectionResult::Refused && original->privateVcProducerCount != 0 &&
                     !engine.runtimeRecreateRequired) {
@@ -748,7 +750,10 @@ void ServicePendingImmediateEntries(
                     (arm.state != harken::ArmState::Armed &&
                      arm.state != harken::ArmState::PendingApply)) {
                     invalidArm = true;
-                } else if (arm.state == harken::ArmState::PendingApply) {
+                } else if (arm.state == harken::ArmState::PendingApply ||
+                    arm.armedCompletionSequence > engine.mixer.BlocksRendered()) {
+                    // The audio thread acknowledges an arm before finishing the
+                    // source installation. Only completed blocks can supply it.
                     awaitingApply = true;
                 }
                 if (program != nullptr && program->eventCount == 1 && program->events != nullptr &&
@@ -1054,19 +1059,23 @@ void ServicePendingImmediateEntries(
                 producer->row == &row && producer->variableControlCommitted &&
                 attempt->lane.Valid();
             bool registeredSourceWaiting = false;
+#if defined(HARKEN_TEST_CORE_INJECTION)
             const auto traceRegistered = [&](std::uint32_t stage) {
                 if (validProducer && attempt->privateVcProducerCount != 0 && engine.privateInitialVcLaneTransferHookForTest != nullptr)
                     engine.privateInitialVcLaneTransferHookForTest(engine, *producer, stage,
                         engine.privateInitialVcLaneTransferContextForTest);
             };
             traceRegistered(90);
+#endif
             bool prepared = validProducer && queueManifestReady &&
                 (attempt->privateVcProducerCount != 0
                     ? FileRegisteredPrivateVcRoot(engine, *attempt, startFrame, &startFrame, &registeredSourceWaiting)
                     : FilePendingVariableControlLane(engine, row, *producer, *attempt, startFrame,
                         &startFrame, queueMemberCount, queueProgramCount, queueEventCount, queueGroupCount,
                         &registeredSourceWaiting));
+#if defined(HARKEN_TEST_CORE_INJECTION)
             traceRegistered(prepared ? 91u : registeredSourceWaiting ? 92u : 93u);
+#endif
             if (!prepared && registeredSourceWaiting) continue;
             if (prepared && validProducer && (row.identity.slot < engine.acceptedPendingVariableGroups.size()) &&
                 engine.acceptedPendingVariableGroups[row.identity.slot].leafRetirement !=
@@ -1084,7 +1093,9 @@ void ServicePendingImmediateEntries(
                 BindPendingVariableControlLane(engine, row, *producer,
                     *attempt, startFrame, queueMemberCount,
                     queueProgramCount, queueGroupCount);
+#if defined(HARKEN_TEST_CORE_INJECTION)
             traceRegistered(filed ? 94u : 95u);
+#endif
             if (!filed) {
                 attempt->producerAbortPending = true;
                 attempt->producerFailureCapacity = !prepared;
@@ -1707,6 +1718,7 @@ void ServicePendingImmediateEntries(
         if (!filingFailed && !attempt->lane.Valid()) {
             filingFailed = !engine.ReserveOriginalImmediateEntryLane(*attempt, eventCount);
         }
+#if defined(HARKEN_TEST_CORE_INJECTION)
         if (!filingFailed &&
             engine.forceImmediateLaneFutureEventFaultForTest != 0) {
             std::uint32_t futureIndex = eventCount;
@@ -1741,6 +1753,7 @@ void ServicePendingImmediateEntries(
                 } else filingFailed = true;
             }
         }
+#endif
         harken::PrivateImmediateLanePlacementProof originalC0Placement;
         const bool originalC0Requested = attempt != nullptr &&
             engine.OriginalInitialC0FactoryRequested(*attempt);
@@ -2296,13 +2309,17 @@ void ServicePendingImmediateEntries(
         if (!filingFailed) filingFailed = !bindOriginalCurrentStarts();
         bool successorMirrorsApplied = false;
         bool successorMirrorsExposed = false;
+#if defined(HARKEN_TEST_CORE_INJECTION)
         std::uint32_t armPublishIndexForTest = 0;
+#endif
         const auto publishOriginalArm = [&](harken::TimelineArmToken token) {
+#if defined(HARKEN_TEST_CORE_INJECTION)
             if (engine.forceImmediateQueueArmPublishFailureAtForTest ==
                     armPublishIndexForTest++) {
                 engine.forceImmediateQueueArmPublishFailureAtForTest = UINT32_MAX;
                 return false;
             }
+#endif
             return preparedSound != nullptr || engine.timelineArms.Publish(token);
         };
         if (!filingFailed) {
@@ -2389,23 +2406,31 @@ void ServicePendingImmediateEntries(
                   !engine.decisions.PublishFrontierActivation(
                       attempt->QueueCoordinators().initialQueueCoordinator)))))
             filingFailed = true;
+#if defined(HARKEN_TEST_CORE_INJECTION)
         if (!filingFailed && attempt->QueueCoordinators().initialQueueCoordinator.Valid() &&
             engine.immediateQueuePostC0PublishHookForTest != nullptr)
             engine.immediateQueuePostC0PublishHookForTest(engine, *attempt,
                 engine.immediateQueuePostC0PublishContextForTest);
+#endif
         if (!filingFailed && attempt->QueueCoordinators().queueContinuationCoordinator.Valid()) {
+#if defined(HARKEN_TEST_CORE_INJECTION)
             if (engine.forceImmediateQueuePostC0PublishFailureForTest == 1u) {
                 engine.forceImmediateQueuePostC0PublishFailureForTest = 0;
                 filingFailed = true;
-            } else if (!engine.decisions.PublishFrontierActivation(
+            } else
+#endif
+            if (!engine.decisions.PublishFrontierActivation(
                     attempt->QueueCoordinators().queueContinuationCoordinator))
                 filingFailed = true;
         }
         if (!filingFailed) {
+#if defined(HARKEN_TEST_CORE_INJECTION)
             if (engine.forceImmediateQueuePostC0PublishFailureForTest == 2u) {
                 engine.forceImmediateQueuePostC0PublishFailureForTest = 0;
                 filingFailed = true;
-            } else if (!engine.immediateActionLane.Publish(attempt->lane, preparedSound != nullptr))
+            } else
+#endif
+            if (!engine.immediateActionLane.Publish(attempt->lane, preparedSound != nullptr))
                 filingFailed = true;
         }
         if (!filingFailed && ordinarySelection && !selectionPublication->Apply()) {
@@ -2468,10 +2493,12 @@ void ServicePendingImmediateEntries(
                             timing.oldSuccessorZeroWorkCompletionFrame;
                 }
             }
+#if defined(HARKEN_TEST_CORE_INJECTION)
             if (attempt != nullptr &&
                 engine.initialQueuePartialPublishAbortHookForTest != nullptr)
                 engine.initialQueuePartialPublishAbortHookForTest(engine, *attempt,
                     engine.initialQueuePartialPublishAbortContextForTest);
+#endif
             if (attempt != nullptr) {
                 const auto* activation = rootCurrentOnly
                     ? engine.decisions.ResolveFrontierActivation(attempt->QueueCoordinators().initialQueueCoordinator)
@@ -2689,7 +2716,7 @@ bool InitialVariableCohortMayPublishPending(harken::Engine& engine,
         primary.lease == nullptr || primary.lease->Capture().state != harken::AudioSliceState::Ready) return false;
     if (auto* signalOwner = ResolveQueueSignalReceiptOwner(engine, entry)) {
         QueueSignalEntryPublication signal{};
-        return CaptureQueueSignalEntryPublication(engine, *signalOwner, &signal) && signal.activation == activation;
+        return CaptureQueueSignalEntryPublication(engine, *signalOwner, entry, &signal) && signal.activation == activation;
     }
     const auto participantCount = coordinator.participantCount;
     if (participantCount != descriptor.expectedMemberCount) return false;

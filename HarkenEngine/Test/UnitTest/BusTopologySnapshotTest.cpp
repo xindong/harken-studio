@@ -197,6 +197,100 @@ TEST(BusTopologySnapshot, ThreeHundredSendGraphAndLevelRevisionUseOneCommandEach
     EXPECT_EQ(2u, Snapshot().installedBusTopologyRevision);
 }
 
+TEST(BusTopologySnapshot, ReplacedParentDoesNotPassMuteOrSoloToItsSuccessor) {
+    enum class Path { MutedParent, SoloParent, SoloChild };
+    for (auto path : {Path::MutedParent, Path::SoloParent, Path::SoloChild}) {
+        SCOPED_TRACE(static_cast<int>(path));
+        const bool mute = path == Path::MutedParent;
+        const bool below = path == Path::SoloChild;
+        auto config = MakeNullConfig(2, kBlockFrames, 48000);
+        config.maxBuses = mute ? 3 : 4;
+        config.topologyPlanPoolCapacity = 4;
+        EngineSession session(config);
+        ASSERT_EQ(VN_OK, session.InitResult());
+        auto& engine = *session.Engine();
+        const auto a = harkentest::ObjectId(10);
+        const auto survivor = harkentest::ObjectId(11);
+        const auto other = harkentest::ObjectId(12);
+        const auto next = harkentest::ObjectId(20);
+        std::array rows{Bus(a, VN_BUS_MASTER), Bus(survivor, a), Bus(other, VN_BUS_MASTER)};
+        if (below) {
+            rows[0].parentId = survivor;
+            rows[1].parentId = VN_BUS_MASTER;
+        }
+        const auto count = mute ? 2u : 3u;
+        auto original = Topology(0, 1, rows.data(), count);
+        ASSERT_EQ(VN_OK, Vn_ApplyBusTopology(&original));
+        Pump(&engine);
+        ASSERT_EQ(VN_OK, Vn_Update());
+        const auto old = engine.buses.FindRef(a);
+        const auto kept = engine.buses.FindRef(survivor);
+        ASSERT_TRUE(old.Valid());
+        ASSERT_TRUE(kept.Valid());
+        const auto samples = harkentest::MakeDC(kBlockFrames, 0.25f);
+        const auto pcm = harkentest::MonoDesc(samples, 48000);
+        const auto id = harkentest::ObjectId(101);
+        ASSERT_EQ(VN_OK, Vn_RegisterPCM(id, &pcm));
+        auto play = harkentest::MakePlayDesc(id);
+        play.busId = survivor;
+        play.loopCount = 0;
+        VnVoiceHandle voice = 0;
+        ASSERT_EQ(VN_OK, harkentest::PlayRaw(&play, &voice));
+        if (mute) {
+            ASSERT_EQ(VN_OK, Vn_SetBusMute(a, 1, 0));
+        } else {
+            ASSERT_EQ(VN_OK, Vn_SetBusSolo(a, 1, 0));
+            ASSERT_EQ(VN_OK, Vn_SetBusSolo(other, 1, 0));
+        }
+        auto checkBlock = [&](float expected) {
+            Capture capture;
+            PumpAndCapture(&engine, 1, capture);
+            ASSERT_EQ(kBlockFrames, capture.left.size());
+            ASSERT_EQ(kBlockFrames, capture.right.size());
+            EXPECT_NEAR(expected, capture.left.back(), 1e-6f);
+            EXPECT_NEAR(expected, capture.right.back(), 1e-6f);
+            ASSERT_EQ(VN_OK, Vn_Update());
+        };
+        checkBlock(mute ? 0.f : .25f);
+        rows[0].busId = next;
+        if (!below) rows[1].parentId = next;
+        auto replace = Topology(1, 2, rows.data(), count);
+        if (!mute) {
+            const harken::VariableSliceRef owner{37u, 4u};
+            constexpr auto volume = harken::kBusTargetBusVolume;
+            ASSERT_TRUE(engine.busTargets.TryClaim(kept.index, volume, owner,
+                engine.busTargets.TargetRevision(kept.index, volume)));
+            const auto head = engine.commands.PublishedHead();
+            const auto plans = engine.topologyPlanCount;
+            ASSERT_EQ(VN_BACKPRESSURE, Vn_ApplyBusTopology(&replace));
+            EXPECT_EQ(head, engine.commands.PublishedHead());
+            EXPECT_EQ(plans, engine.topologyPlanCount);
+            EXPECT_EQ(1u, engine.acceptedBusTopologyRevision);
+            EXPECT_EQ(old, engine.buses.FindRef(a));
+            EXPECT_EQ(below ? 0u : old.index, engine.buses.ParentOf(kept.index));
+            EXPECT_EQ(below ? kept.index : 0u, engine.buses.ParentOf(old.index));
+            EXPECT_EQ(2u, engine.busSoloActiveCount);
+            EXPECT_TRUE(engine.busTargets.ForeignClaim(kept.index, volume));
+            engine.busTargets.ReleaseClaim(kept.index, volume, owner);
+            checkBlock(.25f);
+        }
+        ASSERT_EQ(VN_OK, Vn_ApplyBusTopology(&replace));
+        const auto current = engine.buses.FindRef(next);
+        ASSERT_EQ(old.index, current.index);
+        EXPECT_NE(old.generation, current.generation);
+        EXPECT_EQ(kept, engine.buses.FindRef(survivor));
+        EXPECT_EQ(0u, engine.busMuted[current.index]);
+        EXPECT_EQ(0u, engine.busSoloed[current.index]);
+        EXPECT_EQ(mute ? 0u : 1u, engine.busSoloActiveCount);
+        ASSERT_EQ(VN_OK, Vn_SetBusMute(next, 0, 0));
+        checkBlock(mute ? .25f : 0.f);
+        if (!mute) {
+            ASSERT_EQ(VN_OK, Vn_SetBusSolo(other, 0, 0));
+            checkBlock(.25f);
+        }
+    }
+}
+
 TEST(BusTopologySnapshot, FullCapacityReplacementReusesGenerationalSlots) {
     VnConfig config = MakeNullConfig(2, kBlockFrames);
     config.maxBuses = 3;
@@ -255,10 +349,10 @@ TEST(BusTopologySnapshot, PureRemovalWaitsForAudioAcknowledgementBeforeSlotReuse
     const auto revision = engine->acceptedBusTopologyRevision;
     EXPECT_FALSE(engine->buses.AliveAt(index));
     EXPECT_EQ(revision, engine->buses.RetirementRevisionAt(index));
-    ASSERT_NE(nullptr, engine->BusRetirement(index));
-    EXPECT_EQ(generation, engine->BusRetirement(index)->generation);
-    EXPECT_EQ(kOwner, engine->BusRetirement(index)->ownerId);
-    EXPECT_EQ(kOwner, engine->busTopologyOwnerIds[index]);
+    ASSERT_NE(nullptr, engine->busControl.Retiring(index));
+    EXPECT_EQ(generation, engine->busControl.Retiring(index)->bus.generation);
+    EXPECT_EQ(kOwner, engine->busControl.Retiring(index)->ownerId);
+    EXPECT_EQ(kOwner, engine->busControl.OwnerIds()[index]);
     ASSERT_EQ(VN_OK, Vn_CreateBus(harkentest::ObjectId(30), VN_BUS_MASTER));
     EXPECT_NE(index, engine->buses.FindIndex(harkentest::ObjectId(30)));
     ASSERT_EQ(VN_OK, Vn_Update());
@@ -267,11 +361,106 @@ TEST(BusTopologySnapshot, PureRemovalWaitsForAudioAcknowledgementBeforeSlotReuse
     Pump(engine);
     ASSERT_EQ(VN_OK, Vn_Update());
     EXPECT_EQ(0u, engine->buses.RetirementRevisionAt(index));
-    EXPECT_EQ(nullptr, engine->BusRetirement(index));
-    EXPECT_EQ(0u, engine->busTopologyOwnerIds[index]);
+    EXPECT_EQ(nullptr, engine->busControl.Retiring(index));
+    EXPECT_EQ(0u, engine->busControl.OwnerIds()[index]);
     ASSERT_EQ(VN_OK, Vn_CreateBus(harkentest::ObjectId(20), VN_BUS_MASTER));
     EXPECT_EQ(index, engine->buses.FindIndex(harkentest::ObjectId(20)));
     EXPECT_GT(engine->buses.GenerationAt(index), generation);
+}
+
+TEST(BusTopologySnapshot, RetirementRefusalPreservesClaimsAndRetryRejectsStalePublication) {
+    EngineSession session(MakeNullConfig(2, kBlockFrames));
+    ASSERT_EQ(VN_OK, session.InitResult());
+    auto& engine = *session.Engine();
+    std::array buses{Bus(harkentest::ObjectId(10), VN_BUS_MASTER)};
+    auto install = Topology(0, 1, buses.data(), buses.size());
+    ASSERT_EQ(VN_OK, Vn_ApplyBusTopology(&install));
+    Pump(&engine);
+    ASSERT_EQ(VN_OK, Vn_Update());
+    const auto ref = engine.buses.FindRef(buses[0].busId);
+    ASSERT_TRUE(ref.Valid());
+    const auto& owners = engine.busControl.Owners();
+    const auto it = std::find_if(owners.begin(), owners.end(),
+        [](const auto& row) { return row.live && row.ownerId == kOwner; });
+    ASSERT_NE(it, owners.end());
+    const auto slot = static_cast<std::uint32_t>(it - owners.begin());
+    const auto owner = *it;
+    const auto holder = engine.busControl.Holders()[slot];
+    const auto plans = engine.topologyPlans.InUse();
+    const auto head = engine.commands.PublishedHead();
+    const auto revision = engine.acceptedBusTopologyRevision;
+    auto remove = Topology(1, 2, nullptr, 0);
+    harken::detail::ArmLogicAllocFaultForTests(1, harken::detail::LogicAllocSite::BusOwnerStorage);
+    const auto result = Vn_ApplyBusTopology(&remove);
+    harken::detail::DisarmLogicAllocFaultForTests();
+    ASSERT_EQ(VN_OUT_OF_MEMORY, result);
+    EXPECT_EQ(plans, engine.topologyPlans.InUse());
+    EXPECT_EQ(head, engine.commands.PublishedHead());
+    EXPECT_EQ(revision, engine.acceptedBusTopologyRevision);
+    EXPECT_TRUE(engine.busControl.MatchesOwner(slot, owner, holder));
+    EXPECT_EQ(kOwner, engine.busControl.OwnerIds()[ref.index]);
+    EXPECT_TRUE(engine.buses.LogicRefMatches(ref));
+    EXPECT_EQ(nullptr, engine.busControl.Retiring(ref.index));
+    ASSERT_EQ(VN_OK, Vn_ApplyBusTopology(&remove));
+    EXPECT_FALSE(engine.busControl.PublishOwner(slot, owner, holder, owner, holder));
+    EXPECT_EQ(2u, engine.busControl.Owners()[slot].currentRevision);
+}
+
+TEST(BusTopologySnapshot, LateRemovalCannotClearRecreatedBusOrRewindAcknowledgement) {
+    auto config = MakeNullConfig(2, kBlockFrames);
+    config.maxBuses = 2;
+    EngineSession session(config);
+    ASSERT_EQ(VN_OK, session.InitResult());
+    auto& engine = *session.Engine();
+    const auto id = harkentest::ObjectId(10);
+    ASSERT_EQ(VN_OK, Vn_CreateBus(id, VN_BUS_MASTER));
+    Pump(&engine);
+    ASSERT_EQ(VN_OK, Vn_Update());
+    const auto old = engine.buses.FindRef(id);
+    ASSERT_EQ(VN_OK, Vn_DestroyBus(id));
+    const auto removal = engine.acceptedBusTopologyRevision;
+    ASSERT_EQ(removal, engine.buses.RetirementRevisionAt(old.index));
+    EXPECT_FALSE(engine.busControl.ResetSlot(old.index, old.generation, old.generation + 1));
+    Pump(&engine);
+    ASSERT_EQ(VN_OK, Vn_Update());
+    ASSERT_EQ(0u, engine.buses.RetirementRevisionAt(old.index));
+
+    ASSERT_EQ(VN_OK, Vn_CreateBus(id, VN_BUS_MASTER));
+    const auto current = engine.buses.FindRef(id);
+    ASSERT_EQ(old.index, current.index);
+    ASSERT_NE(old.generation, current.generation);
+    VnGainDesc gain{};
+    gain.structSize = sizeof(gain);
+    gain.gainDb = -6.0f;
+    ASSERT_EQ(VN_OK, Vn_SetBusEffect(id, 0, VN_EFFECT_GAIN, reinterpret_cast<const VnEffectDesc*>(&gain)));
+    ASSERT_EQ(VN_OK, Vn_SetBusEffectBypass(id, 0, 1));
+    Pump(&engine);
+    ASSERT_EQ(VN_OK, Vn_Update());
+    const auto acknowledged = engine.buses.InstalledGraphRevision();
+    ASSERT_GT(acknowledged, removal);
+    const auto effect = engine.BusEffectRefs(current.index)[0];
+    ASSERT_EQ(VN_EFFECT_GAIN, effect.type);
+    ASSERT_TRUE(engine.BusEffectBypass(current.index, 0));
+
+    // Replay the previous generation's completion after the same index and ID are live again.
+    engine.buses.AcknowledgeInstalledGraphRevision(removal);
+    EXPECT_EQ(acknowledged, engine.buses.InstalledGraphRevision());
+    EXPECT_FALSE(engine.buses.ReleaseRetiredSlot(old, removal));
+    harken::ClearRetiredBusPropertiesV1(engine, old);
+    engine.busControl.Assign(old, 77, 0);
+    engine.busControl.PublishEffect(old, 0, {}, {});
+    engine.busControl.SetBypass(old, 0, false);
+    EXPECT_FALSE(engine.busControl.ResetSlot(current.index, current.generation, 0));
+    EXPECT_FALSE(engine.busControl.ResetSlot(old.index, old.generation, current.generation + 1));
+    EXPECT_FALSE(engine.busControl.ResetSlot(current.index, current.generation, current.generation));
+    EXPECT_EQ(0u, engine.busControl.OwnerIds()[current.index]);
+    EXPECT_EQ(current, engine.buses.FindRef(id));
+    EXPECT_EQ(VN_EFFECT_GAIN, engine.busControl.Effects().Get(current.index, 0).type);
+    const auto live = engine.BusEffectRefs(current.index)[0];
+    EXPECT_EQ(effect.type, live.type);
+    EXPECT_EQ(effect.generation, live.generation);
+    EXPECT_EQ(effect.poolIndex, live.poolIndex);
+    EXPECT_TRUE(engine.BusEffectBypass(current.index, 0));
 }
 
 TEST(BusTopologySnapshot, RetirementCensusFixtureRequiresExactPendingReferenceToDrain) {

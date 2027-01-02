@@ -2,6 +2,7 @@
 #include "harken/render/BusTree.h"
 #include "harken/render/BusActivityPlan.h"
 #include "harken/render/BuiltinEffects.h"
+#include "harken/render/PreviewEffectTargets.h"
 #include "MonitorSeam.h"
 #include <algorithm>
 #include <limits>
@@ -92,41 +93,18 @@ VnResult BusTree::PreparePreviewEffectChain(BusSlotRef host, std::uint64_t owner
             (static_cast<std::uint64_t>(m_sampleRate) * 5u + 999u) / 1000u));
         for (std::uint32_t i = 0; i < m_fxSlots; ++i) {
             const auto& target = targets[i];
-            const bool same = current[i].type == target.effectType &&
-                (target.effectType == kEffectTypeNone ||
-                 m_effectBank.ObjectIdentity(current[i]).effectId == target.effectId);
-            if (!same) update.changedMask |= 1u << i;
+            const auto result = PreparePreviewLimiterTarget(m_effectBank, update, i, m_sampleRate, projectId);
+            if (result != VN_OK) {
+                CancelPreviewEffectChain(out);
+                return result;
+            }
             if (!accepted || state->accepted[i].bypass != target.bypass)
                 update.bypassMask |= 1u << i;
-            if (target.effectType == kEffectTypeNone) {
-                update.targetRefs[i] = {};
-                continue;
-            }
-            if (target.effectType != VN_EFFECT_LIMITER ||
-                !PrepareLimiterParam(kLimiterParamCeilingDb, target.ceilingDb, m_sampleRate,
-                    &update.preparedParams[i][0]) ||
-                !PrepareLimiterParam(kLimiterParamReleaseMs, target.releaseMs, m_sampleRate,
-                    &update.preparedParams[i][1])) {
-                CancelPreviewEffectChain(out);
-                return VN_INVALID_ARG;
-            }
+            if (target.effectType == kEffectTypeNone) continue;
             if (!accepted || state->accepted[i].ceilingDb != target.ceilingDb)
                 update.parameterMask[i] |= 1;
             if (!accepted || state->accepted[i].releaseMs != target.releaseMs)
                 update.parameterMask[i] |= 2;
-            if (same) continue;
-            const auto ref = m_effectBank.Acquire(VN_EFFECT_LIMITER, {target.effectId, projectId});
-            if (ref.type == kEffectTypeNone) {
-                CancelPreviewEffectChain(out);
-                return VN_NO_EFFECT;
-            }
-            update.targetRefs[i] = ref;
-            update.ownedTargets |= 1u << i;
-            auto* dsp = m_effectBank.LiveStateFor(ref);
-            auto effect = BuildEffect(ref.type, dsp);
-            effect.reset(dsp);
-            LimiterApplyPreparedParam(dsp, kLimiterParamCeilingDb, update.preparedParams[i][0]);
-            LimiterApplyPreparedParam(dsp, kLimiterParamReleaseMs, update.preparedParams[i][1]);
         }
         if (update.changedMask != 0) {
             const auto samples = static_cast<std::size_t>(m_mixChannels) * m_blockFrames;
@@ -177,10 +155,7 @@ void BusTree::CancelPreviewEffectChain(PreparedBusEffectChain& prepared) noexcep
         auto& state = *prepared.state;
         if (state.phase.load(std::memory_order_acquire) == Phase::Preparing &&
             state.update->host == prepared.host.Packed()) {
-            auto& update = *state.update;
-            for (std::uint32_t i = 0; i < m_fxSlots; ++i)
-                if ((update.ownedTargets & (1u << i)) != 0) m_effectBank.Recycle(update.targetRefs[i]);
-            update.ownedTargets = 0;
+            CancelUnpublishedPreviewTargets(m_effectBank, *state.update);
             state.update.reset();
             state.phase.store(Phase::Free, std::memory_order_release);
         }

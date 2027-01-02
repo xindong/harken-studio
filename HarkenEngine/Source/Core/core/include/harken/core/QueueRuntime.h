@@ -24,6 +24,7 @@
 #include <memory>
 #include <span>
 #include <utility>
+#include <vector>
 
 namespace harken {
 class OriginalImmediateLaneConditionalProjection;
@@ -1211,6 +1212,11 @@ public:
         DecisionToken decision, const QueuePageConditionalReceiver& receiver,
         std::uint16_t slices, std::uint64_t completedAudioSequence, bool localOnly = false,
         const OriginalConditionalReplacementBatch* batch = nullptr) const noexcept;
+    QueueResetStatusV1 ReserveReplacementConditional(PreparedQueueConditionalReplacementV1* prepared,
+        const OriginalLifetimePin& parent, OriginalConditionalFutureReservation* original) noexcept;
+    bool RollbackPrivateInitialConditional(const OriginalConditionalFutureReservation& original,
+        const DecisionTable& decisions, QueueInstanceToken queue, ConditionalQueueVersionToken version,
+        DecisionToken decision) noexcept;
     QueueResetStatusV1 PreparePageConditionalReplacement(
         QueueInstanceToken token, ConditionalQueueVersionToken expectedVersion,
         DecisionToken expectedDecision, const ConditionalQueuePrepareRequest& replacement,
@@ -1246,6 +1252,10 @@ public:
         QueueInstanceToken token, const EffectiveQueueState& current,
         const EffectiveQueueState& next, QueueExecutionOrderV1 order,
         std::uint64_t resetIntent, PreparedQueueSignalAdvanceV1* out) noexcept;
+    QueueSignalStatusV1 PrepareFollowingSignalAdvance(
+        const AcceptedQueueSignalAdvanceV1& predecessor, const EffectiveQueueState& current,
+        const EffectiveQueueState& next, QueueExecutionOrderV1 order,
+        PreparedQueueSignalAdvanceV1* out) noexcept;
     bool ValidatePreparedSignalAdvance(const PreparedQueueSignalAdvanceV1& prepared) const noexcept;
     bool CommitPreparedSignalAdvance(PreparedQueueSignalAdvanceV1* prepared) noexcept;
     bool CancelPreparedSignalAdvance(PreparedQueueSignalAdvanceV1* prepared) noexcept;
@@ -1406,6 +1416,22 @@ private:
         std::atomic<std::uint64_t> pendingVersion{0};
     };
 
+    // Slot addresses and the storage links stay fixed for the queue lifetime.
+    // Only logic traverses the accepted FIFO. Audio matches the exact published attempt.
+    struct SignalState {
+        std::atomic<SignalState*> nextSlot{nullptr};
+        std::atomic<std::uint64_t> publishedAttempt{0};
+        std::atomic<std::uint64_t> activationSequence{0};
+        Row* owner = nullptr;
+        std::uint64_t predecessorAttempt = 0;
+        AcceptedQueueSignalAdvanceV1 identity{};
+        EffectiveQueueState next{};
+        ScheduledTransactionPool* pool = nullptr;
+        const FrontierGroupBinding* binding = nullptr;
+        SignalState* following = nullptr;
+        bool accepted = false;
+    };
+
     struct Row {
         ConditionalState initialConditional{};
         std::atomic<ConditionalState*> conditionalHead{&initialConditional};
@@ -1453,11 +1479,13 @@ private:
         SignalReservation signalReservation = SignalReservation::None;
         NextStateOwner nextStateOwner = NextStateOwner::None;
         std::uint64_t signalAttemptCounter = 0;
-        AcceptedQueueSignalAdvanceV1 signalIdentity{};
-        ScheduledTransactionPool* signalFrontierPool = nullptr;
-        const FrontierGroupBinding* signalFrontier = nullptr;
-        std::atomic<std::uint64_t> signalPublishedAttempt{0};
-        std::atomic<std::uint64_t> signalActivationSequence{0};
+        SignalState initialSignal{};
+        std::vector<std::unique_ptr<SignalState>> extraSignals;
+        SignalState* signalHead = nullptr;
+        SignalState* signalTail = nullptr;
+        SignalState* reservedSignal = nullptr;
+        std::atomic<std::uint64_t> appliedSignalAttempt{0};
+        bool discardingSignals = false;
         std::atomic<bool> conditionalReserved{false};
         std::atomic<bool> conditionalReplacementReserved{false};
         const QueueContinuationLane* stagedReplacementOwner = nullptr;
@@ -1619,7 +1647,13 @@ private:
     static bool LoadMirror(const Row& row,
                            EffectiveQueueState* out) noexcept;
     static bool StoreMirror(Row& row,
-                            const EffectiveQueueState& state, DecisionToken settled = {}) noexcept;
+                            const EffectiveQueueState& state, DecisionToken settled = {},
+                            const SignalState* settledSignal = nullptr) noexcept;
+    static bool HasSignalBindings(const Row& row) noexcept;
+    static SignalState* FindSignal(Row& row, std::uint64_t attempt) noexcept;
+    QueueSignalStatusV1 ReserveSignal(Row& row, QueueInstanceToken token,
+        const EffectiveQueueState& current, const EffectiveQueueState& next, QueueExecutionOrderV1 order,
+        std::uint64_t resetIntent, PreparedQueueSignalAdvanceV1* out) noexcept;
     static bool MayMutateFrontier(const Row& row) noexcept;
     static bool HasFrontierReaders(const Row& row) noexcept;
     static bool SameResetTarget(const Row& row,

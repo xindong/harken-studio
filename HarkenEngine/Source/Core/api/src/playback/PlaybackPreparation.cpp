@@ -86,12 +86,14 @@ void PublishPlayableServiceOwnership(harken::Engine& engine,
         if (&child == row || !child.actionPrepared || !child.parentService.Valid() || !child.InvocationValid() ||
             child.invocation != row->invocation || child.invocationGeneration != row->invocationGeneration)
             continue;
+#if defined(HARKEN_TEST_CORE_INJECTION)
         if (engine.forceDeferredFrontierChildPublishFailureForTest) {
             engine.forceDeferredFrontierChildPublishFailureForTest = false;
             engine.deferredFrontierRejectedChildForTest = child.identity;
             engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
             continue;
         }
+#endif
         if (!engine.playablePartitions.Publish(child.partition, child.identity)) {
 engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
             continue;
@@ -146,9 +148,11 @@ bool CancelPreparedQueueInstanceOwner(void* opaque) noexcept {
         (!CancelPreparedActionResourceOwner(context->resources) ||
          !CancelPreparedQueueCompletionBindings(*context->engine, *context->resources->scratch))) return false;
     if (context->committed) {
+#if defined(HARKEN_TEST_CORE_INJECTION)
         if (context->cancelAttemptsForTest != nullptr) {
             ++*context->cancelAttemptsForTest;
         }
+#endif
         const bool released = context->output != nullptr &&
                               context->output->Valid() &&
                               (context->engine != nullptr
@@ -454,12 +458,14 @@ bool CommitPreparedTimelineVoiceOwner(void* opaque,
         context->ReleaseCommitProofs();
         return false;
     }
+#if defined(HARKEN_TEST_CORE_INJECTION)
     if (context->engine->forceActionTimelineVoiceOwnerCommitFailureForTest) {
         context->engine->forceActionTimelineVoiceOwnerCommitFailureForTest =
             false;
         context->ReleaseCommitProofs();
         return false;
     }
+#endif
 #if defined(HARKEN_TEST_TIMELINE_CAPACITY_OVERRIDE)
     if (harken::detail::RefuseTimelineVoiceOwnerCommitForTest(*context->engine, *context->token)) {
         context->ReleaseCommitProofs();
@@ -487,6 +493,7 @@ bool CancelPreparedTimelineVoiceOwnerImpl(void* opaque,
     }
     if (!context->engine->CanCancelPendingVariableReplacementVoiceOwner(*context)) return false;
     if (context->committed) {
+#if defined(HARKEN_TEST_CORE_INJECTION)
         ++context->engine->actionTimelineVoiceOwnerRollbackAttemptsForTest;
         if (context->engine->
                 forceActionTimelineVoiceOwnerRollbackFailureForTest) {
@@ -497,6 +504,7 @@ bool CancelPreparedTimelineVoiceOwnerImpl(void* opaque,
 #endif
             return false;
         }
+#endif
         const bool rolledBack = RollbackCommittedTimelineVoiceStart(
             *context->engine, context->token, jointCancellation);
         if (rolledBack && jointCancellation == nullptr) context->committed = false;
@@ -765,7 +773,7 @@ bool CancelPreparedQueueCompletionBindings(harken::Engine& engine,
                                harken::OccurrenceToken occurrence,
                                harken::CompletionOwnerRef owner, bool& pinned,
                                harken::CompositeCompletionOwnerToken composite,
-                               bool compositePrepared) noexcept {
+                               bool compositePrepared, bool successor) noexcept {
         if (compositePrepared && !engine.ReleaseOriginalCompositeLeafPreparationProofs(composite)) return false;
         for (std::uint32_t i = 0; i < mutationCount; ++i)
             if (i >= voices.size() || !engine.ReleaseOriginalQueuePreparationProofs(voices[i])) return false;
@@ -787,17 +795,26 @@ bool CancelPreparedQueueCompletionBindings(harken::Engine& engine,
         if (pinned) {
             if (!engine.timelineOccurrences.RollbackCompletionOwnerPinExact(occurrence, owner)) return false;
             pinned = false;
+            // A privately committed queue mirrors the binding in its service.
+            // Forget only the withdrawn generation before the occurrence is returned.
+            auto* row = scratch.row;
+            if (row != nullptr && row->queueMode && row->HasFeatureArrays()) {
+                auto& completion = successor ? row->QueueFiling().queueSuccessorCompletion
+                                             : row->QueuePayload().queueCurrentCompletion;
+                if (harken::SameCompletionMutationBinding(
+                        {completion.occurrence, completion.owner}, {occurrence, owner})) completion = {};
+            }
         }
         return true;
     };
     const bool successor = clearSide(scratch.queueSuccessorVoiceStarts,
         scratch.queueSuccessorCompletionMutationCount, scratch.queueSuccessorOccurrence,
         scratch.queueSuccessorOwner, scratch.queueSuccessorCompletionOwnerPinned,
-        scratch.queueSuccessorCompositeOwner, scratch.queueSuccessorCompositeOwnerPrepared);
+        scratch.queueSuccessorCompositeOwner, scratch.queueSuccessorCompositeOwnerPrepared, true);
     if (scratch.queueFutureExecution) return successor;
     return clearSide(scratch.voiceStarts, scratch.queueCompletionMutationCount,
         scratch.queueCurrentOccurrence, scratch.queueCurrentOwner, scratch.queueCompletionOwnerPinned,
-        scratch.queueCurrentCompositeOwner, scratch.queueCurrentCompositeOwnerPrepared) && successor;
+        scratch.queueCurrentCompositeOwner, scratch.queueCurrentCompositeOwnerPrepared, false) && successor;
 }
 
 bool ValidatePreparedActionResourceOwner(void* opaque) noexcept {
@@ -1695,10 +1712,18 @@ bool CancelPreparedActionResourceOwnerImpl(void* opaque, bool preserveCanonicalR
                preparedSlicesResolved && resolved;
     if (context->conditionalCommitted) {
         const bool initializing = context->preparedQueue != nullptr && context->preparedQueue->Valid();
+        auto* bank = row.QueueFiling().queueSuccessorProgramBank;
+        const bool withdrawn = !initializing && resolved &&
+            joint == harken::UnpublishedGroupArmCancellationStatus::Consumed &&
+            context->preparedQueue != nullptr && (scratch.queueFutureExecution ||
+                (context->preparedQueue == &scratch.queueInstance && scratch.queueInstanceOwnerContext.committed)) &&
+            bank && bank->chain.original.Valid() && engine.queueInstances.RollbackPrivateInitialConditional(
+                bank->chain.original, engine.decisions, context->conditionalQueue, context->conditionalVersion,
+                context->conditionalDecision);
         const bool retired = initializing
             ? engine.queueInstances.RollbackInitializingConditional(*context->preparedQueue,
                 context->conditionalQueue, context->conditionalVersion, context->conditionalDecision)
-            : engine.queueInstances.RetireConditionalForAbort(context->conditionalQueue,
+            : withdrawn || engine.queueInstances.RetireConditionalForAbort(context->conditionalQueue,
                 context->conditionalVersion, context->conditionalDecision);
         if (retired) {
             row.QueueFiling().queueConditional = {};
@@ -1709,6 +1734,12 @@ bool CancelPreparedActionResourceOwnerImpl(void* opaque, bool preserveCanonicalR
         resolved = engine.queueInstances.CancelPreparedConditional(
                        &scratch.queueConditional) &&
                    resolved;
+    }
+    // A private child rolls back its queue instance in this same ledger pass.
+    // Return the detached bank's own loan before the instance is released.
+    if (auto* bank = row.HasFeatureArrays() ? row.QueueFiling().queueSuccessorProgramBank : nullptr;
+        bank && bank->chain.original.Valid() && engine.QueueConditionalEnded(bank->chain.original)) {
+        bank->chain.original.Release();
     }
     if (preserveCanonicalResources) {
         // Actual committed group ownership is retained by the parent.
@@ -1805,6 +1836,7 @@ bool CancelPreparedActionResourceOwner(void* opaque) noexcept {
     return CancelPreparedActionResourceOwnerImpl(opaque, false);
 }
 
+#if defined(HARKEN_TEST_CORE_INJECTION)
 bool ValidatePreparedActionFinalOwnerFault(void* opaque) noexcept {
     return opaque != nullptr;
 }
@@ -1825,6 +1857,7 @@ bool CommitPreparedActionFinalOwnerFault(void* opaque,
 }
 
 bool CancelPreparedActionFinalOwnerFault(void*) noexcept { return true; }
+#endif
 
 bool ValidatePreparedDirectSelectionOwner(void* opaque) noexcept {
     const auto* context = static_cast<harken::EngineActionPlayScratch::

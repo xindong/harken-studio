@@ -31,6 +31,7 @@
 #include "harken/media/PackFormat.h" // Fnv1a64 for the render capture hash
 #include <harken/HarkenDevelopment.h>
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
@@ -38,6 +39,8 @@
 #include <deque>
 #include <filesystem>
 #include <fstream>
+#include <map>
+#include <set>
 #include <string>
 #include <type_traits>
 #include <utility>
@@ -420,23 +423,32 @@ struct BlobStore {
 
 using VoiceHandleMap =
     std::vector<std::pair<VnVoiceHandle, VnVoiceHandle>>;
-using PackHandleMap =
-    std::vector<std::pair<VnPackHandle, VnPackHandle>>;
+// Pack handles include the generation. Keep explicit bindings for the whole
+// replay. After unload the original runtime handle is stale, even if the slot
+// is reused. KEEP can repeat a binding but a new load cannot reassign it.
+struct PackHandleMap {
+    std::map<VnPackHandle, VnPackHandle> bindings;
+    std::set<VnPackHandle> legacyLoads;
+};
 
 VnPackHandle RemapPackHandle(const PackHandleMap& handles, VnPackHandle recorded) {
     if (recorded == 0) return 0;
-    for (const auto& entry : handles)
-        if (entry.first == recorded) return entry.second;
-    // An unknown recorded handle is stale, never an accidentally live slot.
-    return UINT64_MAX;
+    const auto it = handles.bindings.find(recorded);
+    return it == handles.bindings.end() ? UINT64_MAX : it->second;
+}
+
+VnPackHandle RemapCompactPackHandle(const PackHandleMap& handles, VnPackHandle recorded) {
+    const auto mapped = RemapPackHandle(handles, recorded);
+    // Legacy compact loads have no recorded result. Require exact equality
+    // with a live legacy handle and never override an explicit binding.
+    if (mapped == UINT64_MAX && handles.legacyLoads.contains(recorded)) return recorded;
+    return mapped;
 }
 
 bool RememberPackHandle(PackHandleMap& handles, VnPackHandle recorded, VnPackHandle live) {
     if (recorded == 0 || live == 0) return recorded == live;
-    for (const auto& entry : handles)
-        if (entry.first == recorded) return entry.second == live;
-    handles.emplace_back(recorded, live);
-    return true;
+    const auto [it, inserted] = handles.bindings.try_emplace(recorded, live);
+    return inserted || it->second == live;
 }
 
 std::uint64_t PackSetRevision(const harken::Engine& engine) {
@@ -698,6 +710,7 @@ private:
 };
 
 struct ReplayStats {
+    bool reportPackResults = false;
     std::uint64_t calls = 0;
     std::uint64_t callsNotOk = 0;
     std::uint64_t musicCommands = 0;
@@ -1806,7 +1819,9 @@ int ExecuteCall(std::uint16_t callId, ByteReader& r, BlobStore& blobs,
         if (!ReadFileRef(r, &ref) || !descOk) {
             return 1;
         }
-        const bool vintage2 = r.Remaining() != 0;
+        const bool compactTail = callId == harken::kTraceCallLoadPack &&
+            r.Remaining() == harken::kTraceCompactPackLoadTailBytes;
+        const bool vintage2 = !compactTail && r.Remaining() != 0;
         std::uint32_t vintage = 1;
         std::uint64_t packStableId = 0;
         std::uint64_t contentRevision = 0;
@@ -1816,7 +1831,15 @@ int ExecuteCall(std::uint16_t callId, ByteReader& r, BlobStore& blobs,
         std::uint32_t closureCount = 0;
         std::vector<std::pair<std::uint64_t, std::uint64_t>> closures;
         VnPackHandle recordedReturnedHandle = 0;
-        if (vintage2) {
+        VnResult recordedLoadResult = VN_OK;
+        if (compactTail) {
+            if (r.U32() != harken::kTraceCompactPackLoadFeature ||
+                r.U32() != harken::kTraceCompactPackLoadVintage) return 1;
+            recordedLoadResult = static_cast<VnResult>(static_cast<std::int32_t>(r.U32()));
+            recordedReturnedHandle = r.U64();
+            if (recordedReturnedHandle == UINT64_MAX ||
+                (recordedLoadResult == VN_OK) != (recordedReturnedHandle != 0)) return 1;
+        } else if (vintage2) {
             vintage = r.U32();
             packStableId = r.U64();
             contentRevision = r.U64();
@@ -1824,9 +1847,7 @@ int ExecuteCall(std::uint16_t callId, ByteReader& r, BlobStore& blobs,
             providerTag = r.U32();
             reserved0 = r.U32();
             closureCount = r.U32();
-            if (vintage != 2 || reserved0 != 0) {
-                return 1;
-            }
+            if (vintage != 2 || reserved0 != 0 || closureCount > r.Remaining() / 16) return 1;
             closures.reserve(closureCount);
             for (std::uint32_t i = 0; i < closureCount; ++i) {
                 const std::uint64_t prerequisite = r.U64();
@@ -1850,9 +1871,19 @@ int ExecuteCall(std::uint16_t callId, ByteReader& r, BlobStore& blobs,
             desc.utf8Path = ref.path.c_str();
             if (callId == harken::kTraceCallLoadPack) {
                 VnPackHandle handle = 0;
-                result = Vn_LoadPack(&desc, &handle);
+                if (compactTail && recordedLoadResult == VN_OK &&
+                    packHandles.bindings.contains(recordedReturnedHandle)) return 1;
+                result = compactTail && harken::IsTransientPackTraceRefusal(recordedLoadResult)
+                    ? recordedLoadResult : Vn_LoadPack(&desc, &handle);
+                if (compactTail) {
+                    if (result != recordedLoadResult ||
+                        (result == VN_OK && !RememberPackHandle(packHandles, recordedReturnedHandle, handle)))
+                        return 1;
+                } else if (result == VN_OK) {
+                    packHandles.legacyLoads.insert(handle);
+                }
             } else {
-                result = Vn_ReplacePack(recordedPackHandle, &desc);
+                result = Vn_ReplacePack(RemapCompactPackHandle(packHandles, recordedPackHandle), &desc);
             }
             break;
         }
@@ -1905,22 +1936,11 @@ int ExecuteCall(std::uint16_t callId, ByteReader& r, BlobStore& blobs,
             VnPackHandle liveHandle = 0;
             result = Vn_LoadPack(reinterpret_cast<const VnPackDesc*>(&load),
                                  &liveHandle);
-            if (result == VN_OK && recordedReturnedHandle != 0) {
-                packHandles.emplace_back(recordedReturnedHandle, liveHandle);
-            }
+            if (result == VN_OK && recordedReturnedHandle != 0 &&
+                !RememberPackHandle(packHandles, recordedReturnedHandle, liveHandle)) return 1;
         } else {
-            VnPackHandle liveHandle = 0;
-            bool found = false;
-            for (const auto& entry : packHandles) {
-                if (entry.first == recordedPackHandle) {
-                    liveHandle = entry.second;
-                    found = true;
-                    break;
-                }
-            }
-            if (!found) {
-                return 1;
-            }
+            const auto liveHandle = RemapPackHandle(packHandles, recordedPackHandle);
+            if (liveHandle == 0 || liveHandle == UINT64_MAX) return 1;
             result = Vn_ReplacePack(
                 liveHandle, reinterpret_cast<const VnPackDesc*>(&load));
         }
@@ -1931,50 +1951,29 @@ int ExecuteCall(std::uint16_t callId, ByteReader& r, BlobStore& blobs,
         const std::uint64_t recordedHandle = r.U64();
         const bool extendedUnload = callId == harken::kTraceCallUnloadPackEx;
         const std::uint32_t unloadFlags = extendedUnload ? r.U32() : 0;
-        if (r.Remaining() == 0) {
-            result = extendedUnload
-                         ? Vn_UnloadPackEx(recordedHandle, unloadFlags)
-                         : Vn_UnloadPack(recordedHandle);
-            break;
-        }
-        const std::uint32_t vintage = r.U32();
-        (void)r.U64();
-        (void)r.U64();
-        (void)r.U64();
-        (void)r.U32();
-        const std::uint32_t reserved0 = r.U32();
-        const std::uint32_t closureCount = r.U32();
-        if (vintage != 2 || reserved0 != 0) {
-            return 1;
-        }
-        for (std::uint32_t i = 0; i < closureCount; ++i) {
+        const bool canonical = r.Remaining() != 0;
+        if (canonical) {
+            const std::uint32_t vintage = r.U32();
             (void)r.U64();
             (void)r.U64();
-        }
-        (void)r.U64();
-        (void)r.U32();
-        if (r.failed) {
-            return 1;
-        }
-        VnPackHandle liveHandle = 0;
-        std::size_t foundIndex = packHandles.size();
-        for (std::size_t i = 0; i < packHandles.size(); ++i) {
-            if (packHandles[i].first == recordedHandle) {
-                liveHandle = packHandles[i].second;
-                foundIndex = i;
-                break;
+            (void)r.U64();
+            (void)r.U32();
+            const std::uint32_t reserved0 = r.U32();
+            const std::uint32_t closureCount = r.U32();
+            if (vintage != 2 || reserved0 != 0 || closureCount > r.Remaining() / 16) return 1;
+            for (std::uint32_t i = 0; i < closureCount; ++i) {
+                (void)r.U64();
+                (void)r.U64();
             }
+            (void)r.U64();
+            (void)r.U32();
         }
-        if (foundIndex == packHandles.size()) {
-            return 1;
-        }
-        result = extendedUnload
-                     ? Vn_UnloadPackEx(liveHandle, unloadFlags)
-                     : Vn_UnloadPack(liveHandle);
-        if (result == VN_OK) {
-            packHandles.erase(packHandles.begin() +
-                              static_cast<std::ptrdiff_t>(foundIndex));
-        }
+        if (r.failed || r.Remaining() != 0) return 1;
+        const auto liveHandle = canonical ? RemapPackHandle(packHandles, recordedHandle)
+                                          : RemapCompactPackHandle(packHandles, recordedHandle);
+        if (canonical && (liveHandle == 0 || liveHandle == UINT64_MAX)) return 1;
+        result = extendedUnload ? Vn_UnloadPackEx(liveHandle, unloadFlags) : Vn_UnloadPack(liveHandle);
+        if (result == VN_OK) packHandles.legacyLoads.erase(liveHandle);
         break;
     }
     case harken::kTraceCallActivateCanonicalPackSetV2: {
@@ -2299,35 +2298,11 @@ int ExecuteCall(std::uint16_t callId, ByteReader& r, BlobStore& blobs,
         (void)busContentGeneration;
         (void)publishedBusFingerprint;
         (void)compileTargetProfileFingerprint;
-        VnPackHandle liveExpectedInit = expectedCurrentInitHandle;
-        if (expectedCurrentInitHandle != 0) {
-            bool foundExpected = false;
-            for (const auto& entry : packHandles) {
-                if (entry.first == expectedCurrentInitHandle) {
-                    liveExpectedInit = entry.second;
-                    foundExpected = true;
-                    break;
-                }
-            }
-            if (!foundExpected) {
-                return 1;
-            }
-        }
+        const auto liveExpectedInit = RemapPackHandle(packHandles, expectedCurrentInitHandle);
+        if (liveExpectedInit == UINT64_MAX) return 1;
         for (auto& member : members) {
-            if (member.expectedHandle == 0) {
-                continue;
-            }
-            bool foundMemberExpected = false;
-            for (const auto& entry : packHandles) {
-                if (entry.first == member.expectedHandle) {
-                    member.expectedHandle = entry.second;
-                    foundMemberExpected = true;
-                    break;
-                }
-            }
-            if (!foundMemberExpected) {
-                return 1;
-            }
+            member.expectedHandle = RemapPackHandle(packHandles, member.expectedHandle);
+            if (member.expectedHandle == UINT64_MAX) return 1;
         }
         std::vector<VnCanonicalPackSetMemberResultV1> outputs(memberCount);
         for (auto& row : outputs) {
@@ -2350,19 +2325,7 @@ int ExecuteCall(std::uint16_t callId, ByteReader& r, BlobStore& blobs,
         if (result != VN_OK) {
             return 1;
         }
-        auto rememberPack = [&](VnPackHandle recorded, VnPackHandle live) {
-            if (recorded == 0 || live == 0) {
-                return recorded == 0 && live == 0;
-            }
-            for (const auto& entry : packHandles) {
-                if (entry.first == recorded) {
-                    return entry.second == live;
-                }
-            }
-            packHandles.emplace_back(recorded, live);
-            return true;
-        };
-        if (!rememberPack(recordedInitHandle, report.initHandle)) {
+        if (!RememberPackHandle(packHandles, recordedInitHandle, report.initHandle)) {
             return 1;
         }
         for (std::uint32_t i = 0; i < memberCount; ++i) {
@@ -2370,7 +2333,7 @@ int ExecuteCall(std::uint16_t callId, ByteReader& r, BlobStore& blobs,
                 outputs[i].flags != recordedOutputFlags[i]) {
                 return 1;
             }
-            if (!rememberPack(recordedOutputHandles[i], outputs[i].handle)) {
+            if (!RememberPackHandle(packHandles, recordedOutputHandles[i], outputs[i].handle)) {
                 return 1;
             }
         }
@@ -3453,6 +3416,15 @@ int ExecuteCall(std::uint16_t callId, ByteReader& r, BlobStore& blobs,
             return 1;
         }
     }
+    if (stats.reportPackResults &&
+        (callId == harken::kTraceCallLoadPack || callId == harken::kTraceCallReplacePack ||
+         callId == harken::kTraceCallUnloadPack || callId == harken::kTraceCallUnloadPackEx ||
+         callId == harken::kTraceCallActivateCanonicalPackSet || callId == harken::kTraceCallActivateCanonicalPackSetV2 ||
+         callId == harken::kTraceCallUnloadCanonicalPackSet || callId == harken::kTraceCallUnloadPackV2)) {
+        std::printf("trace-replay: pack call=%u result=%d revision=%llu\n",
+                    static_cast<unsigned>(callId), static_cast<int>(result),
+                    static_cast<unsigned long long>(PackSetRevision(engine)));
+    }
     ++stats.calls;
     if (result != VN_OK) {
         ++stats.callsNotOk;
@@ -3492,6 +3464,7 @@ void PrintTraceReplayUsage() {
         "and block/tick schedule, and reports an FNV-1a 64 hash of the\n"
         "rendered output. The same journal renders byte-identically on\n"
         "every replay.\n"
+        "  --pack-results    report each Pack call result and set revision\n"
         "  --capture <file>  also write the raw render (interleaved f32,\n"
         "                    little-endian) for byte comparison\n"
         "  --null            accepted for symmetry; replay always runs the\n"
@@ -3512,7 +3485,12 @@ void PrintTraceReplayUsage() {
 int RunTraceReplay(int argc, char** argv) {
     const char* tracePath = nullptr;
     const char* capturePath = nullptr;
+    bool reportPackResults = false;
     for (int i = 2; i < argc; ++i) {
+        if (std::strcmp(argv[i], "--pack-results") == 0) {
+            reportPackResults = true;
+            continue;
+        }
         if (std::strcmp(argv[i], "--null") == 0) {
             continue; // replay is null-backend by definition
         }
@@ -3724,6 +3702,7 @@ int RunTraceReplay(int argc, char** argv) {
     }
 
     ReplayStats stats;
+    stats.reportPackResults = reportPackResults;
     VoiceHandleMap voiceHandles;
     PackHandleMap packHandles;
     ActionFiringHandleMap actionFiringHandles;

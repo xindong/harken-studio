@@ -1,6 +1,7 @@
 #ifndef HARKEN_API_MONITOR_CAPTURE_HUB_TEST_HOOKS_H
 #define HARKEN_API_MONITOR_CAPTURE_HUB_TEST_HOOKS_H
 
+#if defined(HARKEN_TEST_CORE_INJECTION)
 #include <harken/Harken.h>
 #include <harken/HarkenDevelopment.h>
 
@@ -102,5 +103,6 @@ VnResult GrantMonitorPermissionsForTests(std::uint32_t mask);
 
 } // namespace monitor
 } // namespace harken
+#endif
 
 #endif

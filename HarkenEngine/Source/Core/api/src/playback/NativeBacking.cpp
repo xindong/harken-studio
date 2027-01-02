@@ -311,7 +311,14 @@ bool Engine::PrepareNativeBackingReturn(const EngineActionPlayScratch& scratch,
     NativeBackingReturnPlan* plan) noexcept {
     if (plan == nullptr) return false;
     *plan = {};
-    if (!scratch.currentNativeBorrowed && !scratch.successorNativeBorrowed && !scratch.queueRolesBorrowed) return true;
+    NativeBackingReturnPlan ready;
+    ready.owner = this;
+    ready.attempt = &scratch;
+    ready.generation = scratch.storage.generation;
+    if (!scratch.currentNativeBorrowed && !scratch.successorNativeBorrowed && !scratch.queueRolesBorrowed) {
+        *plan = ready;
+        return true;
+    }
     if (scratch.storage.ownerLedger.TransferredFor(scratch.storage.generation)) return false;
     const auto token = NativeBackingTokenFor(scratch);
     if (!token.Valid()) return false;
@@ -350,8 +357,8 @@ bool Engine::PrepareNativeBackingReturn(const EngineActionPlayScratch& scratch,
         }
         return *destination != nullptr;
     };
-    if (!find(false, &plan->current, &plan->currentBorrower, &plan->currentCapacity) ||
-        !find(true, &plan->successor, &plan->successorBorrower, &plan->successorCapacity)) return false;
+    if (!find(false, &ready.current, &ready.currentBorrower, &ready.currentCapacity) ||
+        !find(true, &ready.successor, &ready.successorBorrower, &ready.successorCapacity)) return false;
     if (scratch.queueRolesBorrowed) {
         auto* group = NativeBackingGroupFor(scratch);
         std::uint32_t ordinal = UINT32_MAX;
@@ -367,9 +374,18 @@ bool Engine::PrepareNativeBackingReturn(const EngineActionPlayScratch& scratch,
             scratch.pendingVariableReplacementControls.size() != slot.controlCapacity ||
             scratch.pendingVariableReplacementGroups.size() != slot.GroupCapacity() ||
             scratch.pendingVariableReplacementQueueLanes.size() != slot.LaneCapacity()) return false;
-        plan->queue = &slot;
+        ready.queue.slot = &slot;
     }
+    *plan = ready;
     return true;
+}
+
+bool Engine::NativeBackingReturnPlan::Matches(const Engine& engine,
+    const EngineActionPlayScratch& scratch) const noexcept {
+    return owner == &engine && attempt == &scratch && generation == scratch.storage.generation &&
+        scratch.currentNativeBorrowed == (current != nullptr) &&
+        scratch.successorNativeBorrowed == (successor != nullptr) &&
+        scratch.queueRolesBorrowed == (queue != nullptr);
 }
 
 void Engine::CommitNativeBackingReturn(EngineActionPlayScratch& scratch,
@@ -384,48 +400,58 @@ void Engine::CommitNativeBackingReturn(EngineActionPlayScratch& scratch,
     };
     finish(scratch.voiceStarts, scratch.currentNativeBorrowed, plan.current, plan.currentBorrower);
     finish(scratch.queueSuccessorVoiceStarts, scratch.successorNativeBorrowed, plan.successor, plan.successorBorrower);
-    if (plan.queue != nullptr) {
-        assert(scratch.queueRolesBorrowed && plan.queue->state == QueueRoleReservationSlot::State::Borrowed &&
-            plan.queue->directory.Empty());
+    if (plan.queue.slot != nullptr) {
+        assert(scratch.queueRolesBorrowed && plan.queue.slot->state == QueueRoleReservationSlot::State::Borrowed &&
+            plan.queue.slot->directory.Empty());
         scratch.storage.frontierQueues.ClearAfterSafeReset();
-        plan.queue->directory = std::move(scratch.storage.frontierQueues);
+        plan.queue.slot->directory = std::move(scratch.storage.frontierQueues);
         for (auto& control : scratch.pendingVariableReplacementControls) control = {};
         std::fill(scratch.pendingVariableReplacementGroups.begin(), scratch.pendingVariableReplacementGroups.end(),
             ScheduleGroupSliceIdentity{});
         std::fill(scratch.pendingVariableReplacementQueueLanes.begin(), scratch.pendingVariableReplacementQueueLanes.end(),
             EngineActionPlayScratch::PendingVariableReplacementQueueLane{});
-        plan.queue->controls = std::move(scratch.pendingVariableReplacementControls);
-        plan.queue->groups = std::move(scratch.pendingVariableReplacementGroups);
-        plan.queue->lanes = std::move(scratch.pendingVariableReplacementQueueLanes);
-        plan.queue->checkpoints = std::move(scratch.queueCheckpointBacking);
-        plan.queue->borrower = {};
-        plan.queue->state = QueueRoleReservationSlot::State::Available;
+        plan.queue.slot->controls = std::move(scratch.pendingVariableReplacementControls);
+        plan.queue.slot->groups = std::move(scratch.pendingVariableReplacementGroups);
+        plan.queue.slot->lanes = std::move(scratch.pendingVariableReplacementQueueLanes);
+        plan.queue.slot->checkpoints = std::move(scratch.queueCheckpointBacking);
+        plan.queue.slot->borrower = {};
+        plan.queue.slot->state = QueueRoleReservationSlot::State::Available;
         scratch.queueRolesBorrowed = false;
     } else assert(!scratch.queueRolesBorrowed);
 }
 
-void Engine::CommitNativeBackingTransferEnd(EngineActionPlayScratch& scratch,
+bool Engine::CommitNativeBackingTransferEnd(EngineActionPlayScratch& scratch,
     const NativeBackingReturnPlan& plan) noexcept {
-    assert(scratch.storage.ownerLedger.TransferredFor(scratch.storage.generation));
+    if (!plan.Matches(*this, scratch) ||
+        !scratch.storage.ownerLedger.TransferredFor(scratch.storage.generation)) return false;
+    const auto stillBorrowedByAttempt = [&](const EngineFrontierAttemptToken& token) noexcept {
+        return token.generation == scratch.storage.generation && token.slot < actionPlayScratch.size() &&
+            actionPlayScratch.IsConstructed(token.slot) && &actionPlayScratch[token.slot] == &scratch;
+    };
+    if ((plan.currentBorrower && !stillBorrowedByAttempt(*plan.currentBorrower)) ||
+        (plan.successorBorrower && !stillBorrowedByAttempt(*plan.successorBorrower)) ||
+        (plan.queue.slot && (plan.queue.slot->state != QueueRoleReservationSlot::State::Borrowed ||
+            !stillBorrowedByAttempt(plan.queue.slot->borrower)))) return false;
     if (plan.currentBorrower != nullptr) *plan.currentBorrower = {};
     if (plan.successorBorrower != nullptr) *plan.successorBorrower = {};
     if (plan.currentCapacity != nullptr) *plan.currentCapacity = 0;
     if (plan.successorCapacity != nullptr) *plan.successorCapacity = 0;
     scratch.currentNativeBorrowed = false;
     scratch.successorNativeBorrowed = false;
-    if (plan.queue != nullptr) {
-        assert(scratch.queueRolesBorrowed && plan.queue->state == QueueRoleReservationSlot::State::Borrowed &&
-            plan.queue->directory.Empty());
-        const auto token = NativeBackingTokenFor(scratch);
+    if (plan.queue.slot != nullptr) {
+        assert(scratch.queueRolesBorrowed && plan.queue.slot->state == QueueRoleReservationSlot::State::Borrowed &&
+            plan.queue.slot->directory.Empty());
+        const auto token = plan.queue.slot->borrower;
         for (auto& factory : originalQueueFactoryLifetimeHolders)
             if (factory.checkpointBorrower_.slot == token.slot &&
                 factory.checkpointBorrower_.generation == token.generation)
                 factory.checkpointBorrower_ = {};
         scratch.queueCheckpointBacking.Release();
-        plan.queue->borrower = {};
-        plan.queue->state = QueueRoleReservationSlot::State::Consumed;
+        plan.queue.slot->borrower = {};
+        plan.queue.slot->state = QueueRoleReservationSlot::State::Consumed;
         scratch.queueRolesBorrowed = false;
     }
+    return true;
 }
 
 Engine::OriginalPendingVariableGroupHolder* Engine::PreparedPendingVariableNativeBackingGroup(
@@ -1215,7 +1241,7 @@ VnResult Engine::PrepareNativeBindingGrowth(
     std::span<const std::pair<VnObjectId, std::uint32_t>> prospectiveBindings) noexcept {
     namespace backing = native_backing;
     if (prospectiveBindings.empty()) return VN_OK;
-    if (nativeRuntimeBackingInUse != nullptr || actionPlayScratch.PreparedUseActive()) return VN_BACKPRESSURE;
+    if (CurrentNativeBacking() != nullptr || actionPlayScratch.PreparedUseActive()) return VN_BACKPRESSURE;
     try {
         std::vector<backing::MemoEntry> memo;
         const auto count = [&](EnginePlayableServiceRow& row, bool variableControl,

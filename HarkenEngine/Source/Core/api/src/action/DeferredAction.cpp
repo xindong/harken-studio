@@ -150,11 +150,16 @@ void ServiceDeferredContainerRetryAfterRollback(
         owner.retryApplied = true;
     }
     owner.active = false;
+#if defined(HARKEN_TEST_CORE_INJECTION)
     const bool refuseResetForTest =
         engine.forceActionVariableControlDeferredRetryResetFailureOnceForTest;
     engine.forceActionVariableControlDeferredRetryResetFailureOnceForTest = false;
+#endif
     harken::Engine::NativeBackingReturnPlan resetPlan;
-    if (refuseResetForTest ||
+    if (
+#if defined(HARKEN_TEST_CORE_INJECTION)
+        refuseResetForTest ||
+#endif
         !PrepareImmediateActionPlayScratchReset(engine, &scratch, &resetPlan)) {
         owner.active = true;
         fault();
@@ -167,7 +172,10 @@ void ServiceDeferredContainerRetryAfterRollback(
         fault();
         return;
     }
-    CommitImmediateActionPlayScratchReset(engine, &scratch, resetPlan);
+    if (!CommitImmediateActionPlayScratchReset(engine, &scratch, resetPlan)) {
+        owner.active = true;
+        fault();
+    }
 }
 
 bool FinishPublishedDeferredCancelledOwner(
@@ -235,23 +243,31 @@ bool FinishPublishedDeferredCancelledOwner(
 
     if (!engine.OriginalDeferredPackFinalizationReady(owner.recordToken)) return fault();
     if (!owner.poolReleased) {
+#if defined(HARKEN_TEST_CORE_INJECTION)
         const auto before = engine.timelineDeferred.Count();
+#endif
         const bool released = engine.timelineDeferred.Release(owner.poolToken);
+#if defined(HARKEN_TEST_CORE_INJECTION)
         if (engine.publishedDeferredSettlementHookForTest != nullptr)
             engine.publishedDeferredSettlementHookForTest(engine, 1, released,
                 before, engine.timelineDeferred.Count(),
                 engine.publishedDeferredSettlementContextForTest);
+#endif
         if (!released) return fault();
         owner.poolReleased = true;
     }
     if (!owner.recordFinalized) {
+#if defined(HARKEN_TEST_CORE_INJECTION)
         const auto before = engine.actionDeferredRecords.LiveCount();
+#endif
         const bool finalized =
             engine.actionDeferredRecords.FinalizeClaim(owner.recordToken);
+#if defined(HARKEN_TEST_CORE_INJECTION)
         if (engine.publishedDeferredSettlementHookForTest != nullptr)
             engine.publishedDeferredSettlementHookForTest(engine, 2, finalized,
                 before, engine.actionDeferredRecords.LiveCount(),
                 engine.publishedDeferredSettlementContextForTest);
+#endif
         if (!finalized)
             return fault();
         engine.ForgetFinalizedOriginalDeferredPack(owner.recordToken);
@@ -262,10 +278,12 @@ bool FinishPublishedDeferredCancelledOwner(
         if (before == 0) return fault();
         const bool completed = engine.actionFirings.ReleaseDeferred(owner.firing);
         const auto after = engine.actionFirings.OwnedDeferredCount(owner.firing);
+#if defined(HARKEN_TEST_CORE_INJECTION)
         if (engine.publishedDeferredSettlementHookForTest != nullptr)
             engine.publishedDeferredSettlementHookForTest(engine, 3, completed,
                 before, after,
                 engine.publishedDeferredSettlementContextForTest);
+#endif
         if (after != before - 1u) return fault();
         owner.firingCountDischarged = true;
         if (!completed) return fault();
@@ -803,8 +821,10 @@ harken::SelectionMemoryStatusV1 PrepareSharedSelectionPlay(
     selection.eventIndex = eventIndex;
     selection.operationIndex = operationIndex;
     selection.executeFrame = executeFrame;
+#if defined(HARKEN_TEST_CORE_INJECTION)
     if (engine.selectionInputHookForTest != nullptr)
         engine.selectionInputHookForTest(engine, selection, engine.selectionInputContextForTest);
+#endif
     return preparation.Prepare(engine.selectionMemory,
         selection, prepared, selectedChildOrdinal);
 }
@@ -834,8 +854,10 @@ harken::SelectionAppendResultV1 AppendSharedSelectionPlay(
     selection.ticket = ticket;
     selection.eventIndex = eventIndex;
     selection.executeFrame = executeFrame;
+#if defined(HARKEN_TEST_CORE_INJECTION)
     if (engine.selectionInputHookForTest != nullptr)
         engine.selectionInputHookForTest(engine, selection, engine.selectionInputContextForTest);
+#endif
     return engine.selectionMemory.AppendPlay(selection);
 }
 

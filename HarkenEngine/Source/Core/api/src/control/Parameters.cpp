@@ -1,4 +1,6 @@
 #include "Parameters.h"
+#include "ParameterTargets.h"
+#include "harken/param/EffectParamLocator.h"
 
 #include <harken/Harken.h>
 #if HARKEN_ENGINE_DEV
@@ -17,6 +19,90 @@
 
 using namespace harken_api;
 using harken::detail::TraceQuery;
+
+namespace harken {
+
+BusSlotRef ParameterTargetView::FindBus(VnBusId id) const noexcept {
+    const auto index = engine_.buses.FindIndex(id);
+    return index == kInvalidBusIndex ? BusSlotRef{} : BusSlotRef{index, engine_.buses.GenerationAt(index)};
+}
+
+VnVoiceHandle ParameterTargetView::ProbeVoice(VnVoiceHandle instance, std::uint32_t generation) const noexcept {
+    const auto render = engine_.ledger.ToRender(instance);
+    return static_cast<std::uint32_t>(render >> 32) == generation ? render : 0;
+}
+
+VnResult ParameterTargetView::CheckProbeAttachment(std::uint32_t scope, VnObjectId stableId,
+        VnVoiceHandle instance, std::uint32_t generation, std::uint32_t& busIndex) const noexcept {
+    if (scope == VN_TARGET_SCOPE_VOICE || scope == VN_TARGET_SCOPE_VOICE_EFFECT_PARAM)
+        return ProbeVoice(instance, generation) ? VN_OK : VN_STALE_HANDLE;
+    if (scope != VN_TARGET_SCOPE_BUS && scope != VN_TARGET_SCOPE_BUS_EFFECT_PARAM) return VN_INVALID_ARG;
+    const auto bus = FindBus(stableId);
+    if (!bus.Valid()) return VN_UNKNOWN_ID;
+    if (bus.generation != generation) return VN_STALE_HANDLE;
+    if (scope == VN_TARGET_SCOPE_BUS_EFFECT_PARAM && engine_.buses.PreviewEffectOwned(bus)) return VN_IN_USE;
+    busIndex = bus.index;
+    return VN_OK;
+}
+
+bool ParameterTargetView::ResolveProbe(const BindingTable::Attachment& attachment,
+        const BindingTable::Definition& definition, VariableTargetLocator& target,
+        std::uint32_t& revision) const noexcept {
+    const auto generation = attachment.targetGeneration;
+    const bool voice = attachment.scopeKind == VN_TARGET_SCOPE_VOICE ||
+                       attachment.scopeKind == VN_TARGET_SCOPE_VOICE_EFFECT_PARAM;
+    const auto object = voice ? ProbeVoice(attachment.instanceHandle, generation) : attachment.busIndex;
+    if (voice ? object == 0 : engine_.busTargets.ActiveGeneration(attachment.busIndex) != generation) return false;
+
+    if (attachment.scopeKind == VN_TARGET_SCOPE_BUS) {
+        target = {VariableTargetScope::Bus, object, generation, definition.targetId};
+        revision = engine_.busTargets.TargetRevision(attachment.busIndex, generation, definition.targetId);
+    } else if (attachment.scopeKind == VN_TARGET_SCOPE_VOICE) {
+        target = {VariableTargetScope::Voice, object, generation, definition.targetId};
+        revision = engine_.params.TargetRevision(object, definition.targetId);
+    } else {
+        const auto effect = UnpackEffectParamLocator(definition.targetId);
+        const auto kind = voice ? EffectParamTargetStore::Scope::Voice : EffectParamTargetStore::Scope::Bus;
+        if (!engine_.effectParamTargets.ExactTargetRevision(kind, object, generation,
+                effect.slot, effect.paramIndex, effect.effectType, &revision)) return false;
+        target = {voice ? VariableTargetScope::VoiceEffect : VariableTargetScope::BusEffect,
+                  object, generation, 0, effect.slot, effect.paramIndex, effect.effectType};
+    }
+    return revision != 0;
+}
+
+bool ParameterTargetView::MatchesScope(VariableScopeKey scope, const VariableTargetLocator& target) const noexcept {
+    if (scope.scope == VariableScopeV1::Global) return true;
+    if (target.scope != VariableTargetScope::Voice && target.scope != VariableTargetScope::VoiceEffect) return false;
+    const auto emitter = engine_.params.EmitterHandleOf(target.object);
+    return scope.emitterSlot == static_cast<std::uint32_t>(emitter) &&
+           scope.emitterGeneration == static_cast<std::uint32_t>(emitter >> 32);
+}
+
+bool ParameterTargetView::CaptureVoiceEffect(const VariableTargetLocator& target,
+        VariableNativeEffectIdentity& native) const noexcept {
+    const auto slot = static_cast<std::uint32_t>(target.object);
+    if (target.scope != VariableTargetScope::VoiceEffect ||
+        target.objectGeneration != static_cast<std::uint32_t>(target.object >> 32) ||
+        !engine_.voices.IsAlive(target.object) || slot >= engine_.voiceMirror.Size() ||
+        target.effectSlot >= engine_.voiceMirror.Effects(slot).refs.size()) return false;
+    const auto& ref = engine_.voiceMirror.Effects(slot).refs[target.effectSlot];
+    native = {ref.type, ref.poolIndex, ref.generation};
+    return true;
+}
+
+VariableTimelineReadUseRef ParameterTargetView::TimelineRead(const TimelineArmToken& arm) const noexcept {
+    return engine_.voices.TimelineVariableSourceRead(arm.renderSlot, arm.renderGeneration);
+}
+
+bool ParameterTargetView::MatchesOriginalVoice(const Engine::OriginalPendingVariableLeafSource& source,
+        const TimelineArmToken& arm) const noexcept {
+    return source.sourceIdentity == ((static_cast<std::uint64_t>(arm.renderGeneration) << 32) | arm.renderSlot) &&
+           engine_.originalSourceSubmissions.IsOriginalInstalledSourceCurrent(source.source, source.sourceIdentity) &&
+           engine_.voices.IsOriginalSourceBodyCurrent(source.body);
+}
+
+} // namespace harken
 
 namespace harken_api::Parameters {
 

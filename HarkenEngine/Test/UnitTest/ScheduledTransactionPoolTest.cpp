@@ -44,6 +44,15 @@
 #if !defined(HARKEN_RT_QUALIFICATION)
 namespace harken::detail {
 struct ScheduledTransactionPoolCancelTestAccess {
+    static void ForceConsumeWrap(ScheduledTransactionPool& pool) {
+        pool.consumeTick_ = UINT64_MAX;
+    }
+    static std::uint64_t CachedPass(const ScheduledTransactionPool& pool, std::uint32_t slot) {
+        return pool.transactions_[slot].cacheTick;
+    }
+    static bool CacheCold(const ScheduledTransactionPool& pool, std::uint32_t slot) {
+        return CachedPass(pool, slot) == 0 && !pool.transactions_[slot].cacheValid;
+    }
     static void SetNativeEventCommitPageLimit(ScheduledTransactionPool& pool, std::size_t pages) {
         pool.nativeEventRows_.SetCommitPageLimitForTests(pages);
     }
@@ -92,12 +101,27 @@ struct ScheduledTransactionPoolCancelTestAccess {
         return true;
     }
     static bool SetFreeBatchGenerations(ScheduledTransactionPool& pool, std::uint32_t generation) {
-        if (generation == 0) return false;
+        // Reset leaves the claim table empty. Construct the real slots and free list before seeding.
+        const auto count = pool.config_.maxScheduledTransactions;
+        if (generation == 0 || count == 0 || !pool.PrepareTransactionSlots(0, count) ||
+            pool.preparedTransactionClaims_.size() != count || pool.freePreparedTransactionClaims_.size() != count)
+            return false;
         for (const auto& claim : pool.preparedTransactionClaims_)
             if (claim.used || claim.transactionCount != 0 || claim.transferOriginal != nullptr ||
                 claim.transferProof != nullptr) return false;
         for (auto& claim : pool.preparedTransactionClaims_) claim.generation = generation;
         return true;
+    }
+    static std::pair<std::uint32_t, std::uint32_t> BatchClaim(
+        const ScheduledTransactionPool& pool, const PreparedTransactionBatch& batch) {
+        for (std::uint32_t slot = 0; slot < pool.preparedTransactionClaims_.size(); ++slot) {
+            const auto& claim = pool.preparedTransactionClaims_[slot];
+            if (claim.used && claim.transferOriginal == &batch) return {slot, claim.generation};
+        }
+        return {UINT32_MAX, 0};
+    }
+    static std::size_t FreeBatchClaims(const ScheduledTransactionPool& pool) {
+        return pool.freePreparedTransactionClaims_.size();
     }
     static bool SetFreePageGroupGeneration(ScheduledTransactionPool& pool,
         std::size_t index, std::uint32_t generation) {
@@ -6986,6 +7010,68 @@ TEST(ScheduledTransactionPool, PublishedPageIsNotRewritten) {
     EXPECT_EQ(ConsumeDigest(pool, 0, kEpoch, h), before);
 }
 
+#if !defined(HARKEN_RT_QUALIFICATION)
+TEST(ScheduledTransactionPool, ConsumeWrapKeepsColdRowsAndClearsOtherPages) {
+    using Access = harken::detail::ScheduledTransactionPoolCancelTestAccess;
+    Harness h;
+    ScheduledTransactionPool pool;
+    ASSERT_TRUE(pool.Reset(MakeConfig(), 0, kEpoch));
+    ASSERT_EQ(ReserveFrames(pool, h, 1, {10, 11}).status, ReserveStatus::Committed);
+    ASSERT_EQ(ReserveFrames(pool, h, 2, {110}).status, ReserveStatus::Committed);
+    std::array<ConsumedEvent, 2> rows{};
+    auto consume = [&](unsigned page) {
+        return pool.ConsumePage(page, kEpoch, h.instances, h.occurrences, rows.data(), rows.size());
+    };
+    ASSERT_EQ(1u, consume(1));
+    const auto other = rows[0].txnSlot;
+    ASSERT_EQ(1u, Access::CachedPass(pool, other));
+    Access::ForceConsumeWrap(pool);
+    ASSERT_EQ(2u, consume(0));
+    EXPECT_EQ(10u, rows[0].executeFrame);
+    EXPECT_EQ(11u, rows[1].executeFrame);
+    const auto slot = rows[0].txnSlot;
+    EXPECT_NE(slot, other);
+    EXPECT_EQ(slot, rows[1].txnSlot);
+    EXPECT_EQ(1u, Access::CachedPass(pool, slot));
+    EXPECT_TRUE(Access::CacheCold(pool, other));
+
+    pool.Publish(200, &h.instances, &h.occurrences);
+    ASSERT_EQ(2u, pool.Advance());
+    ASSERT_EQ(ReserveFrames(pool, h, 1, {220}).status, ReserveStatus::Committed);
+    EXPECT_TRUE(Access::CacheCold(pool, slot));
+    ASSERT_EQ(1u, consume(1));
+    EXPECT_EQ(slot, rows[0].txnSlot);
+    EXPECT_EQ(220u, rows[0].executeFrame);
+    ASSERT_EQ(1u, consume(0));
+    ASSERT_TRUE(pool.ResetForEpoch(0, kEpoch + 1));
+    EXPECT_TRUE(Access::CacheCold(pool, slot));
+    EXPECT_TRUE(Access::CacheCold(pool, other));
+}
+
+TEST(ScheduledTransactionPool, ConsumeWrapRechecksAnOldFirstPassWithoutRewritingFrozenRows) {
+    using Access = harken::detail::ScheduledTransactionPoolCancelTestAccess;
+    Harness h;
+    ScheduledTransactionPool pool;
+    ASSERT_TRUE(pool.Reset(MakeConfig(), 0, kEpoch));
+    ASSERT_EQ(ReserveFrames(pool, h, 1, {10, 110}).status, ReserveStatus::Committed);
+    pool.Publish(200, &h.instances, &h.occurrences);
+    ConsumedEvent row{};
+    ASSERT_EQ(1u, pool.ConsumePage(0, kEpoch, h.instances, h.occurrences, &row, 1));
+    const auto slot = row.txnSlot;
+    ASSERT_EQ(1u, Access::CachedPass(pool, slot));
+    ASSERT_TRUE(row.frozenTxnValid);
+
+    // Skipping zero alone would reuse the first page's positive verdict.
+    ASSERT_NE(0u, h.instances.BumpScheduleEpoch(h.owner));
+    Access::ForceConsumeWrap(pool);
+    EXPECT_EQ(0u, pool.ConsumePage(1, kEpoch, h.instances, h.occurrences, &row, 1));
+    ASSERT_EQ(1u, pool.ConsumePageRt(1, &row, 1));
+    EXPECT_EQ(110u, row.executeFrame);
+    EXPECT_EQ(slot, row.txnSlot);
+    EXPECT_TRUE(row.frozenTxnValid);
+}
+#endif
+
 // A transport-epoch mismatch fails every transaction in one check: consuming with
 // a different current epoch skips the whole page.
 TEST(ScheduledTransactionPool, StaleNoOpOnEpochMismatch) {
@@ -8302,14 +8388,25 @@ TEST(ScheduledTransactionPool, PrivatePageBatchTransferUnheldLegacyCompletionAnd
     }
     PrivatePageBatchTransferHarness h;
     ASSERT_NO_FATAL_FAILURE(h.Prepare(false, 16, true));
-    for (unsigned claim = 0; claim < 5; ++claim) {
+    using Access = harken::detail::ScheduledTransactionPoolCancelTestAccess;
+    std::array<bool, 5> retired{};
+    for (unsigned claim = 0; claim < retired.size(); ++claim) {
+        SCOPED_TRACE(claim);
         if (claim != 0) ASSERT_NO_FATAL_FAILURE(h.PrepareBatch());
+        const auto [slot, generation] = Access::BatchClaim(h.pool, h.original);
+        ASSERT_LT(slot, retired.size());
+        EXPECT_FALSE(retired[slot]);
+        EXPECT_EQ(UINT32_MAX, generation);
         ASSERT_TRUE(h.Prove());
         h.proof.Release();
         ASSERT_TRUE(h.pool.CancelPreparedTransactionBatch(&h.original));
         EXPECT_FALSE(h.Prove());
+        EXPECT_FALSE(h.original.Valid());
+        EXPECT_EQ(retired.size() - claim - 1u, Access::FreeBatchClaims(h.pool));
+        EXPECT_EQ(0u, h.pool.CapturePrivateMaterializationSnapshotForTest().preparedEvents);
+        retired[slot] = true;
     }
-    EXPECT_NE(ReserveRefusal::None, h.pool.PrepareTransactionBatch(
+    EXPECT_EQ(ReserveRefusal::PoolFull, h.pool.PrepareTransactionBatch(
         h.requests.data(), h.requests.size(), 0, &h.original, &h.scope));
     EXPECT_FALSE(h.original.Valid());
     EXPECT_EQ(0u, h.pool.LiveTransactionCount());

@@ -18,7 +18,9 @@ bool PendingPackVariableDependenciesBlocked(
     const harken::Engine& engine,
     const harken::PackPendingRevision& revision);
 
+#if defined(HARKEN_TEST_CORE_INJECTION)
 bool PackFaultHit(harken::PackStagingFault step);
+#endif
 
 void BuildPackLedgerContent(const harken::PackLogicImage& image,
                             std::vector<VnPackHandle>&& providers,

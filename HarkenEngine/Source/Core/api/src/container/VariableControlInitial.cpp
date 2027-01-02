@@ -54,36 +54,52 @@
 
 namespace harken_api {
 
+namespace {
+
+enum class InitialRollback { Prepared, PrivatelyCommitted };
+
+bool BeginInitialRollback(harken::Engine& engine, harken::EngineActionPlayScratch& scratch,
+    InitialRollback stage, ImmediateActionReleaseWait* wait) noexcept {
+    const bool prepared = stage == InitialRollback::Prepared;
+    if (scratch.storage.phase == harken::EngineFrontierAttemptPhase::PublishedGroupReclaim) return false;
+    ReleasePreparedTimelineVoiceProofs(scratch);
+    // A native factory can fail before its parent invokes the child owner.
+    // Seal and retire shared admissions before any child or Source is released.
+    if (scratch.initialNativeForestOwner.Valid() &&
+        (!SealNativeEntryPrivateOwner(engine, scratch) ||
+         !CancelNativeEntryForestAdmissions(engine, scratch))) return false;
+    if (!CancelVariableScheduleChildren(engine, scratch)) return false;
+    // Only uncommitted preparations still own unpublished source loans.
+    if (prepared && !WithdrawUnpublishedSourceLoansBeforeExposure(engine, scratch)) return false;
+    if (!CancelPrivateInitialVcPageCohort(engine, scratch)) return false;
+    if (!BeginCancellingFrontierAttempt(engine, scratch)) return false;
+#if defined(HARKEN_TEST_CORE_INJECTION)
+    if (prepared && scratch.storage.deferredContainerOwner.active &&
+        engine.forceActionVariableControlDeferredCleanupPendingOnceForTest) {
+        engine.forceActionVariableControlDeferredCleanupPendingOnceForTest = false;
+        if (wait != nullptr) *wait = ImmediateActionReleaseWait::DeferredContainerCleanup;
+        return false;
+    }
+#endif
+    if (!BeginVariableControlPrivateRollback(engine, scratch)) return false;
+    if (scratch.packLeaseOrigin ==
+            harken::EngineActionPlayScratch::PackLeaseProvenance::DeferredRecordBorrowed &&
+        !scratch.storage.deferredContainerOwner.active) {
+        engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
+        return false;
+    }
+    return true;
+}
+
+} // namespace
+
 bool CancelPreparedVariableControlInitial(
     harken::Engine& engine,
     harken::EngineActionPlayScratch* scratch,
     const ImmediateActionPlan* plan,
     ImmediateActionReleaseWait* wait) noexcept {
     if (scratch == nullptr || !scratch->variableControl) return false;
-    if (scratch->storage.phase == harken::EngineFrontierAttemptPhase::PublishedGroupReclaim) return false;
-    ReleasePreparedTimelineVoiceProofs(*scratch);
-    // A native factory can fail before its parent invokes the child owner.
-    // Seal and retire shared admissions before any child or Source is released.
-    if (scratch->initialNativeForestOwner.Valid() &&
-        (!SealNativeEntryPrivateOwner(engine, *scratch) ||
-         !CancelNativeEntryForestAdmissions(engine, *scratch))) return false;
-    if (!CancelVariableScheduleChildren(engine, *scratch)) return false;
-    if (!WithdrawUnpublishedSourceLoansBeforeExposure(engine, *scratch)) return false;
-    if (!CancelPrivateInitialVcPageCohort(engine, *scratch)) return false;
-    if (!BeginCancellingFrontierAttempt(engine, *scratch)) return false;
-    if (scratch->storage.deferredContainerOwner.active &&
-        engine.forceActionVariableControlDeferredCleanupPendingOnceForTest) {
-        engine.forceActionVariableControlDeferredCleanupPendingOnceForTest = false;
-        if (wait != nullptr) *wait = ImmediateActionReleaseWait::DeferredContainerCleanup;
-        return false;
-    }
-    if (!BeginVariableControlPrivateRollback(engine, *scratch)) return false;
-    if (scratch->packLeaseOrigin ==
-            harken::EngineActionPlayScratch::PackLeaseProvenance::DeferredRecordBorrowed &&
-        !scratch->storage.deferredContainerOwner.active) {
-        engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
-        return false;
-    }
+    if (!BeginInitialRollback(engine, *scratch, InitialRollback::Prepared, wait)) return false;
     if (scratch->storage.variableControlRollbackStage ==
         harken::EngineActionPlayStorage::VariableControlRollbackStage::ParentReleased)
         return FinishVariableControlPrivateRollback(engine, *scratch, plan);
@@ -308,21 +324,7 @@ bool RollbackCommittedVariableControlInitial(
     const ImmediateActionPlan* plan,
     ImmediateActionReleaseWait* wait) noexcept {
     if (scratch == nullptr) return false;
-    if (scratch->storage.phase == harken::EngineFrontierAttemptPhase::PublishedGroupReclaim) return false;
-    ReleasePreparedTimelineVoiceProofs(*scratch);
-    if (scratch->initialNativeForestOwner.Valid() &&
-        (!SealNativeEntryPrivateOwner(engine, *scratch) ||
-         !CancelNativeEntryForestAdmissions(engine, *scratch))) return false;
-    if (!CancelVariableScheduleChildren(engine, *scratch)) return false;
-    if (!CancelPrivateInitialVcPageCohort(engine, *scratch)) return false;
-    if (!BeginCancellingFrontierAttempt(engine, *scratch)) return false;
-    if (!BeginVariableControlPrivateRollback(engine, *scratch)) return false;
-    if (scratch->packLeaseOrigin ==
-            harken::EngineActionPlayScratch::PackLeaseProvenance::DeferredRecordBorrowed &&
-        !scratch->storage.deferredContainerOwner.active) {
-        engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
-        return false;
-    }
+    if (!BeginInitialRollback(engine, *scratch, InitialRollback::PrivatelyCommitted, wait)) return false;
     if (scratch->storage.variableControlRollbackStage ==
         harken::EngineActionPlayStorage::VariableControlRollbackStage::ParentReleased)
         return FinishVariableControlPrivateRollback(engine, *scratch, nullptr);
@@ -900,6 +902,22 @@ bool PrepareNestedVariableControlInitialResources(
     return true;
 }
 
+// A nested controller may observe its first member before its parent processes
+// the entry receipt. Both activation paths need the same cadence from the outset.
+bool InitializeNestedVariableControl(harken::EnginePlayableServiceRow& service,
+    const harken::ContainerProgramViewV3& program, std::uint64_t startFrame) noexcept {
+    if (program.evaluationPeriodFrames > UINT64_MAX - startFrame) return false;
+    service.startFrame = startFrame;
+    // The child census clears this flag only for a matched discrete row.
+    service.variableControlDiscreteSilent = program.discreteRowCount != 0;
+    service.VariablePayload().variableControlNextEvaluationFrame = program.continuousRowCount != 0 &&
+        program.continuousAxisCount != 0 && program.continuousTiming == 1
+        ? startFrame + program.evaluationPeriodFrames : 0;
+    service.variableControlDiscreteNextEvaluationFrame = program.discreteTiming == 1
+        ? startFrame + program.evaluationPeriodFrames : 0;
+    return true;
+}
+
 bool ConfigureNestedVariableControlInitialPolicy(
     harken::EnginePlayableServiceRow& service,
     const harken::EnginePlayableServiceRow& propertyRoot,
@@ -914,18 +932,13 @@ bool ConfigureNestedVariableControlInitialPolicy(
     service.parentChildOrdinal = node.occurrenceOrdinal;
     service.root = node.authored;
     service.variableControlIndependentFrontier = true;
+    if (!InitializeNestedVariableControl(service, program, startFrame)) return false;
     service.variableControlEmitter = emitter;
-    service.startFrame = startFrame;
     service.ticket = ticket;
     service.schedule.ownerInstance = node.instance;
     service.schedule.ownerInstanceScheduleEpoch = node.instanceEpoch;
     service.schedule.entryAnchorFrame = startFrame;
     service.schedule.transactionId = ticket;
-    service.VariablePayload().variableControlNextEvaluationFrame = program.continuousRowCount != 0 &&
-        program.continuousAxisCount != 0 && program.continuousTiming == 1
-        ? startFrame + program.evaluationPeriodFrames : 0;
-    service.variableControlDiscreteNextEvaluationFrame = program.discreteTiming == 1
-        ? startFrame + program.evaluationPeriodFrames : 0;
     return true;
 }
 
@@ -1515,6 +1528,7 @@ bool PrepareInitialVariableControlOwners(harken::Engine& engine,
             return false;
         }
     }
+#if defined(HARKEN_TEST_CORE_INJECTION)
     if (treeOwnsCommit && row.Invocation().actionFiring != 0 &&
         !scratch->playableTreeExecutor.AdoptPreparedOwnerToken(
             &engine, ValidatePreparedActionFinalOwnerFault,
@@ -1523,6 +1537,7 @@ bool PrepareInitialVariableControlOwners(harken::Engine& engine,
         (void)CancelPreparedVariableControlInitial(engine, scratch);
         return false;
     }
+#endif
     if (treeOwnsCommit && scratch->playableTreeExecutor.OwnerTokenCount() > 3u) {
         (void)CancelPreparedVariableControlInitial(engine, scratch);
         return false;
@@ -1646,10 +1661,11 @@ bool ProveInitialVariableControlPlayableInstanceCommits(harken::Engine& engine,
     harken::EngineActionPlayScratch& scratch) noexcept {
     const auto& preparedRoot = scratch.storage.schedulePreparedRoot != nullptr
         ? *scratch.storage.schedulePreparedRoot : scratch.instance;
-    // A root VC uses an external reservation. Nested VC trees adopt their
-    // inner root and complete outer path into the executor itself.
-    const auto* externalRoot = (scratch.variableControlParentInstance == 0 || scratch.variableControlExternalRootOwned)
-        ? &preparedRoot : nullptr;
+    // The external anchor is the first instance below the scheduling parent.
+    const auto* externalRoot = scratch.variableControlOuterRoot.Valid() && scratch.variableControlOuterRoot.Parent() != 0
+        ? &scratch.variableControlOuterRoot
+        : (scratch.variableControlParentInstance == 0 || scratch.variableControlExternalRootOwned)
+            ? &preparedRoot : nullptr;
     if (!scratch.variableControlTreeTokensAdopted || !preparedRoot.Valid() ||
         scratch.variableControlControllerRow.InstanceOwner() != &engine.playableInstances ||
         scratch.variableControlControllerRow.Instance() != preparedRoot.Handle() ||
@@ -1677,8 +1693,10 @@ bool ProveInitialVariableControlServicePartitionCommit(harken::Engine& engine,
         ReleasePreparedTimelineVoiceProofs(scratch);
         return false;
     }
+#if defined(HARKEN_TEST_CORE_INJECTION)
     if (engine.servicePartitionProvedHookForTest != nullptr)
         engine.servicePartitionProvedHookForTest(engine, scratch, engine.servicePartitionProvedContextForTest);
+#endif
     return true;
 }
 
@@ -2556,10 +2574,12 @@ bool CommitPreparedVariableControlInitial(
                 DeferredContainerOwner::LeaseDisposition::RowOwns;
         }
     }
+#if defined(HARKEN_TEST_CORE_INJECTION)
     if (engine.forceActionVariableControlPostLeaseTransferFailureForTest) {
         engine.forceActionVariableControlPostLeaseTransferFailureForTest = false;
         return false;
     }
+#endif
     scratch->prepared = false;
     scratch->variableControlCommitted = true;
     scratch->variableControl = false;
@@ -2662,6 +2682,7 @@ harken::PlayableStartResult CommitVariableControlInitialStart(
             engine.containerPlayback, scratch->continuationParentSnapshot.instance,
             scratch->continuationChildRoot);
     }
+#if defined(HARKEN_TEST_CORE_INJECTION)
     if (committed && scratch->continuationExecution && engine.forceContainerLoopPostFailureForTest) {
         engine.forceContainerLoopPostFailureForTest = false;
         if (commandCount != 0) {
@@ -2680,6 +2701,7 @@ harken::PlayableStartResult CommitVariableControlInitialStart(
         } else result.status = harken::PlayableStartStatus::Backpressure;
         return result;
     }
+#endif
     if (committed) committed = PublishInitialVariableControlFrontier(engine, *scratch);
     if (committed) scratch->storage.phase = harken::EngineFrontierAttemptPhase::Published;
     if (commandCount != 0) {

@@ -9,6 +9,7 @@
 #include "AssetPipeline/PathUtils.h"
 #include "AssetPipeline/AssetImporter.h"
 #include "AssetPipeline/WaveformCache.h"
+#include "AudioEngine.h"
 #include "Components/VAction.h"
 #include "Components/VAudio.h"
 #include "Components/VBus.h"
@@ -3084,6 +3085,55 @@ QFileDevice::Permissions withoutWritePermissions(QFileDevice::Permissions permis
     return permissions & ~(QFileDevice::WriteOwner | QFileDevice::WriteUser
                            | QFileDevice::WriteGroup | QFileDevice::WriteOther);
 }
+}
+
+TEST(ProjectPackExport, ExplicitLoadUsesMediaBesideTheCurrentInit)
+{
+    using namespace harken::studio;
+    PackWriteAccessProject context;
+    ASSERT_NO_FATAL_FAILURE(context.setup());
+    auto& sound = *context.project.layers().front().rootItem->children().front();
+    sound.fieldGroups.mediaLoading.shared = {FieldGroupMode::Local, MediaLoadingValues{true, true}};
+    const auto built = buildPersistedPackSet(context.project, context.root, context.options);
+    ASSERT_TRUE(built.success) << built.error.toStdString();
+
+    QTemporaryDir nextRoot;
+    ASSERT_TRUE(nextRoot.isValid());
+    auto& engine = AudioEngine::instance();
+    engine.shutdown();
+    const auto shutdown = qScopeGuard([&] { engine.shutdown(); });
+    bridge::EngineSessionConfig config;
+    config.deviceMode = bridge::EngineDeviceMode::Null;
+    ASSERT_TRUE(engine.initialize(config));
+    const auto init = context.live.filePath(QStringLiteral("Init.bytes"));
+    const auto content = context.live.filePath(QStringLiteral("One.bytes"));
+    const auto nextInit = nextRoot.filePath(QStringLiteral("Init.bytes"));
+    ASSERT_TRUE(QFile::copy(init, nextInit));
+    ASSERT_TRUE(engine.loadPack(init));
+    // A rejected Init cannot redirect the active set.
+    ASSERT_FALSE(engine.loadPack(nextInit));
+    ASSERT_TRUE(engine.loadPack(content));
+    ASSERT_TRUE(engine.unloadPack(content));
+    ASSERT_TRUE(engine.unloadPack(init));
+
+    // A new Init must not borrow media from the previous set or the content directory.
+    ASSERT_TRUE(engine.loadPack(nextInit));
+    bridge::EngineResult result = VN_OK;
+    EXPECT_FALSE(engine.loadPack(content, &result));
+    EXPECT_EQ(static_cast<bridge::EngineResult>(VN_CONTENT_NOT_LOADED), result);
+    EXPECT_EQ(QStringList{nextInit}, engine.getLoadedPackPaths());
+
+    const QDir media(context.live.filePath(QStringLiteral("Media")));
+    const auto files = media.entryList({QStringLiteral("*.smf")}, QDir::Files);
+    ASSERT_EQ(1, files.size());
+    ASSERT_TRUE(QDir(nextRoot.path()).mkdir(QStringLiteral("Media")));
+    ASSERT_TRUE(QFile::copy(media.filePath(files.front()),
+                            nextRoot.filePath(QStringLiteral("Media/") + files.front())));
+    ASSERT_TRUE(engine.loadPack(content));
+    EXPECT_EQ(2u, engine.getLoadedPackCount());
+    ASSERT_TRUE(engine.unloadPack(content));
+    ASSERT_TRUE(engine.unloadPack(nextInit));
+    EXPECT_TRUE(engine.getLoadedPackPaths().isEmpty());
 }
 
 TEST(ProjectPackExport, ReadOnlyUnchangedPackDoesNotNeedReplacement)

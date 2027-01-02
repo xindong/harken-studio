@@ -53,6 +53,7 @@
 #include "harken/media/ExternalMediaRoot.h"
 #include "harken/media/PackLogicImage.h"
 #include "harken/render/BuiltinEffects.h"
+#include "harken/render/PreviewEffectTargets.h"
 #include "harken/render/BusActivityPlan.h"
 
 #include <algorithm>
@@ -1717,6 +1718,7 @@ bool CancelActionDeferredForWorldReplacement(
 
 RuntimeTransportResetStatus BeginRuntimeTransportReset(
     Engine& engine, std::uint64_t resetFrame) noexcept {
+    std::lock_guard lock(detail::TimelineControlMutex());
     VariableOperationScope variableOperation(&engine);
     harken::monitor::IdentityMutationScope identityMutation;
     if (engine.runtimeTransportResetActive) {
@@ -1742,6 +1744,7 @@ engine.RequireRecreation(RuntimeFaultForTransportReset(engine));
         const std::uint64_t audioSequence =
             engine.mixer.BlocksRendered();
         engine.timelinePrograms.BeginTransportReset(audioSequence);
+        engine.timelineService->InvalidatePublication();
         for (std::unique_ptr<EngineTimelineProgramSet>& set :
              engine.timelineProgramSets) {
             if (set != nullptr) {
@@ -2149,15 +2152,15 @@ VnResult SetPreviewVoiceEffect(std::uint64_t render, VnObjectId effectId,
     const auto renderSlot = static_cast<std::uint32_t>(render);
     std::uint32_t slot = engine->config.fxSlotsPerVoice;
     for (std::uint32_t index = 0; index < engine->config.fxSlotsPerVoice; ++index) {
-        if (engine->effectSlotTypes[renderSlot][index] == effectType
+        if (engine->voiceMirror.Effects(renderSlot).refs[index].type == effectType
             && engine->effectBank.ObjectIdentity(
-                engine->voiceEffectInstanceRefs[renderSlot][index]).effectId == effectId) {
+                engine->voiceMirror.Effects(renderSlot).refs[index]).effectId == effectId) {
             slot = index;
             break;
         }
     }
     if (slot == engine->config.fxSlotsPerVoice) return VN_UNKNOWN_ID;
-    auto& current = engine->effectSlotConfig[renderSlot][slot];
+    const auto& current = engine->voiceMirror.Effects(renderSlot).config[slot];
     std::array<CommandRecord, kMaxEffectParamCount + 1> commands{};
     std::array<bool, kMaxEffectParamCount> bound{};
     std::array<float, kMaxEffectParamCount> effectiveParameters{};
@@ -2198,9 +2201,9 @@ VnResult SetPreviewVoiceEffect(std::uint64_t render, VnObjectId effectId,
             engine->effectParamTargets.NoteDirectBound(scope, render, slot, index, parameters[index]);
         else
             engine->effectParamTargets.NoteDirect(scope, render, slot, index, parameters[index], parameters[index]);
-        current.params[index] = parameters[index];
+        engine->voiceMirror.SetParameter(render, slot, index, parameters[index]);
     }
-    current.bypass = bypass != 0;
+    engine->voiceMirror.SetBypass(render, slot, bypass != 0);
     return VN_OK;
 }
 
@@ -2218,19 +2221,19 @@ VnResult SetPreviewBusEffect(std::uint64_t ownerId, VnBusId busId, VnObjectId ef
     const auto host = engine->buses.RefAt(bus);
     auto* liveState = engine->buses.PreviewEffectOwned(host)
         ? engine->buses.PreviewEffectState(host) : nullptr;
-    if (engine->busOwnerCookies[bus] != 0 ||
-        (liveState ? liveState->owner != ownerId : engine->busTopologyOwnerIds[bus] != ownerId))
+    if (engine->busControl.Cookies()[bus] != 0 ||
+        (liveState ? liveState->owner != ownerId : engine->busControl.OwnerIds()[bus] != ownerId))
         return VN_IN_USE;
     std::uint32_t slot = engine->config.fxSlotsPerBus;
     for (std::uint32_t index = 0; index < engine->config.fxSlotsPerBus; ++index) {
-        if (engine->busEffects.Get(bus, index).type == effectType
-            && engine->busEffects.Get(bus, index).identity.effectId == effectId) {
+        if (engine->busControl.Effects().Get(bus, index).type == effectType
+            && engine->busControl.Effects().Get(bus, index).identity.effectId == effectId) {
             slot = index;
             break;
         }
     }
     if (slot == engine->config.fxSlotsPerBus) return VN_UNKNOWN_ID;
-    if (engine->busEffects.Get(bus, slot).owner != ownerId) return VN_IN_USE;
+    if (engine->busControl.Effects().Get(bus, slot).owner != ownerId) return VN_IN_USE;
     if (liveState && HasPreviewEffectAttachment(*engine, host))
         return VN_IN_USE;
     const auto generation = engine->buses.GenerationAt(bus);
@@ -2309,7 +2312,7 @@ VnResult SetPreviewBusEffect(std::uint64_t ownerId, VnBusId busId, VnObjectId ef
         liveState->accepted[slot].releaseMs = parameters[1];
         liveState->accepted[slot].bypass = bypass != 0;
     }
-    engine->SetBusEffectBypass(bus, slot, static_cast<std::uint8_t>(bypass));
+    engine->busControl.SetBypass(host, slot, bypass != 0);
 #if HARKEN_ENGINE_DEV
     const auto& reference = engine->BusEffectRefs(bus)[slot];
     MonitorEffectFacts facts{};
@@ -2363,8 +2366,7 @@ VnResult SetPreviewVoiceEffectChain(std::uint64_t render,
             if (chain[j].effectId == entry.effectId) return VN_INVALID_ARG;
     }
     const auto row = static_cast<std::uint32_t>(render);
-    if (row >= engine->effectSlotConfig.size() || row >= engine->voiceEffectInstanceRefs.size())
-        return VN_STALE_HANDLE;
+    if (row >= engine->voiceMirror.Size()) return VN_STALE_HANDLE;
     std::array<PreviewEffectChainEntry, kMaxFxSlotsPerVoice> targets{};
     std::copy(chain.begin(), chain.end(), targets.begin());
     std::array<std::uint8_t, kMaxFxSlotsPerVoice> parameterMask{};
@@ -2375,14 +2377,13 @@ VnResult SetPreviewVoiceEffectChain(std::uint64_t render,
     std::uint32_t bypassMask = 0;
     bool identical = true;
     for (std::uint32_t i = 0; i < engine->config.fxSlotsPerVoice; ++i) {
-        const auto& ref = engine->voiceEffectInstanceRefs[row][i];
-        const auto& config = engine->effectSlotConfig[row][i];
+        const auto& ref = engine->voiceMirror.Effects(row).refs[i];
+        const auto& config = engine->voiceMirror.Effects(row).config[i];
         const auto& target = targets[i];
         if (config.params[0] != target.ceilingDb) parameterMask[i] |= 1;
         if (config.params[1] != target.releaseMs) parameterMask[i] |= 2;
         if (config.bypass != target.bypass) bypassMask |= 1u << i;
-        const bool same = ref.type == target.effectType && (ref.type == kEffectTypeNone ||
-            engine->effectBank.ObjectIdentity(ref).effectId == target.effectId);
+        const bool same = SamePreviewEffectIdentity(engine->effectBank, ref, target);
         if (!same) {
             structureMask |= 1u << i;
             if (engine->effectParamTargets.ForeignClaimInSlot(scope, render, generation, i))
@@ -2400,9 +2401,7 @@ VnResult SetPreviewVoiceEffectChain(std::uint64_t render,
                     boundMask[i] |= 1u << p;
             }
         }
-        identical = identical && ref.type == target.effectType &&
-            (ref.type == kEffectTypeNone ||
-             (engine->effectBank.ObjectIdentity(ref).effectId == target.effectId && parameterMask[i] == 0)) &&
+        identical = identical && same && (ref.type == kEffectTypeNone || parameterMask[i] == 0) &&
             config.bypass == target.bypass;
     }
     if (identical) return VN_OK;
@@ -2435,7 +2434,7 @@ VnResult SetPreviewVoiceEffectChain(std::uint64_t render,
     for (std::uint32_t i = 0; i < engine->config.fxSlotsPerVoice; ++i)
         dspMask[i] &= ~boundMask[i];
     const auto prepared = engine->voices.PrepareEffectChainUpdate(render, targets,
-        engine->voiceEffectInstanceRefs[row], dspMask, bypassMask, engine->CurrentProjectId(), &update);
+        engine->voiceMirror.Effects(row).refs, dspMask, bypassMask, engine->CurrentProjectId(), &update);
     if (prepared != VN_OK) {
         engine->commands.CancelReservedBatch(&reservation);
         return prepared;
@@ -2468,11 +2467,10 @@ VnResult SetPreviewVoiceEffectChain(std::uint64_t render,
             }
         }
     }
+    VoiceControlMirror::Chain installed;
+    installed.refs = refs;
     for (std::uint32_t i = 0; i < kMaxFxSlotsPerVoice; ++i) {
-        engine->effectSlotTypes[row][i] = targets[i].effectType;
-        engine->voiceEffectInstanceRefs[row][i] = refs[i];
-        auto& config = engine->effectSlotConfig[row][i];
-        config = {};
+        auto& config = installed.config[i];
         config.bypass = targets[i].bypass;
         if (targets[i].effectType != kEffectTypeNone) {
             config.params[0] = targets[i].ceilingDb;
@@ -2480,6 +2478,7 @@ VnResult SetPreviewVoiceEffectChain(std::uint64_t render,
             engine->effectBank.PublishInstalled(refs[i]);
         }
     }
+    engine->voiceMirror.ReplaceChain(render, installed);
     return VN_OK;
 }
 
@@ -2735,6 +2734,7 @@ void RecordPreviewQueryPlayable(
 
 TimelineRuntimeInstallResult InstallTimelineProgram(
     const TimelineProgramInstallView& install) noexcept {
+    std::lock_guard lock(detail::TimelineControlMutex());
     TimelineRuntimeInstallResult result{};
     Engine* engine = detail::g_engine;
     if (engine == nullptr) {
@@ -2769,6 +2769,13 @@ TimelineRuntimeInstallResult InstallTimelineProgram(
     }
     if (audibleOccurrenceCount == 0) {
         result.status = TimelineRuntimeInstallStatus::InvalidProgram;
+        return result;
+    }
+    // A reset clears Current() but does not restart the generation counter.
+    // Check capacity before publication and let the issued id select the slot.
+    if (engine->runtimeTransportResetActive ||
+        engine->timelinePrograms.RetainedCount() >= engine->timelineProgramSets.size()) {
+        result.status = TimelineRuntimeInstallStatus::ProgramCapacity;
         return result;
     }
     try {
@@ -2848,14 +2855,6 @@ TimelineRuntimeInstallResult InstallTimelineProgram(
                 owner.scheduleEpoch};
         }
         const std::uint64_t audioSequence = engine->mixer.BlocksRendered();
-        const std::size_t candidateSetSlot =
-            static_cast<std::size_t>(
-                engine->timelinePrograms.Current() + 1u) & 1u;
-        if (engine->timelineProgramSets[candidateSetSlot] != nullptr) {
-            rollbackIdentities();
-            result.status = TimelineRuntimeInstallStatus::ProgramCapacity;
-            return result;
-        }
         const ProgramGeneration previous = engine->timelinePrograms.Current();
         const ProgramGeneration generation = engine->timelinePrograms.Publish(
             reinterpret_cast<std::uint64_t>(set.get()), audioSequence);
@@ -2869,6 +2868,9 @@ TimelineRuntimeInstallResult InstallTimelineProgram(
                 engine->RequireRecreation(VN_RUNTIME_FAULT_GENERATION_EXHAUSTED);
             return result;
         }
+        // Publishing a generation changes the blockers without moving the
+        // transport window. Keep pending requests for the next service pass.
+        engine->timelineService->InvalidatePublication();
         if (previous != 0) {
             for (const std::unique_ptr<EngineTimelineProgramSet>& retained :
                  engine->timelineProgramSets) {
@@ -2884,11 +2886,6 @@ TimelineRuntimeInstallResult InstallTimelineProgram(
             occurrence.schedule.runtimeProgram = {generation, &program.view};
         }
         const std::size_t setSlot = generation & 1u;
-        if (setSlot != candidateSetSlot) {
-            rollbackIdentities();
-            result.status = TimelineRuntimeInstallStatus::ProgramCapacity;
-            return result;
-        }
         engine->timelineProgramSets[setSlot] = std::move(set);
         result.status = TimelineRuntimeInstallStatus::Installed;
         result.generation = generation;

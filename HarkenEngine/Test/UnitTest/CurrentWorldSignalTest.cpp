@@ -352,6 +352,81 @@ TEST(CurrentWorldSignal, DirectInstallIsAtomicIdempotentAndPreservesLiveTopology
               playbackFingerprint);
 }
 
+TEST(CurrentWorldSignal, ReservedWriteRejectsJointReplacementWithoutPublishingItsSignalPlan) {
+    auto config = harkentest::MakeNullConfig(2, 64, 48000);
+    config.maxBuses = 4;
+    config.topologyPlanPoolCapacity = 8;
+    harkentest::EngineSession session(config);
+    ASSERT_EQ(session.InitResult(), VN_OK);
+    auto& engine = *session.Engine();
+    SignalWorld fixture;
+    for (const auto& receiver : fixture.receivers)
+        ASSERT_EQ(Vn_CreateBus(receiver.target.stableId, VN_BUS_MASTER), VN_OK);
+    auto definition = harkentest::MakeVariableDefinition(
+        harkentest::ObjectId(70), VariableKindV1::Smooth, -1, 1, 0);
+    fixture.world.variables = &definition;
+    fixture.world.variableCount = 1;
+    fixture.Refresh();
+    const auto installed = InstallContainerWorldV1(engine, fixture.world);
+    ASSERT_EQ(installed.status, WorldInstallStatus::Ok);
+    engine.nullBackend.Pump(2);
+    ASSERT_NE(engine.buses.InstalledSignals(), nullptr);
+    const auto original = engine.acceptedSignalPlan;
+    ASSERT_NE(original, nullptr);
+    const auto signals = engine.acceptedSignalRevision;
+    const auto topology = engine.acceptedBusTopologyRevision;
+    const auto free = engine.commands.FreeSlots();
+    const auto generation = installed.resultGeneration;
+    const auto observation = ObserveVariableCallAt(generation, engine.variables.CurrentTransportEpoch(),
+        engine.config.blockFrames, engine.timelinePool.WindowStartFrame(), engine.timelinePool.PublishCutoffFrame());
+    PreparedVariableWriteToken write;
+    ASSERT_EQ(VN_OK, engine.variables.PrepareGlobalWrite(
+        definition.variableId, 0.75f, observation, 0, &write).result);
+
+    // The bank can still refuse after the topology command has been reserved.
+    auto next = definition;
+    next.defaultValue = -0.5f;
+    fixture.world.variables = &next;
+    fixture.relations[0].sendGainDb = -6;
+    fixture.Refresh();
+    ASSERT_FALSE(engine.variables.SignalOnlyWorld(fixture.world));
+    for (unsigned i = 0; i <= config.topologyPlanPoolCapacity; ++i) {
+        const auto refused = InstallContainerWorldV1(engine, fixture.world);
+        ASSERT_EQ(refused.status, WorldInstallStatus::Backpressure);
+        EXPECT_EQ(refused.priorGeneration, generation);
+        EXPECT_EQ(refused.resultGeneration, 0u);
+        EXPECT_EQ(engine.variables.CurrentWorldGeneration(), generation);
+        EXPECT_EQ(engine.acceptedSignalPlan, original);
+        EXPECT_EQ(engine.acceptedSignalRevision, signals);
+        EXPECT_EQ(engine.acceptedBusTopologyRevision, topology);
+        EXPECT_EQ(engine.commands.FreeSlots(), free);
+        EXPECT_FALSE(engine.variables.AdmissionClosed());
+    }
+    engine.variables.CancelPreparedWrite(&write);
+    ASSERT_EQ(Vn_SetValue(definition.variableId, 0.25f), VN_OK);
+    ASSERT_NO_FATAL_FAILURE(harkentest::AdvanceVariableWrite(&engine));
+    float value = 0;
+    ASSERT_TRUE(engine.variables.CurrentValue(definition.variableId, &value));
+    EXPECT_FLOAT_EQ(value, 0.25f);
+    ASSERT_NE(engine.buses.InstalledSignals(), nullptr);
+    EXPECT_EQ(engine.buses.InstalledSignals()->ContentIdentity(), original->ContentIdentity());
+
+    engine.nullBackend.Pump(1);
+    ASSERT_EQ(Vn_Update(), VN_OK);
+    const auto retry = InstallContainerWorldV1(engine, fixture.world);
+    ASSERT_EQ(retry.status, WorldInstallStatus::Ok);
+    EXPECT_EQ(retry.resultGeneration, generation + 1);
+    EXPECT_TRUE(InstallContainerWorldV1(engine, fixture.world).idempotent);
+    EXPECT_EQ(engine.acceptedSignalRevision, signals + 1);
+    EXPECT_EQ(engine.acceptedBusTopologyRevision, topology + 1);
+    ASSERT_TRUE(engine.variables.CurrentValue(next.variableId, &value));
+    EXPECT_FLOAT_EQ(value, next.defaultValue);
+    engine.nullBackend.Pump(1);
+    ASSERT_NE(engine.buses.InstalledSignals(), nullptr);
+    EXPECT_NE(engine.acceptedSignalPlan, original);
+    EXPECT_EQ(engine.buses.InstalledSignals()->ContentIdentity(), engine.acceptedSignalPlan->ContentIdentity());
+}
+
 TEST(CurrentWorldSignal, FeedbackGainHistorySurvivesBusSleepAndWake) {
     for (unsigned gainKind = 0; gainKind < 3; ++gainKind) {
         SCOPED_TRACE(gainKind);

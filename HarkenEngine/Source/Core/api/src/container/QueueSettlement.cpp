@@ -297,6 +297,12 @@ RowStep ServiceQueueContinuation(PlaybackVisit& visit) noexcept {
     auto& blockFrames = visit.blockFrames;
     auto& startedRootSound = visit.startedRootSound;
 
+    const auto prepareFollowers = [&]() noexcept {
+        harken::PlayableWorldViewV1 lookaheadWorld{};
+        const harken::ContainerProgramViewV3* lookaheadProgram = nullptr;
+        if (ResolveQueueProgram(engine, row, &lookaheadWorld, &lookaheadProgram) == QueueProgramResolveStatus::Ok)
+            PrepareQueueLookahead(engine, row, lookaheadWorld, *lookaheadProgram);
+    };
     if (!startedRootSound && row.queueContinuationPrepared && !row.queueAbortRequested &&
         row.phase != harken::EnginePlayableStartPhase::Cancelling) {
         harken::DecisionCommittedSnapshot committedHandoff{};
@@ -402,6 +408,8 @@ RowStep ServiceQueueContinuation(PlaybackVisit& visit) noexcept {
                 (void)engine.armGroups.Capture(row.QueueFiling().queueArmGroup, &group);
             }
             if (group.state == harken::ArmGroupState::Ready) {
+                // A follower needs a reader on its predecessor before publication.
+                if (row.parentService.Valid()) prepareFollowers();
                 bool allPublished = true;
                 for (std::uint32_t index = 0;
                      index < handoffCount; ++index) {
@@ -458,10 +466,7 @@ RowStep ServiceQueueContinuation(PlaybackVisit& visit) noexcept {
     }
     if (!startedRootSound && row.queueContinuationPrepared && !row.queueAbortRequested &&
         row.phase != harken::EnginePlayableStartPhase::Cancelling) {
-        harken::PlayableWorldViewV1 lookaheadWorld{};
-        const harken::ContainerProgramViewV3* lookaheadProgram = nullptr;
-        if (ResolveQueueProgram(engine, row, &lookaheadWorld, &lookaheadProgram) == QueueProgramResolveStatus::Ok)
-            PrepareQueueLookahead(engine, row, lookaheadWorld, *lookaheadProgram);
+        prepareFollowers();
     }
     return RowStep::Proceed;
 }
@@ -485,25 +490,29 @@ RowStep PromoteCommittedQueueDecision(PlaybackVisit& visit) noexcept {
                 harken::ConditionalQueueActivation::Activated &&
             !row.queueArrivalDecision.Valid() &&
             row.QueuePayload().queueRetiringOccurrence.generation == 0) {
-            if (row.QueueFiling().queueSuccessorProgramBank != nullptr && row.QueueFiling().queueSuccessorProgramBank->chain.recorded) {
-                harken::DecisionCommittedSnapshot arrived{};
-                if (row.QueueFiling().queueSuccessorProgramBank->chain.retiringPredecessor.generation != 0 ||
-                    queue.pendingVersion != row.QueueFiling().queueConditional.version ||
-                    !engine.decisions.CaptureCommitted(row.QueueFiling().queueDecision, &arrived) ||
-                    arrived.audioState != harken::AudioGroupState::Admitted ||
-                    arrived.consumedSlices != arrived.sliceCount || arrived.lastAudioSequence == 0 ||
-                    arrived.lastAudioSequence > observedAudioSequence) return RowStep::Next;
-            }
-            const bool sameProgramKey = row.QueueFiling().queueSameProgramKey;
+            const auto& future = row.QueueFiling();
+            // Validate the arrival before removing any current completion binding.
+            if (!future.queueConditional.Valid() || queue.pendingVersion != future.queueConditional.version)
+                return RowStep::Next;
+            const bool sameProgramKey = future.queueSameProgramKey;
+            const auto* successorBank = future.queueSuccessorProgramBank;
+            const bool recorded = successorBank != nullptr && successorBank->chain.recorded;
+            if (recorded && successorBank->chain.retiringPredecessor.generation != 0) return RowStep::Next;
+            const bool logicalArrival = !sameProgramKey && future.queueSuccessorHasZeroWorkCompletion &&
+                future.queueSuccessorScheduleLeafCount == 0 && !future.queueSuccessorArm.Valid();
+            harken::DecisionCommittedSnapshot arrived{};
+            if (!engine.decisions.CaptureCommitted(future.queueDecision, &arrived) ||
+                arrived.audioState != harken::AudioGroupState::Admitted || arrived.consumedSlices == 0 ||
+                arrived.lastAudioSequence == 0 || arrived.lastAudioSequence > observedAudioSequence)
+                return RowStep::Next;
+            // A delayed target's second slice only locks the transition. A source
+            // prelude still needs its completion slice before advancing the queue.
+            const bool delayedLock = !recorded && !logicalArrival && future.queueTransition.Valid() &&
+                future.queueSourceControlArmCount == 0 && arrived.sliceCount == 2;
+            if (!delayedLock && arrived.consumedSlices != arrived.sliceCount) return RowStep::Next;
             std::uint64_t logicalArrivalSequence = 0;
-            if (!sameProgramKey && row.QueueFiling().queueSuccessorHasZeroWorkCompletion &&
-                row.QueueFiling().queueSuccessorScheduleLeafCount == 0 && !row.QueueFiling().queueSuccessorArm.Valid()) {
-                harken::DecisionCommittedSnapshot arrived{};
-                if (!engine.decisions.CaptureCommitted(row.QueueFiling().queueDecision, &arrived) ||
-                    arrived.audioState != harken::AudioGroupState::Admitted ||
-                    arrived.consumedSlices != arrived.sliceCount || arrived.lastAudioSequence == 0 ||
-                    arrived.lastAudioSequence > observedAudioSequence ||
-                    !engine.decisions.HasExclusiveParticipant(row.QueueFiling().queueDecision,
+            if (logicalArrival) {
+                if (!engine.decisions.HasExclusiveParticipant(future.queueDecision,
                         {harken::DecisionParticipantKind::QueueInstance,
                             row.queueInstance.slot, row.queueInstance.generation})) return RowStep::Next;
                 logicalArrivalSequence = arrived.lastAudioSequence;

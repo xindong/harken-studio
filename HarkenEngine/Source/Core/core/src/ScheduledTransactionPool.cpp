@@ -3325,7 +3325,9 @@ bool ScheduledTransactionPool::Reset(const Config& config,
     unplacedFrameBatches_ = 0;
     unplacedGroupHeaders_ = 0;
     unplacedIngressThisQuantum_ = 0;
+#if defined(HARKEN_TEST_CORE_INJECTION)
     privateMaterializationFaultStepForTest_ = 0;
+#endif
 
     scratchEventPage_.assign(config.maxTransactionEvents, 0);
     scratchEventFrame_.assign(config.maxTransactionEvents, 0);
@@ -3805,12 +3807,14 @@ bool ScheduledTransactionPool::TryMaterializeUnplacedBatch(
             return false;
         }
     }
+#if defined(HARKEN_TEST_CORE_INJECTION)
     if (privateMaterializationFaultStepForTest_ == 1u) {
         privateMaterializationFaultStepForTest_ = 0;
         *transactionRefusal = ReserveRefusal::PoolFull;
         (void)RollbackPrivateMaterialization(out);
         return false;
     }
+#endif
     for (std::size_t index = 0; index < groupCount; ++index) {
         *groupStatus = PrepareScheduleGroupSliceImpl(
             groups[index], armTable, &out->groups_[index], nullptr, true);
@@ -3818,12 +3822,14 @@ bool ScheduledTransactionPool::TryMaterializeUnplacedBatch(
             (void)RollbackPrivateMaterialization(out);
             return false;
         }
+#if defined(HARKEN_TEST_CORE_INJECTION)
         if (privateMaterializationFaultStepForTest_ == index + 2u) {
             privateMaterializationFaultStepForTest_ = 0;
             *groupStatus = ScheduleGroupReserveStatus::PageGroupCapacity;
             (void)RollbackPrivateMaterialization(out);
             return false;
         }
+#endif
     }
     return true;
 }
@@ -4005,12 +4011,14 @@ bool ScheduledTransactionPool::TryMaterializeUnplacedCohort(
             return false;
         }
     }
+#if defined(HARKEN_TEST_CORE_INJECTION)
     if (privateMaterializationFaultStepForTest_ == 1u) {
         privateMaterializationFaultStepForTest_ = 0;
         *transactionRefusal = ReserveRefusal::PoolFull;
         (void)RollbackPrivateMaterialization(out);
         return false;
     }
+#endif
     for (std::size_t index = 0; index < groupCount; ++index) {
         *groupStatus = PrepareScheduleGroupSliceImpl(
             privateCohortGroups_[index], armTable, &out->groups_[index], nullptr, true);
@@ -4018,12 +4026,14 @@ bool ScheduledTransactionPool::TryMaterializeUnplacedCohort(
             (void)RollbackPrivateMaterialization(out);
             return false;
         }
+#if defined(HARKEN_TEST_CORE_INJECTION)
         if (privateMaterializationFaultStepForTest_ == index + 2u) {
             privateMaterializationFaultStepForTest_ = 0;
             *groupStatus = ScheduleGroupReserveStatus::PageGroupCapacity;
             (void)RollbackPrivateMaterialization(out);
             return false;
         }
+#endif
     }
     return true;
 }
@@ -4607,7 +4617,9 @@ bool ScheduledTransactionPool::ResetForEpoch(
     unplacedFrameBatches_ = 0;
     unplacedGroupHeaders_ = 0;
     unplacedIngressThisQuantum_ = 0;
+#if defined(HARKEN_TEST_CORE_INJECTION)
     privateMaterializationFaultStepForTest_ = 0;
+#endif
     std::fill(scratchEventPage_.begin(), scratchEventPage_.end(), 0);
     std::fill(scratchEventFrame_.begin(), scratchEventFrame_.end(), 0);
     std::fill(refusalCounts_.begin(), refusalCounts_.end(), 0);
@@ -8064,7 +8076,14 @@ std::size_t ScheduledTransactionPool::ConsumePage(
     }
     const std::uint32_t ring = RingIndex(page);
     SortPage(ring);
-    ++consumeTick_; // a fresh memo epoch for the per-transaction stale cache
+    if (++consumeTick_ == 0) {
+        // Zero marks a cold slot. Other pages may still cache any tick we reuse.
+        for (auto& record : transactions_) {
+            record.cacheTick = 0;
+            record.cacheValid = false;
+        }
+        consumeTick_ = 1;
+    }
 
     const std::uint32_t count = pageEventCount_[ring];
     if (count == 0) return 0;
@@ -10747,7 +10766,7 @@ bool ScheduledTransactionPool::ReleaseImmediateLaneFrontier(
     return true;
 }
 
-std::uint32_t ScheduledTransactionPool::Advance() {
+std::uint32_t ScheduledTransactionPool::Advance(std::uint64_t completedAudioSequence) {
     if ( preparedPageFrontierBindingHolds_ != 0 || privateUnboundPageArmRetirements_ != nullptr ||
         unpublishedGroupArmCancellations_ != nullptr) return 0;
     if (!Valid()) {
@@ -10802,7 +10821,8 @@ std::uint32_t ScheduledTransactionPool::Advance() {
             ScheduleGroupRowState::Live) {
             continue;
         }
-        const auto ownLeaseState = PageGroupData(rowIndex).lease.Capture().state;
+        const auto lease = PageGroupData(rowIndex).lease.Capture();
+        const auto ownLeaseState = lease.state;
         if (ownLeaseState != AudioSliceState::Ready && ownLeaseState != AudioSliceState::SliceApplied &&
             ownLeaseState != AudioSliceState::SliceInvalidated) {
             ++advanceBlockedByConsumer_;
@@ -10814,34 +10834,29 @@ std::uint32_t ScheduledTransactionPool::Advance() {
         }
         const ScheduleGroupSliceRow& row =
             PageGroupData(rowIndex).value;
-        bool memberLive = false;
+        // Consuming a plain Start does not tie the page to the length of
+        // its sound. The arm keeps the actual onset and playback lifetime.
+        // A pending claim, a control slice or a frontier binding still needs
+        // the original group storage.
+        const bool consumedStart = consumerFrontierEnabled_ && pageHeaders_[leaving].frozen &&
+            ownLeaseState == AudioSliceState::SliceApplied && !lease.invalidateAfterSlice &&
+            lease.pendingReasonBits == 0 &&
+            row.frontier.role == FrontierGroupRole::Legacy && !row.immediateEntry.Valid() &&
+            row.sourceControlCount == 0;
         for (std::uint16_t member = 0; member < row.memberCount; ++member) {
             TimelineArmObservation observation{};
-            if (scheduleArmTable_->Observe(
-                    PageGroupTokens(rowIndex)[member],
-                    &observation) &&
-                observation.state != ArmState::CancelRequested &&
-                observation.state != ArmState::Tombstoned) {
-                memberLive = true;
-                break;
-            }
-        }
-        if (!memberLive) {
-            continue;
-        }
-        const auto* effectiveLease = EffectiveScheduleGroupLease(rowIndex);
-        if (effectiveLease == nullptr) {
+            if (!scheduleArmTable_->Observe(PageGroupTokens(rowIndex)[member], &observation) ||
+                observation.state == ArmState::CancelRequested ||
+                observation.state == ArmState::Tombstoned) continue;
+            if (consumedStart && observation.state == ArmState::Started &&
+                observation.startedBlockSequence != 0 && observation.startedBlockSequence <= completedAudioSequence &&
+                observation.actualStartFrame >= baseFrame_ &&
+                observation.actualStartFrame - baseFrame_ < quantumFrames_ &&
+                observation.parentGroup.decision.slot == row.decision.slot &&
+                observation.parentGroup.decision.generation == row.decision.generation) continue;
             ++advanceBlockedByConsumer_;
             return 0;
         }
-        const AudioSliceState state = effectiveLease->Capture().state;
-        if (state != AudioSliceState::SliceApplied &&
-            state != AudioSliceState::SliceInvalidated) {
-            ++advanceBlockedByConsumer_;
-            return 0;
-        }
-        ++advanceBlockedByConsumer_;
-        return 0;
     }
     if (pageHeaders_[leaving].pageGeneration == UINT64_MAX) {
         if (heldIngress != 0) {

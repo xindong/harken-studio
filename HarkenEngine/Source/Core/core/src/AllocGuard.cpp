@@ -24,7 +24,7 @@ namespace harken::memguard {
 namespace {
 
 std::atomic<std::uint64_t> g_hits{0};
-std::atomic<bool> g_armed{false};
+std::atomic<std::uint64_t> g_installation{0};
 // Depth count rather than a flag: scopes nest (device callback wrapping
 // the mixer's per-block scope), and an inner scope's exit must not
 // untag the thread while an outer scope is still live.
@@ -33,16 +33,18 @@ thread_local AllocationObservation* t_observation = nullptr;
 
 #if HARKEN_MEMGUARD_ACTIVE
 
+std::atomic<bool> g_armed{false};
 thread_local bool t_inHook = false;
 _CRT_ALLOC_HOOK g_previousHook = nullptr;
 
-void ReportViolation(std::size_t size) {
+void ReportViolation(std::size_t size, int allocType) {
     // Formatting to a stack buffer and writing via the OS handle avoids
     // re-entering the allocator from inside the hook.
     char message[256];
     int length = _snprintf_s(message, _TRUNCATE,
-        "harken memguard: heap allocation of %zu bytes on an audio-tagged thread\n",
-        size);
+        "harken memguard: heap allocation of %zu bytes on an audio-tagged thread "
+        "status=hit event=%s\n",
+        size, allocType == _HOOK_ALLOC ? "crt_alloc" : "crt_realloc");
     HANDLE err = GetStdHandle(STD_ERROR_HANDLE);
     DWORD written = 0;
     if (err != INVALID_HANDLE_VALUE && length > 0) {
@@ -88,7 +90,7 @@ int AllocHook(int allocType, void* /*userData*/, std::size_t size,
         (allocType == _HOOK_ALLOC || allocType == _HOOK_REALLOC)) {
         t_inHook = true;
         g_hits.fetch_add(1, std::memory_order_relaxed);
-        ReportViolation(size);
+        ReportViolation(size, allocType);
         t_inHook = false; // unreachable after abort; kept for clarity
     }
     return TRUE;
@@ -102,6 +104,7 @@ void Install() {
 #if HARKEN_MEMGUARD_ACTIVE
     if (!g_armed.exchange(true)) {
         g_previousHook = _CrtSetAllocHook(AllocHook);
+        g_installation.fetch_add(1, std::memory_order_release);
     }
 #endif
 }
@@ -116,7 +119,16 @@ void Uninstall() {
 }
 
 bool IsArmed() {
-    return g_armed.load(std::memory_order_relaxed);
+#if HARKEN_MEMGUARD_ACTIVE
+    return g_armed.load(std::memory_order_acquire) && _CrtGetAllocHook() == AllocHook;
+#else
+    return false;
+#endif
+}
+
+GuardSnapshot ReadGuard() {
+    return {HARKEN_MEMGUARD_ACTIVE != 0, IsArmed(),
+            g_installation.load(std::memory_order_acquire), HitCount()};
 }
 
 std::uint64_t HitCount() {
@@ -130,6 +142,7 @@ bool IsAudioTagged() {
 AllocationObservationScope::AllocationObservationScope(AllocationObservation& result) noexcept {
     result = {};
     if (IsArmed() && t_observation == nullptr) {
+        installation_ = g_installation.load(std::memory_order_acquire);
         result_ = &result;
         result.available = true;
         t_observation = &result;
@@ -138,7 +151,8 @@ AllocationObservationScope::AllocationObservationScope(AllocationObservation& re
 
 AllocationObservationScope::~AllocationObservationScope() {
     if (result_ != nullptr) {
-        result_->available = result_->available && IsArmed();
+        result_->available = result_->available && IsArmed() &&
+            installation_ == g_installation.load(std::memory_order_acquire);
         t_observation = nullptr;
     }
 }

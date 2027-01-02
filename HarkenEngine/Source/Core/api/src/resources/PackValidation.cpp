@@ -76,6 +76,9 @@ harken::PackTable::AlignedBuffer ReadPackFileAligned(const char* utf8Path,
     if (!in) {
         return harken::PackTable::AlignedBuffer();
     }
+#if defined(HARKEN_TEST_PACK_RESOURCE_OBSERVATION)
+    if (harken::packFileReadProbe.beforeRead) harken::packFileReadProbe.beforeRead(harken::packFileReadProbe.context);
+#endif
     std::uint8_t* buffer = static_cast<std::uint8_t*>(::operator new[](
         static_cast<std::size_t>(size), std::align_val_t{HK_PACK_BLOB_ALIGN},
         std::nothrow));
@@ -238,9 +241,11 @@ bool PendingPackVariableDependenciesBlocked(
            effectsBlocked(revision.reviseBusEffects);
 }
 
+#if defined(HARKEN_TEST_CORE_INJECTION)
 bool PackFaultHit(harken::PackStagingFault step) {
     return harken::PackStagingFaultForTests() == step;
 }
+#endif
 
 // Builds the complete ledger content for an applied image. Runs during
 // STAGING (every vector allocation happens before the first mutation);
@@ -275,10 +280,10 @@ void BuildPackLedgerContent(const harken::PackLogicImage& image,
 VnPackHandle OwnerPackOfBus(const harken::Engine& engine, VnBusId id) {
     const std::uint32_t index = engine.buses.FindIndex(id);
     if (index == harken::kInvalidBusIndex ||
-        index >= engine.busOwnerCookies.size()) {
+        index >= engine.busControl.Cookies().size()) {
         return 0;
     }
-    return engine.busOwnerCookies[index];
+    return engine.busControl.Cookies()[index];
 }
 
 VnPackHandle OwnerPackOfBinding(const harken::Engine& engine, VnBindingId id) {
@@ -700,9 +705,11 @@ VnResult StagePackLogic(harken::Engine& engine, PackStaging& staging) {
         }
     }
 
+#if defined(HARKEN_TEST_CORE_INJECTION)
     if (PackFaultHit(harken::PackStagingFault::AfterCapacity)) {
         return VN_BAD_PACK;
     }
+#endif
 
     // Ledger content builds here — every bookkeeping allocation is
     // exhausted before the first mutation, and the apply only moves it.
@@ -722,9 +729,11 @@ VnResult StagePackLogic(harken::Engine& engine, PackStaging& staging) {
         staging.mediaEntries.push_back(entry);
     }
 
+#if defined(HARKEN_TEST_CORE_INJECTION)
     if (PackFaultHit(harken::PackStagingFault::BeforeApply)) {
         return VN_BAD_PACK;
     }
+#endif
     return VN_OK;
 }
 

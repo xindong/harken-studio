@@ -12,7 +12,7 @@ bool CanResetImmediateActionPlayScratchUnchangedResources(
 bool PrepareImmediateActionPlayScratchReset(harken::Engine& engine,
     harken::EngineActionPlayScratch* scratch, harken::Engine::NativeBackingReturnPlan* plan) noexcept;
 
-void CommitImmediateActionPlayScratchReset(harken::Engine& engine,
+bool CommitImmediateActionPlayScratchReset(harken::Engine& engine,
     harken::EngineActionPlayScratch* scratch, const harken::Engine::NativeBackingReturnPlan& plan) noexcept;
 
 bool ResetImmediateActionPlayScratch(harken::Engine& engine,

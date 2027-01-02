@@ -204,7 +204,7 @@ public:
     bool AbandonPreparedDeferredPlay(PreparedDeferredPost* prepared);
 
     // Reclaims one page only after the audio consumer has crossed it.
-    bool ReclaimConsumedQuantum();
+    bool ReclaimConsumedQuantum(std::uint64_t completedAudioSequence = 0);
 
     void DropStaleDeferred();
     std::uint32_t ClaimDeferredDue(

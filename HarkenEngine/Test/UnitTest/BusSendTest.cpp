@@ -1317,7 +1317,7 @@ TEST(BusSend, VoiceSendPreparationFailureKeepsAcceptedRouting) {
     auto& engine = *session.Engine();
     PumpAndCapture(&engine, 1, output);
     const auto render = harkentest::RenderHandle(&engine, handle);
-    const auto before = engine.voiceSendConfig[static_cast<std::uint32_t>(render)];
+    const auto before = engine.voiceMirror.Sends(static_cast<std::uint32_t>(render));
     const auto head = engine.commands.PublishedHead();
     for (std::size_t failure = 1; failure <= 8; ++failure) {
         SCOPED_TRACE(failure);
@@ -1326,7 +1326,7 @@ TEST(BusSend, VoiceSendPreparationFailureKeepsAcceptedRouting) {
         harken::detail::DisarmLogicAllocFaultForTests();
         EXPECT_EQ(VN_OUT_OF_MEMORY, result);
         EXPECT_EQ(head, engine.commands.PublishedHead());
-        EXPECT_TRUE(before == engine.voiceSendConfig[static_cast<std::uint32_t>(render)]);
+        EXPECT_TRUE(before == engine.voiceMirror.Sends(static_cast<std::uint32_t>(render)));
         PumpAndCapture(&engine, 1, output);
         EXPECT_NEAR(0.2f, output.left.back(), 1e-6f);
     }

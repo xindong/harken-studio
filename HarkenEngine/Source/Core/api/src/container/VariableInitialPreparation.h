@@ -86,12 +86,16 @@ harken::PlayableStartResult PrepareVariableControlInitialImpl(
         MaterializedScheduleSet current;
         std::array<MaterializedScheduleLeaf, harken::kMaxKnownScheduleLeaves> continuous;
     };
-    auto materialization = engine.forcePreparedScheduleAllocationFailureForTest
-        ? std::unique_ptr<MaterializationWorkspace>{}
-        : std::unique_ptr<MaterializationWorkspace>(new (std::nothrow) MaterializationWorkspace{});
+#if defined(HARKEN_TEST_CORE_INJECTION)
+    if (engine.forcePreparedScheduleAllocationFailureForTest) {
+        result.status = harken::PlayableStartStatus::Capacity;
+        return result;
+    }
+#endif
+    auto materialization = std::unique_ptr<MaterializationWorkspace>(
+        new (std::nothrow) MaterializationWorkspace{});
     if (!materialization) {
-        if (!engine.forcePreparedScheduleAllocationFailureForTest)
-            harken::detail::RecordLogicAllocFailure(harken::detail::LogicAllocSite::CapturedScheduleVoices);
+        harken::detail::RecordLogicAllocFailure(harken::detail::LogicAllocSite::CapturedScheduleVoices);
         result.status = harken::PlayableStartStatus::Capacity;
         return result;
     }
@@ -1219,6 +1223,7 @@ harken::PlayableStartResult PrepareVariableControlInitialImpl(
         return result;
     }
 
+#if defined(HARKEN_TEST_CORE_INJECTION)
     if (engine.forceActionVariableControlBeforeMemberFailureForTest &&
         (scratch->variableControlNestedVariableControlCount != 0 ||
          scratch->storage.deferredContainerOwner.active)) {
@@ -1230,6 +1235,7 @@ harken::PlayableStartResult PrepareVariableControlInitialImpl(
         result.status = harken::PlayableStartStatus::RuntimeRecreateRequired;
         return result;
     }
+#endif
     if (!engine.PrepareVariableControlOwners(row, scratch->variableControlNestedVariableControlCount,
             scratch->variableControlContainerRowCount)) {
         scratch->row = &row;
@@ -1354,9 +1360,6 @@ harken::PlayableStartResult PrepareVariableControlInitialImpl(
         row.selectionSeedProbe = engine.selectionMemory.PreparedPlaySeedProbe(scratch->selectionPlays[0]);
     scratch->row = &row;
     scratch->variableControl = true;
-    row.containerLoopAuthorityKind = packLease != nullptr
-        ? harken::PlayableExecutionAuthorityKind::Pack : harken::PlayableExecutionAuthorityKind::CurrentWorld;
-    if constexpr (!std::is_same_v<WorldView, harken::PackPlaybackView>) row.ContainerLoopWorld() = world;
     if (!engine.PrepareVariableControlMemberWeights(row, continuousLeafCount) ||
         !engine.PrepareVariableControlChildWeights(row, continuousCount)) {
         (void)CancelPreparedVariableControlInitial(engine, scratch);
@@ -1572,7 +1575,8 @@ harken::PlayableStartResult PrepareVariableControlInitialImpl(
             result.status = harken::PlayableStartStatus::Capacity;
             return result;
         }
-        if (binding.memberCount != 0 && binding.members[0].owner != &row) ++relationCount;
+        for (std::uint32_t member = 0; member < binding.memberCount; ++member)
+            if (binding.members[member].owner != &row) ++relationCount;
         if (resource->queueMode || IsOrdinaryContainerStart(*resource)) ++relationCount;
         auto* owner = binding.memberCount == 0 ? &row : binding.members[0].owner;
         const bool discreteArm = binding.memberCount == 0 ? index < discreteCount : binding.members[0].discrete;
@@ -1618,10 +1622,7 @@ harken::PlayableStartResult PrepareVariableControlInitialImpl(
         const bool discreteMember = installedCount < discreteCount;
         auto* controlOwner = &row;
         bool controlDiscrete = discreteMember;
-        std::uint32_t controlOrdinal = discreteMember ? discrete->childStableOrdinal
-            : continuous[leafChildIndices[installedCount] - static_cast<std::uint32_t>(haveDiscrete)].childStableOrdinal;
-        std::array<harken::VariableWeightControlBinding, harken::kSelectionPathNodeCapacity> inheritedWeights{};
-        std::uint32_t inheritedWeightCount = 0;
+        PreparedVariableControlLeafBinding binding{};
         const auto& materializedLeaf = discreteMember ? discreteSchedule.leaves[installedCount]
             : continuousLeaves[installedCount - discreteCount];
         harken::WeightSegmentV1 variableWeight{};
@@ -1639,22 +1640,16 @@ harken::PlayableStartResult PrepareVariableControlInitialImpl(
         auto* captured = &scratch->voiceStarts.Captures()[installedCount];
         const auto capturedInput = captured->voice.Input();
         if (row.variableControlIndependentFrontier) {
-            PreparedVariableControlLeafBinding binding{};
             if (!ResolveVariableControlLeafBinding(engine, scratch->storage.frontierPolicies,
                     scratch->frontierPolicyCount, materializedLeaf.frontierPolicyIndex, startFrame, &binding,
                     preparingBindingPack)) break;
             if (binding.memberCount != 0) {
                 controlOwner = binding.members[0].owner;
                 controlDiscrete = binding.members[0].discrete;
-                controlOrdinal = binding.members[0].ordinal;
             }
-            inheritedWeights = binding.weights;
-            inheritedWeightCount = binding.weightCount;
             if (!discreteMember) {
-                if (inheritedWeightCount >= inheritedWeights.size()) break;
-                auto& binding = inheritedWeights[inheritedWeightCount++];
-                binding.owner = {row.ownerInstance, row.ownerEpoch, 1};
-                binding.segment = variableWeight;
+                if (binding.weightCount >= binding.weights.size()) break;
+                binding.weights[binding.weightCount++] = {{row.ownerInstance, row.ownerEpoch, 1}, variableWeight};
             }
         }
         if (schedulePreparation != nullptr) {
@@ -1667,20 +1662,16 @@ harken::PlayableStartResult PrepareVariableControlInitialImpl(
                 if (ancestor == nullptr) { validAncestors = false; break; }
                 harken::WeightSegmentV1 ancestorWeight{};
                 if (CaptureVariableBranchWeight(*ancestor, *branch, &ancestorWeight)) {
-                    if (inheritedWeightCount >= inheritedWeights.size()) { validAncestors = false; break; }
-                    inheritedWeights[inheritedWeightCount++] =
+                    if (binding.weightCount >= binding.weights.size()) { validAncestors = false; break; }
+                    binding.weights[binding.weightCount++] =
                         {{ancestor->ownerInstance, ancestor->ownerEpoch, 1}, ancestorWeight};
                 }
                 branch = ancestor;
             }
             if (!validAncestors) break;
         }
-        if (controlOwner != &row && !controlDiscrete &&
-            !engine.PrepareVariableControlMemberWeights(*controlOwner,
-                controlOwner->variableControlContinuousMemberCount + 1u)) break;
         const harken::DecisionToken parent = controlDiscrete
             ? controlOwner->variableControlDiscreteDecision : controlOwner->variableControlContinuousDecision;
-        const auto controlBases = StorageBasesForRow(engine, *controlOwner);
         const std::uint16_t memberIndex = row.variableControlIndependentFrontier
             ? static_cast<std::uint16_t>(controlDiscrete ? controlOwner->variableControlInitialDiscreteMemberCount
                                                        : controlOwner->variableControlInitialContinuousMemberCount)
@@ -1759,9 +1750,7 @@ harken::PlayableStartResult PrepareVariableControlInitialImpl(
             break;
         }
         scratch->voiceStartCount = installedCount + 1u;
-        if (inheritedWeightCount != 0 &&
-            !engine.voices.PrepareVariableWeightControls(installed.renderHandle,
-                inheritedWeights.data(), inheritedWeightCount)) break;
+        if (!BindVariableControlLeafMembers(engine, row, binding, source, installed, logicalSlot)) break;
         captured->Stage(engine.MutablePlayableMember(slot).voice);
         engine.MutablePlayableMember(slot).leaf = source.leaf;
         engine.MutablePlayableMember(slot).arm = installed.armToken;
@@ -1779,25 +1768,6 @@ harken::PlayableStartResult PrepareVariableControlInitialImpl(
             if (row.variableControlIndependentFrontier) {
                 if (controlDiscrete) ++controlOwner->variableControlInitialDiscreteMemberCount;
                 else ++controlOwner->variableControlInitialContinuousMemberCount;
-            }
-        }
-        if (controlOwner != &row) {
-            const auto offset = controlDiscrete ? controlOwner->variableControlDiscreteMemberCount++
-                : controlOwner->variableControlContinuousMemberOffset + controlOwner->variableControlContinuousMemberCount++;
-            if (!engine.SetPlayableMemberReference(controlBases.member + offset,
-                    engine.ReadPlayableMemberReference(logicalSlot))) break;
-            engine.SetPlayableMemberOrdinal(controlBases.member + offset, controlOrdinal);
-            if (!controlDiscrete && inheritedWeightCount != 0)
-                controlOwner->VariablePayload().variableControlMemberWeights[controlOwner->variableControlContinuousMemberCount - 1u] =
-                    inheritedWeights[0].segment;
-            const auto leafSlot = controlOwner->scheduleLeafCount++;
-            controlOwner->variableControlLeafInstances[leafSlot] = childInstance;
-            controlOwner->variableControlLeafEpochs[leafSlot] = row.variableControlLeafEpochs[installedCount];
-            ++controlOwner->pendingFutureCount;
-            if (leafSlot == 0) {
-                controlOwner->leaf = source.leaf;
-                controlOwner->arm = installed.armToken;
-                controlOwner->renderHandle = installed.renderHandle;
             }
         }
         engine.MutablePlayableMember(slot).render =

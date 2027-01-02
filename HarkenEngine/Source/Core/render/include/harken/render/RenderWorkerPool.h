@@ -262,9 +262,15 @@ public:
     // Payload completion permits folding; the full barrier permits dispatch
     // storage reuse. A lifecycle join also establishes payload completion.
     bool PendingJobsCompleted() const noexcept;
+    // The timeout snapshot is historical. A worker may have published its
+    // final write during the scan. Check once before deferring this fold.
+    bool MustDeferFold(const RunResult& batch) const noexcept {
+        return batch.deferred && batch.unfinishedJobs != 0 && !PendingJobsCompleted();
+    }
     bool TryCompletePendingBatch() noexcept;
     bool JobCompletedForLastBatch(std::uint32_t j) const;
 
+#if defined(HARKEN_TEST_CORE_INJECTION) || defined(HARKEN_RENDER_WORKER_POOL_TEST_HOOKS)
     // Internal deterministic failure-injection seam: when nonzero this budget
     // replaces whatever the caller passes to Run, so a test can make the
     // deadline expire without depending on how long real work takes. One
@@ -273,6 +279,7 @@ public:
     void SetJobDeadlineTicksForTest(std::uint64_t deadlineTicks) {
         m_deadlineTicksOverride = deadlineTicks;
     }
+#endif
 
 private:
     // Keep the class definition identical in every linked target.
@@ -431,8 +438,10 @@ private:
     std::vector<std::uint8_t> m_jobDoneAtTimeout;
     std::uint64_t m_deferredGeneration = 0;
     std::uint32_t m_deferredJobCount = 0;
+#if defined(HARKEN_TEST_CORE_INJECTION) || defined(HARKEN_RENDER_WORKER_POOL_TEST_HOOKS)
     // Test-only budget override; 0 leaves the caller's deadline in force.
     std::uint64_t m_deadlineTicksOverride = 0;
+#endif
     std::uint32_t m_configuredMaxJobs = 0;
 #if defined(HARKEN_RT_PROBE_WORKER_BARRIER)
     rtprobe::Sink* m_probeBatchSink = nullptr;

@@ -31,9 +31,11 @@ namespace harken {
 
 namespace {
 
+#if defined(HARKEN_TEST_CORE_INJECTION)
 std::atomic<StreamRequestFault> g_streamRequestFault{StreamRequestFault::None};
 std::atomic<bool> g_streamWorkerStallRelease{false};
 std::atomic<std::uint32_t> g_streamWorkerStallEntries{0};
+#endif
 
 // How often the streaming thread wakes on its own to top rings up when
 // nothing kicked it. Two milliseconds keeps worst-case refill latency far
@@ -50,6 +52,7 @@ std::uint64_t RoundUpPow2(std::uint64_t v) {
 
 } // namespace
 
+#if defined(HARKEN_TEST_CORE_INJECTION)
 void SetStreamRequestFaultForTests(StreamRequestFault fault) noexcept {
     g_streamRequestFault.store(fault, std::memory_order_release);
 }
@@ -65,6 +68,7 @@ void SetStreamWorkerStallReleaseForTests(bool release) noexcept {
 std::uint32_t StreamWorkerStallEntriesForTests() noexcept {
     return g_streamWorkerStallEntries.load(std::memory_order_acquire);
 }
+#endif
 
 std::size_t StreamManager::PendingRequestCountForTest() const {
     std::lock_guard<std::mutex> lock(m_mutex);
@@ -1160,9 +1164,11 @@ VnResult StreamManager::PostAndWait(Request& request) {
         return request.result;
     }
     try {
+#if defined(HARKEN_TEST_CORE_INJECTION)
         if (StreamRequestFaultForTests() == StreamRequestFault::Enqueue) {
             throw std::bad_alloc{};
         }
+#endif
         m_requests.push_back(&request);
     } catch (...) { harken::detail::RecordCurrentLogicAllocFailure(harken::detail::LogicAllocSite::StreamStorage);
         request.result = VN_BAD_STREAM_FILE;
@@ -1285,10 +1291,14 @@ void StreamManager::ThreadMain() {
 #endif
     try {
         std::unique_lock<std::mutex> lock(m_mutex);
+#if defined(HARKEN_TEST_CORE_INJECTION)
         if (StreamRequestFaultForTests() == StreamRequestFault::WorkerStartup) throw std::bad_alloc{};
+#endif
         PublishWorkerState(StreamWorkerState::Ready);
         for (;;) {
+#if defined(HARKEN_TEST_CORE_INJECTION)
             if (StreamRequestFaultForTests() == StreamRequestFault::WorkerLoop) throw std::bad_alloc{};
+#endif
             const auto interval = ServiceWaitInterval();
             lock.unlock();
             AdjustStartReaders(m_openReaders, kFirstOpenLane);
@@ -1303,6 +1313,7 @@ void StreamManager::ThreadMain() {
                 m_done.notify_all();
                 break;
             }
+#if defined(HARKEN_TEST_CORE_INJECTION)
             if (StreamRequestFaultForTests() == StreamRequestFault::WorkerStall) {
                 lock.unlock();
                 g_streamWorkerStallEntries.fetch_add(1, std::memory_order_acq_rel);
@@ -1312,6 +1323,7 @@ void StreamManager::ThreadMain() {
                 lock.lock();
                 if (m_shutdown) continue;
             }
+#endif
             try {
                 SettleIo();
                 DetachRetiredSlots();

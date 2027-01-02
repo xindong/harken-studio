@@ -195,6 +195,13 @@ inline constexpr std::uint32_t kTraceCaptureResultTailBytes =
 inline constexpr std::uint32_t kTraceRequiredCountUnavailable =
     0xFFFFFFFFu;
 
+// Compact LoadPack used to end at the file reference. Its optional fixed tail
+// carries a feature tag, vintage, VnResult and the full returned handle (zero on
+// failure). The canonical descriptor uses its own vintage-2 suffix instead.
+inline constexpr std::uint32_t kTraceCompactPackLoadFeature = 0x444C4B50u; // PKLD
+inline constexpr std::uint32_t kTraceCompactPackLoadVintage = 1;
+inline constexpr std::uint32_t kTraceCompactPackLoadTailBytes = 4 + 4 + 4 + 8;
+
 // API call ids (u16, pinned — append-only like every wire vocabulary).
 // Vn_Init lives in the file header; Vn_TraceStart/Stop are the trace layer
 // itself and are not journaled; Vn_Term finalizes the trace implicitly.
@@ -217,7 +224,7 @@ enum : std::uint16_t {
     kTraceCallRegisterAttenuation = 13, // u64 id, desc(VnAttenuationDesc)
     kTraceCallBindVoiceAttenuation = 14, // u64 handle, u64 attenuationId
     kTraceCallSetVoiceOrientation = 15,  // u64 handle, vec3
-    kTraceCallLoadPack = 16,       // desc(VnPackDesc), fileref
+    kTraceCallLoadPack = 16,       // desc(VnPackDesc), fileref, optional load tail
     kTraceCallUnloadPack = 17,     // u64 handle
     kTraceCallSetVoiceEffectBypass = 18, // u64 handle, u32 slot, u32 bypass
     kTraceCallSetVoiceEffect = 19, // u64 handle, u32 slot, u32 type,

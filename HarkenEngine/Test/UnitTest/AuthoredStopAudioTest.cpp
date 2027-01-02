@@ -127,6 +127,34 @@ struct StopAudioHarness {
     bool retainSources = false;
 };
 
+TEST(AuthoredStopAudio, CallbackRendersRestoredVoiceAndSameSlotReplacementExactlyOnce) {
+    for (const auto workers : {0u, 2u}) {
+        SCOPED_TRACE(workers);
+        StopAudioHarness h(workers);
+        auto& pool = h.engine->voices;
+        const auto low = h.Play(false);
+        const auto high = h.Play(false);
+        pool.ApplyStop(low, 0, 0, h.engine->notifications, 0);
+        ASSERT_TRUE(harken::detail::VoicePoolReleaseTestAccess::BeginDuringRefusedCancellation(pool, high));
+        h.Render();
+        pool.EndAudioBlock();
+        EXPECT_NEAR(0.25f, h.Sample(kBlock - 1), 1e-6f);
+
+        pool.BeginAudioBlock(h.quantum);
+        pool.ApplyStop(high, 0, 0, h.engine->notifications, h.quantum);
+        const auto first = h.Play(false);
+        const auto second = h.Play(false);
+        ASSERT_EQ(static_cast<std::uint32_t>(low), static_cast<std::uint32_t>(first));
+        ASSERT_EQ(static_cast<std::uint32_t>(high), static_cast<std::uint32_t>(second));
+        EXPECT_NE(high, second);
+        pool.ApplyStop(high, 0, 0, h.engine->notifications, h.quantum);
+        h.Render();
+        pool.EndAudioBlock();
+        EXPECT_NEAR(0.5f, h.Sample(kBlock - 1), 1e-6f);
+        EXPECT_EQ(2u, pool.ActiveCount());
+    }
+}
+
 harken::VoiceTimelineEvent StopAt(std::uint16_t offset, bool root = true) {
     harken::VoiceTimelineEvent event{harken::TimelineEventKind::Stop};
     event.offset = offset;

@@ -15,7 +15,8 @@ bool PrepareNativeScheduleTransition(harken::Engine& engine,
     const harken::ContainerChildProgramViewV2& desired, std::uint32_t ordinal,
     std::uint32_t firstMember, std::uint64_t startFrame, harken::DecisionToken decision, bool fromEntry,
     const harken::TimelineEventPayload* targetFade,
-    MaterializedScheduleSet* schedule, NativeScheduleTransitionPreparation& native) noexcept;
+    MaterializedScheduleSet* schedule, NativeScheduleTransitionPreparation& native,
+    bool* deferSelectedControl = nullptr) noexcept;
 
 bool CommitNativeScheduleTransition(NativeScheduleTransitionPreparation& native,
     harken::LogicCommitSequence sequence) noexcept;

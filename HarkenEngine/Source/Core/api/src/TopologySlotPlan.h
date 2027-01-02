@@ -32,6 +32,7 @@ struct BusTopologyOwnerRecord {
     std::uint64_t predecessorRevision = 0;
     std::uint64_t digestLow = 0;
     std::uint64_t digestHigh = 0;
+    bool operator==(const BusTopologyOwnerRecord&) const = default;
 };
 
 struct PreviewMasterHolderV1 {
@@ -39,6 +40,7 @@ struct PreviewMasterHolderV1 {
     std::uint64_t ownerId = 0;
     std::uint64_t revision = 0;
     std::uint64_t fingerprint = 0;
+    bool operator==(const PreviewMasterHolderV1&) const = default;
 };
 
 enum class TopologyOwnerRevisionDispositionV1 : std::uint8_t { Conflict, Retry, Advance };
@@ -77,11 +79,13 @@ struct VoiceSendMirrorMigrationV1 {
     VoiceSendConfigs* destination = nullptr;
     VoiceSendConfigs before;
     VoiceSendConfigs after;
-    bool accountLive = false;
+    std::uint32_t liveSlot = UINT32_MAX;
+    VnVoiceHandle render = 0;
 };
 std::vector<VoiceSendMirrorMigrationV1> PrepareVoiceSendMirrorMigrationV1(Engine& engine,
     const std::uint32_t* generations, const std::uint8_t* alive, std::uint32_t count);
-bool CanCommitVoiceSendMirrorMigrationV1(std::span<const VoiceSendMirrorMigrationV1> rows) noexcept;
+bool CanCommitVoiceSendMirrorMigrationV1(const Engine& engine,
+    std::span<const VoiceSendMirrorMigrationV1> rows) noexcept;
 void CommitVoiceSendMirrorMigrationV1(Engine& engine, std::span<const VoiceSendMirrorMigrationV1> rows) noexcept;
 void CommitMigratedLogicVoiceMirrorsV1(Engine& engine, const std::uint32_t* migrationTargets,
     const std::uint32_t* generations, const std::uint8_t* alive, std::uint32_t slotCount) noexcept;

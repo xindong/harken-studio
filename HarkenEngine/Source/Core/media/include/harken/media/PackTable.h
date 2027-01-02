@@ -36,6 +36,14 @@
 
 namespace harken {
 
+#if defined(HARKEN_TEST_PACK_RESOURCE_OBSERVATION)
+struct PackFileReadProbe {
+    void (*beforeRead)(void*);
+    void* context;
+};
+inline thread_local PackFileReadProbe packFileReadProbe{};
+#endif
+
 // One pack entry's identity and loop metadata, kept after load so later
 // playback features (loop region resolution) can reach it without
 // re-reading the file. Loop semantics themselves are not interpreted here.
@@ -159,15 +167,21 @@ public:
     // (only registry duplicates gate the load).
     using ReservedIdFn = bool (*)(void* ctx, VnSoundId id);
 
-    // Loads the pack at utf8Path and registers every entry in reference
-    // mode. Returns VN_BAD_PACK for an
-    // unreadable or invalid container (any header, TOC, checksum, bounds,
-    // or consistency failure refuses the whole pack), VN_IN_USE when an
-    // entry's id is already registered or reserved by `isReserved` (the flat
-    // playable-ID space admits no shadowing; the check runs before any
-    // registration, so a refused load registers nothing), VN_OK with a handle
-    // on success. Logic thread only.
-    VnResult Load(const char* utf8Path, PCMRegistry& registry,
+    // A self-contained, validated media container. Reading it needs no slot,
+    // registry, or engine state. A rejected read publishes no entries.
+    class MediaFile {
+    public:
+        bool IsReady() const noexcept { return bytes != nullptr; }
+    private:
+        friend class PackTable;
+        AlignedBuffer bytes;
+        std::vector<PackTocEntry> entries;
+    };
+    static VnResult ReadMediaFile(const char* utf8Path, MediaFile& file);
+
+    // Register the validated entries in reference mode under the control
+    // lock. A conflicting or reserved ID refuses the whole registration.
+    VnResult Load(MediaFile&& file, PCMRegistry& registry,
                   VnPackHandle* outHandle, ReservedIdFn isReserved = nullptr,
                   void* reservedCtx = nullptr);
 
@@ -189,7 +203,8 @@ public:
     VnResult Replace(VnPackHandle handle, const char* utf8Path,
                      PCMRegistry& registry, ReservedIdFn isReserved = nullptr,
                      void* reservedCtx = nullptr);
-    VnResult PrepareReplace(VnPackHandle handle, const char* utf8Path,
+    VnResult CheckReplace(VnPackHandle handle);
+    VnResult PrepareReplace(VnPackHandle handle, MediaFile&& file,
                             const PCMRegistry& registry,
                             ReservedIdFn isReserved,
                             void* reservedCtx,
@@ -559,12 +574,6 @@ private:
     VnResult SelectResourceClosureRow(std::size_t* out) noexcept;
     const PackResourceRevisionToken* ResourceClosureTokens(
         std::size_t rowIndex) const noexcept;
-
-    // Shared read+validate front half of Load() and Replace(): reads the
-    // whole file, proves every container invariant, and produces the parsed
-    // TOC. Touches no slot or registry state.
-    VnResult ReadAndValidate(const char* utf8Path, AlignedBuffer* outBytes,
-                             std::vector<PackTocEntry>* outParsed) const;
 
     GrowingRowStorage<Slot> m_slots;
     std::uint32_t m_initialGeneration = 1;

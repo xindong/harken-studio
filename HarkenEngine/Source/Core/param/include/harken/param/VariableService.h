@@ -511,6 +511,7 @@ public:
     void PrepareClaimedSlices(Engine& engine);
     void ReleaseOrdinaryReservations(Engine& engine) noexcept;
     void PublishPreparedPlaybackPages(std::uint64_t requestedPublishThrough = 0) noexcept;
+    std::uint64_t LimitPlaybackPublication(std::uint64_t through) const noexcept;
     bool PrepareReadCutSources(Engine& engine, VariableReadCutRef cut);
     bool PrepareActionReadCutSources(Engine& engine, VariableReadCutRef cut,
         const LogicCommitCoordinator::PreparedIssue& issue);
@@ -1330,7 +1331,6 @@ private:
     void PrepareClaimedSlicesImpl(Engine& engine, WorkSpan work,
         bool preparingReadCut, bool publishPages,
         const ActionOrderIdentity* privateIssue = nullptr, bool reserveOnly = false);
-    std::uint64_t pendingPlaybackPublicationThrough_ = 0;
     const ReadCutRow* ResolveReadCut(VariableReadCutRef cut) const noexcept;
     const ReadCutRow* ResolveNativeReadCut(const VariableNativeStartIdentity& identity) const noexcept;
     enum class TimelineReadUseState : std::uint8_t { Free, Prepared, Published, Quarantined };
@@ -1464,16 +1464,12 @@ private:
     void ForEachTarget(Engine& engine, WriteRow& row, Visitor&& visitor) noexcept;
     bool SharesPhysicalTargets(Engine& engine, WriteRow& prior,
                               const WriteRow& row) noexcept;
-    static bool ScopeAppliesToTarget(const Engine& engine, const WriteRow& row,
-                                    const VariableTargetLocator& target) noexcept;
     bool CaptureCandidateSources(Engine& engine, WriteRow& row,
                                  WriteRow* const* prefix, std::size_t count) noexcept;
     bool GatherTargets(Engine& engine, WriteRow& row,
                        std::uint32_t* outCount) noexcept;
     bool RecensusMatches(Engine& engine, WriteRow& row) noexcept;
-    void ProjectCandidate(Engine& engine, const WriteRow& row);
-    void ProjectCurrentApplied(Engine& engine, const WriteRow& row);
-    static void RunVariableEvaluators(Engine& engine);
+    class BindingProjection;
     enum class CandidateCaptureResult : std::uint8_t {
         Ready,
         Retry,

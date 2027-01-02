@@ -4,6 +4,7 @@
 #include "harken/core/LogicAllocCheckpoint.h"
 #include "BusBindingSourceStamp.h"
 #include "HarkenApiInternal.h"
+#include "topology/VoiceRoutingOwners.h"
 
 #include "harken/core/CommandQueue.h"
 #include "harken/BusDefinitionFingerprintValue.h"
@@ -110,8 +111,8 @@ VnResult PreparedBusEffectsV1::Prepare(Engine& engine, const SlotPlanV1& plan,
     for (const auto& removed : plan.removed) {
         for (std::uint32_t slot = 0; slot < engine.config.fxSlotsPerBus; ++slot) {
             const auto before = engine.BusEffectRefs(removed.slot)[slot];
-            const auto beforeType = engine.busEffects.Get(removed.slot, slot).type;
-            const auto owner = engine.busEffects.Get(removed.slot, slot).owner;
+            const auto beforeType = engine.busControl.Effects().Get(removed.slot, slot).type;
+            const auto owner = engine.busControl.Effects().Get(removed.slot, slot).owner;
             if ((owner != 0 && owner != allowedOwner) ||
                 (beforeType != kEffectTypeNone && (allowedOwner == 0 || owner != allowedOwner)) ||
                 engine.effectParamTargets.ClaimedInSlot(EffectParamTargetStore::Scope::Bus,
@@ -127,7 +128,7 @@ VnResult PreparedBusEffectsV1::Prepare(Engine& engine, const SlotPlanV1& plan,
             row.slot = slot;
             row.before = before;
             row.beforeType = beforeType;
-            row.beforeIdentity = engine.busEffects.Get(row.bus, slot).identity;
+            row.beforeIdentity = engine.busControl.Effects().Get(row.bus, slot).identity;
             row.owner = owner;
             row.bypassBefore = engine.BusEffectBypass(removed.slot, slot);
             row.retire = true;
@@ -150,8 +151,8 @@ VnResult PreparedBusEffectsV1::Prepare(Engine& engine, const SlotPlanV1& plan,
             const auto found = incoming.find({assignment.id, slot});
             const auto* effect = found == incoming.end() ? nullptr : found->second;
             const auto before = retained ? engine.BusEffectRefs(bus)[slot] : EffectInstanceRef{};
-            const auto beforeType = retained ? engine.busEffects.Get(bus, slot).type : kEffectTypeNone;
-            const auto owner = retained ? engine.busEffects.Get(bus, slot).owner : 0;
+            const auto beforeType = retained ? engine.busControl.Effects().Get(bus, slot).type : kEffectTypeNone;
+            const auto owner = retained ? engine.busControl.Effects().Get(bus, slot).owner : 0;
             if ((owner != 0 && owner != allowedOwner) ||
                 (beforeType != kEffectTypeNone && (allowedOwner == 0 || owner != allowedOwner)) ||
                 engine.effectParamTargets.ClaimedInSlot(EffectParamTargetStore::Scope::Bus,
@@ -165,7 +166,7 @@ VnResult PreparedBusEffectsV1::Prepare(Engine& engine, const SlotPlanV1& plan,
             row.slot = slot;
             row.before = before;
             row.beforeType = beforeType;
-            row.beforeIdentity = engine.busEffects.Get(row.bus, slot).identity;
+            row.beforeIdentity = engine.busControl.Effects().Get(row.bus, slot).identity;
             row.owner = owner;
             row.bypassBefore = retained ? engine.BusEffectBypass(bus, slot) : 0;
             row.bypassAfter = effect ? effect->flags & 1u : 0;
@@ -181,7 +182,7 @@ VnResult PreparedBusEffectsV1::Prepare(Engine& engine, const SlotPlanV1& plan,
                 for (std::uint32_t p = 0; p < effect->parameterCount; ++p)
                     row.parameters.push_back(parameters[effect->parameterFirst + p].value);
             const bool same = effect && beforeType == effect->effectType &&
-                engine.busEffects.Get(bus, slot).identity.effectId == effect->effectId;
+                engine.busControl.Effects().Get(bus, slot).identity.effectId == effect->effectId;
             row.replace = !same;
             state->structureChanged |= !same;
             if (!same && !allowStructure) return VN_BACKPRESSURE;
@@ -263,10 +264,10 @@ bool PreparedBusEffectsV1::CanCommit() const noexcept {
         const auto& live = engine.BusEffectRefs(row.bus)[row.slot];
         if (live.type != row.before.type || live.poolIndex != row.before.poolIndex ||
             live.generation != row.before.generation ||
-            engine.busEffects.Get(row.bus, row.slot).type != row.beforeType ||
-            engine.busEffects.Get(row.bus, row.slot).identity.effectId != row.beforeIdentity.effectId ||
-            engine.busEffects.Get(row.bus, row.slot).identity.projectId != row.beforeIdentity.projectId ||
-            engine.busEffects.Get(row.bus, row.slot).owner != row.owner ||
+            engine.busControl.Effects().Get(row.bus, row.slot).type != row.beforeType ||
+            engine.busControl.Effects().Get(row.bus, row.slot).identity.effectId != row.beforeIdentity.effectId ||
+            engine.busControl.Effects().Get(row.bus, row.slot).identity.projectId != row.beforeIdentity.projectId ||
+            engine.busControl.Effects().Get(row.bus, row.slot).owner != row.owner ||
             engine.BusEffectBypass(row.bus, row.slot) != row.bypassBefore)
             return false;
         for (std::uint32_t p = 0; p < row.originalParameters.size(); ++p)
@@ -319,10 +320,9 @@ void PreparedBusEffectsV1::Commit() noexcept {
                     row.bus, row.slot, p, row.parameters[p], row.parameters[p]);
             }
         }
-        engine.busEffects.Set(row.bus, row.slot, {row.afterType, row.afterIdentity,
-            row.afterType == kEffectTypeNone ? 0 : state_->nextOwner});
-        engine.SetBusEffectRef(row.bus, row.slot, row.after);
-        engine.SetBusEffectBypass(row.bus, row.slot, static_cast<std::uint8_t>(row.bypassAfter));
+        engine.busControl.PublishEffect({row.bus, row.generation}, row.slot,
+            {row.afterType, row.afterIdentity, row.afterType == kEffectTypeNone ? 0 : state_->nextOwner}, row.after);
+        engine.busControl.SetBypass({row.bus, row.generation}, row.slot, row.bypassAfter);
 #if HARKEN_ENGINE_DEV
         if (row.after.type != kEffectTypeNone) {
             MonitorEffectFacts facts{};
@@ -398,12 +398,12 @@ bool ValidateTopologyPlanVolumesV1(const TopologyPlanView& plan) noexcept {
 }
 
 bool MasterHasAuthoredClaimV1(const Engine& engine) noexcept {
-    for (const auto& holder : engine.previewMasterHolders) if (holder.occupied) return true;
+    for (const auto& holder : engine.busControl.Holders()) if (holder.occupied) return true;
     return false;
 }
 
 bool PreviewOwnsSoleMasterV1(const Engine& engine, std::uint64_t ownerId) noexcept {
-    for (const auto& holder : engine.previewMasterHolders) {
+    for (const auto& holder : engine.busControl.Holders()) {
         if (holder.occupied && holder.ownerId != ownerId) return false;
     }
     return true;
@@ -414,22 +414,22 @@ bool CanResetNeutralBusPropertiesV1(const Engine& engine, std::uint32_t slot,
     if (slot >= engine.BusCapacity() || engine.busSoloActiveCount != 0) return false;
     if (slot >= engine.buses.BusCount() || !engine.buses.AliveAt(slot)) return true;
     const auto generation = engine.buses.GenerationAt(slot);
-    if (engine.busOwnerCookies[slot] != 0) return false;
+    if (engine.busControl.Cookies()[slot] != 0) return false;
     for (std::uint32_t target = 0; target < kBusTargetCount; ++target) {
         if (engine.busTargets.ForeignClaim(slot, generation, target)) return false;
     }
     for (std::uint32_t effect = 0; effect < engine.config.fxSlotsPerBus; ++effect) {
-        if ((engine.busEffects.Get(slot, effect).owner != 0 &&
-             engine.busEffects.Get(slot, effect).owner != allowedEffectOwner) ||
-            (allowedEffectOwner != 0 && engine.busEffects.Get(slot, effect).type != kEffectTypeNone &&
-             engine.busEffects.Get(slot, effect).owner != allowedEffectOwner) ||
+        if ((engine.busControl.Effects().Get(slot, effect).owner != 0 &&
+             engine.busControl.Effects().Get(slot, effect).owner != allowedEffectOwner) ||
+            (allowedEffectOwner != 0 && engine.busControl.Effects().Get(slot, effect).type != kEffectTypeNone &&
+             engine.busControl.Effects().Get(slot, effect).owner != allowedEffectOwner) ||
             engine.effectParamTargets.ClaimedInSlot(EffectParamTargetStore::Scope::Bus,
                 slot, generation, effect)) return false;
     }
     if (slot != 0) {
         for (std::uint32_t child = 1; child < engine.buses.BusCount(); ++child) {
             if (engine.buses.AliveAt(child) && engine.buses.ParentOf(child) == slot &&
-                engine.busTopologyOwnerIds[child] != engine.busTopologyOwnerIds[slot]) return false;
+                engine.busControl.OwnerIds()[child] != engine.busControl.OwnerIds()[slot]) return false;
         }
     }
     bool referenced = false;
@@ -459,11 +459,7 @@ void ResetNeutralBusPropertiesV1(Engine& engine, std::uint32_t slot) noexcept {
     // Same-generation neutral publication resets effects/fader and authored
     // gains, but the audio path preserves filters and first-volume history.
     // Removed/reused generations are cleared by ClearRetiredBusPropertiesV1.
-    engine.effectParamTargets.ClearObject(EffectParamTargetStore::Scope::Bus, slot, generation);
-    engine.busEffects.ClearBus(slot);
-    engine.SetBusEffectRefs(slot, {});
-
-    engine.busEffectSlotBypass[slot] = 0;
+    engine.busControl.ClearEffects({slot, generation});
     engine.busMuted[slot] = 0;
     engine.busSoloed[slot] = 0;
     engine.busFaderAfterSlots[slot] = engine.config.fxSlotsPerBus;
@@ -480,22 +476,22 @@ bool CanResetVolumeOnlyNonVolumePropertiesV2(const Engine& engine,
     if (slot >= engine.BusCapacity()) return false;
     if (slot >= engine.buses.BusCount() || !engine.buses.AliveAt(slot)) return true;
     const auto generation = engine.buses.GenerationAt(slot);
-    if ((engine.busOwnerCookies[slot] != 0 &&
-         engine.busOwnerCookies[slot] != allowedOwnerCookie) ||
+    if ((engine.busControl.Cookies()[slot] != 0 &&
+         engine.busControl.Cookies()[slot] != allowedOwnerCookie) ||
         engine.busSoloActiveCount < static_cast<std::uint32_t>(engine.busSoloed[slot] != 0))
         return false;
     for (std::uint32_t effect = 0; effect < engine.config.fxSlotsPerBus; ++effect) {
-        if ((engine.busEffects.Get(slot, effect).owner != 0 &&
-             engine.busEffects.Get(slot, effect).owner != allowedEffectOwner) ||
-            (allowedEffectOwner != 0 && engine.busEffects.Get(slot, effect).type != kEffectTypeNone &&
-             engine.busEffects.Get(slot, effect).owner != allowedEffectOwner) ||
+        if ((engine.busControl.Effects().Get(slot, effect).owner != 0 &&
+             engine.busControl.Effects().Get(slot, effect).owner != allowedEffectOwner) ||
+            (allowedEffectOwner != 0 && engine.busControl.Effects().Get(slot, effect).type != kEffectTypeNone &&
+             engine.busControl.Effects().Get(slot, effect).owner != allowedEffectOwner) ||
             engine.effectParamTargets.ClaimedInSlot(EffectParamTargetStore::Scope::Bus,
                 slot, generation, effect)) return false;
     }
     if (slot != 0) {
         for (std::uint32_t child = 1; child < engine.buses.BusCount(); ++child) {
             if (engine.buses.AliveAt(child) && engine.buses.ParentOf(child) == slot &&
-                engine.busTopologyOwnerIds[child] != engine.busTopologyOwnerIds[slot]) return false;
+                engine.busControl.OwnerIds()[child] != engine.busControl.OwnerIds()[slot]) return false;
         }
     }
     bool referenced = false;
@@ -527,13 +523,7 @@ bool CanResetVolumeOnlyNonVolumePropertiesV2(const Engine& engine,
 void ResetVolumeOnlyNonVolumePropertiesV2(Engine& engine,
                                            std::uint32_t slot, bool preserveEffects) noexcept {
     const auto generation = engine.buses.GenerationAt(slot);
-    if (!preserveEffects) {
-        engine.effectParamTargets.ClearObject(EffectParamTargetStore::Scope::Bus, slot, generation);
-        engine.busEffects.ClearBus(slot);
-        engine.SetBusEffectRefs(slot, {});
-
-        engine.busEffectSlotBypass[slot] = 0;
-    }
+    if (!preserveEffects) engine.busControl.ClearEffects({slot, generation});
     engine.busMuted[slot] = 0;
     if (engine.busSoloed[slot] != 0) --engine.busSoloActiveCount;
     engine.busSoloed[slot] = 0;
@@ -544,39 +534,24 @@ void ResetVolumeOnlyNonVolumePropertiesV2(Engine& engine,
 }
 
 bool CanRetireTopologyBusV1(const Engine& engine, BusSlotRef ref, std::uint64_t revision) noexcept {
-    return ref.Valid() && ref.index != 0 && ref.index < engine.buses.BusCount() &&
-        engine.buses.AliveAt(ref.index) && engine.buses.GenerationAt(ref.index) == ref.generation &&
-        revision != 0 && revision > engine.buses.InstalledGraphRevision() &&
-        engine.buses.RetirementRevisionAt(ref.index) == 0 && engine.BusRetirement(ref.index) == nullptr;
+    return engine.busControl.CanRetire(ref, revision);
 }
 
 void CommitRetireTopologyBusV1(Engine& engine, BusSlotRef ref, std::uint64_t revision) noexcept {
-    assert(CanRetireTopologyBusV1(engine, ref, revision));
-    const auto ownerId = engine.busTopologyOwnerIds[ref.index];
-    const auto cookie = engine.busOwnerCookies[ref.index];
-    const bool held = engine.buses.HoldRetiredSlot(ref, revision);
-    assert(held);
-    (void)held;
-    assert(engine.busRetirements.size() < engine.busRetirements.capacity());
-    if (engine.busRetirements.size() == engine.busRetirements.capacity()) std::terminate();
-    engine.busRetirements.push_back({ref.index, ref.generation, revision, ownerId, cookie});
+    engine.busControl.Retire(ref, revision);
 }
 
 void ClearRetiredBusPropertiesV1(Engine& engine, BusSlotRef ref) noexcept {
-    assert(engine.BusRetirement(ref.index) != nullptr &&
-        engine.BusRetirement(ref.index)->generation == ref.generation &&
-        engine.buses.RetirementRevisionAt(ref.index) != 0);
+    if (!engine.busControl.IsRetiring(ref)) return;
     engine.busTargets.RetireBusGeneration(ref.index, ref.generation);
     engine.busFilterSettings.Clear(ref.index);
     engine.busVolumePublished[ref.index] = 0;
-    engine.effectParamTargets.ClearObject(EffectParamTargetStore::Scope::Bus, ref.index, ref.generation);
-    engine.busEffects.ClearBus(ref.index);
-    engine.SetBusEffectRefs(ref.index, {});
-
-    engine.busEffectSlotBypass[ref.index] = 0;
+    engine.busControl.ClearEffects(ref);
     engine.busFaderAfterSlots[ref.index] = engine.config.fxSlotsPerBus;
     engine.busMuted[ref.index] = 0;
     engine.busSoloed[ref.index] = 0;
+    engine.busOutputLayout[ref.index] = engine.config.mixChannelLayout;
+    engine.busCustomDownmix.erase(ref.index);
 }
 
 bool HasTopologyBusConsumersV1(Engine& engine, BusSlotRef ref) noexcept {
@@ -590,16 +565,16 @@ bool HasTopologyBusConsumersV1(Engine& engine, BusSlotRef ref) noexcept {
         }
         return false;
     };
-    for (std::size_t i = 0; i < engine.voicePlayFacts.size(); ++i) {
-        const auto& facts = engine.voicePlayFacts[i];
-        if (!facts.valid || facts.renderHandle == 0 || !engine.voices.IsAlive(facts.renderHandle)) continue;
-        if (matches(facts.busIndex, facts.busGeneration) ||
-            (i < engine.voiceSendConfig.size() && sendsMatch(engine.voiceSendConfig[i]))) return true;
-    }
-    for (const auto& identity : engine.timelineVoiceInstallIdentities) {
-        if (identity.renderHandle != 0 && engine.voices.IsAlive(identity.renderHandle) &&
-            (matches(identity.busIndex, identity.busGeneration) || sendsMatch(identity.voiceSends))) return true;
-    }
+    const auto installed = [&](VnVoiceHandle, BusSlotRef dry, const VoiceSendConfigs& sends) {
+        return dry != ref && !sendsMatch(sends);
+    };
+    const auto prepared = [&](const VoicePool::PreparedRoutingV1& routing, std::span<const PlaybackPathRow>) {
+        if (matches(routing.busIndex, routing.busGeneration)) return false;
+        for (const auto& send : routing.SendRoutes())
+            if (send.active && matches(send.busIndex, send.busGeneration)) return false;
+        return true;
+    };
+    if (!detail::VisitVoiceRoutingOwners(engine, installed, prepared)) return true;
     for (const auto& pending : engine.pendingStarts) {
         if (pending.active && (matches(pending.busIndex, pending.busGeneration) || sendsMatch(pending.voiceSends))) return true;
     }
@@ -617,32 +592,44 @@ bool HasTopologyBusConsumersV1(Engine& engine, BusSlotRef ref) noexcept {
 std::vector<VoiceSendMirrorMigrationV1> PrepareVoiceSendMirrorMigrationV1(Engine& engine,
     const std::uint32_t* generations, const std::uint8_t* alive, std::uint32_t count) {
     std::vector<VoiceSendMirrorMigrationV1> result;
-    const auto capture = [&](VoiceSendConfigs& current, bool live) {
-        auto next = current.Without([&](const auto& send) {
+    const auto prune = [&](const VoiceSendConfigs& current) {
+        return current.Without([&](const auto& send) {
             return send.targetBusIndex >= count || alive[send.targetBusIndex] == 0 ||
                 generations[send.targetBusIndex] != send.targetBusGeneration;
         });
-        if (!(next == current)) result.push_back({&current, current, std::move(next), live});
     };
-    for (auto& current : engine.voiceSendConfig) capture(current, true);
-    for (auto& pending : engine.pendingStarts) capture(pending.voiceSends, false);
-    for (auto& parked : engine.parkRecords) capture(parked.voiceSends, false);
-    for (auto& identity : engine.timelineVoiceInstallIdentities) capture(identity.voiceSends, false);
+    for (std::uint32_t i = 0; i < engine.voiceMirror.Size(); ++i) {
+        const auto& current = engine.voiceMirror.Sends(i);
+        auto next = prune(current);
+        if (!(next == current))
+            result.push_back({nullptr, current, std::move(next), i, engine.ledger.CurrentRenderHandle(i)});
+    }
+    const auto capture = [&](VoiceSendConfigs& staged) {
+        auto next = prune(staged);
+        if (!(next == staged)) result.push_back({&staged, staged, std::move(next)});
+    };
+    for (auto& pending : engine.pendingStarts) capture(pending.voiceSends);
+    for (auto& parked : engine.parkRecords) capture(parked.voiceSends);
+    for (auto& identity : engine.timelineVoiceInstallIdentities) capture(identity.voiceSends);
     return result;
 }
 
-bool CanCommitVoiceSendMirrorMigrationV1(std::span<const VoiceSendMirrorMigrationV1> rows) noexcept {
-    return std::all_of(rows.begin(), rows.end(), [](const auto& row) {
-        return row.destination != nullptr && *row.destination == row.before;
+bool CanCommitVoiceSendMirrorMigrationV1(const Engine& engine,
+    std::span<const VoiceSendMirrorMigrationV1> rows) noexcept {
+    return std::all_of(rows.begin(), rows.end(), [&](const auto& row) {
+        if (row.destination) return *row.destination == row.before;
+        return row.liveSlot < engine.voiceMirror.Size() &&
+            engine.ledger.CurrentRenderHandle(row.liveSlot) == row.render &&
+            engine.voiceMirror.Sends(row.liveSlot) == row.before;
     });
 }
 
 void CommitVoiceSendMirrorMigrationV1(Engine& engine,
     std::span<const VoiceSendMirrorMigrationV1> rows) noexcept {
-    assert(CanCommitVoiceSendMirrorMigrationV1(rows));
+    assert(CanCommitVoiceSendMirrorMigrationV1(engine, rows));
     for (const auto& row : rows) {
-        if (row.accountLive) engine.voiceSendActive -= row.before.size() - row.after.size();
-        *row.destination = row.after;
+        if (row.destination) *row.destination = row.after;
+        else engine.voiceMirror.PruneSends(row.liveSlot, row.render, row.after);
     }
 }
 
@@ -673,25 +660,7 @@ void CommitMigratedLogicVoiceMirrorsV1(Engine& engine, const std::uint32_t* migr
 }
 
 std::uint32_t DrainTopologyRetirementsV1(Engine& engine) noexcept {
-    std::uint32_t released = 0;
-    const auto installed = engine.buses.InstalledGraphRevision();
-    std::size_t retained = 0;
-    for (const auto& row : engine.busRetirements) {
-        const auto slot = row.index;
-        const BusSlotRef ref{slot, row.generation};
-        if (installed >= row.revision && !engine.buses.AliveAt(slot) &&
-            row.generation == engine.buses.GenerationAt(slot) &&
-            row.revision == engine.buses.RetirementRevisionAt(slot) &&
-            row.ownerId == engine.busTopologyOwnerIds[slot] && row.cookie == engine.busOwnerCookies[slot] &&
-            !HasTopologyBusConsumersV1(engine, ref) && engine.buses.ReleaseRetiredSlot(ref, row.revision)) {
-            engine.busOwnerCookies[slot] = 0;
-            engine.busTopologyOwnerIds[slot] = 0;
-            ++released;
-        } else engine.busRetirements[retained++] = row;
-    }
-    engine.busRetirements.resize(retained);
-    if (retained == 0) decltype(engine.busRetirements){}.swap(engine.busRetirements);
-    return released;
+    return engine.busControl.Drain(engine);
 }
 
 std::uint32_t SelectPreviewOwnerDestination(Engine& engine, std::uint64_t ownerId) noexcept {
@@ -701,14 +670,14 @@ std::uint32_t SelectPreviewOwnerDestination(Engine& engine, std::uint64_t ownerI
         }
         return false;
     };
-    for (std::uint32_t i = 0; i < engine.busTopologyOwners.size(); ++i) {
-        if (engine.busTopologyOwners[i].live && engine.busTopologyOwners[i].ownerId == ownerId)
+    for (std::uint32_t i = 0; i < engine.busControl.Owners().size(); ++i) {
+        if (engine.busControl.Owners()[i].live && engine.busControl.Owners()[i].ownerId == ownerId)
             return reserved(i) ? UINT32_MAX : i;
     }
-    for (std::uint32_t i = 0; i < engine.busTopologyOwners.size(); ++i) {
-        if (!engine.busTopologyOwners[i].live && !reserved(i)) return i;
+    for (std::uint32_t i = 0; i < engine.busControl.Owners().size(); ++i) {
+        if (!engine.busControl.Owners()[i].live && !reserved(i)) return i;
     }
-    const auto slot = engine.busTopologyOwners.size();
+    const auto slot = engine.busControl.Owners().size();
     return engine.PrepareBusOwnerCapacity(slot + 1) ? static_cast<std::uint32_t>(slot) : UINT32_MAX;
 }
 
@@ -717,11 +686,11 @@ bool PreviewMasterCompatible(const Engine& engine, std::uint64_t fingerprint,
     if (engine.buses.PreviewMasterEffectsClaimedByOther(ownerId)) return false;
     const auto* published = engine.packComposition.Published();
     for (std::uint32_t slot = 0; slot < engine.config.fxSlotsPerBus; ++slot) {
-        const auto cookie = engine.busEffects.Get(0, slot).owner;
+        const auto cookie = engine.busControl.Effects().Get(0, slot).owner;
         if (cookie != 0 && published != nullptr && cookie == published->initHandle &&
             ownerId != kCanonicalPackSetMasterOwnerId) return false;
     }
-    for (const auto& holder : engine.previewMasterHolders) {
+    for (const auto& holder : engine.busControl.Holders()) {
         if (holder.occupied && holder.fingerprint != fingerprint) return false;
     }
     return true;
@@ -945,6 +914,30 @@ bool BuildSlotPlanFromProspective(Engine& engine,
         }
     }
     if (!edgesValid) return false;
+
+    // Both project and pack snapshots describe the complete prospective graph.
+    // A dropped bus must leave the same route and generation in both plans.
+    const auto oldCount = engine.buses.BusCount();
+    out.preservesForeign = true;
+    out.sourceGraphRevision = engine.acceptedBusTopologyRevision;
+    out.sourceBusCount = oldCount;
+    out.busCount = std::max(out.busCount, oldCount);
+    out.busOwnerIds = engine.busControl.OwnerIds();
+    out.busCookies = engine.busControl.Cookies();
+    out.neutralSlots.assign(capacity, 0);
+    out.migrationTargets.resize(capacity);
+    for (std::uint32_t slot = 0; slot < capacity; ++slot) {
+        out.migrationTargets[slot] = slot;
+        if (slot >= oldCount || out.alive[slot]) continue;
+        out.generations[slot] = engine.buses.GenerationAt(slot);
+        if (!engine.buses.AliveAt(slot)) continue;
+        out.removed.push_back({engine.buses.IdAt(slot), slot, out.generations[slot]});
+        auto parent = engine.buses.ParentOf(slot);
+        std::uint32_t depth = 0;
+        while (parent != 0 && parent < oldCount && !out.alive[parent] && depth++ < oldCount)
+            parent = engine.buses.ParentOf(parent);
+        out.migrationTargets[slot] = parent < oldCount && out.alive[parent] ? parent : 0;
+    }
     out.valid = true;
     return true;
 }
@@ -1012,26 +1005,6 @@ bool SlotPlanMatchesLive(const Engine& engine, const SlotPlanV1& plan) noexcept 
 }
 
 void InstallSlotPlanLogic(Engine& engine, SlotPlanV1& plan) noexcept {
-    const std::uint32_t oldCount = engine.buses.BusCount();
-    for (std::uint32_t i = 1; i < oldCount; ++i) {
-        if (!engine.buses.AliveAt(i)) {
-            continue;
-        }
-        const bool keep =
-            i < plan.busCount && plan.alive[i] != 0 &&
-            plan.busIds[i] == engine.buses.IdAt(i) &&
-            plan.generations[i] == engine.buses.GenerationAt(i);
-        if (!keep) {
-            ResetBusLogicSlot(engine, i, engine.buses.GenerationAt(i), 0);
-            engine.buses.MarkLogicDead(i);
-            if (i < engine.busTopologyOwnerIds.size()) {
-                engine.busTopologyOwnerIds[i] = 0;
-            }
-            if (i < engine.busOwnerCookies.size()) {
-                engine.busOwnerCookies[i] = 0;
-            }
-        }
-    }
     for (const auto& row : plan.assignments) {
         if (row.create == 0 || row.slot == 0 || row.slot >= plan.busCount ||
             plan.alive[row.slot] == 0) {
@@ -1041,11 +1014,9 @@ void InstallSlotPlanLogic(Engine& engine, SlotPlanV1& plan) noexcept {
                           row.generation);
         engine.buses.CommitLogicSlot(row.slot, row.id, plan.parents[row.slot],
                                      row.generation);
-        if (row.slot < engine.busTopologyOwnerIds.size()) {
-            engine.busTopologyOwnerIds[row.slot] = plan.preservesForeign
-                ? plan.busOwnerIds[row.slot] : plan.ownerId;
-            if (plan.preservesForeign) engine.busOwnerCookies[row.slot] = plan.busCookies[row.slot];
-        }
+        engine.busControl.Assign({row.slot, row.generation},
+            plan.preservesForeign ? plan.busOwnerIds[row.slot] : plan.ownerId,
+            plan.preservesForeign ? plan.busCookies[row.slot] : 0);
     }
     for (const auto& row : plan.assignments) {
         if (row.retain == 0 || row.slot == 0 || row.slot >= plan.busCount ||
@@ -1053,11 +1024,9 @@ void InstallSlotPlanLogic(Engine& engine, SlotPlanV1& plan) noexcept {
             continue;
         }
         engine.buses.SetLogicParent(row.slot, plan.parents[row.slot]);
-        if (row.slot < engine.busTopologyOwnerIds.size()) {
-            engine.busTopologyOwnerIds[row.slot] = plan.preservesForeign
-                ? plan.busOwnerIds[row.slot] : plan.ownerId;
-            if (plan.preservesForeign) engine.busOwnerCookies[row.slot] = plan.busCookies[row.slot];
-        }
+        engine.busControl.Assign({row.slot, row.generation},
+            plan.preservesForeign ? plan.busOwnerIds[row.slot] : plan.ownerId,
+            plan.preservesForeign ? plan.busCookies[row.slot] : 0);
     }
     plan.sends.ClearActions();
     engine.busSends.Swap(plan.sends);

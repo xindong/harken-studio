@@ -136,18 +136,6 @@ bool CurrentWorldCommitBlocked(const Engine& engine, std::uint32_t vintage,
         (HasCurrentWorldPublicationConsumers(engine) && !liveBusUpdate);
 }
 
-} // namespace
-
-bool SameOwnerRow(const BusTopologyOwnerRecord& a, const BusTopologyOwnerRecord& b) noexcept {
-    return a.live == b.live && a.ownerId == b.ownerId && a.currentRevision == b.currentRevision &&
-        a.predecessorRevision == b.predecessorRevision && a.digestLow == b.digestLow && a.digestHigh == b.digestHigh;
-}
-
-bool SameHolderRow(const PreviewMasterHolderV1& a, const PreviewMasterHolderV1& b) noexcept {
-    return a.occupied == b.occupied && a.ownerId == b.ownerId && a.revision == b.revision && a.fingerprint == b.fingerprint;
-}
-
-namespace {
 
 void ReleasePreparedSlot(Engine& engine, std::uint32_t planIndex,
                          std::uint32_t ownerSlot) noexcept {
@@ -207,8 +195,8 @@ bool BuildPreviewSlotPlan(Engine& engine, const ProspectiveTopologyView* incomin
     std::map<VnBusId, Node> graph;
     for (std::uint32_t i = 0; i < oldCount; ++i) {
         if (!engine.buses.AliveAt(i)) continue;
-        if (i != 0 && engine.busTopologyOwnerIds[i] == ownerId) {
-            if (engine.busOwnerCookies[i] != 0) return false;
+        if (i != 0 && engine.busControl.OwnerIds()[i] == ownerId) {
+            if (engine.busControl.Cookies()[i] != 0) return false;
             continue;
         }
         graph.emplace(engine.buses.IdAt(i), Node{
@@ -308,27 +296,7 @@ bool BuildPreviewSlotPlan(Engine& engine, const ProspectiveTopologyView* incomin
     merged.parents = parents.data();
     merged.alive = alive.data();
     if (!BuildSlotPlanFromProspective(engine, &merged, ownerId, out)) return false;
-    out.preservesForeign = true;
-    out.sourceGraphRevision = engine.acceptedBusTopologyRevision;
-    out.sourceBusCount = oldCount;
-    out.busCount = std::max(out.busCount, oldCount);
-    out.busOwnerIds = engine.busTopologyOwnerIds;
-    out.busCookies = engine.busOwnerCookies;
-    out.neutralSlots.assign(capacity, 0);
     out.neutralSlots[0] = static_cast<std::uint8_t>(PreviewOwnsSoleMasterV1(engine, ownerId));
-    out.migrationTargets.resize(capacity);
-    for (std::uint32_t slot = 0; slot < capacity; ++slot) {
-        out.migrationTargets[slot] = slot;
-        if (slot < oldCount && out.alive[slot] == 0) out.generations[slot] = engine.buses.GenerationAt(slot);
-        if (slot != 0 && slot < oldCount && engine.buses.AliveAt(slot) && !out.alive[slot]) {
-            out.removed.push_back({engine.buses.IdAt(slot), slot, engine.buses.GenerationAt(slot)});
-            auto parent = engine.buses.ParentOf(slot);
-            std::uint32_t depth = 0;
-            while (parent != 0 && parent < oldCount && !out.alive[parent] && depth++ < oldCount)
-                parent = engine.buses.ParentOf(parent);
-            out.migrationTargets[slot] = parent < capacity && out.alive[parent] ? parent : 0;
-        }
-    }
     for (const auto& [id, node] : graph) {
         const auto slot = FindAssignedSlot(out, id);
         if (node.owned) {
@@ -644,12 +612,12 @@ ProjectGenerationPrepareResultV1 PrepareProjectGenerationV1(
         return result;
     }
     const auto destination = SelectPreviewOwnerDestination(engine, view.ownerId);
-    if (destination >= engine.busTopologyOwners.size() || destination >= engine.previewMasterHolders.size()) {
+    if (destination >= engine.busControl.Owners().size() || destination >= engine.busControl.Holders().size()) {
         result.status = ProjectGenerationPrepareStatusV1::Capacity;
         return result;
     }
-    const auto expectedOwner = engine.busTopologyOwners[destination];
-    const auto expectedHolder = engine.previewMasterHolders[destination];
+    const auto expectedOwner = engine.busControl.Owners()[destination];
+    const auto expectedHolder = engine.busControl.Holders()[destination];
     const auto effectiveBase = expectedOwner.live && view.ownerRevision == expectedOwner.currentRevision &&
         view.ownerBaseRevision == expectedOwner.currentRevision
         ? expectedOwner.predecessorRevision : view.ownerBaseRevision;
@@ -732,7 +700,7 @@ ProjectGenerationPrepareResultV1 PrepareProjectGenerationV1(
         const auto isCold = [&](const SlotAssignmentV1& assignment) {
             if (engine.buses.LogicRefMatches({assignment.slot, assignment.generation}))
                 for (std::uint32_t slot = 0; slot < engine.config.fxSlotsPerBus; ++slot) {
-                    const auto type = engine.busEffects.Get(assignment.slot, slot).type;
+                    const auto type = engine.busControl.Effects().Get(assignment.slot, slot).type;
                     if (type != kEffectTypeNone && type != VN_EFFECT_LIMITER) return true;
                 }
             return std::any_of(view.effects.begin(), view.effects.end(), [&](const auto& effect) {
@@ -1157,9 +1125,7 @@ ProjectGenerationCommitResultV1 CommitPreparedProjectGenerationV1(
     }
     const auto ownerReady = [&]() noexcept {
         const auto slot = prepared.liveOwnerSlot_;
-        return slot < engine.busTopologyOwners.size() && slot < engine.previewMasterHolders.size() &&
-            SameOwnerRow(engine.busTopologyOwners[slot], prepared.expectedOwner_) &&
-            SameHolderRow(engine.previewMasterHolders[slot], prepared.expectedHolder_) &&
+        return engine.busControl.MatchesOwner(slot, prepared.expectedOwner_, prepared.expectedHolder_) &&
             PreviewMasterCompatible(engine, prepared.nextHolder_.fingerprint, prepared.slotPlan_.ownerId) &&
             (prepared.slotPlan_.neutralSlots[0] != 0) == PreviewOwnsSoleMasterV1(engine, prepared.slotPlan_.ownerId);
     };
@@ -1360,7 +1326,7 @@ ProjectGenerationCommitResultV1 CommitPreparedProjectGenerationV1(
         acceptedRevision;
     command.payload.setBusTopologyPlan.batchCommandCount = static_cast<std::uint32_t>(commands.size());
     CommandQueue::PreparedBatchProof proof;
-    bool targetStorageReady = engine.PrepareBusRetirements(prepared.slotPlan_.removed.size());
+    bool targetStorageReady = engine.busControl.PrepareRetirements(prepared.slotPlan_.removed.size());
     try {
         std::vector<BusEffectSettings::Write> effectWrites;
         if (prepared.effects_) targetStorageReady &= prepared.effects_->AppendSettingsWrites(effectWrites);
@@ -1372,7 +1338,7 @@ ProjectGenerationCommitResultV1 CommitPreparedProjectGenerationV1(
                     effectWrites.push_back({chain.host.index, slot, {update.targets[slot].effectType,
                         engine.effectBank.ObjectIdentity(update.targetRefs[slot]), chain.state->preparedOwner}});
         }
-        targetStorageReady &= engine.busEffects.Prepare(effectWrites);
+        targetStorageReady &= engine.busControl.PrepareEffects(effectWrites);
     } catch (...) { harken::detail::RecordCurrentLogicAllocFailure(harken::detail::LogicAllocSite::ProjectAdmissionSnapshot); targetStorageReady = false; }
     for (const auto& assignment : prepared.slotPlan_.assignments) {
         targetStorageReady &= engine.busTargets.PrepareSettings(assignment.slot, kBusTargetBusVolume);
@@ -1423,11 +1389,10 @@ ProjectGenerationCommitResultV1 CommitPreparedProjectGenerationV1(
         const auto slot = row.host.index;
         const auto& update = *row.state->update;
         for (std::uint32_t i = 0; i < engine.config.fxSlotsPerBus; ++i) {
-            engine.busEffects.Set(slot, i, {update.targets[i].effectType,
+            engine.busControl.PublishEffect(row.host, i, {update.targets[i].effectType,
                 engine.effectBank.ObjectIdentity(update.targetRefs[i]),
-                update.targetRefs[i].type == kEffectTypeNone ? 0 : row.state->owner});
-            engine.SetBusEffectRef(slot, i, update.targetRefs[i]);
-            engine.SetBusEffectBypass(slot, i, update.targets[i].bypass);
+                update.targetRefs[i].type == kEffectTypeNone ? 0 : row.state->owner}, update.targetRefs[i]);
+            engine.busControl.SetBypass(row.host, i, update.targets[i].bypass);
             if (update.targetRefs[i].type == kEffectTypeNone)
                 engine.effectParamTargets.ClearSlot(EffectParamTargetStore::Scope::Bus, slot, row.host.generation, i);
             else if ((update.changedMask & (1u << i)) == 0) {
@@ -1452,8 +1417,10 @@ ProjectGenerationCommitResultV1 CommitPreparedProjectGenerationV1(
         ack.planFingerprint = prepared.token_.authoringRevision;
         ack.claimSetFingerprint = prepared.token_.submissionSerial;
     }
-    engine.busTopologyOwners[prepared.liveOwnerSlot_] = prepared.nextOwner_;
-    engine.previewMasterHolders[prepared.liveOwnerSlot_] = prepared.nextHolder_;
+    const bool ownerPublished = engine.busControl.PublishOwner(prepared.liveOwnerSlot_,
+        prepared.expectedOwner_, prepared.expectedHolder_, prepared.nextOwner_, prepared.nextHolder_);
+    assert(ownerPublished);
+    (void)ownerPublished;
 
     const WorldGeneration installed =
         engine.variables.CommitPreparedCurrentWorldImageV1(prepared.worldImage_);
@@ -1575,7 +1542,7 @@ bool QueryLiveTopologyOwnerRevisionV1(Engine& engine, std::uint64_t ownerId,
     if (ownerId == 0) {
         return false;
     }
-    for (const auto& owner : engine.busTopologyOwners) {
+    for (const auto& owner : engine.busControl.Owners()) {
         if (owner.live && owner.ownerId == ownerId) {
             if (outRevision != nullptr) {
                 *outRevision = owner.currentRevision;

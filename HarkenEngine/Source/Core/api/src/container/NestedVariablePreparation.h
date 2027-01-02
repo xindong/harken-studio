@@ -33,6 +33,12 @@ bool PrepareContainerNestedVariableControl(
         context.result = VN_CAPABILITY_UNAVAILABLE;
         return false;
     }
+    // A natural queue transition can schedule ordinary branches immediately.
+    // Only the selected control branch needs a fresh read at the entry boundary.
+    if (context.deferSelectedControl != nullptr) {
+        *context.deferSelectedControl = true;
+        return false;
+    }
     harken::Engine& engine = *context.engine;
     const auto& planned = context.entry;
     const bool packVariableControl =

@@ -490,19 +490,85 @@ bool Engine::PrepareIdleTree(std::uint32_t slot, std::uint32_t width) noexcept {
         storage.ownerLedger.PrepareDomain(FrontierOwnerKind::Voice, std::min(width, voices.Capacity()));
 }
 
-bool Engine::PrepareDeferredTrees(DeferredTreeBacking& backing) noexcept {
-    if (backing.renderScratch != 0) {
-        if (backing.renderScratch > UINT64_MAX - heldRenderScratch ||
-            !PrepareDeferredMixerScratch(voices.ConstructedSlotCount(), heldRenderScratch + backing.renderScratch))
-            return false;
-        heldRenderScratch += backing.renderScratch;
-        backing.heldRenderScratch = &heldRenderScratch;
+bool Engine::HoldTreeWidth(PreparedTreeWidth& tree) noexcept {
+    if (tree.widths) return false;
+    try {
+        tree.widthEntry = deferredTreeWidths.insert(tree.width);
+        tree.widths = &deferredTreeWidths;
+        return true;
+    } catch (...) {
+        detail::RecordCurrentLogicAllocFailure(detail::LogicAllocSite::ActionPlayContainerStorage);
+        return false;
     }
+}
+
+Engine::SuspendedDeferredMusicSlots::SuspendedDeferredMusicSlots(Engine& e) noexcept
+    : engine(e), suspended(e.actionPlayScratch), width(std::exchange(e.borrowedTreeWidth, 0u)),
+      owner(std::exchange(e.preparingDeferredTreeOwner, 0)) {}
+
+Engine::SuspendedDeferredMusicSlots::~SuspendedDeferredMusicSlots() {
+    engine.preparingDeferredTreeOwner = owner;
+    engine.borrowedTreeWidth = width;
+}
+
+Engine::DeferredQueueDecisions::DeferredQueueDecisions(Engine& engine, const DeferredTreeBacking* tree) noexcept
+    : hold(tree) {
+    if (tree && tree->groups.Valid()) {
+        groups.emplace(engine.armGroups, &tree->groups);
+        decisions.emplace(tree->decisions.Use());
+    }
+}
+
+Engine::DeferredQueueSchedule::DeferredQueueSchedule(const DeferredTreeBacking* tree) noexcept
+    : hold(tree), banks(tree ? tree->banks.Use() : StableStoragePreparedUse{}),
+      schedules(tree ? tree->schedules.Use() : EngineQueueScheduleStorage::PreparedUse{}) {}
+
+Engine::BorrowedTree::BorrowedTree(Engine& engine, const DeferredTreeBacking* held, ActionFiringHandle owner, bool stopping) noexcept
+    : hold(held), active(engine.borrowedTreeWidth), previous(active), use(held ? held->attempts.Use() : decltype(use){}),
+      controlOwner(engine.preparingDeferredTreeOwner), previousOwner(controlOwner),
+      borrowedScratch(engine.borrowedRenderScratch), previousScratch(borrowedScratch) {
+    if (held) {
+        const bool native = engine.CurrentNativeBacking() != nullptr;
+        borrowedScratch = held->renderScratch;
+        if (owner && held->bankCount && !native) {
+            banks.emplace(held->banks.Use());
+            schedules.emplace(held->schedules.Use());
+        }
+        if ((owner || stopping) && held->arms.Valid() && !native)
+            arms.emplace(held->arms.Use());
+        active = held->width;
+        controlOwner = held->controlCount != 0 || held->queueCount != 0 || held->groupCount != 0 ? owner : 0;
+        if (owner && !held->completionWidths.empty() && !native)
+            composites.emplace(engine.compositeCompletionOwners, &held->completions);
+        if (owner && held->groups.Valid() && !native) {
+            groups.emplace(engine.armGroups, &held->groups);
+            decisions.emplace(held->decisions.Use());
+        }
+    }
+}
+
+Engine::BorrowedTree::~BorrowedTree() {
+    borrowedScratch = previousScratch;
+    active = previous;
+    controlOwner = previousOwner;
+}
+
+bool Engine::PrepareDeferredTrees(DeferredTreeBacking& backing) noexcept {
+    if (backing.heldRenderScratch || backing.renderScratch > UINT64_MAX - heldRenderScratch) return false;
+    if (backing.renderScratch &&
+        !PrepareDeferredMixerScratch(voices.ConstructedSlotCount(), heldRenderScratch + backing.renderScratch))
+        return false;
     if (backing.armCount && !timelineArms.PrepareBacking(backing.armCount, &backing.arms)) return false;
     if (backing.bankCount && (!PrepareQueueProgramBankBacking(backing.bankCount, &backing.banks) ||
         !queueScheduleStorage.Prepare(backing.scheduleShape, backing.bankCount, &backing.schedules,
             [this]() noexcept { return AllowNativeBackingAllocation(); }))) return false;
-    if (backing.count == 0) return true;
+    // Commit the scratch charge only after every fallible preparation.
+    const auto commit = [&]() noexcept {
+        heldRenderScratch += backing.renderScratch;
+        backing.heldRenderScratch = &heldRenderScratch;
+        return true;
+    };
+    if (backing.count == 0) return commit();
     if (!backing.completionWidths.empty() &&
         !compositeCompletionOwners.PrepareBacking(backing.completionWidths, &backing.completions)) return false;
     if (backing.groupCount != 0 &&
@@ -517,13 +583,6 @@ bool Engine::PrepareDeferredTrees(DeferredTreeBacking& backing) noexcept {
             [this, width](const auto& scratch) noexcept { return CanPrepareIdleTree(scratch, width); },
             [this, width](std::uint32_t slot) noexcept { return PrepareIdleTree(slot, width); },
             &backing.attempts, true)) return false;
-    try {
-        backing.widthEntry = deferredTreeWidths.insert(backing.width);
-        backing.widths = &deferredTreeWidths;
-        return true;
-    } catch (...) {
-        detail::RecordCurrentLogicAllocFailure(detail::LogicAllocSite::ActionPlayContainerStorage);
-        return false;
-    }
+    return HoldTreeWidth(backing) && commit();
 }
 } // namespace harken
