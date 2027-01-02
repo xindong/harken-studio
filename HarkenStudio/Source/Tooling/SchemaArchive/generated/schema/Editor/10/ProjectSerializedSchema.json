@@ -220,23 +220,8 @@
           "$ref": "#/$defs/projectPlatformId"
         },
         "presence": {
-          "pattern": "^000000000000[0-38-b][014589cd][02468ace][0-38-b]$",
+          "pattern": "^000000000000[02][014589cd][02468ace][0-38-b]$",
           "type": "string"
-        },
-        "signalGraph": {
-          "deprecated": true,
-          "type": "array"
-        },
-        "spatial.attenuationCurveType": {
-          "deprecated": true,
-          "enum": [
-            0,
-            1,
-            2
-          ],
-          "maximum": 4294967295,
-          "minimum": 0,
-          "type": "integer"
         },
         "spatial.attenuationDistanceScaling": {
           "type": "number"
@@ -284,7 +269,7 @@
           "type": "array"
         },
         "presence": {
-          "pattern": "^000000000000[0-38-b][014589cd][02468ace][0-38-b]$",
+          "pattern": "^000000000000[02][014589cd][02468ace][0-38-b]$",
           "type": "string"
         },
         "sends": {
@@ -292,21 +277,6 @@
             "$ref": "#/$defs/send"
           },
           "type": "array"
-        },
-        "signalGraph": {
-          "deprecated": true,
-          "type": "array"
-        },
-        "spatial.attenuationCurveType": {
-          "deprecated": true,
-          "enum": [
-            0,
-            1,
-            2
-          ],
-          "maximum": 4294967295,
-          "minimum": 0,
-          "type": "integer"
         },
         "spatial.attenuationDistanceScaling": {
           "type": "number"
@@ -375,53 +345,20 @@
       "type": "object"
     },
     "conversionComponent": {
-      "oneOf": [
-        {
-          "additionalProperties": false,
-          "properties": {
-            "rules": {
-              "items": {
-                "$ref": "#/$defs/conversionRule"
-              },
-              "minItems": 1,
-              "type": "array"
-            }
+      "additionalProperties": false,
+      "properties": {
+        "rules": {
+          "items": {
+            "$ref": "#/$defs/conversionRule"
           },
-          "required": [
-            "rules"
-          ],
-          "type": "object"
-        },
-        {
-          "additionalProperties": false,
-          "properties": {
-            "format": {
-              "enum": [
-                "PCM",
-                "Vorbis"
-              ]
-            },
-            "sampleRateTiers": {
-              "items": {
-                "$ref": "#/$defs/conversionSampleRateTier"
-              },
-              "minItems": 1,
-              "type": "array"
-            },
-            "vorbisQuality": {
-              "maximum": 1,
-              "minimum": 0,
-              "type": "number"
-            }
-          },
-          "required": [
-            "format",
-            "vorbisQuality",
-            "sampleRateTiers"
-          ],
-          "type": "object"
+          "minItems": 1,
+          "type": "array"
         }
-      ]
+      },
+      "required": [
+        "rules"
+      ],
+      "type": "object"
     },
     "conversionRule": {
       "oneOf": [
@@ -447,18 +384,6 @@
         },
         {
           "additionalProperties": false,
-          "oneOf": [
-            {
-              "required": [
-                "quality"
-              ]
-            },
-            {
-              "required": [
-                "vorbisQuality"
-              ]
-            }
-          ],
           "properties": {
             "format": {
               "const": "Vorbis"
@@ -473,17 +398,13 @@
             },
             "sampleRate": {
               "$ref": "#/$defs/conversionSampleRate"
-            },
-            "vorbisQuality": {
-              "maximum": 1,
-              "minimum": 0,
-              "type": "number"
             }
           },
           "required": [
             "maxBytes",
             "sampleRate",
-            "format"
+            "format",
+            "quality"
           ],
           "type": "object"
         }
@@ -502,22 +423,6 @@
         48000
       ],
       "type": "integer"
-    },
-    "conversionSampleRateTier": {
-      "additionalProperties": false,
-      "properties": {
-        "maxBytes": {
-          "$ref": "#/$defs/conversionSizeLimit"
-        },
-        "sampleRate": {
-          "$ref": "#/$defs/conversionSampleRate"
-        }
-      },
-      "required": [
-        "maxBytes",
-        "sampleRate"
-      ],
-      "type": "object"
     },
     "conversionSizeLimit": {
       "oneOf": [
@@ -1363,151 +1268,6 @@
       ],
       "type": "object"
     },
-    "gridAxis": {
-      "$ref": "#/$defs/uuid"
-    },
-    "identifiedSelectionCurve": {
-      "additionalProperties": false,
-      "oneOf": [
-        {
-          "properties": {
-            "handles": {
-              "maxItems": 0
-            },
-            "points": {
-              "maxItems": 0
-            }
-          }
-        },
-        {
-          "properties": {
-            "handles": {
-              "maxItems": 1,
-              "minItems": 1
-            },
-            "points": {
-              "maxItems": 2,
-              "minItems": 2
-            }
-          }
-        },
-        {
-          "properties": {
-            "handles": {
-              "maxItems": 2,
-              "minItems": 2
-            },
-            "points": {
-              "maxItems": 3,
-              "minItems": 3
-            }
-          }
-        },
-        {
-          "properties": {
-            "handles": {
-              "maxItems": 3,
-              "minItems": 3
-            },
-            "points": {
-              "maxItems": 4,
-              "minItems": 4
-            }
-          }
-        },
-        {
-          "properties": {
-            "handles": {
-              "maxItems": 4,
-              "minItems": 4
-            },
-            "points": {
-              "maxItems": 5,
-              "minItems": 5
-            }
-          }
-        },
-        {
-          "properties": {
-            "handles": {
-              "maxItems": 5,
-              "minItems": 5
-            },
-            "points": {
-              "maxItems": 6,
-              "minItems": 6
-            }
-          }
-        },
-        {
-          "properties": {
-            "handles": {
-              "maxItems": 6,
-              "minItems": 6
-            },
-            "points": {
-              "maxItems": 7,
-              "minItems": 7
-            }
-          }
-        },
-        {
-          "properties": {
-            "handles": {
-              "maxItems": 7,
-              "minItems": 7
-            },
-            "points": {
-              "maxItems": 8,
-              "minItems": 8
-            }
-          }
-        }
-      ],
-      "properties": {
-        "blendGuid": {
-          "$ref": "#/$defs/uuid"
-        },
-        "handles": {
-          "items": {
-            "items": {
-              "type": "number"
-            },
-            "maxItems": 4,
-            "minItems": 4,
-            "type": "array"
-          },
-          "maxItems": 7,
-          "minItems": 0,
-          "type": "array"
-        },
-        "order": {
-          "maximum": 4294967295,
-          "minimum": 0,
-          "type": "integer"
-        },
-        "points": {
-          "items": {
-            "items": {
-              "type": "number"
-            },
-            "maxItems": 2,
-            "minItems": 2,
-            "type": "array"
-          },
-          "maxItems": 8,
-          "minItems": 0,
-          "type": "array"
-        }
-      },
-      "required": [
-        "order",
-        "blendGuid",
-        "points",
-        "handles"
-      ],
-      "type": "object"
-    },
     "layerNode": {
       "additionalProperties": false,
       "properties": {
@@ -1561,158 +1321,6 @@
         "children",
         "order",
         "fieldGroups"
-      ],
-      "type": "object"
-    },
-    "legacySelectionCurve": {
-      "additionalProperties": false,
-      "oneOf": [
-        {
-          "properties": {
-            "handles": {
-              "maxItems": 0
-            },
-            "points": {
-              "maxItems": 0
-            },
-            "variable": {
-              "type": "null"
-            }
-          }
-        },
-        {
-          "properties": {
-            "handles": {
-              "maxItems": 1,
-              "minItems": 1
-            },
-            "points": {
-              "maxItems": 2,
-              "minItems": 2
-            }
-          }
-        },
-        {
-          "properties": {
-            "handles": {
-              "maxItems": 2,
-              "minItems": 2
-            },
-            "points": {
-              "maxItems": 3,
-              "minItems": 3
-            }
-          }
-        },
-        {
-          "properties": {
-            "handles": {
-              "maxItems": 3,
-              "minItems": 3
-            },
-            "points": {
-              "maxItems": 4,
-              "minItems": 4
-            }
-          }
-        },
-        {
-          "properties": {
-            "handles": {
-              "maxItems": 4,
-              "minItems": 4
-            },
-            "points": {
-              "maxItems": 5,
-              "minItems": 5
-            }
-          }
-        },
-        {
-          "properties": {
-            "handles": {
-              "maxItems": 5,
-              "minItems": 5
-            },
-            "points": {
-              "maxItems": 6,
-              "minItems": 6
-            }
-          }
-        },
-        {
-          "properties": {
-            "handles": {
-              "maxItems": 6,
-              "minItems": 6
-            },
-            "points": {
-              "maxItems": 7,
-              "minItems": 7
-            }
-          }
-        },
-        {
-          "properties": {
-            "handles": {
-              "maxItems": 7,
-              "minItems": 7
-            },
-            "points": {
-              "maxItems": 8,
-              "minItems": 8
-            }
-          }
-        }
-      ],
-      "properties": {
-        "handles": {
-          "items": {
-            "items": {
-              "type": "number"
-            },
-            "maxItems": 4,
-            "minItems": 4,
-            "type": "array"
-          },
-          "maxItems": 7,
-          "minItems": 0,
-          "type": "array"
-        },
-        "order": {
-          "maximum": 4294967295,
-          "minimum": 0,
-          "type": "integer"
-        },
-        "points": {
-          "items": {
-            "items": {
-              "type": "number"
-            },
-            "maxItems": 2,
-            "minItems": 2,
-            "type": "array"
-          },
-          "maxItems": 8,
-          "minItems": 0,
-          "type": "array"
-        },
-        "variable": {
-          "oneOf": [
-            {
-              "$ref": "#/$defs/uuid"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        }
-      },
-      "required": [
-        "order",
-        "variable",
-        "points",
-        "handles"
       ],
       "type": "object"
     },
@@ -1875,23 +1483,8 @@
           "$ref": "#/$defs/projectPlatformId"
         },
         "presence": {
-          "pattern": "^000000000000[0189]00[0-38-b]$",
+          "pattern": "^000000000000000[0-38-b]$",
           "type": "string"
-        },
-        "signalGraph": {
-          "deprecated": true,
-          "type": "array"
-        },
-        "spatial.attenuationCurveType": {
-          "deprecated": true,
-          "enum": [
-            0,
-            1,
-            2
-          ],
-          "maximum": 4294967295,
-          "minimum": 0,
-          "type": "integer"
         },
         "voiceLimit": {
           "$ref": "#/$defs/voiceLimit"
@@ -1924,23 +1517,8 @@
           "type": "array"
         },
         "presence": {
-          "pattern": "^000000000000[0189]00[0-38-b]$",
+          "pattern": "^000000000000000[0-38-b]$",
           "type": "string"
-        },
-        "signalGraph": {
-          "deprecated": true,
-          "type": "array"
-        },
-        "spatial.attenuationCurveType": {
-          "deprecated": true,
-          "enum": [
-            0,
-            1,
-            2
-          ],
-          "maximum": 4294967295,
-          "minimum": 0,
-          "type": "integer"
         },
         "volume": {
           "type": "number"
@@ -2172,14 +1750,146 @@
       "type": "object"
     },
     "selectionCurve": {
+      "additionalProperties": false,
       "oneOf": [
         {
-          "$ref": "#/$defs/identifiedSelectionCurve"
+          "properties": {
+            "handles": {
+              "maxItems": 0
+            },
+            "points": {
+              "maxItems": 0
+            }
+          }
         },
         {
-          "$ref": "#/$defs/legacySelectionCurve"
+          "properties": {
+            "handles": {
+              "maxItems": 1,
+              "minItems": 1
+            },
+            "points": {
+              "maxItems": 2,
+              "minItems": 2
+            }
+          }
+        },
+        {
+          "properties": {
+            "handles": {
+              "maxItems": 2,
+              "minItems": 2
+            },
+            "points": {
+              "maxItems": 3,
+              "minItems": 3
+            }
+          }
+        },
+        {
+          "properties": {
+            "handles": {
+              "maxItems": 3,
+              "minItems": 3
+            },
+            "points": {
+              "maxItems": 4,
+              "minItems": 4
+            }
+          }
+        },
+        {
+          "properties": {
+            "handles": {
+              "maxItems": 4,
+              "minItems": 4
+            },
+            "points": {
+              "maxItems": 5,
+              "minItems": 5
+            }
+          }
+        },
+        {
+          "properties": {
+            "handles": {
+              "maxItems": 5,
+              "minItems": 5
+            },
+            "points": {
+              "maxItems": 6,
+              "minItems": 6
+            }
+          }
+        },
+        {
+          "properties": {
+            "handles": {
+              "maxItems": 6,
+              "minItems": 6
+            },
+            "points": {
+              "maxItems": 7,
+              "minItems": 7
+            }
+          }
+        },
+        {
+          "properties": {
+            "handles": {
+              "maxItems": 7,
+              "minItems": 7
+            },
+            "points": {
+              "maxItems": 8,
+              "minItems": 8
+            }
+          }
         }
-      ]
+      ],
+      "properties": {
+        "blendGuid": {
+          "$ref": "#/$defs/uuid"
+        },
+        "handles": {
+          "items": {
+            "items": {
+              "type": "number"
+            },
+            "maxItems": 4,
+            "minItems": 4,
+            "type": "array"
+          },
+          "maxItems": 7,
+          "minItems": 0,
+          "type": "array"
+        },
+        "order": {
+          "maximum": 4294967295,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "points": {
+          "items": {
+            "items": {
+              "type": "number"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "type": "array"
+          },
+          "maxItems": 8,
+          "minItems": 0,
+          "type": "array"
+        }
+      },
+      "required": [
+        "order",
+        "blendGuid",
+        "points",
+        "handles"
+      ],
+      "type": "object"
     },
     "selectionEntry": {
       "additionalProperties": false,
@@ -2217,10 +1927,7 @@
     "selectionMatchCell": {
       "oneOf": [
         {
-          "type": [
-            "integer",
-            "null"
-          ]
+          "type": "null"
         },
         {
           "additionalProperties": false,
@@ -2367,37 +2074,27 @@
         },
         "blendAxes": {
           "items": {
-            "oneOf": [
-              {
-                "additionalProperties": false,
-                "properties": {
-                  "guid": {
-                    "$ref": "#/$defs/uuid"
-                  },
-                  "variable": {
-                    "oneOf": [
-                      {
-                        "$ref": "#/$defs/uuid"
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ]
-                  }
-                },
-                "required": [
-                  "guid",
-                  "variable"
-                ],
-                "type": "object"
-              },
-              {
+            "additionalProperties": false,
+            "properties": {
+              "guid": {
                 "$ref": "#/$defs/uuid"
               },
-              {
-                "type": "null"
+              "variable": {
+                "oneOf": [
+                  {
+                    "$ref": "#/$defs/uuid"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               }
-            ]
+            },
+            "required": [
+              "guid",
+              "variable"
+            ],
+            "type": "object"
           },
           "type": "array"
         },
@@ -3690,13 +3387,11 @@
     "headerAdditionalProperties": "ignorable metadata, preserved on save",
     "preservedModulePayloads": {
       "mixNodeComponent.bindings": "unknown object fields and opaque entries preserved; known values parsed by module",
-      "mixNodeComponent.effects": "unknown object fields preserved; known values parsed by module",
-      "playableOverrideRow.signalGraph": "retired input; discarded with its presence bit when loading",
-      "playableProperties.signalGraph": "retired input; discarded with its presence bit when loading"
+      "mixNodeComponent.effects": "unknown object fields preserved; known values parsed by module"
     },
     "unknownBehaviorFields": "reject outside preserved module payloads",
     "unknownComponents": "reject",
-    "unknownEnumValues": "reject in current behavior fields; legacy fields follow module migration rules"
+    "unknownEnumValues": "reject"
   },
   "x-harken-projectRules": [
     {

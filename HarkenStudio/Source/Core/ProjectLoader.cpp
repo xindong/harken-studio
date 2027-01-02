@@ -737,12 +737,9 @@ bool reviewRegisteredProject(ProjectData& project, QString* error, QStringList* 
         }
     }
 
-    QHash<QUuid, VVariable*> variables;
     std::vector<ProjectItem*> variableItems;
     for (ProjectItem* item : project.registry().itemsOfType(ProjectItem::Type::Variable)) {
-        if (!item || !item->comp<VVariable>()) continue;
-        variables.insert(item->guid(), item->comp<VVariable>());
-        variableItems.push_back(item);
+        if (item && item->comp<VVariable>()) variableItems.push_back(item);
     }
     std::sort(variableItems.begin(), variableItems.end(), [](const ProjectItem* left, const ProjectItem* right) {
         return left->name().localeAwareCompare(right->name()) < 0;
@@ -753,7 +750,6 @@ bool reviewRegisteredProject(ProjectData& project, QString* error, QStringList* 
     QStringList labelDiagnostics;
     const auto visit = [&](auto&& self, ProjectItem* item) -> void {
         owners.push_back(item);
-        VariableSemantics::restoreItemLabelReferences(*item, variables, labelDiagnostics);
         ProjectPlatformSemantics::collectPlatformReferenceDocument(*item, platformDocuments);
         for (const auto& child : item->children()) self(self, child.get());
     };
@@ -866,7 +862,7 @@ PreparedProject ProjectLoader::prepareProject(const QString& filePath,
         return {};
 
     const QString projectRoot = QFileInfo(prepared.project->projectPath).absolutePath();
-    const bool registryLoaded = (!prepared.upgradePending || prepared.upgrade.migratedAssetRegistry) &&
+    const bool registryLoaded = !prepared.upgradePending &&
         AssetRegistry::loadSnapshotFromFile(projectRoot, prepared.assets);
     prepared.rebuildAssetRegistry = AssetRegistry::reconcileSnapshot(
         projectRoot, prepared.project->sourceAssets, prepared.assets,

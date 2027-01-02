@@ -54,6 +54,7 @@ add_executable(harken_studio_tests
     UnitTest/SchemaArchiveTest.cpp
     UnitTest/ProjectDocumentRoundTripTest.cpp
     UnitTest/ProjectMigrationTest.cpp
+    UnitTest/ReleasedProjectMigrationTest.cpp
     UnitTest/AudioFormatDecodeTest.cpp
     UnitTest/MediaPoolRefreshTest.cpp
     UnitTest/WaveformTest.cpp

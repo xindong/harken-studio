@@ -374,7 +374,8 @@ class SchemaArchiveTest(unittest.TestCase):
                 header = document["properties"]["harkenDocument"]
                 self.assertFalse(document["additionalProperties"])
                 self.assertTrue(header["additionalProperties"])
-                if source["projectSchemaVersion"] != EDITOR_VERSION:
+                before_schema_10 = source["projectSchemaVersion"] < 10
+                if before_schema_10:
                     version_field = "savedStudioVersion"
                 elif item["type"] == "project.root":
                     version_field = "studioVersion"
@@ -383,7 +384,7 @@ class SchemaArchiveTest(unittest.TestCase):
                 if version_field:
                     self.assertIn(version_field, header["required"])
                     self.assertEqual(header["properties"][version_field], {"minLength": 1, "type": "string"})
-                if source["projectSchemaVersion"] == EDITOR_VERSION:
+                if not before_schema_10:
                     retired = ["savedStudioVersion", "propertyModel"]
                     if item["type"] != "project.root":
                         retired += ["studioVersion"]
@@ -396,7 +397,7 @@ class SchemaArchiveTest(unittest.TestCase):
                 if "$ref" in content:
                     content = source["$defs"][content["$ref"][len("#/$defs/"):]]
                 self.assertFalse(content["additionalProperties"])
-                if source["projectSchemaVersion"] == EDITOR_VERSION:
+                if not before_schema_10:
                     self.assertNotIn("extensions", content["properties"])
                 else:
                     self.assertEqual(content["properties"]["extensions"], {"additionalProperties": True, "type": "object"})

@@ -651,14 +651,6 @@ bool ProjectSerializer::rewriteReferences(RefJsonScope scope, QJsonValue* target
 bool ProjectSerializer::rewriteComponentReferences(QJsonObject* components, bool encode) const
 {
     if (!components) return false;
-    if (!encode) {
-        const QString mixKey = componentTypeName(ComponentType::MixNode);
-        if (components->value(mixKey).isObject()) {
-            QJsonObject mix = components->value(mixKey).toObject();
-            mix.remove(QStringLiteral("makeUpGain"));
-            (*components)[mixKey] = mix;
-        }
-    }
     QJsonValue componentsValue(*components);
     if (!rewriteReferences(RefJsonScope::Component, &componentsValue, encode))
         return false;
@@ -688,46 +680,6 @@ bool ProjectSerializer::rewriteComponentReferences(QJsonObject* components, bool
         }
         (*components)[timelineKey] = timeline;
     }
-    return true;
-}
-
-bool ProjectSerializer::removeRetiredPlayableProperties(QJsonObject* properties) const
-{
-    if (!properties) return false;
-    ProjectDocument::discardRetiredMakeUpGain(properties);
-    const QString key = QStringLiteral("spatial.attenuationCurveType");
-    const QString graphKey = QStringLiteral("signalGraph");
-    const QString presenceKey = QStringLiteral("presence");
-    const QString presence = properties->value(presenceKey).toString();
-    bool validPresence = false;
-    const uint64_t bits = presence.toULongLong(&validPresence, 16);
-    constexpr uint64_t curveBit = UINT64_C(0x1000);
-    constexpr uint64_t graphBit = UINT64_C(0x8000);
-    const bool curve = properties->contains(key) || (bits & curveBit) != 0;
-    const bool graph = properties->contains(graphKey) || (bits & graphBit) != 0;
-    if (!curve && !graph) return true;
-    const uint64_t remainingBits = bits & ~(curveBit | graphBit);
-    if (!validPresence
-        || PlayablePropertyAuthoringV1::encodePresence(bits) != presence
-        || !PlayablePropertyAuthoringV1::decodePresence(
-            PlayablePropertyAuthoringV1::encodePresence(remainingBits))) {
-        lastError_ = curve
-            ? QStringLiteral("Retired spatial.attenuationCurveType has an invalid value or presence")
-            : QStringLiteral("Retired signalGraph has an invalid presence");
-        return false;
-    }
-    if (curve) {
-        const QJsonValue value = properties->value(key);
-        if ((bits & curveBit) == 0 || !value.isDouble()
-            || value.toInt(-1) < 0 || value.toInt(-1) > 2
-            || value.toDouble() != value.toInt(-1)) {
-            lastError_ = QStringLiteral("Retired spatial.attenuationCurveType has an invalid value or presence");
-            return false;
-        }
-    }
-    properties->remove(key);
-    properties->remove(graphKey);
-    (*properties)[presenceKey] = PlayablePropertyAuthoringV1::encodePresence(remainingBits);
     return true;
 }
 
@@ -778,7 +730,6 @@ bool ProjectSerializer::decodePlayableReferences(QJsonObject* properties,
             return false;
         }
     }
-    if (!removeRetiredPlayableProperties(properties)) return false;
     QJsonValue propsValue(*properties);
     if (!rewriteReferences(RefJsonScope::PlayableProperties, &propsValue, false)) return false;
     *properties = propsValue.toObject();
@@ -790,9 +741,7 @@ bool ProjectSerializer::decodePlayableReferences(QJsonObject* properties,
     QJsonArray rewritten;
     for (const QJsonValue& rowValue : overlaysValue.toArray()) {
         if (!rowValue.isObject()) return false;
-        QJsonObject rowObj = rowValue.toObject();
-        if (!removeRetiredPlayableProperties(&rowObj)) return false;
-        QJsonValue row(rowObj);
+        QJsonValue row = rowValue;
         if (!rewriteReferences(RefJsonScope::PlayableProperties, &row, false)) return false;
         rewritten.append(row);
     }
