@@ -12,6 +12,7 @@
 #include <QHash>
 #include <QJsonArray>
 #include <QObject>
+#include <QTemporaryDir>
 
 #include <algorithm>
 #include <string_view>
@@ -132,12 +133,14 @@ QJsonObject runSchemaCompatibilityProbe(const QJsonObject& request)
                 : analysis.blockingErrors.join(QLatin1Char('\n')));
         const QString requestId = QUuid::createUuid().toString(QUuid::WithoutBraces);
         const QString digest = projectOpenApprovalDigest(analysis, requestId);
+        const QTemporaryDir backups;
         PreparedProject prepared = ProjectManager::prepareProject(path, true, {},
             [&](const ProjectUpgradeAnalysis& current) {
-                return current.ok && current.upgradeRequired
+                const bool approved = current.ok && current.upgradeRequired
                     && current.sourceSchema < current.targetSchema
                     && current.targetSchema == ProjectSchema::kProjectSchemaVersion
                     && projectOpenApprovalDigest(current, requestId) == digest;
+                return approved ? backups.path() : QString();
             });
         if (!prepared.project) return invalid(prepared.error);
         if (!manager.commitPreparedProject(std::move(prepared)))

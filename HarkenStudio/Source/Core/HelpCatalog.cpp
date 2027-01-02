@@ -11,6 +11,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QJsonParseError>
+#include <QMap>
 
 #include <utility>
 
@@ -45,16 +46,23 @@ void loadSection(const QJsonObject& root,
     }
 }
 
-QHash<QString, HelpEntry> loadCatalog(const QString& language)
+struct Catalog
 {
     QHash<QString, HelpEntry> entries;
+    Changelog changelog;
+    QMap<int, QStringList> upgrades;
+};
+
+Catalog loadCatalog(const QString& language)
+{
+    Catalog catalog;
 
     const QString path = QStringLiteral(":/Resources/help/help.%1.json").arg(language);
     QFile file(path);
     if (!file.open(QIODevice::ReadOnly))
     {
         qWarning() << "HelpCatalog:" << path << "is missing from the resource bundle";
-        return entries;
+        return catalog;
     }
 
     QJsonParseError error;
@@ -62,7 +70,7 @@ QHash<QString, HelpEntry> loadCatalog(const QString& language)
     if (error.error != QJsonParseError::NoError)
     {
         qWarning() << "HelpCatalog:" << path << "is malformed:" << error.errorString();
-        return entries;
+        return catalog;
     }
 
     const QJsonObject root = document.object();
@@ -71,29 +79,43 @@ QHash<QString, HelpEntry> loadCatalog(const QString& language)
     {
         qWarning() << "HelpCatalog: unsupported schema" << schema
                    << "- expected" << kSchemaVersion;
-        return entries;
+        return catalog;
     }
 
-    loadSection(root, QStringLiteral("types"), kTypePrefix, entries);
-    loadSection(root, QStringLiteral("fields"), kFieldPrefix, entries);
-    loadSection(root, QStringLiteral("panels"), kPanelPrefix, entries);
-    return entries;
+    loadSection(root, QStringLiteral("types"), kTypePrefix, catalog.entries);
+    loadSection(root, QStringLiteral("fields"), kFieldPrefix, catalog.entries);
+    loadSection(root, QStringLiteral("panels"), kPanelPrefix, catalog.entries);
+
+    const QJsonObject changelog = root.value(QStringLiteral("changelog")).toObject();
+    catalog.changelog = {changelog.value(QStringLiteral("version")).toString(),
+                         changelog.value(QStringLiteral("body")).toString(),
+                         QUrl(changelog.value(QStringLiteral("link")).toString())};
+    const QJsonObject upgrades = root.value(QStringLiteral("upgrades")).toObject();
+    for (auto it = upgrades.constBegin(); it != upgrades.constEnd(); ++it)
+    {
+        bool published = false;
+        const int schema = it.key().toInt(&published);
+        if (published)
+            catalog.upgrades.insert(schema, it.value().toString().split(
+                QLatin1Char('\n'), Qt::SkipEmptyParts));
+    }
+    return catalog;
 }
 
-const QHash<QString, HelpEntry>& catalog()
+const Catalog& catalog()
 {
-    static QHash<QString, HelpEntry> entries;
+    static Catalog loaded;
     static QString loadedLanguage;
 
     const QString language = AppSettings::instance().language();
     if (language != loadedLanguage)
     {
-        entries = loadCatalog(language);
-        if (entries.isEmpty() && language != QStringLiteral("en"))
-            entries = loadCatalog(QStringLiteral("en"));
+        loaded = loadCatalog(language);
+        if (loaded.entries.isEmpty() && language != QStringLiteral("en"))
+            loaded = loadCatalog(QStringLiteral("en"));
         loadedLanguage = language;
     }
-    return entries;
+    return loaded;
 }
 
 }
@@ -128,7 +150,7 @@ const HelpEntry* entryFor(const ContextTopic& topic)
         return nullptr;
     }
 
-    const QHash<QString, HelpEntry>& entries = catalog();
+    const QHash<QString, HelpEntry>& entries = catalog().entries;
     const auto it = entries.constFind(key);
     return it == entries.constEnd() ? nullptr : &it.value();
 }
@@ -148,6 +170,20 @@ QString bodyFor(const ContextTopic& topic)
     for (const QString& argument : topic.helpArguments)
         body = body.arg(argument);
     return body;
+}
+
+Changelog changelog()
+{
+    return catalog().changelog;
+}
+
+QStringList upgradeNotices(int fromSchema, int toSchema)
+{
+    QStringList notices;
+    const QMap<int, QStringList>& upgrades = catalog().upgrades;
+    for (auto it = upgrades.upperBound(fromSchema); it != upgrades.constEnd() && it.key() <= toSchema; ++it)
+        notices += it.value();
+    return notices;
 }
 
 }

@@ -18,7 +18,6 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
-#include <QStandardPaths>
 #include <QScopeGuard>
 #include <QTemporaryDir>
 #include <QUuid>
@@ -798,7 +797,7 @@ TEST(ProjectUpgradeManager, ChangedProjectIsNotOverwrittenByStaleAnalysis)
     root.insert(QStringLiteral("content"), content);
     writeJson(projectPath, root);
 
-    const harken::studio::ProjectUpgradeResult result = manager.execute(analysis);
+    const harken::studio::ProjectUpgradeResult result = manager.execute(analysis, QDir::tempPath());
     EXPECT_FALSE(result.ok);
     EXPECT_EQ(HarkenTest::projectContent(readJson(projectPath))
                   .value(QStringLiteral("metadata")).toObject()
@@ -866,7 +865,7 @@ TEST(ProjectUpgradeManager, ReadOnlyLoadCannotApproveSchemaChanges)
     harken::studio::ProjectSerializer serializer;
     harken::studio::ProjectData project;
     EXPECT_FALSE(serializer.loadProject(projectPath, project, true, {},
-        [&approved](const harken::studio::ProjectUpgradeAnalysis&) { approved = true; return true; },
+        [&approved](const harken::studio::ProjectUpgradeAnalysis&) { approved = true; return QDir::tempPath(); },
         nullptr, harken::studio::ProjectSerializer::LoadMode::ReadOnly));
     EXPECT_FALSE(approved);
     EXPECT_EQ(readJson(projectPath), before);
@@ -1265,7 +1264,7 @@ TEST(ProjectUpgradeManager, LayerParentReferenceCycleIsBlocked)
     const QString projectPath = createBaselineProject(directory);
     harken::studio::ProjectUpgradeManager manager;
     const harken::studio::ProjectUpgradeResult upgraded =
-        manager.execute(manager.analyze(projectPath));
+        manager.execute(manager.analyze(projectPath), QDir::tempPath());
     ASSERT_TRUE(upgraded.ok) << upgraded.error.toStdString();
 
     QJsonObject pack = readJson(directory.filePath(QStringLiteral("Layers/Main.vp")));
@@ -1283,7 +1282,7 @@ TEST(ProjectUpgradeManager, LayerParentReferenceCycleIsBlocked)
     EXPECT_FALSE(analysis.ok);
 }
 
-TEST(ProjectTransaction, ManagedExternalRecoveryRestoresInterruptedReplacement)
+TEST(ProjectTransaction, ChosenBackupFolderRestoresInterruptedReplacement)
 {
     QTemporaryDir directory;
     ASSERT_TRUE(directory.isValid());
@@ -1294,16 +1293,16 @@ TEST(ProjectTransaction, ManagedExternalRecoveryRestoresInterruptedReplacement)
     writeJson(staging.filePath(QStringLiteral("Baseline.hsp")),
               QJsonObject{{QStringLiteral("changed"), true}});
 
-    const QString recoveryRoot = QDir(QStandardPaths::writableLocation(
-        QStandardPaths::AppLocalDataLocation))
-        .filePath(QStringLiteral("ProjectRecovery"));
-    ASSERT_TRUE(QDir().mkpath(recoveryRoot));
+    QTemporaryDir backups;
+    ASSERT_TRUE(backups.isValid());
     QString error;
+    EXPECT_EQ(harken::studio::ProjectTransaction::begin(
+        projectPath, {QStringLiteral("Baseline.hsp")}, directory.path(), &error), nullptr);
     {
         std::unique_ptr<harken::studio::ProjectTransaction> transaction =
             harken::studio::ProjectTransaction::begin(
                 projectPath, {QStringLiteral("Baseline.hsp")},
-                recoveryRoot, &error);
+                backups.path(), &error);
         ASSERT_NE(transaction, nullptr) << error.toStdString();
         ASSERT_TRUE(transaction->replaceFromDirectory(staging.path(), &error))
             << error.toStdString();
@@ -1411,7 +1410,7 @@ TEST(ProjectTransaction, MixedReplacementRecoversChangedAddedDeletedAndUnchanged
         ASSERT_NE(transaction, nullptr) << error.toStdString();
         EXPECT_THROW(transaction->replaceFromDirectory(staging.path(),
             QStringList{QStringLiteral("Layers")}, &error,
-            [&](int completed, int, qint64, qint64) {
+            [&](int completed, int, qint64, qint64, const QString&) {
                 if (completed == 2)
                     throw std::runtime_error("Interrupted replacement");
             }), std::runtime_error);
@@ -1750,7 +1749,7 @@ TEST(ProjectTransaction, InterruptedInstallationRestoresOriginalFiles)
              QStringLiteral(".before-project.bin")}, &error);
         ASSERT_NE(transaction, nullptr) << error.toStdString();
         EXPECT_THROW(transaction->replaceFromDirectory(staging.path(), &error,
-            [&](int completed, int, qint64, qint64) {
+            [&](int completed, int, qint64, qint64, const QString&) {
                 if (completed == 1) {
                     throw std::runtime_error("Interrupted installation");
                 }

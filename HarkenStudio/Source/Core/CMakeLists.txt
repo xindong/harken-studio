@@ -188,6 +188,8 @@ add_library(harken_editor_foundation STATIC
     ContextInfoService.h
     HelpCatalog.cpp
     HelpCatalog.h
+    ChangelogRecord.cpp
+    ChangelogRecord.h
     SchemaCompatibilityProbe.cpp
     SchemaCompatibilityProbe.h
     NamedLayoutStore.cpp

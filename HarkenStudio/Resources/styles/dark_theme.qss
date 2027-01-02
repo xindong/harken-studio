@@ -574,15 +574,18 @@ QToolButton[menuActionButtonPart="dropdown"] {
     padding: 0;
 }
 
+QPushButton[primaryAction="true"]:enabled,
 QPushButton[splitButtonPart="primary"][primaryAction="true"]:enabled {
     background-color: @activated@;
     color: @activatedText@;
 }
 
+QPushButton[primaryAction="true"]:hover:enabled,
 QPushButton[splitButtonPart="primary"][primaryAction="true"]:hover:enabled {
     background-overlay: @hoverOverlay@;
 }
 
+QPushButton[primaryAction="true"]:pressed:enabled,
 QPushButton[splitButtonPart="primary"][primaryAction="true"]:pressed:enabled {
     background-color: @activated@;
 }
@@ -1563,6 +1566,33 @@ QLabel[aboutRole="value"] {
 
 #startupLoadingWindow[startupState="failed"] #startupLoadingProgress::chunk {
     background-color: @error@;
+}
+
+QLabel[upgradePageText="title"] {
+    color: @textTitle@;
+    @titleFont@
+}
+
+QLabel[upgradePageText="label"],
+#projectUpgradeChanges {
+    color: @textPrimary@;
+    background-color: transparent;
+}
+
+QLabel[upgradePageText="note"] {
+    color: @textSecondary@;
+    @captionFont@
+}
+
+QLabel[upgradePageText="error"] {
+    color: @error@;
+    @captionFont@
+}
+
+#changelogText {
+    background-color: transparent;
+    border: none;
+    padding: 0px;
 }
 
 /* ==========================================================================

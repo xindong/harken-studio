@@ -12,6 +12,7 @@ class QToolButton;
 
 namespace harken::studio {
 
+class ProjectUpgradePage;
 class StartupRenderer;
 
 class StartupLoadingWindow : public QWidget
@@ -19,13 +20,17 @@ class StartupLoadingWindow : public QWidget
     Q_OBJECT
 
 public:
-    StartupLoadingWindow();
+    explicit StartupLoadingWindow(QWidget* parent = nullptr);
     ~StartupLoadingWindow() override;
 
     void showAfterInitialFrame();
     void setProjectName(const QString& projectName);
     void setPhase(StartupPhase phase, const QString& statusOverride = {});
-    void setProgress(int percent, const QString& status);
+    void setProgress(int percent, const QString& status, const QString& detail = {});
+    // Replaces the progress area; the window keeps its size. Closing the page restarts the progress.
+    void showPage(ProjectUpgradePage* page);
+    void closePage();
+    void setClosable(bool closable);
     void showFailure(const QString& message);
     void showCancelling();
     void dismiss();
@@ -52,6 +57,7 @@ private:
 
     QWidget* topography_ = nullptr;
     QWidget* content_ = nullptr;
+    ProjectUpgradePage* page_ = nullptr;
     QLabel* projectLabel_ = nullptr;
     QLabel* statusLabel_ = nullptr;
     QLabel* percentLabel_ = nullptr;
@@ -63,6 +69,7 @@ private:
     bool failed_ = false;
     bool cancelling_ = false;
     bool dismissing_ = false;
+    bool closable_ = true;
     bool waitingForInitialFrame_ = false;
     bool initialPositionSet_ = false;
 };

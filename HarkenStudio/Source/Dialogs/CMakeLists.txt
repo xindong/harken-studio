@@ -8,6 +8,8 @@
 add_library(harken_editor_dialogs STATIC
     AboutDialog.cpp
     AboutDialog.h
+    ChangelogWindow.cpp
+    ChangelogWindow.h
     ColorEditorDialog.cpp
     ColorEditorDialog.h
     RemoteConnectPanel.cpp
@@ -45,6 +47,8 @@ add_library(harken_editor_dialogs STATIC
     StartupLoadingWindow.h
     StartupRenderer.cpp
     StartupRenderer.h
+    ProjectUpgradePage.cpp
+    ProjectUpgradePage.h
 )
 
 set_target_properties(harken_editor_dialogs PROPERTIES

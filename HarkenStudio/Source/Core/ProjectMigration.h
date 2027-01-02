@@ -27,6 +27,9 @@ public:
                      QString* error = nullptr);
     bool flush(QString* error = nullptr);
 
+    enum class FileEvent { Read, Written };
+    void setFileObserver(std::function<void(const QString&, FileEvent)> observer);
+
     int parseCount(const QString& relativePath) const;
     int writeCount(const QString& relativePath) const;
     QStringList dirtyFiles() const;
@@ -47,6 +50,7 @@ private:
     QHash<QString, int> parseCounts_;
     QHash<QString, int> writeCounts_;
     QSet<QString> dirty_;
+    std::function<void(const QString&, FileEvent)> fileObserver_;
 };
 
 using ProjectMigrationTransform = std::function<bool(

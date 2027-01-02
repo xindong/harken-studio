@@ -7,6 +7,8 @@
 #include "Core/ProjectTransaction.h"
 #include "Core/IPC/IPCServer.h"
 #include "Core/UndoCommands.h"
+#include "Dialogs/ProjectUpgradePage.h"
+#include "Dialogs/StartupLoadingWindow.h"
 #include "MainWindow.h"
 #include "Support/AITestSupport.h"
 #include "Support/ProjectDocumentTestUtils.h"
@@ -146,17 +148,13 @@ bool runInChild()
 struct ModalResponder
 {
     QTimer timer;
-    bool acceptUpgrade;
 
-    explicit ModalResponder(bool accept) : acceptUpgrade(accept)
+    ModalResponder()
     {
         QObject::connect(&timer, &QTimer::timeout, [&]() {
             QWidget* modal = QApplication::activeModalWidget();
             if (auto* box = qobject_cast<QMessageBox*>(modal)) {
-                if (box->objectName() == QStringLiteral("projectUpgradeConfirmation"))
-                    box->button(acceptUpgrade ? QMessageBox::Ok : QMessageBox::Cancel)->click();
-                else
-                    box->done(QMessageBox::Ok);
+                box->done(QMessageBox::Ok);
             }
         });
         timer.start(5);
@@ -171,9 +169,15 @@ TEST(ProjectOpenApproval, ChangedFilesAndPendingJournalDoNotConsumeApproval)
     FutureUpgrade future;
     const auto analysis = future.manager.analyze(path);
     ASSERT_TRUE(analysis.ok);
-    ModalResponder responder(true);
-    const auto approved = harken::studio::confirmProjectOpen(analysis, nullptr);
+    QTemporaryDir backups;
+    harken::studio::StartupLoadingWindow window;
+    QTimer::singleShot(0, &window, [&] {
+        window.findChild<harken::studio::ProjectUpgradePage*>()->setBackupDirectory(backups.path());
+        window.findChild<QPushButton*>(QStringLiteral("projectUpgradeAccept"))->click();
+    });
+    const auto approved = harken::studio::confirmProjectOpen(analysis, &window);
     ASSERT_TRUE(approved.upgradeApproval);
+    EXPECT_EQ(approved.upgradeApproval(future.manager.analyze(path)), backups.path());
     QJsonObject changed = readObject(path);
     QJsonObject content = HarkenTest::projectContent(changed);
     QJsonObject metadata = content.value(QStringLiteral("metadata")).toObject();
@@ -182,8 +186,8 @@ TEST(ProjectOpenApproval, ChangedFilesAndPendingJournalDoNotConsumeApproval)
     changed.insert(QStringLiteral("content"), content);
     writeObject(path, changed);
     auto before = treeBytes(directory.path());
-    EXPECT_FALSE(approved.upgradeApproval(future.manager.analyze(path)));
-    const auto rejected = future.manager.execute(analysis);
+    EXPECT_TRUE(approved.upgradeApproval(future.manager.analyze(path)).isEmpty());
+    const auto rejected = future.manager.execute(analysis, backups.path());
     EXPECT_FALSE(rejected.ok);
     EXPECT_EQ(treeBytes(directory.path()), before);
     QString error;
@@ -195,7 +199,7 @@ TEST(ProjectOpenApproval, ChangedFilesAndPendingJournalDoNotConsumeApproval)
     const auto blocked = future.manager.analyzeForProjectOpen(path);
     EXPECT_FALSE(blocked.ok);
     EXPECT_FALSE(harken::studio::confirmProjectOpen(blocked, nullptr).proceed);
-    EXPECT_FALSE(future.manager.execute(blocked).ok);
+    EXPECT_FALSE(future.manager.execute(blocked, backups.path()).ok);
     EXPECT_TRUE(harken::studio::ProjectTransaction::recoveryRequired(path));
     EXPECT_EQ(treeBytes(directory.path()), before);
     EXPECT_TRUE(harken::studio::ProjectTransaction::recover(path, &error)) << error.toStdString();
@@ -339,7 +343,7 @@ TEST(StudioProjectOpen, CurrentGenerationOpenRetainsTransactionRecovery)
     transaction.reset();
     ASSERT_TRUE(harken::studio::ProjectTransaction::recoveryRequired(path));
     harken::studio::MainWindow window;
-    ModalResponder response(false);
+    ModalResponder response;
     EXPECT_TRUE(window.loadProject(path));
     EXPECT_EQ(readBytes(path), original);
     EXPECT_FALSE(harken::studio::ProjectTransaction::recoveryRequired(path));
@@ -366,7 +370,7 @@ TEST(StudioProjectOpen, IpcPreservesRecoveryLockFailureWithAndWithoutWindow)
         harken::studio::IPCServer server(nullptr);
         server.setProjectManager(&harken::studio::ProjectManager::instance());
         server.setMainWindow(window.get());
-        ModalResponder response(false);
+        ModalResponder response;
         const auto result = server.dispatchCommand(QStringLiteral("open_project"), {
             {QStringLiteral("path"), path},
         });

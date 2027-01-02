@@ -1,12 +1,15 @@
 #include "StartupCoordinator.h"
 
 #include "Core/AudioEngine.h"
+#include "Core/ChangelogRecord.h"
+#include "Core/HelpCatalog.h"
 #include "Core/MessageBox.h"
 #include "Core/ProjectTemplateLoader.h"
 #include "Core/ProjectInstance.h"
 #include "Core/ProjectOpenApproval.h"
 #include "Core/ProjectUpgradeManager.h"
 #include "Core/RuntimeSyncCoordinator.h"
+#include "Dialogs/ChangelogWindow.h"
 #include "Dialogs/StartupLoadingWindow.h"
 #include "MainWindow.h"
 #include "Core/IPC/StudioInstanceTransport.h"
@@ -145,7 +148,7 @@ void StartupCoordinator::startProjectPreparation()
     projectReadContext_ = std::make_shared<ProjectContractReadContext>();
     analysisWatcher_.setFuture(QtConcurrent::run(
         [projectFile, progress, context = projectReadContext_]() {
-            return ProjectUpgradeManager().analyze(projectFile, progress, context.get());
+            return ProjectUpgradeManager().recoverAndAnalyze(projectFile, progress, context.get());
         }));
 }
 
@@ -218,10 +221,11 @@ void StartupCoordinator::showUpgradeProgress(
 {
     if (terminal_)
         return;
-    const int upgradePercent = ProjectUpgradeMessages::progressPercent(progress);
-    const int startupPercent = 48 + (upgradePercent * 16) / 100;
-    loading_.setProgress(startupPercent,
-                         ProjectUpgradeMessages::progressText(progress.phase));
+    // A confirmed upgrade restarts the bar and owns it up to the point where the project loads.
+    const int end = startupProgressFor(StartupPhase::LoadingProjectContent).percent - 1;
+    const int start = upgradeApproval_ ? 0 : startupProgressFor(StartupPhase::ReadingProject).percent;
+    const int percent = start + (end - start) * ProjectUpgradeMessages::progressPercent(progress) / 100;
+    loading_.setProgress(percent, ProjectUpgradeMessages::progressText(progress.phase), progress.detail);
 }
 
 void StartupCoordinator::startMainWindowInitialization()
@@ -230,7 +234,10 @@ void StartupCoordinator::startMainWindowInitialization()
         nullptr, std::function<void(StartupPhase)>(),
         MainWindow::InitializationMode::Deferred);
     mainWindow_->initializeDeferred(
-        [this](StartupPhase phase) { loading_.setPhase(phase); },
+        [this](StartupPhase phase) {
+            if (!upgradeApproval_)
+                loading_.setPhase(phase);
+        },
         [this]() {
             if (terminal_)
                 return;
@@ -337,6 +344,12 @@ void StartupCoordinator::finish()
                     return {{"status", "ok"}, {"result", QJsonObject{{"exiting", true}, {"discarded", discarded}}}};
                 });
             if (result.exitRequest != Exit::None) application_.quit();
+        } else {
+            const QString changelogVersion = HelpCatalog::changelog().version;
+            // The upgrade page already offered this changelog.
+            if (!upgradeApproval_ && ChangelogRecord::isUnseen(changelogVersion))
+                ChangelogWindow::open(mainWindow_.get());
+            ChangelogRecord::markSeen(changelogVersion);
         }
     });
 }

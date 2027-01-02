@@ -2,6 +2,7 @@
 
 #include "ProjectDataPolicy.h"
 #include "ProjectSaveSnapshot.h"
+#include "ProjectVolume.h"
 #include "Utils/FileOperationRetry.h"
 
 #include <QCryptographicHash>
@@ -16,7 +17,6 @@
 #include <QMap>
 #include <QSaveFile>
 #include <QSet>
-#include <QStandardPaths>
 #include <QThread>
 #include <QUuid>
 #include <QtConcurrent>
@@ -72,13 +72,6 @@ QString lockPathFor(const QString& projectDirectory)
     return projectDirectory + QStringLiteral(".harken-project.lock");
 }
 
-QString managedRecoveryRoot()
-{
-    return QDir(QStandardPaths::writableLocation(
-                    QStandardPaths::AppLocalDataLocation))
-        .filePath(QStringLiteral("ProjectRecovery"));
-}
-
 bool isAdjacentBackup(const QString& projectDirectory,
                       const QString& backupDirectory,
                       const QString& transactionId)
@@ -91,15 +84,14 @@ bool isAdjacentBackup(const QString& projectDirectory,
                       + transactionId;
 }
 
-bool isManagedBackup(const QString& projectDirectory,
-                     const QString& backupDirectory,
-                     const QString& transactionId)
+bool isTransactionBackup(const QString& projectDirectory,
+                         const QString& backupDirectory,
+                         const QString& transactionId)
 {
     const QFileInfo projectInfo(projectDirectory);
     const QFileInfo backupInfo(backupDirectory);
-    return QDir::cleanPath(backupInfo.absolutePath()).compare(
-               QDir::cleanPath(managedRecoveryRoot()),
-               kPathCaseSensitivity) == 0
+    return backupInfo.isAbsolute()
+        && !ProjectVolume::isInside(backupDirectory, projectDirectory)
         && backupInfo.fileName()
                == projectInfo.fileName() + QStringLiteral(".harken-backup-")
                       + transactionId;
@@ -539,13 +531,9 @@ bool validJournal(const QJsonObject& journal, QString* error)
     const QString backupDirectory = journal.value(QStringLiteral("backupDirectory")).toString();
     const QFileInfo projectInfo(projectDirectory);
     const QFileInfo backupInfo(backupDirectory);
-    const bool adjacentBackup = isAdjacentBackup(
-        projectDirectory, backupDirectory, transactionId);
-    const bool managedBackup = isManagedBackup(
-        projectDirectory, backupDirectory, transactionId);
     if (projectDirectory.isEmpty() || backupDirectory.isEmpty()
         || QDir::cleanPath(projectInfo.absoluteFilePath()) != projectDirectory
-        || (!adjacentBackup && !managedBackup)
+        || !isTransactionBackup(projectDirectory, backupDirectory, transactionId)
         || isFileSystemLink(backupInfo)) {
         if (error) *error = QStringLiteral("Project transaction paths are invalid");
         return false;
@@ -856,11 +844,21 @@ bool restore(const QJsonObject& journal, QString* error,
     int completedFiles = 0;
     qint64 completedBytes = 0;
     if (progress)
-        progress(0, entries.size(), 0, totalBytes);
+        progress(0, entries.size(), 0, totalBytes, {});
+    QSet<QString> checkedPaths;
     for (const QJsonValue& value : entries) {
         const QJsonObject entry = value.toObject();
         const QString relative = entry.value(QStringLiteral("path")).toString();
         const QString target = QDir(projectDirectory).filePath(relative);
+        // Writing through a link would change files outside the project.
+        for (QString path = relative; path != QStringLiteral(".") && !checkedPaths.contains(path);
+             path = QFileInfo(path).path()) {
+            if (isFileSystemLink(QFileInfo(QDir(projectDirectory).filePath(path)))) {
+                if (error) *error = QStringLiteral("Project path is a filesystem link: %1").arg(path);
+                return false;
+            }
+            checkedPaths.insert(path);
+        }
         QString verificationError;
         if (!currentMatchesKnownState(target, entry, &verificationError)) {
             if (error) *error = verificationError.isEmpty()
@@ -905,7 +903,7 @@ bool restore(const QJsonObject& journal, QString* error,
         ++completedFiles;
         completedBytes += QFileInfo(QDir(backupDirectory).filePath(relative)).size();
         if (progress)
-            progress(completedFiles, entries.size(), completedBytes, totalBytes);
+            progress(completedFiles, entries.size(), completedBytes, totalBytes, relative);
     }
     return true;
 }
@@ -1124,9 +1122,8 @@ std::unique_ptr<ProjectTransaction> ProjectTransaction::beginImpl(
         return nullptr;
     }
     if (!recoveryRoot.isEmpty()
-        && QDir::cleanPath(QFileInfo(recoveryRoot).absoluteFilePath()).compare(
-               QDir::cleanPath(QFileInfo(managedRecoveryRoot()).absoluteFilePath()),
-               kPathCaseSensitivity) != 0) {
+        && (!QFileInfo(recoveryRoot).isAbsolute() || !QFileInfo(recoveryRoot).isDir()
+            || ProjectVolume::isInside(recoveryRoot, projectDirectory))) {
         if (error) *error = QStringLiteral("Project recovery location is invalid");
         return nullptr;
     }
@@ -1239,7 +1236,7 @@ std::unique_ptr<ProjectTransaction> ProjectTransaction::beginImpl(
     const QString token = QUuid::createUuid().toString(QUuid::WithoutBraces);
     transaction->backupDirectory_ = recoveryRoot.isEmpty()
         ? projectDirectory + QStringLiteral(".harken-backup-") + token
-        : QDir(recoveryRoot).filePath(
+        : QDir(QDir::cleanPath(recoveryRoot)).filePath(
               QFileInfo(projectDirectory).fileName()
               + QStringLiteral(".harken-backup-") + token);
     if (!QDir().mkpath(transaction->backupDirectory_)) {
@@ -1288,7 +1285,7 @@ std::unique_ptr<ProjectTransaction> ProjectTransaction::beginImpl(
     int completedFiles = 0;
     qint64 completedBytes = 0;
     if (progress)
-        progress(0, transaction->writeSet_.size(), 0, totalBytes);
+        progress(0, transaction->writeSet_.size(), 0, totalBytes, {});
     struct BackupResult {
         QJsonObject entry;
         QByteArray retainedHash;
@@ -1358,7 +1355,7 @@ std::unique_ptr<ProjectTransaction> ProjectTransaction::beginImpl(
             if (preparedFiles.at(index).exists)
                 completedBytes += QFileInfo(QDir(projectDirectory).filePath(relative)).size();
             progress(completedFiles, transaction->writeSet_.size(),
-                     completedBytes, totalBytes);
+                     completedBytes, totalBytes, relative);
         }
     }
     if ((!stagedDirectory.isEmpty() || delta) && !spellingSnapshot.matches()) {
@@ -1634,7 +1631,7 @@ bool ProjectTransaction::install(QJsonObject journal, const QString& stagedDirec
     int completedFiles = 0;
     qint64 completedBytes = 0;
     if (progress)
-        progress(0, entries.size(), 0, totalBytes);
+        progress(0, entries.size(), 0, totalBytes, {});
     journal.insert(QStringLiteral("state"), QStringLiteral("writing"));
     if (!writeJson(transactionPath_, journal, error))
         return false;
@@ -1902,7 +1899,7 @@ bool ProjectTransaction::install(QJsonObject journal, const QString& stagedDirec
                 if (source.isFile())
                     completedBytes += source.size();
             }
-            progress(completedFiles, entries.size(), completedBytes, totalBytes);
+            progress(completedFiles, entries.size(), completedBytes, totalBytes, relative);
         }
     }
     journal.insert(QStringLiteral("entries"), entries);
@@ -2058,11 +2055,14 @@ bool ProjectTransaction::recover(const QString& projectFilePath, QString* error,
         const QString receipt = receiptPathFor(projectDirectory);
         if (QFileInfo::exists(receipt)) {
             const QJsonObject savedReceipt = readJson(receipt, error);
-            if (savedReceipt != journal) {
+            if (savedReceipt == journal)
+                return QFile::remove(transactionPath) || !QFileInfo::exists(transactionPath);
+            // The receipt of an earlier upgrade stays until the next one is finalized.
+            if (savedReceipt.value(QStringLiteral("transactionId"))
+                == journal.value(QStringLiteral("transactionId"))) {
                 if (error) *error = QStringLiteral("Project completion receipt does not match");
                 return false;
             }
-            return QFile::remove(transactionPath) || !QFileInfo::exists(transactionPath);
         }
     }
     return restore(journal, error, std::move(progress))
@@ -2124,27 +2124,10 @@ bool ProjectTransaction::finalizeJournal(const QString& transactionPath,
         if (error) *error = QStringLiteral("Cannot finalize project transaction");
         return false;
     }
+    const QDir backup(journal.value(QStringLiteral("backupDirectory")).toString());
+    QDir(backup.filePath(QStringLiteral(".staged"))).removeRecursively();
+    QDir(backup.filePath(QStringLiteral(".displaced"))).removeRecursively();
     return true;
-}
-
-bool ProjectTransaction::discardReceipt(const QString& receiptPath, QString* error)
-{
-    const QJsonObject receipt = readJson(receiptPath, error);
-    if (receipt.isEmpty() || !validJournal(receipt, error)
-        || receipt.value(QStringLiteral("state")).toString() != QStringLiteral("committed"))
-        return false;
-    const QString projectDirectory = receipt.value(QStringLiteral("projectDirectory")).toString();
-    if (QDir::cleanPath(receiptPath) != QDir::cleanPath(receiptPathFor(projectDirectory))) {
-        if (error) *error = QStringLiteral("Project completion receipt path is invalid");
-        return false;
-    }
-    QLockFile lock(lockPathFor(projectDirectory));
-    lock.setStaleLockTime(0);
-    if (!lock.tryLock(0)) {
-        if (error) *error = QStringLiteral("PROJECT_IN_USE");
-        return false;
-    }
-    return removeTransactionFiles(receipt, receiptPath, error);
 }
 
 }

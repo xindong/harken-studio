@@ -1,15 +1,16 @@
 #include "ProjectOpenApproval.h"
 
-#include "MessageBox.h"
+#include "Dialogs/ProjectUpgradePage.h"
+#include "Dialogs/StartupLoadingWindow.h"
+#include "HelpCatalog.h"
 #include "ProjectOpenProtocol.h"
 
-#include <QAbstractButton>
 #include <QCoreApplication>
-#include <QDir>
+#include <QEventLoop>
 #include <QFileInfo>
-#include <QLocale>
-#include <QMessageBox>
 #include <QUuid>
+
+#include <utility>
 
 namespace harken::studio {
 
@@ -37,48 +38,60 @@ bool matches(const ProjectUpgradeAnalysis& analysis,
         && projectOpenApprovalDigest(analysis, binding.requestId) == binding.digest;
 }
 
-bool confirmUpgrade(const ProjectUpgradeAnalysis& analysis, QWidget* parent)
+QString backupProblemText(ProjectBackupIssue issue)
 {
-    const QString backupRoot = analysis.recoveryRoot.isEmpty()
-        ? QFileInfo(analysis.projectDirectory).absolutePath() : analysis.recoveryRoot;
-    QString impact = text("%1 project file(s) will be updated.")
-                         .arg(analysis.migrationPlan.fileCount);
-    impact += QStringLiteral("\n\n")
-        + text("Original files affected by the update will be backed up in:\n%1")
-              .arg(QDir::toNativeSeparators(backupRoot));
-    impact += QStringLiteral("\n\n")
-        + text("The updated project may not open in older Studio versions.");
-    if (analysis.protection == ProjectUpgradeProtection::RecoverableInPlace)
-        impact += QStringLiteral("\n\n")
-            + text("Keep the storage device connected until the update finishes.");
+    switch (issue) {
+    case ProjectBackupIssue::None:
+        return {};
+    case ProjectBackupIssue::FolderUnavailable:
+        return text("Harken Studio cannot write to this folder. Choose another folder.");
+    case ProjectBackupIssue::InsideProject:
+        return text("This folder is inside the project. Choose a folder outside it.");
+    case ProjectBackupIssue::UnsupportedLocation:
+        return text("An interrupted update needs the backup to restore the project. Choose a folder on an internal drive, not on a network, cloud-synced or removable drive.");
+    case ProjectBackupIssue::InsufficientSpace:
+        return text("There is not enough free space for the backup. Choose a folder on another drive.");
+    }
+    return {};
+}
 
-    StudioMessageBox dialog(QMessageBox::Question, text("Update Project"), {},
-                            QMessageBox::Ok | QMessageBox::Cancel, parent);
-    dialog.setObjectName(QStringLiteral("projectUpgradeConfirmation"));
-    dialog.setInformativeText(impact);
-    dialog.button(QMessageBox::Ok)->setText(text("Update and Open"));
-    dialog.setDefaultButton(QMessageBox::Cancel);
-    dialog.setEscapeButton(QMessageBox::Cancel);
-    QString details = text("Project: %1\nRequired space on the project drive: %2")
-        .arg(QDir::toNativeSeparators(analysis.projectFilePath),
-             QLocale().formattedDataSize(analysis.requiredProjectBytes));
-    details += QLatin1Char('\n') + text("Project format: %1 to %2")
-        .arg(analysis.sourceSchema).arg(analysis.targetSchema);
-    if (analysis.requiredRecoveryBytes > 0)
-        details += QLatin1Char('\n') + text("Required recovery space: %1")
-            .arg(QLocale().formattedDataSize(analysis.requiredRecoveryBytes));
-    details += QStringLiteral("\n\n") + text("Files to update:")
-        + QLatin1Char('\n') + analysis.migrationPlan.writeSet.join(QLatin1Char('\n'));
-    dialog.setContent(text("Update \"%1\" to open it in Harken Studio %2?")
-        .arg(QFileInfo(analysis.projectFilePath).completeBaseName(), currentStudioVersion()), details);
-    return dialog.exec() == QMessageBox::Ok;
+// Returns the chosen backup folder, or an empty string when the upgrade is declined.
+QString confirmUpgrade(const ProjectUpgradeAnalysis& analysis, StartupLoadingWindow& window)
+{
+    ProjectUpgradePage::Content content;
+    content.title = QFileInfo(analysis.projectFilePath).completeBaseName();
+    content.description = text("This project was saved by an older version. Update it to open it in Harken Studio %1.")
+                              .arg(currentStudioVersion());
+    content.changes = HelpCatalog::upgradeNotices(analysis.sourceSchema, analysis.targetSchema);
+    content.backupNote = text("Original files changed by the update are copied here. Older Studio versions may not open the updated project.");
+    if (analysis.projectVolume.kind != ProjectVolumeKind::CertifiedInternal)
+        content.backupNote += QLatin1Char(' ')
+            + text("Keep the project drive connected until the update finishes.");
+    content.browseFrom = QFileInfo(analysis.projectDirectory).absolutePath();
+    content.backupProblem = [&analysis](const QString& directory) {
+        return backupProblemText(ProjectUpgradeManager::checkBackupDirectory(analysis, directory));
+    };
+
+    auto* page = new ProjectUpgradePage(std::move(content), &window);
+    QEventLoop loop;
+    QString backupDirectory;
+    QObject::connect(page, &ProjectUpgradePage::accepted, &loop, [&] {
+        backupDirectory = page->backupDirectory();
+        loop.quit();
+    });
+    QObject::connect(page, &ProjectUpgradePage::rejected, &loop, &QEventLoop::quit);
+    QObject::connect(&window, &StartupLoadingWindow::cancelRequested, &loop, &QEventLoop::quit);
+    window.showPage(page);
+    loop.exec();
+    window.closePage();
+    return backupDirectory;
 }
 
 }
 
 ProjectOpenDecision confirmProjectOpen(
     const ProjectUpgradeAnalysis& analysis,
-    QWidget* parent)
+    StartupLoadingWindow* window)
 {
     ProjectOpenDecision decision;
     if (!analysis.ok) {
@@ -98,13 +111,15 @@ ProjectOpenDecision confirmProjectOpen(
         decision.issue = ProjectIssue::ProjectChangedDuringUpgrade;
         return decision;
     }
-    if (!confirmUpgrade(analysis, parent)) {
+    Q_ASSERT(window);
+    const QString backupDirectory = confirmUpgrade(analysis, *window);
+    if (backupDirectory.isEmpty()) {
         decision.cancelled = true;
         return decision;
     }
     decision.proceed = true;
-    decision.upgradeApproval = [binding](const ProjectUpgradeAnalysis& current) {
-        return matches(current, binding);
+    decision.upgradeApproval = [binding, backupDirectory](const ProjectUpgradeAnalysis& current) {
+        return matches(current, binding) ? backupDirectory : QString();
     };
     return decision;
 }

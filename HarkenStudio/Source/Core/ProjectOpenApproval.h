@@ -2,9 +2,9 @@
 
 #include "ProjectUpgradeManager.h"
 
-class QWidget;
-
 namespace harken::studio {
+
+class StartupLoadingWindow;
 
 struct ProjectOpenDecision
 {
@@ -14,8 +14,9 @@ struct ProjectOpenDecision
     ProjectUpgradeApprovalCallback upgradeApproval;
 };
 
+// An upgrade is confirmed inside the startup window; projects of the current generation need no window.
 ProjectOpenDecision confirmProjectOpen(
     const ProjectUpgradeAnalysis& analysis,
-    QWidget* parent);
+    StartupLoadingWindow* window);
 
 }

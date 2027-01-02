@@ -23,6 +23,7 @@ class ProjectVolume
 {
 public:
     static ProjectVolumeInfo classify(const QString& path);
+    static bool isInside(const QString& path, const QString& directory);
 };
 
 }

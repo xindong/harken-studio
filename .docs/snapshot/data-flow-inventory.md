@@ -38,7 +38,7 @@
 
 | 入口 | 用户打开的内容 |
 |---|---|
-| Studio 帮助菜单 | `harkenstudio.xd.com` 的官网、教程、隐私政策与使用条款，以及 GitHub 仓库 |
+| Studio 帮助菜单 | `harkenstudio.xd.com` 的官网、教程、更新日志、隐私政策与使用条款，以及 GitHub 仓库 |
 | Hub 侧栏 | `harken.xd.com` 和 GitHub 仓库 |
 | Hub 版本菜单与服务器列表 | 按界面语言打开 `harkenstudio.xd.com` 上对应版本的 Studio 或 Unity 集成包更新日志 |
 

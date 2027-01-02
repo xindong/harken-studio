@@ -19,7 +19,7 @@ namespace harken::studio {
 class ProjectSaveSnapshot;
 
 using ProjectTransactionProgressCallback = std::function<void(
-    int, int, qint64, qint64)>;
+    int, int, qint64, qint64, const QString& relativePath)>;
 
 class ProjectTransaction
 {
@@ -90,7 +90,6 @@ public:
     static bool finalizeJournal(const QString& transactionPath,
                                 const QString& receiptPath,
                                 QString* error = nullptr);
-    static bool discardReceipt(const QString& receiptPath, QString* error = nullptr);
 
     ~ProjectTransaction();
 

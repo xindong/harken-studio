@@ -11,27 +11,13 @@
 #endif
 
 #ifdef Q_OS_MACOS
+#include <CoreFoundation/CoreFoundation.h>
 #include <sys/mount.h>
 #endif
 
 namespace harken::studio {
 
 namespace {
-
-bool isInside(const QString& path, const QString& root)
-{
-    if (root.isEmpty())
-        return false;
-    QString normalizedRoot = QDir::fromNativeSeparators(
-        QDir::cleanPath(QFileInfo(root).absoluteFilePath()));
-    if (!normalizedRoot.endsWith(QLatin1Char('/')))
-        normalizedRoot.append(QLatin1Char('/'));
-    const QString normalizedPath = QDir::fromNativeSeparators(
-        QDir::cleanPath(QFileInfo(path).absoluteFilePath()));
-    return normalizedPath.compare(normalizedRoot.left(normalizedRoot.size() - 1),
-                                  Qt::CaseInsensitive) == 0
-        || normalizedPath.startsWith(normalizedRoot, Qt::CaseInsensitive);
-}
 
 bool knownCloudPath(const QString& path)
 {
@@ -43,7 +29,7 @@ bool knownCloudPath(const QString& path)
         QDir::home().filePath(QStringLiteral("Library/CloudStorage")),
     };
     for (const QString& root : roots)
-        if (isInside(path, root))
+        if (ProjectVolume::isInside(path, root))
             return true;
     return false;
 }
@@ -92,6 +78,39 @@ bool windowsCloudAttributes(const QString& path)
 }
 #endif
 
+#ifdef Q_OS_MACOS
+bool macInternalVolume(const QString& rootPath)
+{
+    const QByteArray path = QFile::encodeName(rootPath);
+    const CFURLRef url = CFURLCreateFromFileSystemRepresentation(
+        kCFAllocatorDefault, reinterpret_cast<const UInt8*>(path.constData()), path.size(), true);
+    if (!url)
+        return false;
+    CFTypeRef value = nullptr;
+    const bool internal = CFURLCopyResourcePropertyForKey(url, kCFURLVolumeIsInternalKey, &value, nullptr)
+        && value == kCFBooleanTrue;
+    if (value)
+        CFRelease(value);
+    CFRelease(url);
+    return internal;
+}
+#endif
+
+}
+
+bool ProjectVolume::isInside(const QString& path, const QString& directory)
+{
+    if (directory.isEmpty())
+        return false;
+    QString normalizedRoot = QDir::fromNativeSeparators(
+        QDir::cleanPath(QFileInfo(directory).absoluteFilePath()));
+    if (!normalizedRoot.endsWith(QLatin1Char('/')))
+        normalizedRoot.append(QLatin1Char('/'));
+    const QString normalizedPath = QDir::fromNativeSeparators(
+        QDir::cleanPath(QFileInfo(path).absoluteFilePath()));
+    return normalizedPath.compare(normalizedRoot.left(normalizedRoot.size() - 1),
+                                  Qt::CaseInsensitive) == 0
+        || normalizedPath.startsWith(normalizedRoot, Qt::CaseInsensitive);
 }
 
 ProjectVolumeInfo ProjectVolume::classify(const QString& path)
@@ -131,9 +150,9 @@ ProjectVolumeInfo ProjectVolume::classify(const QString& path)
     if (statfs(nativePath.constData(), &fileSystemInfo) != 0
         || (fileSystemInfo.f_flags & MNT_LOCAL) == 0)
         return result;
-    if (isInside(path, QStringLiteral("/Volumes")))
-        result.kind = ProjectVolumeKind::RecoverableLocal;
-    else if (result.fileSystem == QStringLiteral("apfs"))
+    // Extra internal volumes are mounted next to removable drives under /Volumes.
+    if (result.fileSystem == QStringLiteral("apfs")
+        && (!isInside(path, QStringLiteral("/Volumes")) || macInternalVolume(result.rootPath)))
         result.kind = ProjectVolumeKind::CertifiedInternal;
     else
         result.kind = ProjectVolumeKind::RecoverableLocal;
