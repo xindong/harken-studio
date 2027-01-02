@@ -12,33 +12,6 @@
       },
       "type": "object"
     },
-    "actionQuantize": {
-      "additionalProperties": false,
-      "properties": {
-        "ifSilent": {
-          "enum": [
-            "Immediate",
-            "Drop"
-          ]
-        },
-        "referenceRef": {
-          "$ref": "#/$defs/objectReference"
-        },
-        "timing": {
-          "enum": [
-            "Immediate",
-            "NextBeat",
-            "NextBar",
-            "NextMarker",
-            "NaturalEnd",
-            "CurrentLoopEnd",
-            "EntryMarker",
-            "ExitMarker"
-          ]
-        }
-      },
-      "type": "object"
-    },
     "actionStep": {
       "additionalProperties": false,
       "properties": {
@@ -47,14 +20,6 @@
         },
         "fadeTime": {
           "type": "number"
-        },
-        "probability": {
-          "maximum": 100,
-          "minimum": 0,
-          "type": "integer"
-        },
-        "quantize": {
-          "$ref": "#/$defs/actionQuantize"
         },
         "resetScope": {
           "enum": [
@@ -175,6 +140,11 @@
           "maximum": 65535,
           "minimum": 0,
           "type": "integer"
+        },
+        "streamingMode": {
+          "maximum": 4294967295,
+          "minimum": 0,
+          "type": "integer"
         }
       },
       "type": "object"
@@ -217,8 +187,14 @@
           "$ref": "#/$defs/projectPlatformId"
         },
         "presence": {
-          "pattern": "^000000000000[02][014589cd][02468ace][0-38-b]$",
+          "pattern": "^000000000000[02][014589cd][0-9a-f][0-38-b]$",
           "type": "string"
+        },
+        "sends": {
+          "items": {
+            "$ref": "#/$defs/send"
+          },
+          "type": "array"
         },
         "spatial.attenuationDistanceScaling": {
           "type": "number"
@@ -231,6 +207,15 @@
         },
         "spatial.panning": {
           "type": "number"
+        },
+        "streamingMode": {
+          "enum": [
+            0,
+            1
+          ],
+          "maximum": 4294967295,
+          "minimum": 0,
+          "type": "integer"
         },
         "volume": {
           "type": "number"
@@ -266,7 +251,7 @@
           "type": "array"
         },
         "presence": {
-          "pattern": "^000000000000[02][014589cd][02468ace][0-38-b]$",
+          "pattern": "^000000000000[02][014589cd][0-9a-f][0-38-b]$",
           "type": "string"
         },
         "sends": {
@@ -286,6 +271,15 @@
         },
         "spatial.panning": {
           "type": "number"
+        },
+        "streamingMode": {
+          "enum": [
+            0,
+            1
+          ],
+          "maximum": 4294967295,
+          "minimum": 0,
+          "type": "integer"
         },
         "volume": {
           "type": "number"
@@ -445,6 +439,11 @@
           "maximum": 4294967295,
           "minimum": 0,
           "type": "integer"
+        },
+        "streamingMode": {
+          "maximum": 4294967295,
+          "minimum": 0,
+          "type": "integer"
         }
       },
       "type": "object"
@@ -501,14 +500,8 @@
           },
           "type": "array"
         },
-        "ignoreParentVoiceLimit": {
-          "type": "boolean"
-        },
         "pitch": {
           "type": "number"
-        },
-        "voiceLimit": {
-          "$ref": "#/$defs/voiceLimit"
         },
         "volume": {
           "type": "number"
@@ -587,7 +580,7 @@
               "$ref": "#/$defs/uuid"
             },
             "mode": {
-              "const": "shared",
+              "const": "preset",
               "type": "string"
             }
           },
@@ -646,26 +639,13 @@
       "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
       "type": "string"
     },
-    "fieldGroupMediaLoadingPayload": {
-      "additionalProperties": false,
-      "properties": {
-        "separateMediaFile": {
-          "type": "boolean"
-        },
-        "stream": {
-          "type": "boolean"
-        }
-      },
-      "required": [
-        "separateMediaFile",
-        "stream"
-      ],
-      "type": "object"
-    },
     "fieldGroupOutputFields": {
       "additionalProperties": false,
       "minProperties": 1,
       "properties": {
+        "outputBusRef": {
+          "$ref": "#/$defs/uuid"
+        },
         "outputBusVolume": {
           "type": "number"
         }
@@ -691,6 +671,9 @@
     "fieldGroupPlatformConversion": {
       "additionalProperties": false,
       "properties": {
+        "inherit": {
+          "type": "boolean"
+        },
         "values": {
           "$ref": "#/$defs/fieldGroupConversionPayload"
         }
@@ -700,6 +683,9 @@
     "fieldGroupPlatformEffect": {
       "additionalProperties": false,
       "properties": {
+        "inherit": {
+          "type": "boolean"
+        },
         "values": {
           "$ref": "#/$defs/fieldGroupEffectFields"
         }
@@ -715,11 +701,11 @@
         "effect": {
           "$ref": "#/$defs/fieldGroupPlatformEffect"
         },
-        "mediaLoading": {
-          "$ref": "#/$defs/fieldGroupPlatformMediaLoading"
-        },
         "output": {
           "$ref": "#/$defs/fieldGroupPlatformOutput"
+        },
+        "send": {
+          "$ref": "#/$defs/fieldGroupPlatformSend"
         },
         "spatialRating": {
           "$ref": "#/$defs/fieldGroupPlatformSpatialRating"
@@ -728,23 +714,26 @@
       "required": [],
       "type": "object"
     },
-    "fieldGroupPlatformMediaLoading": {
-      "additionalProperties": false,
-      "properties": {
-        "values": {
-          "$ref": "#/$defs/fieldGroupMediaLoadingPayload"
-        }
-      },
-      "required": [
-        "values"
-      ],
-      "type": "object"
-    },
     "fieldGroupPlatformOutput": {
       "additionalProperties": false,
       "properties": {
+        "inherit": {
+          "type": "boolean"
+        },
         "values": {
           "$ref": "#/$defs/fieldGroupOutputFields"
+        }
+      },
+      "type": "object"
+    },
+    "fieldGroupPlatformSend": {
+      "additionalProperties": false,
+      "properties": {
+        "inherit": {
+          "type": "boolean"
+        },
+        "values": {
+          "$ref": "#/$defs/fieldGroupSendFields"
         }
       },
       "type": "object"
@@ -752,8 +741,24 @@
     "fieldGroupPlatformSpatialRating": {
       "additionalProperties": false,
       "properties": {
+        "inherit": {
+          "type": "boolean"
+        },
         "values": {
           "$ref": "#/$defs/fieldGroupSpatialRatingFields"
+        }
+      },
+      "type": "object"
+    },
+    "fieldGroupSendFields": {
+      "additionalProperties": false,
+      "minProperties": 1,
+      "properties": {
+        "sends": {
+          "items": {
+            "$ref": "#/$defs/fieldGroupSendRow"
+          },
+          "type": "array"
         }
       },
       "type": "object"
@@ -775,27 +780,19 @@
     },
     "fieldGroupSendRow": {
       "additionalProperties": false,
-      "properties": {
-        "id": {
-          "$ref": "#/$defs/uuid"
+      "if": {
+        "properties": {
+          "duckTarget": {
+            "const": true
+          }
         },
-        "platforms": {
-          "additionalProperties": {
-            "additionalProperties": false,
-            "minProperties": 1,
-            "properties": {
-              "sendLevel": {
-                "maximum": 24,
-                "minimum": -96,
-                "type": "number"
-              }
-            },
-            "type": "object"
-          },
-          "propertyNames": {
-            "$ref": "#/$defs/projectPlatformId"
-          },
-          "type": "object"
+        "required": [
+          "duckTarget"
+        ]
+      },
+      "properties": {
+        "duckTarget": {
+          "type": "boolean"
         },
         "sendLevel": {
           "maximum": 24,
@@ -804,13 +801,29 @@
         },
         "targetBusID": {
           "$ref": "#/$defs/uuid"
+        },
+        "type": {
+          "enum": [
+            "Send",
+            "Sidechain"
+          ],
+          "type": "string"
         }
       },
       "required": [
-        "id",
         "targetBusID",
         "sendLevel"
       ],
+      "then": {
+        "properties": {
+          "type": {
+            "const": "Sidechain"
+          }
+        },
+        "required": [
+          "type"
+        ]
+      },
       "type": "object"
     },
     "fieldGroupSharedConversion": {
@@ -882,17 +895,11 @@
         "effect": {
           "$ref": "#/$defs/fieldGroupSharedEffect"
         },
-        "mediaLoading": {
-          "$ref": "#/$defs/fieldGroupSharedMediaLoading"
-        },
         "output": {
           "$ref": "#/$defs/fieldGroupSharedOutput"
         },
         "send": {
           "$ref": "#/$defs/fieldGroupSharedSend"
-        },
-        "sidechain": {
-          "$ref": "#/$defs/fieldGroupSharedSidechain"
         },
         "spatialRating": {
           "$ref": "#/$defs/fieldGroupSharedSpatialRating"
@@ -901,42 +908,10 @@
       "required": [
         "output",
         "send",
-        "sidechain",
         "spatialRating",
         "effect",
-        "conversion",
-        "mediaLoading"
+        "conversion"
       ],
-      "type": "object"
-    },
-    "fieldGroupSharedMediaLoading": {
-      "additionalProperties": false,
-      "if": {
-        "properties": {
-          "inherit": {
-            "const": false
-          }
-        },
-        "required": [
-          "inherit"
-        ]
-      },
-      "properties": {
-        "inherit": {
-          "type": "boolean"
-        },
-        "values": {
-          "$ref": "#/$defs/fieldGroupMediaLoadingPayload"
-        }
-      },
-      "required": [
-        "inherit"
-      ],
-      "then": {
-        "required": [
-          "values"
-        ]
-      },
       "type": "object"
     },
     "fieldGroupSharedOutput": {
@@ -999,36 +974,6 @@
       },
       "type": "object"
     },
-    "fieldGroupSharedSidechain": {
-      "additionalProperties": false,
-      "if": {
-        "properties": {
-          "inherit": {
-            "const": false
-          }
-        },
-        "required": [
-          "inherit"
-        ]
-      },
-      "properties": {
-        "inherit": {
-          "type": "boolean"
-        },
-        "values": {
-          "$ref": "#/$defs/fieldGroupSidechainPayload"
-        }
-      },
-      "required": [
-        "inherit"
-      ],
-      "then": {
-        "required": [
-          "values"
-        ]
-      },
-      "type": "object"
-    },
     "fieldGroupSharedSpatialRating": {
       "additionalProperties": false,
       "if": {
@@ -1057,67 +1002,6 @@
           "values"
         ]
       },
-      "type": "object"
-    },
-    "fieldGroupSidechainPayload": {
-      "additionalProperties": false,
-      "properties": {
-        "sidechains": {
-          "items": {
-            "$ref": "#/$defs/fieldGroupSidechainRow"
-          },
-          "type": "array"
-        }
-      },
-      "required": [
-        "sidechains"
-      ],
-      "type": "object"
-    },
-    "fieldGroupSidechainRow": {
-      "additionalProperties": false,
-      "properties": {
-        "duckTarget": {
-          "type": "boolean"
-        },
-        "id": {
-          "$ref": "#/$defs/uuid"
-        },
-        "platforms": {
-          "additionalProperties": {
-            "additionalProperties": false,
-            "minProperties": 1,
-            "properties": {
-              "duckTarget": {
-                "type": "boolean"
-              },
-              "sendLevel": {
-                "maximum": 24,
-                "minimum": -96,
-                "type": "number"
-              }
-            },
-            "type": "object"
-          },
-          "propertyNames": {
-            "$ref": "#/$defs/projectPlatformId"
-          },
-          "type": "object"
-        },
-        "sendLevel": {
-          "maximum": 24,
-          "minimum": -96,
-          "type": "number"
-        },
-        "targetBusID": {
-          "$ref": "#/$defs/uuid"
-        }
-      },
-      "required": [
-        "id",
-        "targetBusID",
-        "sendLevel"
-      ],
       "type": "object"
     },
     "fieldGroupSpatialRatingFields": {
@@ -1248,34 +1132,6 @@
       ],
       "type": "object"
     },
-    "marker": {
-      "additionalProperties": false,
-      "properties": {
-        "kind": {
-          "enum": [
-            "Entry",
-            "Exit",
-            "Custom"
-          ]
-        },
-        "markerGuid": {
-          "$ref": "#/$defs/uuid"
-        },
-        "name": {
-          "type": "string"
-        },
-        "position": {
-          "type": "integer"
-        }
-      },
-      "required": [
-        "markerGuid",
-        "kind",
-        "name",
-        "position"
-      ],
-      "type": "object"
-    },
     "mixNodeComponent": {
       "additionalProperties": false,
       "properties": {
@@ -1316,12 +1172,6 @@
         "sends": {
           "items": {
             "$ref": "#/$defs/send"
-          },
-          "type": "array"
-        },
-        "sidechains": {
-          "items": {
-            "$ref": "#/$defs/sidechain"
           },
           "type": "array"
         },
@@ -1401,11 +1251,17 @@
           "$ref": "#/$defs/projectPlatformId"
         },
         "presence": {
-          "pattern": "^000000000000000[0-38-b]$",
+          "pattern": "^00000000000000[01][0-38-b]$",
           "type": "string"
         },
-        "voiceLimit": {
-          "$ref": "#/$defs/voiceLimit"
+        "streamingMode": {
+          "enum": [
+            0,
+            1
+          ],
+          "maximum": 4294967295,
+          "minimum": 0,
+          "type": "integer"
         },
         "volume": {
           "type": "number"
@@ -1435,8 +1291,17 @@
           "type": "array"
         },
         "presence": {
-          "pattern": "^000000000000000[0-38-b]$",
+          "pattern": "^00000000000000[01][0-38-b]$",
           "type": "string"
+        },
+        "streamingMode": {
+          "enum": [
+            0,
+            1
+          ],
+          "maximum": 4294967295,
+          "minimum": 0,
+          "type": "integer"
         },
         "volume": {
           "type": "number"
@@ -1467,17 +1332,6 @@
         "defaultConversions": {
           "additionalProperties": {
             "$ref": "#/$defs/objectReference"
-          },
-          "type": "object"
-        },
-        "globalMaxVoiceInstances": {
-          "additionalProperties": {
-            "maximum": 1000,
-            "minimum": 1,
-            "type": "integer"
-          },
-          "propertyNames": {
-            "$ref": "#/$defs/projectPlatformId"
           },
           "type": "object"
         },
@@ -1572,20 +1426,7 @@
     },
     "segmentTimelineComponent": {
       "additionalProperties": false,
-      "properties": {
-        "exitFollowsContent": {
-          "type": "boolean"
-        },
-        "markers": {
-          "items": {
-            "$ref": "#/$defs/marker"
-          },
-          "type": "array"
-        },
-        "time": {
-          "$ref": "#/$defs/timeSettings"
-        }
-      },
+      "properties": {},
       "type": "object"
     },
     "selectionBehavior": {
@@ -1619,13 +1460,6 @@
         "behavior": {
           "$ref": "#/$defs/selectionBehavior"
         },
-        "blendPlayType": {
-          "enum": [
-            0,
-            1
-          ],
-          "type": "integer"
-        },
         "blendResponse": {
           "enum": [
             0,
@@ -1657,9 +1491,6 @@
         },
         "selections": {
           "$ref": "#/$defs/selections"
-        },
-        "transitions": {
-          "$ref": "#/$defs/transitionTable"
         }
       },
       "required": [
@@ -1842,36 +1673,30 @@
       ],
       "type": "object"
     },
-    "selectionMatchCell": {
-      "oneOf": [
-        {
-          "type": "null"
-        },
-        {
-          "additionalProperties": false,
-          "properties": {
-            "labelId": {
-              "$ref": "#/$defs/uuid"
-            }
-          },
-          "required": [
-            "labelId"
-          ],
-          "type": "object"
-        }
-      ]
-    },
     "selectionMatchRow": {
       "additionalProperties": false,
       "properties": {
         "cells": {
-          "additionalProperties": {
-            "$ref": "#/$defs/selectionMatchCell"
+          "items": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "labelId": {
+                    "$ref": "#/$defs/uuid"
+                  }
+                },
+                "required": [
+                  "labelId"
+                ],
+                "type": "object"
+              }
+            ]
           },
-          "propertyNames": {
-            "$ref": "#/$defs/uuid"
-          },
-          "type": "object"
+          "type": "array"
         },
         "stableRuleOrdinal": {
           "maximum": 4294967295,
@@ -1896,49 +1721,10 @@
       ],
       "type": "object"
     },
-    "selectionModeTables": {
-      "additionalProperties": false,
-      "properties": {
-        "occurrenceOrdinalHighWater": {
-          "maximum": 4294967296,
-          "minimum": 0,
-          "type": "integer"
-        },
-        "platforms": {
-          "additionalProperties": {
-            "$ref": "#/$defs/selectionTable"
-          },
-          "minProperties": 1,
-          "propertyNames": {
-            "$ref": "#/$defs/uuid"
-          },
-          "type": "object"
-        },
-        "ruleOrdinalHighWater": {
-          "maximum": 4294967296,
-          "minimum": 0,
-          "type": "integer"
-        },
-        "shared": {
-          "$ref": "#/$defs/selectionTable"
-        }
-      },
-      "required": [
-        "occurrenceOrdinalHighWater",
-        "ruleOrdinalHighWater",
-        "shared"
-      ],
-      "type": "object"
-    },
     "selectionOccurrence": {
       "additionalProperties": false,
       "properties": {
         "order": {
-          "maximum": 4294967295,
-          "minimum": 0,
-          "type": "integer"
-        },
-        "repeat": {
           "maximum": 4294967295,
           "minimum": 0,
           "type": "integer"
@@ -1957,39 +1743,13 @@
       "required": [
         "stableOccurrenceOrdinal",
         "order",
-        "weight",
-        "repeat"
+        "weight"
       ],
       "type": "object"
     },
     "selectionTable": {
       "additionalProperties": false,
       "properties": {
-        "entries": {
-          "items": {
-            "$ref": "#/$defs/selectionEntry"
-          },
-          "type": "array"
-        },
-        "matchRows": {
-          "items": {
-            "$ref": "#/$defs/selectionMatchRow"
-          },
-          "type": "array"
-        }
-      },
-      "required": [
-        "entries",
-        "matchRows"
-      ],
-      "type": "object"
-    },
-    "selections": {
-      "additionalProperties": false,
-      "properties": {
-        "blend": {
-          "$ref": "#/$defs/selectionModeTables"
-        },
         "blendAxes": {
           "items": {
             "additionalProperties": false,
@@ -2016,8 +1776,11 @@
           },
           "type": "array"
         },
-        "match": {
-          "$ref": "#/$defs/selectionModeTables"
+        "entries": {
+          "items": {
+            "$ref": "#/$defs/selectionEntry"
+          },
+          "type": "array"
         },
         "matchAxes": {
           "items": {
@@ -2025,107 +1788,99 @@
           },
           "type": "array"
         },
-        "random": {
-          "$ref": "#/$defs/selectionModeTables"
+        "matchRows": {
+          "items": {
+            "$ref": "#/$defs/selectionMatchRow"
+          },
+          "type": "array"
         },
-        "sequence": {
-          "$ref": "#/$defs/selectionModeTables"
+        "occurrenceOrdinalHighWater": {
+          "maximum": 4294967296,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "ruleOrdinalHighWater": {
+          "maximum": 4294967296,
+          "minimum": 0,
+          "type": "integer"
         }
       },
       "required": [
+        "occurrenceOrdinalHighWater",
+        "ruleOrdinalHighWater",
+        "entries",
         "matchAxes",
-        "blendAxes",
-        "random",
-        "sequence",
-        "match",
-        "blend"
+        "matchRows",
+        "blendAxes"
+      ],
+      "type": "object"
+    },
+    "selections": {
+      "additionalProperties": false,
+      "properties": {
+        "platforms": {
+          "additionalProperties": {
+            "$ref": "#/$defs/selectionTable"
+          },
+          "propertyNames": {
+            "$ref": "#/$defs/uuid"
+          },
+          "type": "object"
+        },
+        "shared": {
+          "$ref": "#/$defs/selectionTable"
+        }
+      },
+      "required": [
+        "shared",
+        "platforms"
       ],
       "type": "object"
     },
     "send": {
       "additionalProperties": false,
-      "properties": {
-        "id": {
-          "$ref": "#/$defs/uuid"
+      "if": {
+        "properties": {
+          "duckTarget": {
+            "const": true
+          }
         },
-        "platforms": {
-          "additionalProperties": {
-            "additionalProperties": false,
-            "minProperties": 1,
-            "properties": {
-              "sendLevel": {
-                "maximum": 24,
-                "minimum": -96,
-                "type": "number"
-              }
-            },
-            "type": "object"
-          },
-          "propertyNames": {
-            "$ref": "#/$defs/projectPlatformId"
-          },
-          "type": "object"
-        },
-        "sendLevel": {
-          "maximum": 24,
-          "minimum": -96,
-          "type": "number"
-        },
-        "targetBusRef": {
-          "$ref": "#/$defs/objectReference"
-        }
+        "required": [
+          "duckTarget"
+        ]
       },
-      "required": [
-        "id",
-        "targetBusRef",
-        "sendLevel"
-      ],
-      "type": "object"
-    },
-    "sidechain": {
-      "additionalProperties": false,
       "properties": {
         "duckTarget": {
           "type": "boolean"
         },
-        "id": {
-          "$ref": "#/$defs/uuid"
-        },
-        "platforms": {
-          "additionalProperties": {
-            "additionalProperties": false,
-            "minProperties": 1,
-            "properties": {
-              "duckTarget": {
-                "type": "boolean"
-              },
-              "sendLevel": {
-                "maximum": 24,
-                "minimum": -96,
-                "type": "number"
-              }
-            },
-            "type": "object"
-          },
-          "propertyNames": {
-            "$ref": "#/$defs/projectPlatformId"
-          },
-          "type": "object"
-        },
         "sendLevel": {
-          "maximum": 24,
-          "minimum": -96,
           "type": "number"
         },
         "targetBusRef": {
           "$ref": "#/$defs/objectReference"
+        },
+        "type": {
+          "enum": [
+            "Send",
+            "Sidechain"
+          ],
+          "type": "string"
         }
       },
       "required": [
-        "id",
-        "targetBusRef",
-        "sendLevel"
+        "sendLevel",
+        "targetBusRef"
       ],
+      "then": {
+        "properties": {
+          "type": {
+            "const": "Sidechain"
+          }
+        },
+        "required": [
+          "type"
+        ]
+      },
       "type": "object"
     },
     "soundComponent": {
@@ -2390,44 +2145,6 @@
       },
       "type": "array"
     },
-    "timeSettings": {
-      "additionalProperties": false,
-      "properties": {
-        "base": {
-          "enum": [
-            "Absolute",
-            "Musical"
-          ]
-        },
-        "denominator": {
-          "enum": [
-            1,
-            2,
-            4,
-            8,
-            16,
-            32
-          ]
-        },
-        "microsecondsPerQuarter": {
-          "maximum": 60000000,
-          "minimum": 60060,
-          "type": "integer"
-        },
-        "numerator": {
-          "maximum": 32,
-          "minimum": 1,
-          "type": "integer"
-        }
-      },
-      "required": [
-        "microsecondsPerQuarter",
-        "numerator",
-        "denominator",
-        "base"
-      ],
-      "type": "object"
-    },
     "trackClip": {
       "additionalProperties": false,
       "properties": {
@@ -2472,179 +2189,12 @@
           },
           "type": "array"
         },
-        "exitFollowsContent": {
-          "type": "boolean"
-        },
-        "markers": {
-          "items": {
-            "$ref": "#/$defs/marker"
-          },
-          "type": "array"
-        },
         "occurrenceOrdinalHighWater": {
           "maximum": 4294967296,
           "minimum": 0,
           "type": "integer"
         }
       },
-      "type": "object"
-    },
-    "transitionFade": {
-      "additionalProperties": false,
-      "properties": {
-        "curve": {
-          "items": {
-            "additionalProperties": false,
-            "properties": {
-              "value": {
-                "type": "number"
-              },
-              "x": {
-                "type": "number"
-              }
-            },
-            "required": [
-              "x",
-              "value"
-            ],
-            "type": "object"
-          },
-          "type": "array"
-        },
-        "durationSeconds": {
-          "minimum": 0,
-          "type": "number"
-        },
-        "handles": {
-          "items": {
-            "additionalProperties": false,
-            "properties": {
-              "h1x": {
-                "type": "number"
-              },
-              "h1y": {
-                "type": "number"
-              },
-              "h2x": {
-                "type": "number"
-              },
-              "h2y": {
-                "type": "number"
-              }
-            },
-            "required": [
-              "h1x",
-              "h1y",
-              "h2x",
-              "h2y"
-            ],
-            "type": "object"
-          },
-          "type": "array"
-        },
-        "offsetSeconds": {
-          "type": "number"
-        }
-      },
-      "required": [
-        "durationSeconds",
-        "offsetSeconds",
-        "curve",
-        "handles"
-      ],
-      "type": "object"
-    },
-    "transitionTable": {
-      "additionalProperties": false,
-      "properties": {
-        "rules": {
-          "items": {
-            "additionalProperties": false,
-            "properties": {
-              "enterAt": {
-                "enum": [
-                  "EntryPoint",
-                  "SamePosition"
-                ],
-                "type": "string"
-              },
-              "exitAt": {
-                "enum": [
-                  "Immediate",
-                  "NextBeat",
-                  "NextBar",
-                  "ExitPoint"
-                ],
-                "type": "string"
-              },
-              "fadeIn": {
-                "$ref": "#/$defs/transitionFade"
-              },
-              "fadeOut": {
-                "$ref": "#/$defs/transitionFade"
-              },
-              "postExit": {
-                "type": "boolean"
-              },
-              "preEntry": {
-                "type": "boolean"
-              },
-              "source": {
-                "oneOf": [
-                  {
-                    "enum": [
-                      "Any",
-                      "None"
-                    ],
-                    "type": "string"
-                  },
-                  {
-                    "format": "uuid",
-                    "type": "string"
-                  }
-                ]
-              },
-              "target": {
-                "oneOf": [
-                  {
-                    "enum": [
-                      "Any",
-                      "None"
-                    ],
-                    "type": "string"
-                  },
-                  {
-                    "format": "uuid",
-                    "type": "string"
-                  }
-                ]
-              },
-              "whenLate": {
-                "enum": [
-                  "Postpone",
-                  "StayOnTime"
-                ],
-                "type": "string"
-              }
-            },
-            "required": [
-              "source",
-              "target",
-              "enterAt",
-              "fadeOut",
-              "fadeIn",
-              "postExit",
-              "preEntry",
-              "whenLate"
-            ],
-            "type": "object"
-          },
-          "type": "array"
-        }
-      },
-      "required": [
-        "rules"
-      ],
       "type": "object"
     },
     "uuid": {
@@ -2716,38 +2266,6 @@
           "type": "integer"
         }
       },
-      "type": "object"
-    },
-    "voiceLimit": {
-      "additionalProperties": false,
-      "properties": {
-        "behavior": {
-          "enum": [
-            "rejectNew",
-            "stopOldest"
-          ]
-        },
-        "enabled": {
-          "type": "boolean"
-        },
-        "maxInstances": {
-          "maximum": 1000,
-          "minimum": 1,
-          "type": "integer"
-        },
-        "scope": {
-          "enum": [
-            "global",
-            "perEmitter"
-          ]
-        }
-      },
-      "required": [
-        "enabled",
-        "maxInstances",
-        "scope",
-        "behavior"
-      ],
       "type": "object"
     }
   },
@@ -3152,9 +2670,6 @@
               "audio": {
                 "$ref": "#/$defs/projectAudio"
               },
-              "buildAutoCleanRedundantExports": {
-                "type": "boolean"
-              },
               "buildExportPackMetadata": {
                 "type": "boolean"
               },
@@ -3370,19 +2885,6 @@
           "path": [
             "components",
             "mixnode",
-            "sidechains",
-            "*",
-            "targetBusRef"
-          ],
-          "targetTypes": [
-            "Bus"
-          ]
-        },
-        {
-          "kind": "object",
-          "path": [
-            "components",
-            "mixnode",
             "effects",
             "*",
             "effectRef"
@@ -3476,7 +2978,6 @@
             "components",
             "selection",
             "selections",
-            "*",
             "shared",
             "entries",
             "*",
@@ -3495,7 +2996,6 @@
             "components",
             "selection",
             "selections",
-            "*",
             "platforms",
             "*",
             "entries",
@@ -3601,21 +3101,6 @@
               "Segment"
             ]
           }
-        },
-        {
-          "kind": "object",
-          "path": [
-            "actions",
-            "*",
-            "quantize",
-            "referenceRef"
-          ],
-          "targetTypes": [
-            "Sound",
-            "Container",
-            "Track",
-            "Segment"
-          ]
         },
         {
           "allowNull": true,

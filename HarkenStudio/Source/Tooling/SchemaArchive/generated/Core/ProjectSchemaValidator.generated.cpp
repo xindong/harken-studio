@@ -2201,24 +2201,24 @@ void validateProjectV10Node1982(const QJsonValue&, ValidationContext&, const QSt
 void validateNode1983(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode1984(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode1985(const QJsonValue&, ValidationContext&, const QString&);
-void validateProjectV10Node1986(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode1986(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode1987(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode1988(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode1989(const QJsonValue&, ValidationContext&, const QString&);
-void validateNode1990(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV10Node1990(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode1991(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode1992(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode1993(const QJsonValue&, ValidationContext&, const QString&);
-void validateNode1994(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV10Node1994(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode1995(const QJsonValue&, ValidationContext&, const QString&);
-void validateProjectV10Node1996(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode1996(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode1997(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode1998(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode1999(const QJsonValue&, ValidationContext&, const QString&);
-void validateProjectV10Node2000(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2000(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2001(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2002(const QJsonValue&, ValidationContext&, const QString&);
-void validateNode2003(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV10Node2003(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2004(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2005(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2006(const QJsonValue&, ValidationContext&, const QString&);
@@ -2228,12 +2228,12 @@ void validateProjectV10Node2009(const QJsonValue&, ValidationContext&, const QSt
 void validateNode2010(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2011(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2012(const QJsonValue&, ValidationContext&, const QString&);
-void validateNode2013(const QJsonValue&, ValidationContext&, const QString&);
-void validateProjectV10Node2014(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV10Node2013(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2014(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2015(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2016(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2017(const QJsonValue&, ValidationContext&, const QString&);
-void validateProjectV10Node2018(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2018(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2019(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2020(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2021(const QJsonValue&, ValidationContext&, const QString&);
@@ -2243,9 +2243,9 @@ void validateNode2024(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2025(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2026(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2027(const QJsonValue&, ValidationContext&, const QString&);
-void validateNode2028(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV10Node2028(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2029(const QJsonValue&, ValidationContext&, const QString&);
-void validateProjectV10Node2030(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2030(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2031(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2032(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2033(const QJsonValue&, ValidationContext&, const QString&);
@@ -2259,8 +2259,8 @@ void validateNode2040(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2041(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2042(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2043(const QJsonValue&, ValidationContext&, const QString&);
-void validateNode2044(const QJsonValue&, ValidationContext&, const QString&);
-void validateProjectV10Node2045(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV10Node2044(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2045(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2046(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2047(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2048(const QJsonValue&, ValidationContext&, const QString&);
@@ -2273,11 +2273,11 @@ void validateNode2054(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2055(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2056(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2057(const QJsonValue&, ValidationContext&, const QString&);
-void validateNode2058(const QJsonValue&, ValidationContext&, const QString&);
-void validateProjectV10Node2059(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV10Node2058(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2059(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2060(const QJsonValue&, ValidationContext&, const QString&);
-void validateNode2061(const QJsonValue&, ValidationContext&, const QString&);
-void validateProjectV10Node2062(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV10Node2061(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2062(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2063(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2064(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2065(const QJsonValue&, ValidationContext&, const QString&);
@@ -2286,12 +2286,12 @@ void validateNode2067(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2068(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2069(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2070(const QJsonValue&, ValidationContext&, const QString&);
-void validateNode2071(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV10Node2071(const QJsonValue&, ValidationContext&, const QString&);
 void validateProjectV10Node2072(const QJsonValue&, ValidationContext&, const QString&);
-void validateProjectV10Node2073(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2073(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2074(const QJsonValue&, ValidationContext&, const QString&);
-void validateNode2075(const QJsonValue&, ValidationContext&, const QString&);
-void validateProjectV10Node2076(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV10Node2075(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2076(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2077(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2078(const QJsonValue&, ValidationContext&, const QString&);
 void validateProjectV10Node2079(const QJsonValue&, ValidationContext&, const QString&);
@@ -2312,15 +2312,15 @@ void validateNode2093(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2094(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2095(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2096(const QJsonValue&, ValidationContext&, const QString&);
-void validateNode2097(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV10Node2097(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2098(const QJsonValue&, ValidationContext&, const QString&);
 void validateProjectV10Node2099(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2100(const QJsonValue&, ValidationContext&, const QString&);
-void validateProjectV10Node2101(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2101(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2102(const QJsonValue&, ValidationContext&, const QString&);
-void validateNode2103(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV10Node2103(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2104(const QJsonValue&, ValidationContext&, const QString&);
-void validateProjectV10Node2105(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2105(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2106(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2107(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2108(const QJsonValue&, ValidationContext&, const QString&);
@@ -2331,116 +2331,116 @@ void validateNode2112(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2113(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2114(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2115(const QJsonValue&, ValidationContext&, const QString&);
-void validateNode2116(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV10Node2116(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2117(const QJsonValue&, ValidationContext&, const QString&);
 void validateProjectV10Node2118(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2119(const QJsonValue&, ValidationContext&, const QString&);
-void validateProjectV10Node2120(const QJsonValue&, ValidationContext&, const QString&);
-void validateNode2121(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2120(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV10Node2121(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2122(const QJsonValue&, ValidationContext&, const QString&);
-void validateProjectV10Node2123(const QJsonValue&, ValidationContext&, const QString&);
-void validateNode2124(const QJsonValue&, ValidationContext&, const QString&);
-void validateNode2125(const QJsonValue&, ValidationContext&, const QString&);
-void validateProjectV10Node2126(const QJsonValue&, ValidationContext&, const QString&);
-void validateProjectV10Node2127(const QJsonValue&, ValidationContext&, const QString&);
-void validateNode2128(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2123(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV10Node2124(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV10Node2125(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2126(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2127(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV10Node2128(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2129(const QJsonValue&, ValidationContext&, const QString&);
-void validateProjectV10Node2130(const QJsonValue&, ValidationContext&, const QString&);
-void validateNode2131(const QJsonValue&, ValidationContext&, const QString&);
-void validateProjectV10Node2132(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2130(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV10Node2131(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2132(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2133(const QJsonValue&, ValidationContext&, const QString&);
-void validateNode2134(const QJsonValue&, ValidationContext&, const QString&);
-void validateProjectV10Node2135(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV10Node2134(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2135(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2136(const QJsonValue&, ValidationContext&, const QString&);
 void validateProjectV10Node2137(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2138(const QJsonValue&, ValidationContext&, const QString&);
-void validateProjectV10Node2139(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2139(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2140(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2141(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2142(const QJsonValue&, ValidationContext&, const QString&);
-void validateNode2143(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV10Node2143(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2144(const QJsonValue&, ValidationContext&, const QString&);
-void validateProjectV10Node2145(const QJsonValue&, ValidationContext&, const QString&);
-void validateNode2146(const QJsonValue&, ValidationContext&, const QString&);
-void validateProjectV10Node2147(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2145(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV10Node2146(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2147(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2148(const QJsonValue&, ValidationContext&, const QString&);
 void validateProjectV10Node2149(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2150(const QJsonValue&, ValidationContext&, const QString&);
-void validateProjectV10Node2151(const QJsonValue&, ValidationContext&, const QString&);
-void validateNode2152(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2151(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV10Node2152(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2153(const QJsonValue&, ValidationContext&, const QString&);
-void validateProjectV10Node2154(const QJsonValue&, ValidationContext&, const QString&);
-void validateNode2155(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2154(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV10Node2155(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2156(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2157(const QJsonValue&, ValidationContext&, const QString&);
-void validateNode2158(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV10Node2158(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2159(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2160(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2161(const QJsonValue&, ValidationContext&, const QString&);
-void validateProjectV10Node2162(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2162(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2163(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2164(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2165(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2166(const QJsonValue&, ValidationContext&, const QString&);
-void validateNode2167(const QJsonValue&, ValidationContext&, const QString&);
-void validateProjectV10Node2168(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV10Node2167(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2168(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2169(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2170(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2171(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2172(const QJsonValue&, ValidationContext&, const QString&);
-void validateNode2173(const QJsonValue&, ValidationContext&, const QString&);
-void validateProjectV10Node2174(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV10Node2173(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2174(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2175(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2176(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2177(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2178(const QJsonValue&, ValidationContext&, const QString&);
-void validateNode2179(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV10Node2179(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2180(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2181(const QJsonValue&, ValidationContext&, const QString&);
-void validateProjectV10Node2182(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2182(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2183(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2184(const QJsonValue&, ValidationContext&, const QString&);
-void validateNode2185(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV10Node2185(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2186(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2187(const QJsonValue&, ValidationContext&, const QString&);
-void validateProjectV10Node2188(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2188(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2189(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2190(const QJsonValue&, ValidationContext&, const QString&);
-void validateNode2191(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV10Node2191(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2192(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2193(const QJsonValue&, ValidationContext&, const QString&);
-void validateProjectV10Node2194(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2194(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2195(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2196(const QJsonValue&, ValidationContext&, const QString&);
-void validateNode2197(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV10Node2197(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2198(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2199(const QJsonValue&, ValidationContext&, const QString&);
-void validateProjectV10Node2200(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2200(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2201(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2202(const QJsonValue&, ValidationContext&, const QString&);
-void validateNode2203(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV10Node2203(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2204(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2205(const QJsonValue&, ValidationContext&, const QString&);
-void validateProjectV10Node2206(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2206(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2207(const QJsonValue&, ValidationContext&, const QString&);
-void validateNode2208(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV10Node2208(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2209(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2210(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2211(const QJsonValue&, ValidationContext&, const QString&);
-void validateProjectV10Node2212(const QJsonValue&, ValidationContext&, const QString&);
-void validateNode2213(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2212(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV10Node2213(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2214(const QJsonValue&, ValidationContext&, const QString&);
-void validateProjectV10Node2215(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2215(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2216(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2217(const QJsonValue&, ValidationContext&, const QString&);
-void validateNode2218(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV10Node2218(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2219(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2220(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2221(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2222(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2223(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2224(const QJsonValue&, ValidationContext&, const QString&);
-void validateProjectV10Node2225(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2225(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2226(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2227(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2228(const QJsonValue&, ValidationContext&, const QString&);
@@ -2450,34 +2450,34 @@ void validateNode2231(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2232(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2233(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2234(const QJsonValue&, ValidationContext&, const QString&);
-void validateProjectV10Node2235(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2235(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2236(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2237(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2238(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2239(const QJsonValue&, ValidationContext&, const QString&);
-void validateProjectV10Node2240(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2240(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2241(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2242(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2243(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2244(const QJsonValue&, ValidationContext&, const QString&);
-void validateNode2245(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV10Node2245(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2246(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2247(const QJsonValue&, ValidationContext&, const QString&);
-void validateNode2248(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV10Node2248(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2249(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2250(const QJsonValue&, ValidationContext&, const QString&);
-void validateNode2251(const QJsonValue&, ValidationContext&, const QString&);
-void validateProjectV10Node2252(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV10Node2251(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2252(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2253(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2254(const QJsonValue&, ValidationContext&, const QString&);
-void validateNode2255(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV10Node2255(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2256(const QJsonValue&, ValidationContext&, const QString&);
-void validateProjectV10Node2257(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2257(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2258(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2259(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2260(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2261(const QJsonValue&, ValidationContext&, const QString&);
-void validateNode2262(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV10Node2262(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2263(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2264(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2265(const QJsonValue&, ValidationContext&, const QString&);
@@ -2485,21 +2485,21 @@ void validateNode2266(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2267(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2268(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2269(const QJsonValue&, ValidationContext&, const QString&);
-void validateNode2270(const QJsonValue&, ValidationContext&, const QString&);
-void validateNode2271(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV10Node2270(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV10Node2271(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2272(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2273(const QJsonValue&, ValidationContext&, const QString&);
-void validateProjectV10Node2274(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2274(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2275(const QJsonValue&, ValidationContext&, const QString&);
-void validateNode2276(const QJsonValue&, ValidationContext&, const QString&);
-void validateProjectV10Node2277(const QJsonValue&, ValidationContext&, const QString&);
-void validateNode2278(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV10Node2276(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2277(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV10Node2278(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2279(const QJsonValue&, ValidationContext&, const QString&);
-void validateProjectV10Node2280(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2280(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2281(const QJsonValue&, ValidationContext&, const QString&);
-void validateNode2282(const QJsonValue&, ValidationContext&, const QString&);
-void validateNode2283(const QJsonValue&, ValidationContext&, const QString&);
-void validateProjectV10Node2284(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV10Node2282(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV10Node2283(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2284(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2285(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2286(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2287(const QJsonValue&, ValidationContext&, const QString&);
@@ -2507,29 +2507,29 @@ void validateNode2288(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2289(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2290(const QJsonValue&, ValidationContext&, const QString&);
 void validateProjectV10Node2291(const QJsonValue&, ValidationContext&, const QString&);
-void validateNode2292(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV10Node2292(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2293(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2294(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2295(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2296(const QJsonValue&, ValidationContext&, const QString&);
-void validateNode2297(const QJsonValue&, ValidationContext&, const QString&);
-void validateProjectV10Node2298(const QJsonValue&, ValidationContext&, const QString&);
-void validateProjectV10Node2299(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV10Node2297(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2298(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2299(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2300(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2301(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2302(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2303(const QJsonValue&, ValidationContext&, const QString&);
-void validateNode2304(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV10Node2304(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2305(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2306(const QJsonValue&, ValidationContext&, const QString&);
-void validateProjectV10Node2307(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2307(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2308(const QJsonValue&, ValidationContext&, const QString&);
-void validateProjectV10Node2309(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2309(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2310(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2311(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2312(const QJsonValue&, ValidationContext&, const QString&);
-void validateProjectV10Node2313(const QJsonValue&, ValidationContext&, const QString&);
-void validateProjectV10Node2314(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2313(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2314(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2315(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2316(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2317(const QJsonValue&, ValidationContext&, const QString&);
@@ -2537,29 +2537,29 @@ void validateNode2318(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2319(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2320(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2321(const QJsonValue&, ValidationContext&, const QString&);
-void validateProjectV10Node2322(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2322(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2323(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2324(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2325(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2326(const QJsonValue&, ValidationContext&, const QString&);
-void validateProjectV10Node2327(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2327(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2328(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2329(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2330(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2331(const QJsonValue&, ValidationContext&, const QString&);
-void validateProjectV10Node2332(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2332(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2333(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2334(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2335(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2336(const QJsonValue&, ValidationContext&, const QString&);
-void validateNode2337(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV10Node2337(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2338(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2339(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2340(const QJsonValue&, ValidationContext&, const QString&);
-void validateProjectV10Node2341(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2341(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2342(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2343(const QJsonValue&, ValidationContext&, const QString&);
-void validateNode2344(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV10Node2344(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2345(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2346(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2347(const QJsonValue&, ValidationContext&, const QString&);
@@ -2569,11 +2569,11 @@ void validateNode2350(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2351(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2352(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2353(const QJsonValue&, ValidationContext&, const QString&);
-void validateNode2354(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV10Node2354(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2355(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2356(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2357(const QJsonValue&, ValidationContext&, const QString&);
-void validateNode2358(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV10Node2358(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2359(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2360(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2361(const QJsonValue&, ValidationContext&, const QString&);
@@ -2588,39 +2588,39 @@ void validateNode2369(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2370(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2371(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2372(const QJsonValue&, ValidationContext&, const QString&);
-void validateNode2373(const QJsonValue&, ValidationContext&, const QString&);
-void validateProjectV10Node2374(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV10Node2373(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2374(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2375(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2376(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2377(const QJsonValue&, ValidationContext&, const QString&);
-void validateNode2378(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV10Node2378(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2379(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2380(const QJsonValue&, ValidationContext&, const QString&);
-void validateProjectV10Node2381(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2381(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2382(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2383(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2384(const QJsonValue&, ValidationContext&, const QString&);
-void validateProjectV10Node2385(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2385(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2386(const QJsonValue&, ValidationContext&, const QString&);
-void validateNode2387(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV10Node2387(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2388(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2389(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2390(const QJsonValue&, ValidationContext&, const QString&);
-void validateNode2391(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV10Node2391(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2392(const QJsonValue&, ValidationContext&, const QString&);
-void validateProjectV10Node2393(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2393(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2394(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2395(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2396(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2397(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2398(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2399(const QJsonValue&, ValidationContext&, const QString&);
-void validateProjectV10Node2400(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2400(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2401(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2402(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2403(const QJsonValue&, ValidationContext&, const QString&);
-void validateNode2404(const QJsonValue&, ValidationContext&, const QString&);
-void validateProjectV10Node2405(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV10Node2404(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2405(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2406(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2407(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2408(const QJsonValue&, ValidationContext&, const QString&);
@@ -2631,40 +2631,40 @@ void validateNode2412(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2413(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2414(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2415(const QJsonValue&, ValidationContext&, const QString&);
-void validateNode2416(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV10Node2416(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2417(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2418(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2419(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2420(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2421(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2422(const QJsonValue&, ValidationContext&, const QString&);
-void validateProjectV10Node2423(const QJsonValue&, ValidationContext&, const QString&);
-void validateNode2424(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2423(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV10Node2424(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2425(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2426(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2427(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2428(const QJsonValue&, ValidationContext&, const QString&);
-void validateNode2429(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV10Node2429(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2430(const QJsonValue&, ValidationContext&, const QString&);
-void validateProjectV10Node2431(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2431(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2432(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2433(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2434(const QJsonValue&, ValidationContext&, const QString&);
-void validateNode2435(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV10Node2435(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2436(const QJsonValue&, ValidationContext&, const QString&);
-void validateNode2437(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV10Node2437(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2438(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2439(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2440(const QJsonValue&, ValidationContext&, const QString&);
-void validateProjectV10Node2441(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2441(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2442(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2443(const QJsonValue&, ValidationContext&, const QString&);
-void validateNode2444(const QJsonValue&, ValidationContext&, const QString&);
-void validateProjectV10Node2445(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV10Node2444(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2445(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2446(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2447(const QJsonValue&, ValidationContext&, const QString&);
-void validateNode2448(const QJsonValue&, ValidationContext&, const QString&);
-void validateNode2449(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV10Node2448(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV10Node2449(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2450(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2451(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2452(const QJsonValue&, ValidationContext&, const QString&);
@@ -2673,7 +2673,7 @@ void validateNode2454(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2455(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2456(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2457(const QJsonValue&, ValidationContext&, const QString&);
-void validateProjectV10Node2458(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2458(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2459(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2460(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2461(const QJsonValue&, ValidationContext&, const QString&);
@@ -2685,7 +2685,7 @@ void validateNode2466(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2467(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2468(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2469(const QJsonValue&, ValidationContext&, const QString&);
-void validateProjectV10Node2470(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2470(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2471(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2472(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2473(const QJsonValue&, ValidationContext&, const QString&);
@@ -2693,25 +2693,25 @@ void validateNode2474(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2475(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2476(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2477(const QJsonValue&, ValidationContext&, const QString&);
-void validateProjectV10Node2478(const QJsonValue&, ValidationContext&, const QString&);
-void validateNode2479(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2478(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV10Node2479(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2480(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2481(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2482(const QJsonValue&, ValidationContext&, const QString&);
-void validateProjectV10Node2483(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2483(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2484(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2485(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2486(const QJsonValue&, ValidationContext&, const QString&);
-void validateNode2487(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV10Node2487(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2488(const QJsonValue&, ValidationContext&, const QString&);
-void validateProjectV10Node2489(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2489(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2490(const QJsonValue&, ValidationContext&, const QString&);
-void validateProjectV10Node2491(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2491(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2492(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2493(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2494(const QJsonValue&, ValidationContext&, const QString&);
-void validateNode2495(const QJsonValue&, ValidationContext&, const QString&);
-void validateProjectV10Node2496(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV10Node2495(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2496(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2497(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2498(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2499(const QJsonValue&, ValidationContext&, const QString&);
@@ -2725,7 +2725,7 @@ void validateNode2506(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2507(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2508(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2509(const QJsonValue&, ValidationContext&, const QString&);
-void validateProjectV10Node2510(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2510(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2511(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2512(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2513(const QJsonValue&, ValidationContext&, const QString&);
@@ -2733,15 +2733,15 @@ void validateNode2514(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2515(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2516(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2517(const QJsonValue&, ValidationContext&, const QString&);
-void validateNode2518(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV10Node2518(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2519(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2520(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2521(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2522(const QJsonValue&, ValidationContext&, const QString&);
-void validateProjectV10Node2523(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2523(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2524(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2525(const QJsonValue&, ValidationContext&, const QString&);
-void validateNode2526(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV10Node2526(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2527(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2528(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2529(const QJsonValue&, ValidationContext&, const QString&);
@@ -2754,8 +2754,8 @@ void validateNode2535(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2536(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2537(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2538(const QJsonValue&, ValidationContext&, const QString&);
-void validateProjectV10Node2539(const QJsonValue&, ValidationContext&, const QString&);
-void validateProjectV10Node2540(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2539(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2540(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2541(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2542(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2543(const QJsonValue&, ValidationContext&, const QString&);
@@ -2764,22 +2764,22 @@ void validateNode2545(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2546(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2547(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2548(const QJsonValue&, ValidationContext&, const QString&);
-void validateNode2549(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV10Node2549(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2550(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2551(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2552(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2553(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2554(const QJsonValue&, ValidationContext&, const QString&);
-void validateProjectV10Node2555(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2555(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2556(const QJsonValue&, ValidationContext&, const QString&);
-void validateNode2557(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV11Node2557(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2558(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2559(const QJsonValue&, ValidationContext&, const QString&);
-void validateProjectV10Node2560(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV11Node2560(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2561(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2562(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2563(const QJsonValue&, ValidationContext&, const QString&);
-void validateNode2564(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV11Node2564(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2565(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2566(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2567(const QJsonValue&, ValidationContext&, const QString&);
@@ -2789,32 +2789,32 @@ void validateNode2570(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2571(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2572(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2573(const QJsonValue&, ValidationContext&, const QString&);
-void validateNode2574(const QJsonValue&, ValidationContext&, const QString&);
-void validateProjectV10Node2575(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV11Node2574(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2575(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2576(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2577(const QJsonValue&, ValidationContext&, const QString&);
-void validateNode2578(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV11Node2578(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2579(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2580(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2581(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2582(const QJsonValue&, ValidationContext&, const QString&);
-void validateProjectV10Node2583(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2583(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2584(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2585(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2586(const QJsonValue&, ValidationContext&, const QString&);
-void validateNode2587(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV11Node2587(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2588(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2589(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2590(const QJsonValue&, ValidationContext&, const QString&);
-void validateProjectV10Node2591(const QJsonValue&, ValidationContext&, const QString&);
-void validateNode2592(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2591(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV11Node2592(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2593(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2594(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2595(const QJsonValue&, ValidationContext&, const QString&);
-void validateNode2596(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV11Node2596(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2597(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2598(const QJsonValue&, ValidationContext&, const QString&);
-void validateProjectV10Node2599(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2599(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2600(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2601(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2602(const QJsonValue&, ValidationContext&, const QString&);
@@ -2823,13 +2823,13 @@ void validateNode2604(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2605(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2606(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2607(const QJsonValue&, ValidationContext&, const QString&);
-void validateNode2608(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV11Node2608(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2609(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2610(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2611(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2612(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2613(const QJsonValue&, ValidationContext&, const QString&);
-void validateProjectV10Node2614(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2614(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2615(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2616(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2617(const QJsonValue&, ValidationContext&, const QString&);
@@ -2837,8 +2837,8 @@ void validateNode2618(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2619(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2620(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2621(const QJsonValue&, ValidationContext&, const QString&);
-void validateProjectV10Node2622(const QJsonValue&, ValidationContext&, const QString&);
-void validateNode2623(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2622(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV11Node2623(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2624(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2625(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2626(const QJsonValue&, ValidationContext&, const QString&);
@@ -2852,30 +2852,30 @@ void validateNode2633(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2634(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2635(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2636(const QJsonValue&, ValidationContext&, const QString&);
-void validateNode2637(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV11Node2637(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2638(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2639(const QJsonValue&, ValidationContext&, const QString&);
-void validateNode2640(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV11Node2640(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2641(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2642(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2643(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2644(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2645(const QJsonValue&, ValidationContext&, const QString&);
-void validateProjectV10Node2646(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2646(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2647(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2648(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2649(const QJsonValue&, ValidationContext&, const QString&);
-void validateNode2650(const QJsonValue&, ValidationContext&, const QString&);
-void validateNode2651(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV11Node2650(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV11Node2651(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2652(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2653(const QJsonValue&, ValidationContext&, const QString&);
-void validatePackV5Node2654(const QJsonValue&, ValidationContext&, const QString&);
-void validatePackV5Node2655(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV11Node2654(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2655(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2656(const QJsonValue&, ValidationContext&, const QString&);
-void validateNode2657(const QJsonValue&, ValidationContext&, const QString&);
-void validatePackV5Node2658(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV11Node2657(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2658(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2659(const QJsonValue&, ValidationContext&, const QString&);
-void validatePackV5Node2660(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2660(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2661(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2662(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2663(const QJsonValue&, ValidationContext&, const QString&);
@@ -2885,48 +2885,626 @@ void validateNode2666(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2667(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2668(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2669(const QJsonValue&, ValidationContext&, const QString&);
-void validatePackV5Node2670(const QJsonValue&, ValidationContext&, const QString&);
-void validatePackV5Node2671(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV11Node2670(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2671(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2672(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2673(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2674(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2675(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2676(const QJsonValue&, ValidationContext&, const QString&);
-void validateNode2677(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV11Node2677(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2678(const QJsonValue&, ValidationContext&, const QString&);
-void validateNode2679(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV11Node2679(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2680(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2681(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2682(const QJsonValue&, ValidationContext&, const QString&);
-void validateNode2683(const QJsonValue&, ValidationContext&, const QString&);
-void validatePackV5Node2684(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV11Node2683(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2684(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2685(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2686(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2687(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2688(const QJsonValue&, ValidationContext&, const QString&);
-void validatePackV5Node2689(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2689(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2690(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2691(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2692(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2693(const QJsonValue&, ValidationContext&, const QString&);
-void validatePackV5Node2694(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2694(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2695(const QJsonValue&, ValidationContext&, const QString&);
-void validateNode2696(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV11Node2696(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2697(const QJsonValue&, ValidationContext&, const QString&);
-void validateNode2698(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV11Node2698(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2699(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2700(const QJsonValue&, ValidationContext&, const QString&);
-void validateNode2701(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV11Node2701(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2702(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2703(const QJsonValue&, ValidationContext&, const QString&);
-void validateNode2704(const QJsonValue&, ValidationContext&, const QString&);
-void validateNode2705(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV11Node2704(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV11Node2705(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2706(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2707(const QJsonValue&, ValidationContext&, const QString&);
-void validateNode2708(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV11Node2708(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2709(const QJsonValue&, ValidationContext&, const QString&);
-void validateNode2710(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV11Node2710(const QJsonValue&, ValidationContext&, const QString&);
 void validateNode2711(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2712(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV11Node2713(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2714(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV11Node2715(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2716(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV11Node2717(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2718(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2719(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2720(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2721(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2722(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV11Node2723(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2724(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV11Node2725(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2726(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV11Node2727(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2728(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV11Node2729(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2730(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2731(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV11Node2732(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2733(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2734(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2735(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2736(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2737(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2738(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2739(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV11Node2740(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2741(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2742(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2743(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2744(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2745(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV11Node2746(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2747(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2748(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2749(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2750(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2751(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV11Node2752(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2753(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2754(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2755(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2756(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2757(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2758(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2759(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV11Node2760(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2761(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2762(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2763(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2764(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2765(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV11Node2766(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2767(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2768(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2769(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2770(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2771(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV11Node2772(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2773(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2774(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2775(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2776(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2777(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV11Node2778(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2779(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2780(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2781(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2782(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2783(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV11Node2784(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2785(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2786(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2787(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2788(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2789(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV11Node2790(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2791(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2792(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV11Node2793(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2794(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2795(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2796(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2797(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2798(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2799(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2800(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2801(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2802(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV11Node2803(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2804(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2805(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2806(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2807(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV11Node2808(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2809(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2810(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2811(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2812(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV11Node2813(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2814(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2815(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2816(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2817(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV11Node2818(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2819(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2820(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2821(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2822(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2823(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2824(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2825(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2826(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2827(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2828(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2829(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV11Node2830(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2831(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2832(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2833(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2834(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV11Node2835(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2836(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2837(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2838(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2839(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2840(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2841(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2842(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2843(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2844(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2845(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2846(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2847(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2848(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2849(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2850(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2851(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV11Node2852(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2853(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2854(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV11Node2855(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2856(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2857(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV11Node2858(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2859(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2860(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2861(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV11Node2862(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2863(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2864(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2865(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2866(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2867(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2868(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV11Node2869(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2870(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2871(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2872(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2873(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2874(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2875(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV11Node2876(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV11Node2877(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2878(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2879(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2880(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2881(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2882(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2883(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2884(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV11Node2885(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2886(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV11Node2887(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2888(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2889(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2890(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV11Node2891(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV11Node2892(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2893(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2894(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2895(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2896(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2897(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2898(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2899(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV11Node2900(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2901(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2902(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2903(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2904(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV11Node2905(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2906(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2907(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2908(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2909(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV11Node2910(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2911(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2912(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2913(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2914(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2915(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2916(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2917(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2918(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV11Node2919(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2920(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2921(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2922(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2923(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2924(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2925(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2926(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2927(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2928(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2929(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2930(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2931(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2932(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2933(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2934(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2935(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2936(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2937(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2938(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2939(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2940(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2941(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2942(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2943(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2944(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2945(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2946(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2947(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2948(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2949(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2950(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2951(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV11Node2952(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2953(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2954(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2955(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2956(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2957(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2958(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV11Node2959(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2960(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2961(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2962(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV11Node2963(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2964(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2965(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2966(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2967(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2968(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2969(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2970(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV11Node2971(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2972(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2973(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2974(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2975(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2976(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2977(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV11Node2978(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2979(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2980(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2981(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2982(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV11Node2983(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2984(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2985(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2986(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2987(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV11Node2988(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2989(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2990(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2991(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2992(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2993(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2994(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2995(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2996(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2997(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2998(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode2999(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3000(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV11Node3001(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3002(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3003(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3004(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3005(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3006(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3007(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3008(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV11Node3009(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3010(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3011(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3012(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3013(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3014(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3015(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3016(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3017(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3018(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV11Node3019(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3020(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3021(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3022(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV11Node3023(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3024(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3025(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3026(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3027(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3028(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3029(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3030(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3031(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3032(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3033(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3034(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3035(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV11Node3036(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3037(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3038(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3039(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3040(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3041(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV11Node3042(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3043(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3044(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3045(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3046(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3047(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV11Node3048(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3049(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3050(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3051(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3052(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3053(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3054(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3055(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV11Node3056(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3057(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3058(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3059(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3060(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV11Node3061(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3062(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3063(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3064(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3065(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3066(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV11Node3067(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3068(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV11Node3069(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3070(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3071(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3072(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3073(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV11Node3074(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3075(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3076(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3077(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3078(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3079(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3080(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV11Node3081(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3082(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3083(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3084(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3085(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3086(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3087(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV11Node3088(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3089(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3090(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3091(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3092(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3093(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3094(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3095(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3096(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3097(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3098(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3099(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3100(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV11Node3101(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3102(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3103(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3104(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3105(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3106(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3107(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3108(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3109(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3110(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3111(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3112(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3113(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3114(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3115(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3116(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV11Node3117(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV11Node3118(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3119(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3120(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3121(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3122(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3123(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3124(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3125(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3126(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3127(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3128(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3129(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3130(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3131(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3132(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV11Node3133(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3134(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3135(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3136(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3137(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV11Node3138(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3139(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3140(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3141(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3142(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3143(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3144(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3145(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3146(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3147(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3148(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3149(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3150(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3151(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3152(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV11Node3153(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3154(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3155(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3156(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3157(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3158(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3159(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3160(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV11Node3161(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3162(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3163(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3164(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3165(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3166(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3167(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3168(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV11Node3169(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3170(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3171(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3172(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3173(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3174(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3175(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3176(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV11Node3177(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3178(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3179(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3180(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3181(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3182(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3183(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3184(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3185(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3186(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3187(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3188(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3189(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3190(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3191(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV11Node3192(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3193(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3194(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3195(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3196(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3197(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3198(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3199(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV11Node3200(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3201(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3202(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3203(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3204(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3205(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3206(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3207(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3208(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3209(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3210(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3211(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3212(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3213(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3214(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3215(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3216(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3217(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3218(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3219(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3220(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3221(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3222(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3223(const QJsonValue&, ValidationContext&, const QString&);
+void validateProjectV11Node3224(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3225(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3226(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3227(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3228(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3229(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3230(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3231(const QJsonValue&, ValidationContext&, const QString&);
+void validatePackV6Node3232(const QJsonValue&, ValidationContext&, const QString&);
+void validatePackV6Node3233(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3234(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3235(const QJsonValue&, ValidationContext&, const QString&);
+void validatePackV6Node3236(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3237(const QJsonValue&, ValidationContext&, const QString&);
+void validatePackV6Node3238(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3239(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3240(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3241(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3242(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3243(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3244(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3245(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3246(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3247(const QJsonValue&, ValidationContext&, const QString&);
+void validatePackV6Node3248(const QJsonValue&, ValidationContext&, const QString&);
+void validatePackV6Node3249(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3250(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3251(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3252(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3253(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3254(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3255(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3256(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3257(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3258(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3259(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3260(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3261(const QJsonValue&, ValidationContext&, const QString&);
+void validatePackV6Node3262(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3263(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3264(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3265(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3266(const QJsonValue&, ValidationContext&, const QString&);
+void validatePackV6Node3267(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3268(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3269(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3270(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3271(const QJsonValue&, ValidationContext&, const QString&);
+void validatePackV6Node3272(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3273(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3274(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3275(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3276(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3277(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3278(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3279(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3280(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3281(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3282(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3283(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3284(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3285(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3286(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3287(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3288(const QJsonValue&, ValidationContext&, const QString&);
+void validateNode3289(const QJsonValue&, ValidationContext&, const QString&);
 
 void validateProjectV7Node0(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
@@ -18586,7 +19164,7 @@ void validateNode1980(const QJsonValue& value, ValidationContext& context, const
 
 void validateNode1981(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    validateProjectV10Node1986(value, context, path);
+    validateProjectV10Node1982(value, context, path);
 }
 
 void validateProjectV10Node1982(const QJsonValue& value, ValidationContext& context, const QString& path)
@@ -18594,163 +19172,118 @@ void validateProjectV10Node1982(const QJsonValue& value, ValidationContext& cont
     if (!context.requireTypes(value, {JsonType::Object}, path)) return;
     if (!value.isObject()) return;
     const QJsonObject object = value.toObject();
-    if (object.contains(QStringLiteral("ifSilent")))
-        validateNode1983(object.value(QStringLiteral("ifSilent")), context, context.childPath(path, QStringLiteral("ifSilent")));
-    if (object.contains(QStringLiteral("referenceRef")))
-        validateNode1984(object.value(QStringLiteral("referenceRef")), context, context.childPath(path, QStringLiteral("referenceRef")));
-    if (object.contains(QStringLiteral("timing")))
-        validateNode1985(object.value(QStringLiteral("timing")), context, context.childPath(path, QStringLiteral("timing")));
-    context.rejectUnknownFields(object, QStringList{QStringLiteral("ifSilent"), QStringLiteral("referenceRef"), QStringLiteral("timing")}, path);
+    context.requireFields(object, QStringList{QStringLiteral("type"), QStringLiteral("delay")}, path);
+    if (object.contains(QStringLiteral("delay")))
+        validateNode1983(object.value(QStringLiteral("delay")), context, context.childPath(path, QStringLiteral("delay")));
+    if (object.contains(QStringLiteral("fadeTime")))
+        validateNode1984(object.value(QStringLiteral("fadeTime")), context, context.childPath(path, QStringLiteral("fadeTime")));
+    if (object.contains(QStringLiteral("resetScope")))
+        validateNode1985(object.value(QStringLiteral("resetScope")), context, context.childPath(path, QStringLiteral("resetScope")));
+    if (object.contains(QStringLiteral("scope")))
+        validateNode1986(object.value(QStringLiteral("scope")), context, context.childPath(path, QStringLiteral("scope")));
+    if (object.contains(QStringLiteral("targetRef")))
+        validateNode1987(object.value(QStringLiteral("targetRef")), context, context.childPath(path, QStringLiteral("targetRef")));
+    if (object.contains(QStringLiteral("type")))
+        validateNode1988(object.value(QStringLiteral("type")), context, context.childPath(path, QStringLiteral("type")));
+    if (object.contains(QStringLiteral("value")))
+        validateNode1989(object.value(QStringLiteral("value")), context, context.childPath(path, QStringLiteral("value")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("delay"), QStringLiteral("fadeTime"), QStringLiteral("resetScope"), QStringLiteral("scope"), QStringLiteral("targetRef"), QStringLiteral("type"), QStringLiteral("value")}, path);
 }
 
 void validateNode1983(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    context.requireEnum(value, QJsonArray{QJsonValue(QStringLiteral("Immediate")), QJsonValue(QStringLiteral("Drop"))}, path);
+    if (!context.requireTypes(value, {JsonType::Number}, path)) return;
 }
 
 void validateNode1984(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    validateProjectV10Node2277(value, context, path);
+    if (!context.requireTypes(value, {JsonType::Number}, path)) return;
 }
 
 void validateNode1985(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    context.requireEnum(value, QJsonArray{QJsonValue(QStringLiteral("Immediate")), QJsonValue(QStringLiteral("NextBeat")), QJsonValue(QStringLiteral("NextBar")), QJsonValue(QStringLiteral("NextMarker")), QJsonValue(QStringLiteral("NaturalEnd")), QJsonValue(QStringLiteral("CurrentLoopEnd")), QJsonValue(QStringLiteral("EntryMarker")), QJsonValue(QStringLiteral("ExitMarker"))}, path);
-}
-
-void validateProjectV10Node1986(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
-    if (!value.isObject()) return;
-    const QJsonObject object = value.toObject();
-    context.requireFields(object, QStringList{QStringLiteral("type"), QStringLiteral("delay")}, path);
-    if (object.contains(QStringLiteral("delay")))
-        validateNode1987(object.value(QStringLiteral("delay")), context, context.childPath(path, QStringLiteral("delay")));
-    if (object.contains(QStringLiteral("fadeTime")))
-        validateNode1988(object.value(QStringLiteral("fadeTime")), context, context.childPath(path, QStringLiteral("fadeTime")));
-    if (object.contains(QStringLiteral("probability")))
-        validateNode1989(object.value(QStringLiteral("probability")), context, context.childPath(path, QStringLiteral("probability")));
-    if (object.contains(QStringLiteral("quantize")))
-        validateNode1990(object.value(QStringLiteral("quantize")), context, context.childPath(path, QStringLiteral("quantize")));
-    if (object.contains(QStringLiteral("resetScope")))
-        validateNode1991(object.value(QStringLiteral("resetScope")), context, context.childPath(path, QStringLiteral("resetScope")));
-    if (object.contains(QStringLiteral("scope")))
-        validateNode1992(object.value(QStringLiteral("scope")), context, context.childPath(path, QStringLiteral("scope")));
-    if (object.contains(QStringLiteral("targetRef")))
-        validateNode1993(object.value(QStringLiteral("targetRef")), context, context.childPath(path, QStringLiteral("targetRef")));
-    if (object.contains(QStringLiteral("type")))
-        validateNode1994(object.value(QStringLiteral("type")), context, context.childPath(path, QStringLiteral("type")));
-    if (object.contains(QStringLiteral("value")))
-        validateNode1995(object.value(QStringLiteral("value")), context, context.childPath(path, QStringLiteral("value")));
-    context.rejectUnknownFields(object, QStringList{QStringLiteral("delay"), QStringLiteral("fadeTime"), QStringLiteral("probability"), QStringLiteral("quantize"), QStringLiteral("resetScope"), QStringLiteral("scope"), QStringLiteral("targetRef"), QStringLiteral("type"), QStringLiteral("value")}, path);
-}
-
-void validateNode1987(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::Number}, path)) return;
-}
-
-void validateNode1988(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::Number}, path)) return;
-}
-
-void validateNode1989(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
-    context.requireMinimum(value, 0, path);
-    context.requireMaximum(value, 100, path);
-}
-
-void validateNode1990(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    validateProjectV10Node1982(value, context, path);
-}
-
-void validateNode1991(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
     context.requireEnum(value, QJsonArray{QJsonValue(QStringLiteral("Emitter")), QJsonValue(QStringLiteral("Global"))}, path);
 }
 
-void validateNode1992(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode1986(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     context.requireEnum(value, QJsonArray{QJsonValue(QStringLiteral("Global")), QJsonValue(QStringLiteral("Emitter"))}, path);
 }
 
-void validateNode1993(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode1987(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    validateProjectV10Node2277(value, context, path);
+    validateProjectV10Node2248(value, context, path);
 }
 
-void validateNode1994(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode1988(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     context.requireEnum(value, QJsonArray{QJsonValue(QStringLiteral("Play")), QJsonValue(QStringLiteral("Stop")), QJsonValue(QStringLiteral("Post Action")), QJsonValue(QStringLiteral("SetVariable")), QJsonValue(QStringLiteral("Reset"))}, path);
 }
 
-void validateNode1995(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode1989(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     if (!context.requireTypes(value, {JsonType::Number}, path)) return;
 }
 
-void validateProjectV10Node1996(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateProjectV10Node1990(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     if (!context.requireTypes(value, {JsonType::Object}, path)) return;
     if (!value.isObject()) return;
     const QJsonObject object = value.toObject();
     context.requireFields(object, QStringList{QStringLiteral("maxDistance"), QStringLiteral("dimensions")}, path);
     if (object.contains(QStringLiteral("dimensions")))
-        validateNode1997(object.value(QStringLiteral("dimensions")), context, context.childPath(path, QStringLiteral("dimensions")));
+        validateNode1991(object.value(QStringLiteral("dimensions")), context, context.childPath(path, QStringLiteral("dimensions")));
     if (object.contains(QStringLiteral("maxDistance")))
-        validateNode1999(object.value(QStringLiteral("maxDistance")), context, context.childPath(path, QStringLiteral("maxDistance")));
+        validateNode1993(object.value(QStringLiteral("maxDistance")), context, context.childPath(path, QStringLiteral("maxDistance")));
     context.rejectUnknownFields(object, QStringList{QStringLiteral("dimensions"), QStringLiteral("maxDistance")}, path);
 }
 
-void validateNode1997(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode1991(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     if (!context.requireTypes(value, {JsonType::Array}, path)) return;
     if (value.isArray()) {
         const QJsonArray array = value.toArray();
         for (qsizetype index = 0; index < array.size(); ++index)
-            validateNode1998(array.at(index), context, path + QStringLiteral("[%1]").arg(index));
+            validateNode1992(array.at(index), context, path + QStringLiteral("[%1]").arg(index));
     }
 }
 
-void validateNode1998(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode1992(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    validateProjectV10Node2000(value, context, path);
+    validateProjectV10Node1994(value, context, path);
 }
 
-void validateNode1999(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode1993(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     if (!context.requireTypes(value, {JsonType::Number}, path)) return;
 }
 
-void validateProjectV10Node2000(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateProjectV10Node1994(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     if (!context.requireTypes(value, {JsonType::Object}, path)) return;
     if (!value.isObject()) return;
     const QJsonObject object = value.toObject();
     context.requireFields(object, QStringList{QStringLiteral("type"), QStringLiteral("points")}, path);
     if (object.contains(QStringLiteral("handles")))
-        validateNode2001(object.value(QStringLiteral("handles")), context, context.childPath(path, QStringLiteral("handles")));
+        validateNode1995(object.value(QStringLiteral("handles")), context, context.childPath(path, QStringLiteral("handles")));
     if (object.contains(QStringLiteral("points")))
-        validateNode2004(object.value(QStringLiteral("points")), context, context.childPath(path, QStringLiteral("points")));
+        validateNode1998(object.value(QStringLiteral("points")), context, context.childPath(path, QStringLiteral("points")));
     if (object.contains(QStringLiteral("type")))
-        validateNode2008(object.value(QStringLiteral("type")), context, context.childPath(path, QStringLiteral("type")));
+        validateNode2002(object.value(QStringLiteral("type")), context, context.childPath(path, QStringLiteral("type")));
     context.rejectUnknownFields(object, QStringList{QStringLiteral("handles"), QStringLiteral("points"), QStringLiteral("type")}, path);
 }
 
-void validateNode2001(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode1995(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     if (!context.requireTypes(value, {JsonType::Array}, path)) return;
     if (value.isArray()) {
         const QJsonArray array = value.toArray();
         for (qsizetype index = 0; index < array.size(); ++index)
-            validateNode2002(array.at(index), context, path + QStringLiteral("[%1]").arg(index));
+            validateNode1996(array.at(index), context, path + QStringLiteral("[%1]").arg(index));
     }
 }
 
-void validateNode2002(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode1996(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     if (!context.requireTypes(value, {JsonType::Array}, path)) return;
     context.requireMinItems(value, 4, path);
@@ -18758,51 +19291,102 @@ void validateNode2002(const QJsonValue& value, ValidationContext& context, const
     if (value.isArray()) {
         const QJsonArray array = value.toArray();
         for (qsizetype index = 0; index < array.size(); ++index)
-            validateNode2003(array.at(index), context, path + QStringLiteral("[%1]").arg(index));
+            validateNode1997(array.at(index), context, path + QStringLiteral("[%1]").arg(index));
     }
 }
 
-void validateNode2003(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode1997(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     if (!context.requireTypes(value, {JsonType::Number}, path)) return;
 }
 
-void validateNode2004(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode1998(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     if (!context.requireTypes(value, {JsonType::Array}, path)) return;
     if (value.isArray()) {
         const QJsonArray array = value.toArray();
         for (qsizetype index = 0; index < array.size(); ++index)
-            validateNode2005(array.at(index), context, path + QStringLiteral("[%1]").arg(index));
+            validateNode1999(array.at(index), context, path + QStringLiteral("[%1]").arg(index));
     }
 }
 
-void validateNode2005(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode1999(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     if (!context.requireTypes(value, {JsonType::Object}, path)) return;
     if (!value.isObject()) return;
     const QJsonObject object = value.toObject();
     context.requireFields(object, QStringList{QStringLiteral("distance"), QStringLiteral("value")}, path);
     if (object.contains(QStringLiteral("distance")))
-        validateNode2006(object.value(QStringLiteral("distance")), context, context.childPath(path, QStringLiteral("distance")));
+        validateNode2000(object.value(QStringLiteral("distance")), context, context.childPath(path, QStringLiteral("distance")));
     if (object.contains(QStringLiteral("value")))
-        validateNode2007(object.value(QStringLiteral("value")), context, context.childPath(path, QStringLiteral("value")));
+        validateNode2001(object.value(QStringLiteral("value")), context, context.childPath(path, QStringLiteral("value")));
     context.rejectUnknownFields(object, QStringList{QStringLiteral("distance"), QStringLiteral("value")}, path);
+}
+
+void validateNode2000(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Number}, path)) return;
+}
+
+void validateNode2001(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Number}, path)) return;
+}
+
+void validateNode2002(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    context.requireEnum(value, QJsonArray{QJsonValue(QStringLiteral("volume")), QJsonValue(QStringLiteral("pitch"))}, path);
+}
+
+void validateProjectV10Node2003(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    if (object.contains(QStringLiteral("Priority")))
+        validateNode2004(object.value(QStringLiteral("Priority")), context, context.childPath(path, QStringLiteral("Priority")));
+    if (object.contains(QStringLiteral("loopCount")))
+        validateNode2005(object.value(QStringLiteral("loopCount")), context, context.childPath(path, QStringLiteral("loopCount")));
+    if (object.contains(QStringLiteral("outputBusOverride")))
+        validateNode2006(object.value(QStringLiteral("outputBusOverride")), context, context.childPath(path, QStringLiteral("outputBusOverride")));
+    if (object.contains(QStringLiteral("overrideBits")))
+        validateNode2007(object.value(QStringLiteral("overrideBits")), context, context.childPath(path, QStringLiteral("overrideBits")));
+    if (object.contains(QStringLiteral("streamingMode")))
+        validateNode2008(object.value(QStringLiteral("streamingMode")), context, context.childPath(path, QStringLiteral("streamingMode")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("Priority"), QStringLiteral("loopCount"), QStringLiteral("outputBusOverride"), QStringLiteral("overrideBits"), QStringLiteral("streamingMode")}, path);
+}
+
+void validateNode2004(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
+    context.requireMinimum(value, 0, path);
+    context.requireMaximum(value, 100, path);
+}
+
+void validateNode2005(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
+    context.requireMinimum(value, 0, path);
+    context.requireMaximum(value, 4294967295, path);
 }
 
 void validateNode2006(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    if (!context.requireTypes(value, {JsonType::Number}, path)) return;
+    if (!context.requireTypes(value, {JsonType::Boolean}, path)) return;
 }
 
 void validateNode2007(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    if (!context.requireTypes(value, {JsonType::Number}, path)) return;
+    if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
+    context.requireMinimum(value, 0, path);
+    context.requireMaximum(value, 65535, path);
 }
 
 void validateNode2008(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    context.requireEnum(value, QJsonArray{QJsonValue(QStringLiteral("volume")), QJsonValue(QStringLiteral("pitch"))}, path);
+    if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
+    context.requireMinimum(value, 0, path);
+    context.requireMaximum(value, 4294967295, path);
 }
 
 void validateProjectV10Node2009(const QJsonValue& value, ValidationContext& context, const QString& path)
@@ -18810,67 +19394,82 @@ void validateProjectV10Node2009(const QJsonValue& value, ValidationContext& cont
     if (!context.requireTypes(value, {JsonType::Object}, path)) return;
     if (!value.isObject()) return;
     const QJsonObject object = value.toObject();
-    if (object.contains(QStringLiteral("Priority")))
-        validateNode2010(object.value(QStringLiteral("Priority")), context, context.childPath(path, QStringLiteral("Priority")));
-    if (object.contains(QStringLiteral("loopCount")))
-        validateNode2011(object.value(QStringLiteral("loopCount")), context, context.childPath(path, QStringLiteral("loopCount")));
-    if (object.contains(QStringLiteral("outputBusOverride")))
-        validateNode2012(object.value(QStringLiteral("outputBusOverride")), context, context.childPath(path, QStringLiteral("outputBusOverride")));
-    if (object.contains(QStringLiteral("overrideBits")))
-        validateNode2013(object.value(QStringLiteral("overrideBits")), context, context.childPath(path, QStringLiteral("overrideBits")));
-    context.rejectUnknownFields(object, QStringList{QStringLiteral("Priority"), QStringLiteral("loopCount"), QStringLiteral("outputBusOverride"), QStringLiteral("overrideBits")}, path);
+    if (object.contains(QStringLiteral("channelConfig")))
+        validateNode2010(object.value(QStringLiteral("channelConfig")), context, context.childPath(path, QStringLiteral("channelConfig")));
+    if (object.contains(QStringLiteral("listenerRelativeRouting")))
+        validateNode2011(object.value(QStringLiteral("listenerRelativeRouting")), context, context.childPath(path, QStringLiteral("listenerRelativeRouting")));
+    if (object.contains(QStringLiteral("pan")))
+        validateNode2012(object.value(QStringLiteral("pan")), context, context.childPath(path, QStringLiteral("pan")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("channelConfig"), QStringLiteral("listenerRelativeRouting"), QStringLiteral("pan")}, path);
 }
 
 void validateNode2010(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
     context.requireMinimum(value, 0, path);
-    context.requireMaximum(value, 100, path);
+    context.requireMaximum(value, 255, path);
 }
 
 void validateNode2011(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Boolean}, path)) return;
+}
+
+void validateNode2012(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Number}, path)) return;
+}
+
+void validateProjectV10Node2013(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    context.requireFields(object, QStringList{QStringLiteral("platformId"), QStringLiteral("presence")}, path);
+    if (object.contains(QStringLiteral("loopCount")))
+        validateNode2014(object.value(QStringLiteral("loopCount")), context, context.childPath(path, QStringLiteral("loopCount")));
+    if (object.contains(QStringLiteral("outputBusRef")))
+        validateNode2015(object.value(QStringLiteral("outputBusRef")), context, context.childPath(path, QStringLiteral("outputBusRef")));
+    if (object.contains(QStringLiteral("outputBusVolume")))
+        validateNode2016(object.value(QStringLiteral("outputBusVolume")), context, context.childPath(path, QStringLiteral("outputBusVolume")));
+    if (object.contains(QStringLiteral("pitch")))
+        validateNode2017(object.value(QStringLiteral("pitch")), context, context.childPath(path, QStringLiteral("pitch")));
+    if (object.contains(QStringLiteral("platformId")))
+        validateNode2018(object.value(QStringLiteral("platformId")), context, context.childPath(path, QStringLiteral("platformId")));
+    if (object.contains(QStringLiteral("presence")))
+        validateNode2019(object.value(QStringLiteral("presence")), context, context.childPath(path, QStringLiteral("presence")));
+    if (object.contains(QStringLiteral("sends")))
+        validateNode2020(object.value(QStringLiteral("sends")), context, context.childPath(path, QStringLiteral("sends")));
+    if (object.contains(QStringLiteral("spatial.attenuationDistanceScaling")))
+        validateNode2022(object.value(QStringLiteral("spatial.attenuationDistanceScaling")), context, context.childPath(path, QStringLiteral("spatial.attenuationDistanceScaling")));
+    if (object.contains(QStringLiteral("spatial.attenuationRef")))
+        validateNode2023(object.value(QStringLiteral("spatial.attenuationRef")), context, context.childPath(path, QStringLiteral("spatial.attenuationRef")));
+    if (object.contains(QStringLiteral("spatial.is3DEnabled")))
+        validateNode2024(object.value(QStringLiteral("spatial.is3DEnabled")), context, context.childPath(path, QStringLiteral("spatial.is3DEnabled")));
+    if (object.contains(QStringLiteral("spatial.panning")))
+        validateNode2025(object.value(QStringLiteral("spatial.panning")), context, context.childPath(path, QStringLiteral("spatial.panning")));
+    if (object.contains(QStringLiteral("streamingMode")))
+        validateNode2026(object.value(QStringLiteral("streamingMode")), context, context.childPath(path, QStringLiteral("streamingMode")));
+    if (object.contains(QStringLiteral("volume")))
+        validateNode2027(object.value(QStringLiteral("volume")), context, context.childPath(path, QStringLiteral("volume")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("loopCount"), QStringLiteral("outputBusRef"), QStringLiteral("outputBusVolume"), QStringLiteral("pitch"), QStringLiteral("platformId"), QStringLiteral("presence"), QStringLiteral("sends"), QStringLiteral("spatial.attenuationDistanceScaling"), QStringLiteral("spatial.attenuationRef"), QStringLiteral("spatial.is3DEnabled"), QStringLiteral("spatial.panning"), QStringLiteral("streamingMode"), QStringLiteral("volume")}, path);
+}
+
+void validateNode2014(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
     context.requireMinimum(value, 0, path);
     context.requireMaximum(value, 4294967295, path);
 }
 
-void validateNode2012(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::Boolean}, path)) return;
-}
-
-void validateNode2013(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
-    context.requireMinimum(value, 0, path);
-    context.requireMaximum(value, 65535, path);
-}
-
-void validateProjectV10Node2014(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
-    if (!value.isObject()) return;
-    const QJsonObject object = value.toObject();
-    if (object.contains(QStringLiteral("channelConfig")))
-        validateNode2015(object.value(QStringLiteral("channelConfig")), context, context.childPath(path, QStringLiteral("channelConfig")));
-    if (object.contains(QStringLiteral("listenerRelativeRouting")))
-        validateNode2016(object.value(QStringLiteral("listenerRelativeRouting")), context, context.childPath(path, QStringLiteral("listenerRelativeRouting")));
-    if (object.contains(QStringLiteral("pan")))
-        validateNode2017(object.value(QStringLiteral("pan")), context, context.childPath(path, QStringLiteral("pan")));
-    context.rejectUnknownFields(object, QStringList{QStringLiteral("channelConfig"), QStringLiteral("listenerRelativeRouting"), QStringLiteral("pan")}, path);
-}
-
 void validateNode2015(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
-    context.requireMinimum(value, 0, path);
-    context.requireMaximum(value, 255, path);
+    validateProjectV10Node2245(value, context, path);
 }
 
 void validateNode2016(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    if (!context.requireTypes(value, {JsonType::Boolean}, path)) return;
+    if (!context.requireTypes(value, {JsonType::Number}, path)) return;
 }
 
 void validateNode2017(const QJsonValue& value, ValidationContext& context, const QString& path)
@@ -18878,52 +19477,30 @@ void validateNode2017(const QJsonValue& value, ValidationContext& context, const
     if (!context.requireTypes(value, {JsonType::Number}, path)) return;
 }
 
-void validateProjectV10Node2018(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode2018(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
-    if (!value.isObject()) return;
-    const QJsonObject object = value.toObject();
-    context.requireFields(object, QStringList{QStringLiteral("platformId"), QStringLiteral("presence")}, path);
-    if (object.contains(QStringLiteral("loopCount")))
-        validateNode2019(object.value(QStringLiteral("loopCount")), context, context.childPath(path, QStringLiteral("loopCount")));
-    if (object.contains(QStringLiteral("outputBusRef")))
-        validateNode2020(object.value(QStringLiteral("outputBusRef")), context, context.childPath(path, QStringLiteral("outputBusRef")));
-    if (object.contains(QStringLiteral("outputBusVolume")))
-        validateNode2021(object.value(QStringLiteral("outputBusVolume")), context, context.childPath(path, QStringLiteral("outputBusVolume")));
-    if (object.contains(QStringLiteral("pitch")))
-        validateNode2022(object.value(QStringLiteral("pitch")), context, context.childPath(path, QStringLiteral("pitch")));
-    if (object.contains(QStringLiteral("platformId")))
-        validateNode2023(object.value(QStringLiteral("platformId")), context, context.childPath(path, QStringLiteral("platformId")));
-    if (object.contains(QStringLiteral("presence")))
-        validateNode2024(object.value(QStringLiteral("presence")), context, context.childPath(path, QStringLiteral("presence")));
-    if (object.contains(QStringLiteral("spatial.attenuationDistanceScaling")))
-        validateNode2025(object.value(QStringLiteral("spatial.attenuationDistanceScaling")), context, context.childPath(path, QStringLiteral("spatial.attenuationDistanceScaling")));
-    if (object.contains(QStringLiteral("spatial.attenuationRef")))
-        validateNode2026(object.value(QStringLiteral("spatial.attenuationRef")), context, context.childPath(path, QStringLiteral("spatial.attenuationRef")));
-    if (object.contains(QStringLiteral("spatial.is3DEnabled")))
-        validateNode2027(object.value(QStringLiteral("spatial.is3DEnabled")), context, context.childPath(path, QStringLiteral("spatial.is3DEnabled")));
-    if (object.contains(QStringLiteral("spatial.panning")))
-        validateNode2028(object.value(QStringLiteral("spatial.panning")), context, context.childPath(path, QStringLiteral("spatial.panning")));
-    if (object.contains(QStringLiteral("volume")))
-        validateNode2029(object.value(QStringLiteral("volume")), context, context.childPath(path, QStringLiteral("volume")));
-    context.rejectUnknownFields(object, QStringList{QStringLiteral("loopCount"), QStringLiteral("outputBusRef"), QStringLiteral("outputBusVolume"), QStringLiteral("pitch"), QStringLiteral("platformId"), QStringLiteral("presence"), QStringLiteral("spatial.attenuationDistanceScaling"), QStringLiteral("spatial.attenuationRef"), QStringLiteral("spatial.is3DEnabled"), QStringLiteral("spatial.panning"), QStringLiteral("volume")}, path);
+    validateProjectV10Node2282(value, context, path);
 }
 
 void validateNode2019(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
-    context.requireMinimum(value, 0, path);
-    context.requireMaximum(value, 4294967295, path);
+    if (!context.requireTypes(value, {JsonType::String}, path)) return;
+    context.requirePattern(value, QStringLiteral("^000000000000[02][014589cd][0-9a-f][0-38-b]$"), path);
 }
 
 void validateNode2020(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    validateProjectV10Node2274(value, context, path);
+    if (!context.requireTypes(value, {JsonType::Array}, path)) return;
+    if (value.isArray()) {
+        const QJsonArray array = value.toArray();
+        for (qsizetype index = 0; index < array.size(); ++index)
+            validateNode2021(array.at(index), context, path + QStringLiteral("[%1]").arg(index));
+    }
 }
 
 void validateNode2021(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    if (!context.requireTypes(value, {JsonType::Number}, path)) return;
+    validateProjectV10Node2378(value, context, path);
 }
 
 void validateNode2022(const QJsonValue& value, ValidationContext& context, const QString& path)
@@ -18933,13 +19510,12 @@ void validateNode2022(const QJsonValue& value, ValidationContext& context, const
 
 void validateNode2023(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    validateProjectV10Node2313(value, context, path);
+    validateProjectV10Node2245(value, context, path);
 }
 
 void validateNode2024(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    if (!context.requireTypes(value, {JsonType::String}, path)) return;
-    context.requirePattern(value, QStringLiteral("^000000000000[02][014589cd][02468ace][0-38-b]$"), path);
+    if (!context.requireTypes(value, {JsonType::Boolean}, path)) return;
 }
 
 void validateNode2025(const QJsonValue& value, ValidationContext& context, const QString& path)
@@ -18949,128 +19525,136 @@ void validateNode2025(const QJsonValue& value, ValidationContext& context, const
 
 void validateNode2026(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    validateProjectV10Node2274(value, context, path);
+    if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
+    context.requireEnum(value, QJsonArray{QJsonValue(0), QJsonValue(1)}, path);
+    context.requireMinimum(value, 0, path);
+    context.requireMaximum(value, 4294967295, path);
 }
 
 void validateNode2027(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    if (!context.requireTypes(value, {JsonType::Boolean}, path)) return;
-}
-
-void validateNode2028(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
     if (!context.requireTypes(value, {JsonType::Number}, path)) return;
 }
 
-void validateNode2029(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::Number}, path)) return;
-}
-
-void validateProjectV10Node2030(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateProjectV10Node2028(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     if (!context.requireTypes(value, {JsonType::Object}, path)) return;
     if (!value.isObject()) return;
     const QJsonObject object = value.toObject();
     context.requireFields(object, QStringList{QStringLiteral("presence")}, path);
     if (object.contains(QStringLiteral("loopCount")))
-        validateNode2031(object.value(QStringLiteral("loopCount")), context, context.childPath(path, QStringLiteral("loopCount")));
+        validateNode2029(object.value(QStringLiteral("loopCount")), context, context.childPath(path, QStringLiteral("loopCount")));
     if (object.contains(QStringLiteral("outputBusRef")))
-        validateNode2032(object.value(QStringLiteral("outputBusRef")), context, context.childPath(path, QStringLiteral("outputBusRef")));
+        validateNode2030(object.value(QStringLiteral("outputBusRef")), context, context.childPath(path, QStringLiteral("outputBusRef")));
     if (object.contains(QStringLiteral("outputBusVolume")))
-        validateNode2033(object.value(QStringLiteral("outputBusVolume")), context, context.childPath(path, QStringLiteral("outputBusVolume")));
+        validateNode2031(object.value(QStringLiteral("outputBusVolume")), context, context.childPath(path, QStringLiteral("outputBusVolume")));
     if (object.contains(QStringLiteral("pitch")))
-        validateNode2034(object.value(QStringLiteral("pitch")), context, context.childPath(path, QStringLiteral("pitch")));
+        validateNode2032(object.value(QStringLiteral("pitch")), context, context.childPath(path, QStringLiteral("pitch")));
     if (object.contains(QStringLiteral("platformOverrides")))
-        validateNode2035(object.value(QStringLiteral("platformOverrides")), context, context.childPath(path, QStringLiteral("platformOverrides")));
+        validateNode2033(object.value(QStringLiteral("platformOverrides")), context, context.childPath(path, QStringLiteral("platformOverrides")));
     if (object.contains(QStringLiteral("presence")))
-        validateNode2037(object.value(QStringLiteral("presence")), context, context.childPath(path, QStringLiteral("presence")));
+        validateNode2035(object.value(QStringLiteral("presence")), context, context.childPath(path, QStringLiteral("presence")));
     if (object.contains(QStringLiteral("sends")))
-        validateNode2038(object.value(QStringLiteral("sends")), context, context.childPath(path, QStringLiteral("sends")));
+        validateNode2036(object.value(QStringLiteral("sends")), context, context.childPath(path, QStringLiteral("sends")));
     if (object.contains(QStringLiteral("spatial.attenuationDistanceScaling")))
-        validateNode2040(object.value(QStringLiteral("spatial.attenuationDistanceScaling")), context, context.childPath(path, QStringLiteral("spatial.attenuationDistanceScaling")));
+        validateNode2038(object.value(QStringLiteral("spatial.attenuationDistanceScaling")), context, context.childPath(path, QStringLiteral("spatial.attenuationDistanceScaling")));
     if (object.contains(QStringLiteral("spatial.attenuationRef")))
-        validateNode2041(object.value(QStringLiteral("spatial.attenuationRef")), context, context.childPath(path, QStringLiteral("spatial.attenuationRef")));
+        validateNode2039(object.value(QStringLiteral("spatial.attenuationRef")), context, context.childPath(path, QStringLiteral("spatial.attenuationRef")));
     if (object.contains(QStringLiteral("spatial.is3DEnabled")))
-        validateNode2042(object.value(QStringLiteral("spatial.is3DEnabled")), context, context.childPath(path, QStringLiteral("spatial.is3DEnabled")));
+        validateNode2040(object.value(QStringLiteral("spatial.is3DEnabled")), context, context.childPath(path, QStringLiteral("spatial.is3DEnabled")));
     if (object.contains(QStringLiteral("spatial.panning")))
-        validateNode2043(object.value(QStringLiteral("spatial.panning")), context, context.childPath(path, QStringLiteral("spatial.panning")));
+        validateNode2041(object.value(QStringLiteral("spatial.panning")), context, context.childPath(path, QStringLiteral("spatial.panning")));
+    if (object.contains(QStringLiteral("streamingMode")))
+        validateNode2042(object.value(QStringLiteral("streamingMode")), context, context.childPath(path, QStringLiteral("streamingMode")));
     if (object.contains(QStringLiteral("volume")))
-        validateNode2044(object.value(QStringLiteral("volume")), context, context.childPath(path, QStringLiteral("volume")));
-    context.rejectUnknownFields(object, QStringList{QStringLiteral("loopCount"), QStringLiteral("outputBusRef"), QStringLiteral("outputBusVolume"), QStringLiteral("pitch"), QStringLiteral("platformOverrides"), QStringLiteral("presence"), QStringLiteral("sends"), QStringLiteral("spatial.attenuationDistanceScaling"), QStringLiteral("spatial.attenuationRef"), QStringLiteral("spatial.is3DEnabled"), QStringLiteral("spatial.panning"), QStringLiteral("volume")}, path);
+        validateNode2043(object.value(QStringLiteral("volume")), context, context.childPath(path, QStringLiteral("volume")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("loopCount"), QStringLiteral("outputBusRef"), QStringLiteral("outputBusVolume"), QStringLiteral("pitch"), QStringLiteral("platformOverrides"), QStringLiteral("presence"), QStringLiteral("sends"), QStringLiteral("spatial.attenuationDistanceScaling"), QStringLiteral("spatial.attenuationRef"), QStringLiteral("spatial.is3DEnabled"), QStringLiteral("spatial.panning"), QStringLiteral("streamingMode"), QStringLiteral("volume")}, path);
 }
 
-void validateNode2031(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode2029(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
     context.requireMinimum(value, 0, path);
     context.requireMaximum(value, 4294967295, path);
 }
 
+void validateNode2030(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV10Node2245(value, context, path);
+}
+
+void validateNode2031(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Number}, path)) return;
+}
+
 void validateNode2032(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    validateProjectV10Node2274(value, context, path);
+    if (!context.requireTypes(value, {JsonType::Number}, path)) return;
 }
 
 void validateNode2033(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    if (!context.requireTypes(value, {JsonType::Number}, path)) return;
+    if (!context.requireTypes(value, {JsonType::Array}, path)) return;
+    if (value.isArray()) {
+        const QJsonArray array = value.toArray();
+        for (qsizetype index = 0; index < array.size(); ++index)
+            validateNode2034(array.at(index), context, path + QStringLiteral("[%1]").arg(index));
+    }
 }
 
 void validateNode2034(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    if (!context.requireTypes(value, {JsonType::Number}, path)) return;
+    validateProjectV10Node2013(value, context, path);
 }
 
 void validateNode2035(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    if (!context.requireTypes(value, {JsonType::Array}, path)) return;
-    if (value.isArray()) {
-        const QJsonArray array = value.toArray();
-        for (qsizetype index = 0; index < array.size(); ++index)
-            validateNode2036(array.at(index), context, path + QStringLiteral("[%1]").arg(index));
-    }
+    if (!context.requireTypes(value, {JsonType::String}, path)) return;
+    context.requirePattern(value, QStringLiteral("^000000000000[02][014589cd][0-9a-f][0-38-b]$"), path);
 }
 
 void validateNode2036(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    validateProjectV10Node2018(value, context, path);
-}
-
-void validateNode2037(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::String}, path)) return;
-    context.requirePattern(value, QStringLiteral("^000000000000[02][014589cd][02468ace][0-38-b]$"), path);
-}
-
-void validateNode2038(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
     if (!context.requireTypes(value, {JsonType::Array}, path)) return;
     if (value.isArray()) {
         const QJsonArray array = value.toArray();
         for (qsizetype index = 0; index < array.size(); ++index)
-            validateNode2039(array.at(index), context, path + QStringLiteral("[%1]").arg(index));
+            validateNode2037(array.at(index), context, path + QStringLiteral("[%1]").arg(index));
     }
 }
 
-void validateNode2039(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode2037(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    validateProjectV10Node2423(value, context, path);
+    validateProjectV10Node2378(value, context, path);
 }
 
-void validateNode2040(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode2038(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     if (!context.requireTypes(value, {JsonType::Number}, path)) return;
 }
 
+void validateNode2039(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV10Node2245(value, context, path);
+}
+
+void validateNode2040(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Boolean}, path)) return;
+}
+
 void validateNode2041(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    validateProjectV10Node2274(value, context, path);
+    if (!context.requireTypes(value, {JsonType::Number}, path)) return;
 }
 
 void validateNode2042(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    if (!context.requireTypes(value, {JsonType::Boolean}, path)) return;
+    if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
+    context.requireEnum(value, QJsonArray{QJsonValue(0), QJsonValue(1)}, path);
+    context.requireMinimum(value, 0, path);
+    context.requireMaximum(value, 4294967295, path);
 }
 
 void validateNode2043(const QJsonValue& value, ValidationContext& context, const QString& path)
@@ -19078,53 +19662,53 @@ void validateNode2043(const QJsonValue& value, ValidationContext& context, const
     if (!context.requireTypes(value, {JsonType::Number}, path)) return;
 }
 
-void validateNode2044(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::Number}, path)) return;
-}
-
-void validateProjectV10Node2045(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateProjectV10Node2044(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     if (!context.requireTypes(value, {JsonType::Object}, path)) return;
     if (!value.isObject()) return;
     const QJsonObject object = value.toObject();
     if (object.contains(QStringLiteral("action")))
-        validateNode2046(object.value(QStringLiteral("action")), context, context.childPath(path, QStringLiteral("action")));
+        validateNode2045(object.value(QStringLiteral("action")), context, context.childPath(path, QStringLiteral("action")));
     if (object.contains(QStringLiteral("attenuation")))
-        validateNode2047(object.value(QStringLiteral("attenuation")), context, context.childPath(path, QStringLiteral("attenuation")));
+        validateNode2046(object.value(QStringLiteral("attenuation")), context, context.childPath(path, QStringLiteral("attenuation")));
     if (object.contains(QStringLiteral("audio")))
-        validateNode2048(object.value(QStringLiteral("audio")), context, context.childPath(path, QStringLiteral("audio")));
+        validateNode2047(object.value(QStringLiteral("audio")), context, context.childPath(path, QStringLiteral("audio")));
     if (object.contains(QStringLiteral("bus")))
-        validateNode2049(object.value(QStringLiteral("bus")), context, context.childPath(path, QStringLiteral("bus")));
+        validateNode2048(object.value(QStringLiteral("bus")), context, context.childPath(path, QStringLiteral("bus")));
     if (object.contains(QStringLiteral("conversion")))
-        validateNode2050(object.value(QStringLiteral("conversion")), context, context.childPath(path, QStringLiteral("conversion")));
+        validateNode2049(object.value(QStringLiteral("conversion")), context, context.childPath(path, QStringLiteral("conversion")));
     if (object.contains(QStringLiteral("effect")))
-        validateNode2051(object.value(QStringLiteral("effect")), context, context.childPath(path, QStringLiteral("effect")));
+        validateNode2050(object.value(QStringLiteral("effect")), context, context.childPath(path, QStringLiteral("effect")));
     if (object.contains(QStringLiteral("mixnode")))
-        validateNode2052(object.value(QStringLiteral("mixnode")), context, context.childPath(path, QStringLiteral("mixnode")));
+        validateNode2051(object.value(QStringLiteral("mixnode")), context, context.childPath(path, QStringLiteral("mixnode")));
     if (object.contains(QStringLiteral("segmenttimeline")))
-        validateNode2053(object.value(QStringLiteral("segmenttimeline")), context, context.childPath(path, QStringLiteral("segmenttimeline")));
+        validateNode2052(object.value(QStringLiteral("segmenttimeline")), context, context.childPath(path, QStringLiteral("segmenttimeline")));
     if (object.contains(QStringLiteral("selection")))
-        validateNode2054(object.value(QStringLiteral("selection")), context, context.childPath(path, QStringLiteral("selection")));
+        validateNode2053(object.value(QStringLiteral("selection")), context, context.childPath(path, QStringLiteral("selection")));
     if (object.contains(QStringLiteral("sound")))
-        validateNode2055(object.value(QStringLiteral("sound")), context, context.childPath(path, QStringLiteral("sound")));
+        validateNode2054(object.value(QStringLiteral("sound")), context, context.childPath(path, QStringLiteral("sound")));
     if (object.contains(QStringLiteral("spatial")))
-        validateNode2056(object.value(QStringLiteral("spatial")), context, context.childPath(path, QStringLiteral("spatial")));
+        validateNode2055(object.value(QStringLiteral("spatial")), context, context.childPath(path, QStringLiteral("spatial")));
     if (object.contains(QStringLiteral("tracktimeline")))
-        validateNode2057(object.value(QStringLiteral("tracktimeline")), context, context.childPath(path, QStringLiteral("tracktimeline")));
+        validateNode2056(object.value(QStringLiteral("tracktimeline")), context, context.childPath(path, QStringLiteral("tracktimeline")));
     if (object.contains(QStringLiteral("variable")))
-        validateNode2058(object.value(QStringLiteral("variable")), context, context.childPath(path, QStringLiteral("variable")));
+        validateNode2057(object.value(QStringLiteral("variable")), context, context.childPath(path, QStringLiteral("variable")));
     context.rejectUnknownFields(object, QStringList{QStringLiteral("action"), QStringLiteral("attenuation"), QStringLiteral("audio"), QStringLiteral("bus"), QStringLiteral("conversion"), QStringLiteral("effect"), QStringLiteral("mixnode"), QStringLiteral("segmenttimeline"), QStringLiteral("selection"), QStringLiteral("sound"), QStringLiteral("spatial"), QStringLiteral("tracktimeline"), QStringLiteral("variable")}, path);
 }
 
-void validateNode2046(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode2045(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     validateProjectV10Node1979(value, context, path);
 }
 
+void validateNode2046(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV10Node1990(value, context, path);
+}
+
 void validateNode2047(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    validateProjectV10Node1996(value, context, path);
+    validateProjectV10Node2003(value, context, path);
 }
 
 void validateNode2048(const QJsonValue& value, ValidationContext& context, const QString& path)
@@ -19134,195 +19718,199 @@ void validateNode2048(const QJsonValue& value, ValidationContext& context, const
 
 void validateNode2049(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    validateProjectV10Node2014(value, context, path);
+    validateProjectV10Node2058(value, context, path);
 }
 
 void validateNode2050(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    validateProjectV10Node2059(value, context, path);
+    validateProjectV10Node2099(value, context, path);
 }
 
 void validateNode2051(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    validateProjectV10Node2101(value, context, path);
+    validateProjectV10Node2230(value, context, path);
 }
 
 void validateNode2052(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    validateProjectV10Node2257(value, context, path);
+    validateProjectV10Node2291(value, context, path);
 }
 
 void validateNode2053(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    validateProjectV10Node2322(value, context, path);
+    validateProjectV10Node2297(value, context, path);
 }
 
 void validateNode2054(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    validateProjectV10Node2332(value, context, path);
+    validateProjectV10Node2387(value, context, path);
 }
 
 void validateNode2055(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    validateProjectV10Node2441(value, context, path);
+    validateProjectV10Node2429(value, context, path);
 }
 
 void validateNode2056(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    validateProjectV10Node2483(value, context, path);
+    validateProjectV10Node2444(value, context, path);
 }
 
 void validateNode2057(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    validateProjectV10Node2503(value, context, path);
+    validateProjectV10Node2449(value, context, path);
 }
 
-void validateNode2058(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    validateProjectV10Node2540(value, context, path);
-}
-
-void validateProjectV10Node2059(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateProjectV10Node2058(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     if (!context.requireTypes(value, {JsonType::Object}, path)) return;
     if (!value.isObject()) return;
     const QJsonObject object = value.toObject();
     context.requireFields(object, QStringList{QStringLiteral("rules")}, path);
     if (object.contains(QStringLiteral("rules")))
-        validateNode2060(object.value(QStringLiteral("rules")), context, context.childPath(path, QStringLiteral("rules")));
+        validateNode2059(object.value(QStringLiteral("rules")), context, context.childPath(path, QStringLiteral("rules")));
     context.rejectUnknownFields(object, QStringList{QStringLiteral("rules")}, path);
 }
 
-void validateNode2060(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode2059(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     if (!context.requireTypes(value, {JsonType::Array}, path)) return;
     context.requireMinItems(value, 1, path);
     if (value.isArray()) {
         const QJsonArray array = value.toArray();
         for (qsizetype index = 0; index < array.size(); ++index)
-            validateNode2061(array.at(index), context, path + QStringLiteral("[%1]").arg(index));
+            validateNode2060(array.at(index), context, path + QStringLiteral("[%1]").arg(index));
     }
 }
 
-void validateNode2061(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode2060(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    validateProjectV10Node2062(value, context, path);
+    validateProjectV10Node2061(value, context, path);
 }
 
-void validateProjectV10Node2062(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateProjectV10Node2061(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    context.requireOneOf(value, {validateNode2063, validateNode2067}, path);
+    context.requireOneOf(value, {validateNode2062, validateNode2066}, path);
 }
 
-void validateNode2063(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode2062(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     if (!context.requireTypes(value, {JsonType::Object}, path)) return;
     if (!value.isObject()) return;
     const QJsonObject object = value.toObject();
     context.requireFields(object, QStringList{QStringLiteral("maxBytes"), QStringLiteral("sampleRate"), QStringLiteral("format")}, path);
     if (object.contains(QStringLiteral("format")))
-        validateNode2064(object.value(QStringLiteral("format")), context, context.childPath(path, QStringLiteral("format")));
+        validateNode2063(object.value(QStringLiteral("format")), context, context.childPath(path, QStringLiteral("format")));
     if (object.contains(QStringLiteral("maxBytes")))
-        validateNode2065(object.value(QStringLiteral("maxBytes")), context, context.childPath(path, QStringLiteral("maxBytes")));
+        validateNode2064(object.value(QStringLiteral("maxBytes")), context, context.childPath(path, QStringLiteral("maxBytes")));
     if (object.contains(QStringLiteral("sampleRate")))
-        validateNode2066(object.value(QStringLiteral("sampleRate")), context, context.childPath(path, QStringLiteral("sampleRate")));
+        validateNode2065(object.value(QStringLiteral("sampleRate")), context, context.childPath(path, QStringLiteral("sampleRate")));
     context.rejectUnknownFields(object, QStringList{QStringLiteral("format"), QStringLiteral("maxBytes"), QStringLiteral("sampleRate")}, path);
 }
 
-void validateNode2064(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode2063(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     context.requireConst(value, QJsonValue(QStringLiteral("PCM")), path);
 }
 
-void validateNode2065(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    validateProjectV10Node2073(value, context, path);
-}
-
-void validateNode2066(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode2064(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     validateProjectV10Node2072(value, context, path);
 }
 
-void validateNode2067(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode2065(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV10Node2071(value, context, path);
+}
+
+void validateNode2066(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     if (!context.requireTypes(value, {JsonType::Object}, path)) return;
     if (!value.isObject()) return;
     const QJsonObject object = value.toObject();
     context.requireFields(object, QStringList{QStringLiteral("maxBytes"), QStringLiteral("sampleRate"), QStringLiteral("format"), QStringLiteral("quality")}, path);
     if (object.contains(QStringLiteral("format")))
-        validateNode2068(object.value(QStringLiteral("format")), context, context.childPath(path, QStringLiteral("format")));
+        validateNode2067(object.value(QStringLiteral("format")), context, context.childPath(path, QStringLiteral("format")));
     if (object.contains(QStringLiteral("maxBytes")))
-        validateNode2069(object.value(QStringLiteral("maxBytes")), context, context.childPath(path, QStringLiteral("maxBytes")));
+        validateNode2068(object.value(QStringLiteral("maxBytes")), context, context.childPath(path, QStringLiteral("maxBytes")));
     if (object.contains(QStringLiteral("quality")))
-        validateNode2070(object.value(QStringLiteral("quality")), context, context.childPath(path, QStringLiteral("quality")));
+        validateNode2069(object.value(QStringLiteral("quality")), context, context.childPath(path, QStringLiteral("quality")));
     if (object.contains(QStringLiteral("sampleRate")))
-        validateNode2071(object.value(QStringLiteral("sampleRate")), context, context.childPath(path, QStringLiteral("sampleRate")));
+        validateNode2070(object.value(QStringLiteral("sampleRate")), context, context.childPath(path, QStringLiteral("sampleRate")));
     context.rejectUnknownFields(object, QStringList{QStringLiteral("format"), QStringLiteral("maxBytes"), QStringLiteral("quality"), QStringLiteral("sampleRate")}, path);
 }
 
-void validateNode2068(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode2067(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     context.requireConst(value, QJsonValue(QStringLiteral("Vorbis")), path);
 }
 
-void validateNode2069(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode2068(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    validateProjectV10Node2073(value, context, path);
+    validateProjectV10Node2072(value, context, path);
 }
 
-void validateNode2070(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode2069(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
     context.requireMinimum(value, 0, path);
     context.requireMaximum(value, 10, path);
 }
 
-void validateNode2071(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode2070(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    validateProjectV10Node2072(value, context, path);
+    validateProjectV10Node2071(value, context, path);
 }
 
-void validateProjectV10Node2072(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateProjectV10Node2071(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
     context.requireEnum(value, QJsonArray{QJsonValue(0), QJsonValue(8000), QJsonValue(11025), QJsonValue(16000), QJsonValue(22050), QJsonValue(24000), QJsonValue(32000), QJsonValue(44100), QJsonValue(48000)}, path);
 }
 
-void validateProjectV10Node2073(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateProjectV10Node2072(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    context.requireOneOf(value, {validateNode2074, validateNode2075}, path);
+    context.requireOneOf(value, {validateNode2073, validateNode2074}, path);
 }
 
-void validateNode2074(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode2073(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
     context.requireMinimum(value, 0, path);
     context.requireMaximum(value, 9223372036854775807, path);
 }
 
-void validateNode2075(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode2074(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     if (!context.requireTypes(value, {JsonType::Null}, path)) return;
 }
 
-void validateProjectV10Node2076(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateProjectV10Node2075(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     if (!context.requireTypes(value, {JsonType::Object}, path)) return;
     if (!value.isObject()) return;
     const QJsonObject object = value.toObject();
     if (object.contains(QStringLiteral("Priority")))
-        validateNode2077(object.value(QStringLiteral("Priority")), context, context.childPath(path, QStringLiteral("Priority")));
+        validateNode2076(object.value(QStringLiteral("Priority")), context, context.childPath(path, QStringLiteral("Priority")));
     if (object.contains(QStringLiteral("loopCount")))
-        validateNode2078(object.value(QStringLiteral("loopCount")), context, context.childPath(path, QStringLiteral("loopCount")));
-    context.rejectUnknownFields(object, QStringList{QStringLiteral("Priority"), QStringLiteral("loopCount")}, path);
+        validateNode2077(object.value(QStringLiteral("loopCount")), context, context.childPath(path, QStringLiteral("loopCount")));
+    if (object.contains(QStringLiteral("streamingMode")))
+        validateNode2078(object.value(QStringLiteral("streamingMode")), context, context.childPath(path, QStringLiteral("streamingMode")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("Priority"), QStringLiteral("loopCount"), QStringLiteral("streamingMode")}, path);
+}
+
+void validateNode2076(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
+    context.requireMinimum(value, 0, path);
+    context.requireMaximum(value, 100, path);
 }
 
 void validateNode2077(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
     context.requireMinimum(value, 0, path);
-    context.requireMaximum(value, 100, path);
+    context.requireMaximum(value, 4294967295, path);
 }
 
 void validateNode2078(const QJsonValue& value, ValidationContext& context, const QString& path)
@@ -19371,22 +19959,22 @@ void validateNode2080(const QJsonValue& value, ValidationContext& context, const
 
 void validateNode2081(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    validateProjectV10Node1996(value, context, path);
+    validateProjectV10Node1990(value, context, path);
 }
 
 void validateNode2082(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    validateProjectV10Node2076(value, context, path);
+    validateProjectV10Node2075(value, context, path);
 }
 
 void validateNode2083(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    validateProjectV10Node2014(value, context, path);
+    validateProjectV10Node2009(value, context, path);
 }
 
 void validateNode2084(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    validateProjectV10Node2101(value, context, path);
+    validateProjectV10Node2099(value, context, path);
 }
 
 void validateNode2085(const QJsonValue& value, ValidationContext& context, const QString& path)
@@ -19396,32 +19984,32 @@ void validateNode2085(const QJsonValue& value, ValidationContext& context, const
 
 void validateNode2086(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    validateProjectV10Node2322(value, context, path);
+    validateProjectV10Node2291(value, context, path);
 }
 
 void validateNode2087(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    validateProjectV10Node2332(value, context, path);
+    validateProjectV10Node2297(value, context, path);
 }
 
 void validateNode2088(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    validateProjectV10Node2441(value, context, path);
+    validateProjectV10Node2387(value, context, path);
 }
 
 void validateNode2089(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    validateProjectV10Node2099(value, context, path);
+    validateProjectV10Node2097(value, context, path);
 }
 
 void validateNode2090(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    validateProjectV10Node2503(value, context, path);
+    validateProjectV10Node2444(value, context, path);
 }
 
 void validateNode2091(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    validateProjectV10Node2540(value, context, path);
+    validateProjectV10Node2449(value, context, path);
 }
 
 void validateProjectV10Node2092(const QJsonValue& value, ValidationContext& context, const QString& path)
@@ -19431,15 +20019,11 @@ void validateProjectV10Node2092(const QJsonValue& value, ValidationContext& cont
     const QJsonObject object = value.toObject();
     if (object.contains(QStringLiteral("bindings")))
         validateNode2093(object.value(QStringLiteral("bindings")), context, context.childPath(path, QStringLiteral("bindings")));
-    if (object.contains(QStringLiteral("ignoreParentVoiceLimit")))
-        validateNode2095(object.value(QStringLiteral("ignoreParentVoiceLimit")), context, context.childPath(path, QStringLiteral("ignoreParentVoiceLimit")));
     if (object.contains(QStringLiteral("pitch")))
-        validateNode2096(object.value(QStringLiteral("pitch")), context, context.childPath(path, QStringLiteral("pitch")));
-    if (object.contains(QStringLiteral("voiceLimit")))
-        validateNode2097(object.value(QStringLiteral("voiceLimit")), context, context.childPath(path, QStringLiteral("voiceLimit")));
+        validateNode2095(object.value(QStringLiteral("pitch")), context, context.childPath(path, QStringLiteral("pitch")));
     if (object.contains(QStringLiteral("volume")))
-        validateNode2098(object.value(QStringLiteral("volume")), context, context.childPath(path, QStringLiteral("volume")));
-    context.rejectUnknownFields(object, QStringList{QStringLiteral("bindings"), QStringLiteral("ignoreParentVoiceLimit"), QStringLiteral("pitch"), QStringLiteral("voiceLimit"), QStringLiteral("volume")}, path);
+        validateNode2096(object.value(QStringLiteral("volume")), context, context.childPath(path, QStringLiteral("volume")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("bindings"), QStringLiteral("pitch"), QStringLiteral("volume")}, path);
 }
 
 void validateNode2093(const QJsonValue& value, ValidationContext& context, const QString& path)
@@ -19461,7 +20045,7 @@ void validateNode2094(const QJsonValue& value, ValidationContext& context, const
 
 void validateNode2095(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    if (!context.requireTypes(value, {JsonType::Boolean}, path)) return;
+    if (!context.requireTypes(value, {JsonType::Number}, path)) return;
 }
 
 void validateNode2096(const QJsonValue& value, ValidationContext& context, const QString& path)
@@ -19469,9 +20053,14 @@ void validateNode2096(const QJsonValue& value, ValidationContext& context, const
     if (!context.requireTypes(value, {JsonType::Number}, path)) return;
 }
 
-void validateNode2097(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateProjectV10Node2097(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    validateProjectV10Node2555(value, context, path);
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    if (object.contains(QStringLiteral("spatializationMix")))
+        validateNode2098(object.value(QStringLiteral("spatializationMix")), context, context.childPath(path, QStringLiteral("spatializationMix")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("spatializationMix")}, path);
 }
 
 void validateNode2098(const QJsonValue& value, ValidationContext& context, const QString& path)
@@ -19484,287 +20073,285 @@ void validateProjectV10Node2099(const QJsonValue& value, ValidationContext& cont
     if (!context.requireTypes(value, {JsonType::Object}, path)) return;
     if (!value.isObject()) return;
     const QJsonObject object = value.toObject();
-    if (object.contains(QStringLiteral("spatializationMix")))
-        validateNode2100(object.value(QStringLiteral("spatializationMix")), context, context.childPath(path, QStringLiteral("spatializationMix")));
-    context.rejectUnknownFields(object, QStringList{QStringLiteral("spatializationMix")}, path);
-}
-
-void validateNode2100(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::Number}, path)) return;
-}
-
-void validateProjectV10Node2101(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
-    if (!value.isObject()) return;
-    const QJsonObject object = value.toObject();
     context.requireFields(object, QStringList{QStringLiteral("type"), QStringLiteral("parameters")}, path);
     if (object.contains(QStringLiteral("parameters")))
-        validateNode2102(object.value(QStringLiteral("parameters")), context, context.childPath(path, QStringLiteral("parameters")));
+        validateNode2100(object.value(QStringLiteral("parameters")), context, context.childPath(path, QStringLiteral("parameters")));
     if (object.contains(QStringLiteral("type")))
-        validateNode2104(object.value(QStringLiteral("type")), context, context.childPath(path, QStringLiteral("type")));
+        validateNode2102(object.value(QStringLiteral("type")), context, context.childPath(path, QStringLiteral("type")));
     context.rejectUnknownFields(object, QStringList{QStringLiteral("parameters"), QStringLiteral("type")}, path);
 }
 
-void validateNode2102(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode2100(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     if (!context.requireTypes(value, {JsonType::Array}, path)) return;
     if (value.isArray()) {
         const QJsonArray array = value.toArray();
         for (qsizetype index = 0; index < array.size(); ++index)
-            validateNode2103(array.at(index), context, path + QStringLiteral("[%1]").arg(index));
+            validateNode2101(array.at(index), context, path + QStringLiteral("[%1]").arg(index));
     }
 }
 
-void validateNode2103(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode2101(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     if (!context.requireTypes(value, {JsonType::Number}, path)) return;
 }
 
-void validateNode2104(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode2102(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     if (!context.requireTypes(value, {JsonType::String}, path)) return;
     context.requireConst(value, QJsonValue(QStringLiteral("limiter")), path);
 }
 
-void validateProjectV10Node2105(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateProjectV10Node2103(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    context.requireOneOf(value, {validateNode2106, validateNode2112}, path);
+    context.requireOneOf(value, {validateNode2104, validateNode2110}, path);
 }
 
-void validateNode2106(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode2104(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     if (!context.requireTypes(value, {JsonType::Object}, path)) return;
     if (!value.isObject()) return;
     const QJsonObject object = value.toObject();
     for (auto it = object.constBegin(); it != object.constEnd(); ++it)
-        validateNode2111(it.key(), context, context.childPath(path, it.key()));
+        validateNode2109(it.key(), context, context.childPath(path, it.key()));
     context.requireFields(object, QStringList{QStringLiteral("guid"), QStringLiteral("mode"), QStringLiteral("custom")}, path);
     if (object.contains(QStringLiteral("bypass")))
-        validateNode2107(object.value(QStringLiteral("bypass")), context, context.childPath(path, QStringLiteral("bypass")));
+        validateNode2105(object.value(QStringLiteral("bypass")), context, context.childPath(path, QStringLiteral("bypass")));
     if (object.contains(QStringLiteral("custom")))
-        validateNode2108(object.value(QStringLiteral("custom")), context, context.childPath(path, QStringLiteral("custom")));
+        validateNode2106(object.value(QStringLiteral("custom")), context, context.childPath(path, QStringLiteral("custom")));
     if (object.contains(QStringLiteral("guid")))
-        validateNode2109(object.value(QStringLiteral("guid")), context, context.childPath(path, QStringLiteral("guid")));
+        validateNode2107(object.value(QStringLiteral("guid")), context, context.childPath(path, QStringLiteral("guid")));
     if (object.contains(QStringLiteral("mode")))
-        validateNode2110(object.value(QStringLiteral("mode")), context, context.childPath(path, QStringLiteral("mode")));
+        validateNode2108(object.value(QStringLiteral("mode")), context, context.childPath(path, QStringLiteral("mode")));
 }
 
-void validateNode2107(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode2105(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     if (!context.requireTypes(value, {JsonType::Boolean}, path)) return;
 }
 
+void validateNode2106(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV10Node2099(value, context, path);
+}
+
+void validateNode2107(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV10Node2448(value, context, path);
+}
+
 void validateNode2108(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    validateProjectV10Node2101(value, context, path);
-}
-
-void validateNode2109(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    validateProjectV10Node2539(value, context, path);
-}
-
-void validateNode2110(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     if (!context.requireTypes(value, {JsonType::String}, path)) return;
     context.requireConst(value, QJsonValue(QStringLiteral("custom")), path);
 }
 
-void validateNode2111(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode2109(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     context.requirePattern(value, QStringLiteral("^(?!(effectRef|effectGuid|type|parameters)$)"), path);
 }
 
-void validateNode2112(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode2110(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     if (!context.requireTypes(value, {JsonType::Object}, path)) return;
     if (!value.isObject()) return;
     const QJsonObject object = value.toObject();
     for (auto it = object.constBegin(); it != object.constEnd(); ++it)
-        validateNode2117(it.key(), context, context.childPath(path, it.key()));
+        validateNode2115(it.key(), context, context.childPath(path, it.key()));
     context.requireFields(object, QStringList{QStringLiteral("guid"), QStringLiteral("effectRef")}, path);
     if (object.contains(QStringLiteral("bypass")))
-        validateNode2113(object.value(QStringLiteral("bypass")), context, context.childPath(path, QStringLiteral("bypass")));
+        validateNode2111(object.value(QStringLiteral("bypass")), context, context.childPath(path, QStringLiteral("bypass")));
     if (object.contains(QStringLiteral("effectRef")))
-        validateNode2114(object.value(QStringLiteral("effectRef")), context, context.childPath(path, QStringLiteral("effectRef")));
+        validateNode2112(object.value(QStringLiteral("effectRef")), context, context.childPath(path, QStringLiteral("effectRef")));
     if (object.contains(QStringLiteral("guid")))
-        validateNode2115(object.value(QStringLiteral("guid")), context, context.childPath(path, QStringLiteral("guid")));
+        validateNode2113(object.value(QStringLiteral("guid")), context, context.childPath(path, QStringLiteral("guid")));
     if (object.contains(QStringLiteral("mode")))
-        validateNode2116(object.value(QStringLiteral("mode")), context, context.childPath(path, QStringLiteral("mode")));
+        validateNode2114(object.value(QStringLiteral("mode")), context, context.childPath(path, QStringLiteral("mode")));
 }
 
-void validateNode2113(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode2111(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     if (!context.requireTypes(value, {JsonType::Boolean}, path)) return;
 }
 
+void validateNode2112(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV10Node2248(value, context, path);
+}
+
+void validateNode2113(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV10Node2448(value, context, path);
+}
+
 void validateNode2114(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    validateProjectV10Node2277(value, context, path);
+    if (!context.requireTypes(value, {JsonType::String}, path)) return;
+    context.requireConst(value, QJsonValue(QStringLiteral("preset")), path);
 }
 
 void validateNode2115(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    validateProjectV10Node2539(value, context, path);
-}
-
-void validateNode2116(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::String}, path)) return;
-    context.requireConst(value, QJsonValue(QStringLiteral("shared")), path);
-}
-
-void validateNode2117(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
     context.requirePattern(value, QStringLiteral("^(?!(custom|effectGuid|type|parameters)$)"), path);
 }
 
-void validateProjectV10Node2118(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateProjectV10Node2116(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     if (!context.requireTypes(value, {JsonType::Object}, path)) return;
     if (!value.isObject()) return;
     const QJsonObject object = value.toObject();
     context.requireFields(object, QStringList{QStringLiteral("settingsRef")}, path);
     if (object.contains(QStringLiteral("settingsRef")))
-        validateNode2119(object.value(QStringLiteral("settingsRef")), context, context.childPath(path, QStringLiteral("settingsRef")));
+        validateNode2117(object.value(QStringLiteral("settingsRef")), context, context.childPath(path, QStringLiteral("settingsRef")));
     context.rejectUnknownFields(object, QStringList{QStringLiteral("settingsRef")}, path);
 }
 
-void validateNode2119(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode2117(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    validateProjectV10Node2126(value, context, path);
+    validateProjectV10Node2124(value, context, path);
 }
 
-void validateProjectV10Node2120(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateProjectV10Node2118(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     if (!context.requireTypes(value, {JsonType::Object}, path)) return;
     context.requireMinProperties(value, 1, path);
     if (!value.isObject()) return;
     const QJsonObject object = value.toObject();
     if (object.contains(QStringLiteral("effects")))
-        validateNode2121(object.value(QStringLiteral("effects")), context, context.childPath(path, QStringLiteral("effects")));
+        validateNode2119(object.value(QStringLiteral("effects")), context, context.childPath(path, QStringLiteral("effects")));
     context.rejectUnknownFields(object, QStringList{QStringLiteral("effects")}, path);
 }
 
-void validateNode2121(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode2119(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     if (!context.requireTypes(value, {JsonType::Array}, path)) return;
     if (value.isArray()) {
         const QJsonArray array = value.toArray();
         for (qsizetype index = 0; index < array.size(); ++index)
-            validateNode2122(array.at(index), context, path + QStringLiteral("[%1]").arg(index));
+            validateNode2120(array.at(index), context, path + QStringLiteral("[%1]").arg(index));
     }
 }
 
-void validateNode2122(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode2120(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    validateProjectV10Node2105(value, context, path);
+    validateProjectV10Node2103(value, context, path);
 }
 
-void validateProjectV10Node2123(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateProjectV10Node2121(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     if (!context.requireTypes(value, {JsonType::Object}, path)) return;
     if (!value.isObject()) return;
     const QJsonObject object = value.toObject();
     context.requireFields(object, QStringList{QStringLiteral("effects")}, path);
     if (object.contains(QStringLiteral("effects")))
-        validateNode2124(object.value(QStringLiteral("effects")), context, context.childPath(path, QStringLiteral("effects")));
+        validateNode2122(object.value(QStringLiteral("effects")), context, context.childPath(path, QStringLiteral("effects")));
     context.rejectUnknownFields(object, QStringList{QStringLiteral("effects")}, path);
 }
 
-void validateNode2124(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode2122(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     if (!context.requireTypes(value, {JsonType::Array}, path)) return;
     if (value.isArray()) {
         const QJsonArray array = value.toArray();
         for (qsizetype index = 0; index < array.size(); ++index)
-            validateNode2125(array.at(index), context, path + QStringLiteral("[%1]").arg(index));
+            validateNode2123(array.at(index), context, path + QStringLiteral("[%1]").arg(index));
     }
 }
 
-void validateNode2125(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode2123(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    validateProjectV10Node2105(value, context, path);
+    validateProjectV10Node2103(value, context, path);
 }
 
-void validateProjectV10Node2126(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateProjectV10Node2124(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     if (!context.requireTypes(value, {JsonType::String}, path)) return;
     context.requirePattern(value, QStringLiteral("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"), path);
 }
 
-void validateProjectV10Node2127(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
-    if (!value.isObject()) return;
-    const QJsonObject object = value.toObject();
-    context.requireFields(object, QStringList{QStringLiteral("separateMediaFile"), QStringLiteral("stream")}, path);
-    if (object.contains(QStringLiteral("separateMediaFile")))
-        validateNode2128(object.value(QStringLiteral("separateMediaFile")), context, context.childPath(path, QStringLiteral("separateMediaFile")));
-    if (object.contains(QStringLiteral("stream")))
-        validateNode2129(object.value(QStringLiteral("stream")), context, context.childPath(path, QStringLiteral("stream")));
-    context.rejectUnknownFields(object, QStringList{QStringLiteral("separateMediaFile"), QStringLiteral("stream")}, path);
-}
-
-void validateNode2128(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::Boolean}, path)) return;
-}
-
-void validateNode2129(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::Boolean}, path)) return;
-}
-
-void validateProjectV10Node2130(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateProjectV10Node2125(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     if (!context.requireTypes(value, {JsonType::Object}, path)) return;
     context.requireMinProperties(value, 1, path);
     if (!value.isObject()) return;
     const QJsonObject object = value.toObject();
+    if (object.contains(QStringLiteral("outputBusRef")))
+        validateNode2126(object.value(QStringLiteral("outputBusRef")), context, context.childPath(path, QStringLiteral("outputBusRef")));
     if (object.contains(QStringLiteral("outputBusVolume")))
-        validateNode2131(object.value(QStringLiteral("outputBusVolume")), context, context.childPath(path, QStringLiteral("outputBusVolume")));
-    context.rejectUnknownFields(object, QStringList{QStringLiteral("outputBusVolume")}, path);
+        validateNode2127(object.value(QStringLiteral("outputBusVolume")), context, context.childPath(path, QStringLiteral("outputBusVolume")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("outputBusRef"), QStringLiteral("outputBusVolume")}, path);
 }
 
-void validateNode2131(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode2126(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV10Node2448(value, context, path);
+}
+
+void validateNode2127(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     if (!context.requireTypes(value, {JsonType::Number}, path)) return;
 }
 
-void validateProjectV10Node2132(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateProjectV10Node2128(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     if (!context.requireTypes(value, {JsonType::Object}, path)) return;
     if (!value.isObject()) return;
     const QJsonObject object = value.toObject();
     context.requireFields(object, QStringList{QStringLiteral("outputBusRef"), QStringLiteral("outputBusVolume")}, path);
     if (object.contains(QStringLiteral("outputBusRef")))
-        validateNode2133(object.value(QStringLiteral("outputBusRef")), context, context.childPath(path, QStringLiteral("outputBusRef")));
+        validateNode2129(object.value(QStringLiteral("outputBusRef")), context, context.childPath(path, QStringLiteral("outputBusRef")));
     if (object.contains(QStringLiteral("outputBusVolume")))
-        validateNode2134(object.value(QStringLiteral("outputBusVolume")), context, context.childPath(path, QStringLiteral("outputBusVolume")));
+        validateNode2130(object.value(QStringLiteral("outputBusVolume")), context, context.childPath(path, QStringLiteral("outputBusVolume")));
     context.rejectUnknownFields(object, QStringList{QStringLiteral("outputBusRef"), QStringLiteral("outputBusVolume")}, path);
 }
 
-void validateNode2133(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode2129(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    validateProjectV10Node2539(value, context, path);
+    validateProjectV10Node2448(value, context, path);
 }
 
-void validateNode2134(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode2130(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     if (!context.requireTypes(value, {JsonType::Number}, path)) return;
 }
 
-void validateProjectV10Node2135(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateProjectV10Node2131(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     if (!context.requireTypes(value, {JsonType::Object}, path)) return;
     if (!value.isObject()) return;
     const QJsonObject object = value.toObject();
+    if (object.contains(QStringLiteral("inherit")))
+        validateNode2132(object.value(QStringLiteral("inherit")), context, context.childPath(path, QStringLiteral("inherit")));
+    if (object.contains(QStringLiteral("values")))
+        validateNode2133(object.value(QStringLiteral("values")), context, context.childPath(path, QStringLiteral("values")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("inherit"), QStringLiteral("values")}, path);
+}
+
+void validateNode2132(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Boolean}, path)) return;
+}
+
+void validateNode2133(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV10Node2116(value, context, path);
+}
+
+void validateProjectV10Node2134(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    if (object.contains(QStringLiteral("inherit")))
+        validateNode2135(object.value(QStringLiteral("inherit")), context, context.childPath(path, QStringLiteral("inherit")));
     if (object.contains(QStringLiteral("values")))
         validateNode2136(object.value(QStringLiteral("values")), context, context.childPath(path, QStringLiteral("values")));
-    context.rejectUnknownFields(object, QStringList{QStringLiteral("values")}, path);
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("inherit"), QStringLiteral("values")}, path);
+}
+
+void validateNode2135(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Boolean}, path)) return;
 }
 
 void validateNode2136(const QJsonValue& value, ValidationContext& context, const QString& path)
@@ -19777,88 +20364,86 @@ void validateProjectV10Node2137(const QJsonValue& value, ValidationContext& cont
     if (!context.requireTypes(value, {JsonType::Object}, path)) return;
     if (!value.isObject()) return;
     const QJsonObject object = value.toObject();
-    if (object.contains(QStringLiteral("values")))
-        validateNode2138(object.value(QStringLiteral("values")), context, context.childPath(path, QStringLiteral("values")));
-    context.rejectUnknownFields(object, QStringList{QStringLiteral("values")}, path);
+    if (object.contains(QStringLiteral("conversion")))
+        validateNode2138(object.value(QStringLiteral("conversion")), context, context.childPath(path, QStringLiteral("conversion")));
+    if (object.contains(QStringLiteral("effect")))
+        validateNode2139(object.value(QStringLiteral("effect")), context, context.childPath(path, QStringLiteral("effect")));
+    if (object.contains(QStringLiteral("output")))
+        validateNode2140(object.value(QStringLiteral("output")), context, context.childPath(path, QStringLiteral("output")));
+    if (object.contains(QStringLiteral("send")))
+        validateNode2141(object.value(QStringLiteral("send")), context, context.childPath(path, QStringLiteral("send")));
+    if (object.contains(QStringLiteral("spatialRating")))
+        validateNode2142(object.value(QStringLiteral("spatialRating")), context, context.childPath(path, QStringLiteral("spatialRating")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("conversion"), QStringLiteral("effect"), QStringLiteral("output"), QStringLiteral("send"), QStringLiteral("spatialRating")}, path);
 }
 
 void validateNode2138(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    validateProjectV10Node2120(value, context, path);
+    validateProjectV10Node2131(value, context, path);
 }
 
-void validateProjectV10Node2139(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode2139(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
-    if (!value.isObject()) return;
-    const QJsonObject object = value.toObject();
-    if (object.contains(QStringLiteral("conversion")))
-        validateNode2140(object.value(QStringLiteral("conversion")), context, context.childPath(path, QStringLiteral("conversion")));
-    if (object.contains(QStringLiteral("effect")))
-        validateNode2141(object.value(QStringLiteral("effect")), context, context.childPath(path, QStringLiteral("effect")));
-    if (object.contains(QStringLiteral("mediaLoading")))
-        validateNode2142(object.value(QStringLiteral("mediaLoading")), context, context.childPath(path, QStringLiteral("mediaLoading")));
-    if (object.contains(QStringLiteral("output")))
-        validateNode2143(object.value(QStringLiteral("output")), context, context.childPath(path, QStringLiteral("output")));
-    if (object.contains(QStringLiteral("spatialRating")))
-        validateNode2144(object.value(QStringLiteral("spatialRating")), context, context.childPath(path, QStringLiteral("spatialRating")));
-    context.rejectUnknownFields(object, QStringList{QStringLiteral("conversion"), QStringLiteral("effect"), QStringLiteral("mediaLoading"), QStringLiteral("output"), QStringLiteral("spatialRating")}, path);
+    validateProjectV10Node2134(value, context, path);
 }
 
 void validateNode2140(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    validateProjectV10Node2135(value, context, path);
+    validateProjectV10Node2143(value, context, path);
 }
 
 void validateNode2141(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    validateProjectV10Node2137(value, context, path);
+    validateProjectV10Node2146(value, context, path);
 }
 
 void validateNode2142(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    validateProjectV10Node2145(value, context, path);
+    validateProjectV10Node2149(value, context, path);
 }
 
-void validateNode2143(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateProjectV10Node2143(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    validateProjectV10Node2147(value, context, path);
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    if (object.contains(QStringLiteral("inherit")))
+        validateNode2144(object.value(QStringLiteral("inherit")), context, context.childPath(path, QStringLiteral("inherit")));
+    if (object.contains(QStringLiteral("values")))
+        validateNode2145(object.value(QStringLiteral("values")), context, context.childPath(path, QStringLiteral("values")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("inherit"), QStringLiteral("values")}, path);
 }
 
 void validateNode2144(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    validateProjectV10Node2149(value, context, path);
+    if (!context.requireTypes(value, {JsonType::Boolean}, path)) return;
 }
 
-void validateProjectV10Node2145(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode2145(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV10Node2125(value, context, path);
+}
+
+void validateProjectV10Node2146(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     if (!context.requireTypes(value, {JsonType::Object}, path)) return;
     if (!value.isObject()) return;
     const QJsonObject object = value.toObject();
-    context.requireFields(object, QStringList{QStringLiteral("values")}, path);
-    if (object.contains(QStringLiteral("values")))
-        validateNode2146(object.value(QStringLiteral("values")), context, context.childPath(path, QStringLiteral("values")));
-    context.rejectUnknownFields(object, QStringList{QStringLiteral("values")}, path);
-}
-
-void validateNode2146(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    validateProjectV10Node2127(value, context, path);
-}
-
-void validateProjectV10Node2147(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
-    if (!value.isObject()) return;
-    const QJsonObject object = value.toObject();
+    if (object.contains(QStringLiteral("inherit")))
+        validateNode2147(object.value(QStringLiteral("inherit")), context, context.childPath(path, QStringLiteral("inherit")));
     if (object.contains(QStringLiteral("values")))
         validateNode2148(object.value(QStringLiteral("values")), context, context.childPath(path, QStringLiteral("values")));
-    context.rejectUnknownFields(object, QStringList{QStringLiteral("values")}, path);
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("inherit"), QStringLiteral("values")}, path);
+}
+
+void validateNode2147(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Boolean}, path)) return;
 }
 
 void validateNode2148(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    validateProjectV10Node2130(value, context, path);
+    validateProjectV10Node2152(value, context, path);
 }
 
 void validateProjectV10Node2149(const QJsonValue& value, ValidationContext& context, const QString& path)
@@ -19866,98 +20451,100 @@ void validateProjectV10Node2149(const QJsonValue& value, ValidationContext& cont
     if (!context.requireTypes(value, {JsonType::Object}, path)) return;
     if (!value.isObject()) return;
     const QJsonObject object = value.toObject();
+    if (object.contains(QStringLiteral("inherit")))
+        validateNode2150(object.value(QStringLiteral("inherit")), context, context.childPath(path, QStringLiteral("inherit")));
     if (object.contains(QStringLiteral("values")))
-        validateNode2150(object.value(QStringLiteral("values")), context, context.childPath(path, QStringLiteral("values")));
-    context.rejectUnknownFields(object, QStringList{QStringLiteral("values")}, path);
+        validateNode2151(object.value(QStringLiteral("values")), context, context.childPath(path, QStringLiteral("values")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("inherit"), QStringLiteral("values")}, path);
 }
 
 void validateNode2150(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    validateProjectV10Node2225(value, context, path);
+    if (!context.requireTypes(value, {JsonType::Boolean}, path)) return;
 }
 
-void validateProjectV10Node2151(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode2151(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV10Node2203(value, context, path);
+}
+
+void validateProjectV10Node2152(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    context.requireMinProperties(value, 1, path);
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    if (object.contains(QStringLiteral("sends")))
+        validateNode2153(object.value(QStringLiteral("sends")), context, context.childPath(path, QStringLiteral("sends")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("sends")}, path);
+}
+
+void validateNode2153(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Array}, path)) return;
+    if (value.isArray()) {
+        const QJsonArray array = value.toArray();
+        for (qsizetype index = 0; index < array.size(); ++index)
+            validateNode2154(array.at(index), context, path + QStringLiteral("[%1]").arg(index));
+    }
+}
+
+void validateNode2154(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV10Node2158(value, context, path);
+}
+
+void validateProjectV10Node2155(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     if (!context.requireTypes(value, {JsonType::Object}, path)) return;
     if (!value.isObject()) return;
     const QJsonObject object = value.toObject();
     context.requireFields(object, QStringList{QStringLiteral("sends")}, path);
     if (object.contains(QStringLiteral("sends")))
-        validateNode2152(object.value(QStringLiteral("sends")), context, context.childPath(path, QStringLiteral("sends")));
+        validateNode2156(object.value(QStringLiteral("sends")), context, context.childPath(path, QStringLiteral("sends")));
     context.rejectUnknownFields(object, QStringList{QStringLiteral("sends")}, path);
 }
 
-void validateNode2152(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode2156(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     if (!context.requireTypes(value, {JsonType::Array}, path)) return;
     if (value.isArray()) {
         const QJsonArray array = value.toArray();
         for (qsizetype index = 0; index < array.size(); ++index)
-            validateNode2153(array.at(index), context, path + QStringLiteral("[%1]").arg(index));
+            validateNode2157(array.at(index), context, path + QStringLiteral("[%1]").arg(index));
     }
-}
-
-void validateNode2153(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    validateProjectV10Node2154(value, context, path);
-}
-
-void validateProjectV10Node2154(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
-    if (!value.isObject()) return;
-    const QJsonObject object = value.toObject();
-    context.requireFields(object, QStringList{QStringLiteral("id"), QStringLiteral("targetBusID"), QStringLiteral("sendLevel")}, path);
-    if (object.contains(QStringLiteral("id")))
-        validateNode2155(object.value(QStringLiteral("id")), context, context.childPath(path, QStringLiteral("id")));
-    if (object.contains(QStringLiteral("platforms")))
-        validateNode2156(object.value(QStringLiteral("platforms")), context, context.childPath(path, QStringLiteral("platforms")));
-    if (object.contains(QStringLiteral("sendLevel")))
-        validateNode2160(object.value(QStringLiteral("sendLevel")), context, context.childPath(path, QStringLiteral("sendLevel")));
-    if (object.contains(QStringLiteral("targetBusID")))
-        validateNode2161(object.value(QStringLiteral("targetBusID")), context, context.childPath(path, QStringLiteral("targetBusID")));
-    context.rejectUnknownFields(object, QStringList{QStringLiteral("id"), QStringLiteral("platforms"), QStringLiteral("sendLevel"), QStringLiteral("targetBusID")}, path);
-}
-
-void validateNode2155(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    validateProjectV10Node2539(value, context, path);
-}
-
-void validateNode2156(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
-    if (!value.isObject()) return;
-    const QJsonObject object = value.toObject();
-    for (auto it = object.constBegin(); it != object.constEnd(); ++it)
-        validateNode2159(it.key(), context, context.childPath(path, it.key()));
-    const QStringList knownFields = QStringList{};
-    for (auto it = object.constBegin(); it != object.constEnd(); ++it)
-        if (!knownFields.contains(it.key()))
-            validateNode2157(it.value(), context, context.childPath(path, it.key()));
 }
 
 void validateNode2157(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
-    context.requireMinProperties(value, 1, path);
-    if (!value.isObject()) return;
-    const QJsonObject object = value.toObject();
-    if (object.contains(QStringLiteral("sendLevel")))
-        validateNode2158(object.value(QStringLiteral("sendLevel")), context, context.childPath(path, QStringLiteral("sendLevel")));
-    context.rejectUnknownFields(object, QStringList{QStringLiteral("sendLevel")}, path);
+    validateProjectV10Node2158(value, context, path);
 }
 
-void validateNode2158(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateProjectV10Node2158(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    if (!context.requireTypes(value, {JsonType::Number}, path)) return;
-    context.requireMinimum(value, -96, path);
-    context.requireMaximum(value, 24, path);
+    QStringList conditionErrors;
+    ValidationContext conditionContext(QString(), conditionErrors);
+    validateNode2163(value, conditionContext, path);
+    if (conditionErrors.isEmpty())
+        validateNode2165(value, context, path);
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    context.requireFields(object, QStringList{QStringLiteral("targetBusID"), QStringLiteral("sendLevel")}, path);
+    if (object.contains(QStringLiteral("duckTarget")))
+        validateNode2159(object.value(QStringLiteral("duckTarget")), context, context.childPath(path, QStringLiteral("duckTarget")));
+    if (object.contains(QStringLiteral("sendLevel")))
+        validateNode2160(object.value(QStringLiteral("sendLevel")), context, context.childPath(path, QStringLiteral("sendLevel")));
+    if (object.contains(QStringLiteral("targetBusID")))
+        validateNode2161(object.value(QStringLiteral("targetBusID")), context, context.childPath(path, QStringLiteral("targetBusID")));
+    if (object.contains(QStringLiteral("type")))
+        validateNode2162(object.value(QStringLiteral("type")), context, context.childPath(path, QStringLiteral("type")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("duckTarget"), QStringLiteral("sendLevel"), QStringLiteral("targetBusID"), QStringLiteral("type")}, path);
 }
 
 void validateNode2159(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    validateProjectV10Node2313(value, context, path);
+    if (!context.requireTypes(value, {JsonType::Boolean}, path)) return;
 }
 
 void validateNode2160(const QJsonValue& value, ValidationContext& context, const QString& path)
@@ -19969,559 +20556,541 @@ void validateNode2160(const QJsonValue& value, ValidationContext& context, const
 
 void validateNode2161(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    validateProjectV10Node2539(value, context, path);
+    validateProjectV10Node2448(value, context, path);
 }
 
-void validateProjectV10Node2162(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode2162(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    QStringList conditionErrors;
-    ValidationContext conditionContext(QString(), conditionErrors);
-    validateNode2165(value, conditionContext, path);
-    if (conditionErrors.isEmpty())
-        validateNode2167(value, context, path);
-    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
-    if (!value.isObject()) return;
-    const QJsonObject object = value.toObject();
-    context.requireFields(object, QStringList{QStringLiteral("inherit")}, path);
-    if (object.contains(QStringLiteral("inherit")))
-        validateNode2163(object.value(QStringLiteral("inherit")), context, context.childPath(path, QStringLiteral("inherit")));
-    if (object.contains(QStringLiteral("values")))
-        validateNode2164(object.value(QStringLiteral("values")), context, context.childPath(path, QStringLiteral("values")));
-    context.rejectUnknownFields(object, QStringList{QStringLiteral("inherit"), QStringLiteral("values")}, path);
+    if (!context.requireTypes(value, {JsonType::String}, path)) return;
+    context.requireEnum(value, QJsonArray{QJsonValue(QStringLiteral("Send")), QJsonValue(QStringLiteral("Sidechain"))}, path);
 }
 
 void validateNode2163(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    if (!context.requireTypes(value, {JsonType::Boolean}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    context.requireFields(object, QStringList{QStringLiteral("duckTarget")}, path);
+    if (object.contains(QStringLiteral("duckTarget")))
+        validateNode2164(object.value(QStringLiteral("duckTarget")), context, context.childPath(path, QStringLiteral("duckTarget")));
 }
 
 void validateNode2164(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    validateProjectV10Node2118(value, context, path);
+    context.requireConst(value, QJsonValue(true), path);
 }
 
 void validateNode2165(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     if (!value.isObject()) return;
     const QJsonObject object = value.toObject();
-    context.requireFields(object, QStringList{QStringLiteral("inherit")}, path);
-    if (object.contains(QStringLiteral("inherit")))
-        validateNode2166(object.value(QStringLiteral("inherit")), context, context.childPath(path, QStringLiteral("inherit")));
+    context.requireFields(object, QStringList{QStringLiteral("type")}, path);
+    if (object.contains(QStringLiteral("type")))
+        validateNode2166(object.value(QStringLiteral("type")), context, context.childPath(path, QStringLiteral("type")));
 }
 
 void validateNode2166(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    context.requireConst(value, QJsonValue(false), path);
+    context.requireConst(value, QJsonValue(QStringLiteral("Sidechain")), path);
 }
 
-void validateNode2167(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!value.isObject()) return;
-    const QJsonObject object = value.toObject();
-    context.requireFields(object, QStringList{QStringLiteral("values")}, path);
-}
-
-void validateProjectV10Node2168(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateProjectV10Node2167(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     QStringList conditionErrors;
     ValidationContext conditionContext(QString(), conditionErrors);
-    validateNode2171(value, conditionContext, path);
+    validateNode2170(value, conditionContext, path);
     if (conditionErrors.isEmpty())
-        validateNode2173(value, context, path);
+        validateNode2172(value, context, path);
     if (!context.requireTypes(value, {JsonType::Object}, path)) return;
     if (!value.isObject()) return;
     const QJsonObject object = value.toObject();
     context.requireFields(object, QStringList{QStringLiteral("inherit")}, path);
     if (object.contains(QStringLiteral("inherit")))
-        validateNode2169(object.value(QStringLiteral("inherit")), context, context.childPath(path, QStringLiteral("inherit")));
+        validateNode2168(object.value(QStringLiteral("inherit")), context, context.childPath(path, QStringLiteral("inherit")));
     if (object.contains(QStringLiteral("values")))
-        validateNode2170(object.value(QStringLiteral("values")), context, context.childPath(path, QStringLiteral("values")));
+        validateNode2169(object.value(QStringLiteral("values")), context, context.childPath(path, QStringLiteral("values")));
     context.rejectUnknownFields(object, QStringList{QStringLiteral("inherit"), QStringLiteral("values")}, path);
+}
+
+void validateNode2168(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Boolean}, path)) return;
 }
 
 void validateNode2169(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    if (!context.requireTypes(value, {JsonType::Boolean}, path)) return;
+    validateProjectV10Node2116(value, context, path);
 }
 
 void validateNode2170(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    validateProjectV10Node2123(value, context, path);
-}
-
-void validateNode2171(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     if (!value.isObject()) return;
     const QJsonObject object = value.toObject();
     context.requireFields(object, QStringList{QStringLiteral("inherit")}, path);
     if (object.contains(QStringLiteral("inherit")))
-        validateNode2172(object.value(QStringLiteral("inherit")), context, context.childPath(path, QStringLiteral("inherit")));
+        validateNode2171(object.value(QStringLiteral("inherit")), context, context.childPath(path, QStringLiteral("inherit")));
 }
 
-void validateNode2172(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode2171(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     context.requireConst(value, QJsonValue(false), path);
 }
 
-void validateNode2173(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode2172(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     if (!value.isObject()) return;
     const QJsonObject object = value.toObject();
     context.requireFields(object, QStringList{QStringLiteral("values")}, path);
 }
 
-void validateProjectV10Node2174(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
-    if (!value.isObject()) return;
-    const QJsonObject object = value.toObject();
-    context.requireFields(object, QStringList{QStringLiteral("output"), QStringLiteral("send"), QStringLiteral("sidechain"), QStringLiteral("spatialRating"), QStringLiteral("effect"), QStringLiteral("conversion"), QStringLiteral("mediaLoading")}, path);
-    if (object.contains(QStringLiteral("conversion")))
-        validateNode2175(object.value(QStringLiteral("conversion")), context, context.childPath(path, QStringLiteral("conversion")));
-    if (object.contains(QStringLiteral("effect")))
-        validateNode2176(object.value(QStringLiteral("effect")), context, context.childPath(path, QStringLiteral("effect")));
-    if (object.contains(QStringLiteral("mediaLoading")))
-        validateNode2177(object.value(QStringLiteral("mediaLoading")), context, context.childPath(path, QStringLiteral("mediaLoading")));
-    if (object.contains(QStringLiteral("output")))
-        validateNode2178(object.value(QStringLiteral("output")), context, context.childPath(path, QStringLiteral("output")));
-    if (object.contains(QStringLiteral("send")))
-        validateNode2179(object.value(QStringLiteral("send")), context, context.childPath(path, QStringLiteral("send")));
-    if (object.contains(QStringLiteral("sidechain")))
-        validateNode2180(object.value(QStringLiteral("sidechain")), context, context.childPath(path, QStringLiteral("sidechain")));
-    if (object.contains(QStringLiteral("spatialRating")))
-        validateNode2181(object.value(QStringLiteral("spatialRating")), context, context.childPath(path, QStringLiteral("spatialRating")));
-    context.rejectUnknownFields(object, QStringList{QStringLiteral("conversion"), QStringLiteral("effect"), QStringLiteral("mediaLoading"), QStringLiteral("output"), QStringLiteral("send"), QStringLiteral("sidechain"), QStringLiteral("spatialRating")}, path);
-}
-
-void validateNode2175(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    validateProjectV10Node2162(value, context, path);
-}
-
-void validateNode2176(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    validateProjectV10Node2168(value, context, path);
-}
-
-void validateNode2177(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    validateProjectV10Node2182(value, context, path);
-}
-
-void validateNode2178(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    validateProjectV10Node2188(value, context, path);
-}
-
-void validateNode2179(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    validateProjectV10Node2194(value, context, path);
-}
-
-void validateNode2180(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    validateProjectV10Node2200(value, context, path);
-}
-
-void validateNode2181(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    validateProjectV10Node2206(value, context, path);
-}
-
-void validateProjectV10Node2182(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateProjectV10Node2173(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     QStringList conditionErrors;
     ValidationContext conditionContext(QString(), conditionErrors);
-    validateNode2185(value, conditionContext, path);
+    validateNode2176(value, conditionContext, path);
     if (conditionErrors.isEmpty())
-        validateNode2187(value, context, path);
+        validateNode2178(value, context, path);
     if (!context.requireTypes(value, {JsonType::Object}, path)) return;
     if (!value.isObject()) return;
     const QJsonObject object = value.toObject();
     context.requireFields(object, QStringList{QStringLiteral("inherit")}, path);
     if (object.contains(QStringLiteral("inherit")))
-        validateNode2183(object.value(QStringLiteral("inherit")), context, context.childPath(path, QStringLiteral("inherit")));
+        validateNode2174(object.value(QStringLiteral("inherit")), context, context.childPath(path, QStringLiteral("inherit")));
     if (object.contains(QStringLiteral("values")))
-        validateNode2184(object.value(QStringLiteral("values")), context, context.childPath(path, QStringLiteral("values")));
+        validateNode2175(object.value(QStringLiteral("values")), context, context.childPath(path, QStringLiteral("values")));
     context.rejectUnknownFields(object, QStringList{QStringLiteral("inherit"), QStringLiteral("values")}, path);
 }
 
-void validateNode2183(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode2174(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     if (!context.requireTypes(value, {JsonType::Boolean}, path)) return;
 }
 
-void validateNode2184(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode2175(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    validateProjectV10Node2127(value, context, path);
+    validateProjectV10Node2121(value, context, path);
 }
 
-void validateNode2185(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode2176(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    context.requireFields(object, QStringList{QStringLiteral("inherit")}, path);
+    if (object.contains(QStringLiteral("inherit")))
+        validateNode2177(object.value(QStringLiteral("inherit")), context, context.childPath(path, QStringLiteral("inherit")));
+}
+
+void validateNode2177(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    context.requireConst(value, QJsonValue(false), path);
+}
+
+void validateNode2178(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    context.requireFields(object, QStringList{QStringLiteral("values")}, path);
+}
+
+void validateProjectV10Node2179(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    context.requireFields(object, QStringList{QStringLiteral("output"), QStringLiteral("send"), QStringLiteral("spatialRating"), QStringLiteral("effect"), QStringLiteral("conversion")}, path);
+    if (object.contains(QStringLiteral("conversion")))
+        validateNode2180(object.value(QStringLiteral("conversion")), context, context.childPath(path, QStringLiteral("conversion")));
+    if (object.contains(QStringLiteral("effect")))
+        validateNode2181(object.value(QStringLiteral("effect")), context, context.childPath(path, QStringLiteral("effect")));
+    if (object.contains(QStringLiteral("output")))
+        validateNode2182(object.value(QStringLiteral("output")), context, context.childPath(path, QStringLiteral("output")));
+    if (object.contains(QStringLiteral("send")))
+        validateNode2183(object.value(QStringLiteral("send")), context, context.childPath(path, QStringLiteral("send")));
+    if (object.contains(QStringLiteral("spatialRating")))
+        validateNode2184(object.value(QStringLiteral("spatialRating")), context, context.childPath(path, QStringLiteral("spatialRating")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("conversion"), QStringLiteral("effect"), QStringLiteral("output"), QStringLiteral("send"), QStringLiteral("spatialRating")}, path);
+}
+
+void validateNode2180(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV10Node2167(value, context, path);
+}
+
+void validateNode2181(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV10Node2173(value, context, path);
+}
+
+void validateNode2182(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV10Node2185(value, context, path);
+}
+
+void validateNode2183(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV10Node2191(value, context, path);
+}
+
+void validateNode2184(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV10Node2197(value, context, path);
+}
+
+void validateProjectV10Node2185(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    QStringList conditionErrors;
+    ValidationContext conditionContext(QString(), conditionErrors);
+    validateNode2188(value, conditionContext, path);
+    if (conditionErrors.isEmpty())
+        validateNode2190(value, context, path);
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
     if (!value.isObject()) return;
     const QJsonObject object = value.toObject();
     context.requireFields(object, QStringList{QStringLiteral("inherit")}, path);
     if (object.contains(QStringLiteral("inherit")))
         validateNode2186(object.value(QStringLiteral("inherit")), context, context.childPath(path, QStringLiteral("inherit")));
+    if (object.contains(QStringLiteral("values")))
+        validateNode2187(object.value(QStringLiteral("values")), context, context.childPath(path, QStringLiteral("values")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("inherit"), QStringLiteral("values")}, path);
 }
 
 void validateNode2186(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    context.requireConst(value, QJsonValue(false), path);
+    if (!context.requireTypes(value, {JsonType::Boolean}, path)) return;
 }
 
 void validateNode2187(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    if (!value.isObject()) return;
-    const QJsonObject object = value.toObject();
-    context.requireFields(object, QStringList{QStringLiteral("values")}, path);
+    validateProjectV10Node2128(value, context, path);
 }
 
-void validateProjectV10Node2188(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode2188(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    QStringList conditionErrors;
-    ValidationContext conditionContext(QString(), conditionErrors);
-    validateNode2191(value, conditionContext, path);
-    if (conditionErrors.isEmpty())
-        validateNode2193(value, context, path);
-    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
     if (!value.isObject()) return;
     const QJsonObject object = value.toObject();
     context.requireFields(object, QStringList{QStringLiteral("inherit")}, path);
     if (object.contains(QStringLiteral("inherit")))
         validateNode2189(object.value(QStringLiteral("inherit")), context, context.childPath(path, QStringLiteral("inherit")));
-    if (object.contains(QStringLiteral("values")))
-        validateNode2190(object.value(QStringLiteral("values")), context, context.childPath(path, QStringLiteral("values")));
-    context.rejectUnknownFields(object, QStringList{QStringLiteral("inherit"), QStringLiteral("values")}, path);
 }
 
 void validateNode2189(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    if (!context.requireTypes(value, {JsonType::Boolean}, path)) return;
+    context.requireConst(value, QJsonValue(false), path);
 }
 
 void validateNode2190(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    validateProjectV10Node2132(value, context, path);
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    context.requireFields(object, QStringList{QStringLiteral("values")}, path);
 }
 
-void validateNode2191(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateProjectV10Node2191(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
+    QStringList conditionErrors;
+    ValidationContext conditionContext(QString(), conditionErrors);
+    validateNode2194(value, conditionContext, path);
+    if (conditionErrors.isEmpty())
+        validateNode2196(value, context, path);
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
     if (!value.isObject()) return;
     const QJsonObject object = value.toObject();
     context.requireFields(object, QStringList{QStringLiteral("inherit")}, path);
     if (object.contains(QStringLiteral("inherit")))
         validateNode2192(object.value(QStringLiteral("inherit")), context, context.childPath(path, QStringLiteral("inherit")));
+    if (object.contains(QStringLiteral("values")))
+        validateNode2193(object.value(QStringLiteral("values")), context, context.childPath(path, QStringLiteral("values")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("inherit"), QStringLiteral("values")}, path);
 }
 
 void validateNode2192(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    context.requireConst(value, QJsonValue(false), path);
+    if (!context.requireTypes(value, {JsonType::Boolean}, path)) return;
 }
 
 void validateNode2193(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    if (!value.isObject()) return;
-    const QJsonObject object = value.toObject();
-    context.requireFields(object, QStringList{QStringLiteral("values")}, path);
+    validateProjectV10Node2155(value, context, path);
 }
 
-void validateProjectV10Node2194(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode2194(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    QStringList conditionErrors;
-    ValidationContext conditionContext(QString(), conditionErrors);
-    validateNode2197(value, conditionContext, path);
-    if (conditionErrors.isEmpty())
-        validateNode2199(value, context, path);
-    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
     if (!value.isObject()) return;
     const QJsonObject object = value.toObject();
     context.requireFields(object, QStringList{QStringLiteral("inherit")}, path);
     if (object.contains(QStringLiteral("inherit")))
         validateNode2195(object.value(QStringLiteral("inherit")), context, context.childPath(path, QStringLiteral("inherit")));
-    if (object.contains(QStringLiteral("values")))
-        validateNode2196(object.value(QStringLiteral("values")), context, context.childPath(path, QStringLiteral("values")));
-    context.rejectUnknownFields(object, QStringList{QStringLiteral("inherit"), QStringLiteral("values")}, path);
 }
 
 void validateNode2195(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    if (!context.requireTypes(value, {JsonType::Boolean}, path)) return;
+    context.requireConst(value, QJsonValue(false), path);
 }
 
 void validateNode2196(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    validateProjectV10Node2151(value, context, path);
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    context.requireFields(object, QStringList{QStringLiteral("values")}, path);
 }
 
-void validateNode2197(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateProjectV10Node2197(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
+    QStringList conditionErrors;
+    ValidationContext conditionContext(QString(), conditionErrors);
+    validateNode2200(value, conditionContext, path);
+    if (conditionErrors.isEmpty())
+        validateNode2202(value, context, path);
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
     if (!value.isObject()) return;
     const QJsonObject object = value.toObject();
     context.requireFields(object, QStringList{QStringLiteral("inherit")}, path);
     if (object.contains(QStringLiteral("inherit")))
         validateNode2198(object.value(QStringLiteral("inherit")), context, context.childPath(path, QStringLiteral("inherit")));
+    if (object.contains(QStringLiteral("values")))
+        validateNode2199(object.value(QStringLiteral("values")), context, context.childPath(path, QStringLiteral("values")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("inherit"), QStringLiteral("values")}, path);
 }
 
 void validateNode2198(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    context.requireConst(value, QJsonValue(false), path);
+    if (!context.requireTypes(value, {JsonType::Boolean}, path)) return;
 }
 
 void validateNode2199(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    if (!value.isObject()) return;
-    const QJsonObject object = value.toObject();
-    context.requireFields(object, QStringList{QStringLiteral("values")}, path);
+    validateProjectV10Node2208(value, context, path);
 }
 
-void validateProjectV10Node2200(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode2200(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    QStringList conditionErrors;
-    ValidationContext conditionContext(QString(), conditionErrors);
-    validateNode2203(value, conditionContext, path);
-    if (conditionErrors.isEmpty())
-        validateNode2205(value, context, path);
-    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
     if (!value.isObject()) return;
     const QJsonObject object = value.toObject();
     context.requireFields(object, QStringList{QStringLiteral("inherit")}, path);
     if (object.contains(QStringLiteral("inherit")))
         validateNode2201(object.value(QStringLiteral("inherit")), context, context.childPath(path, QStringLiteral("inherit")));
-    if (object.contains(QStringLiteral("values")))
-        validateNode2202(object.value(QStringLiteral("values")), context, context.childPath(path, QStringLiteral("values")));
-    context.rejectUnknownFields(object, QStringList{QStringLiteral("inherit"), QStringLiteral("values")}, path);
 }
 
 void validateNode2201(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    if (!context.requireTypes(value, {JsonType::Boolean}, path)) return;
+    context.requireConst(value, QJsonValue(false), path);
 }
 
 void validateNode2202(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    validateProjectV10Node2212(value, context, path);
-}
-
-void validateNode2203(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!value.isObject()) return;
-    const QJsonObject object = value.toObject();
-    context.requireFields(object, QStringList{QStringLiteral("inherit")}, path);
-    if (object.contains(QStringLiteral("inherit")))
-        validateNode2204(object.value(QStringLiteral("inherit")), context, context.childPath(path, QStringLiteral("inherit")));
-}
-
-void validateNode2204(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    context.requireConst(value, QJsonValue(false), path);
-}
-
-void validateNode2205(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
     if (!value.isObject()) return;
     const QJsonObject object = value.toObject();
     context.requireFields(object, QStringList{QStringLiteral("values")}, path);
 }
 
-void validateProjectV10Node2206(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    QStringList conditionErrors;
-    ValidationContext conditionContext(QString(), conditionErrors);
-    validateNode2209(value, conditionContext, path);
-    if (conditionErrors.isEmpty())
-        validateNode2211(value, context, path);
-    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
-    if (!value.isObject()) return;
-    const QJsonObject object = value.toObject();
-    context.requireFields(object, QStringList{QStringLiteral("inherit")}, path);
-    if (object.contains(QStringLiteral("inherit")))
-        validateNode2207(object.value(QStringLiteral("inherit")), context, context.childPath(path, QStringLiteral("inherit")));
-    if (object.contains(QStringLiteral("values")))
-        validateNode2208(object.value(QStringLiteral("values")), context, context.childPath(path, QStringLiteral("values")));
-    context.rejectUnknownFields(object, QStringList{QStringLiteral("inherit"), QStringLiteral("values")}, path);
-}
-
-void validateNode2207(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::Boolean}, path)) return;
-}
-
-void validateNode2208(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    validateProjectV10Node2230(value, context, path);
-}
-
-void validateNode2209(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!value.isObject()) return;
-    const QJsonObject object = value.toObject();
-    context.requireFields(object, QStringList{QStringLiteral("inherit")}, path);
-    if (object.contains(QStringLiteral("inherit")))
-        validateNode2210(object.value(QStringLiteral("inherit")), context, context.childPath(path, QStringLiteral("inherit")));
-}
-
-void validateNode2210(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    context.requireConst(value, QJsonValue(false), path);
-}
-
-void validateNode2211(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!value.isObject()) return;
-    const QJsonObject object = value.toObject();
-    context.requireFields(object, QStringList{QStringLiteral("values")}, path);
-}
-
-void validateProjectV10Node2212(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
-    if (!value.isObject()) return;
-    const QJsonObject object = value.toObject();
-    context.requireFields(object, QStringList{QStringLiteral("sidechains")}, path);
-    if (object.contains(QStringLiteral("sidechains")))
-        validateNode2213(object.value(QStringLiteral("sidechains")), context, context.childPath(path, QStringLiteral("sidechains")));
-    context.rejectUnknownFields(object, QStringList{QStringLiteral("sidechains")}, path);
-}
-
-void validateNode2213(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::Array}, path)) return;
-    if (value.isArray()) {
-        const QJsonArray array = value.toArray();
-        for (qsizetype index = 0; index < array.size(); ++index)
-            validateNode2214(array.at(index), context, path + QStringLiteral("[%1]").arg(index));
-    }
-}
-
-void validateNode2214(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    validateProjectV10Node2215(value, context, path);
-}
-
-void validateProjectV10Node2215(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
-    if (!value.isObject()) return;
-    const QJsonObject object = value.toObject();
-    context.requireFields(object, QStringList{QStringLiteral("id"), QStringLiteral("targetBusID"), QStringLiteral("sendLevel")}, path);
-    if (object.contains(QStringLiteral("duckTarget")))
-        validateNode2216(object.value(QStringLiteral("duckTarget")), context, context.childPath(path, QStringLiteral("duckTarget")));
-    if (object.contains(QStringLiteral("id")))
-        validateNode2217(object.value(QStringLiteral("id")), context, context.childPath(path, QStringLiteral("id")));
-    if (object.contains(QStringLiteral("platforms")))
-        validateNode2218(object.value(QStringLiteral("platforms")), context, context.childPath(path, QStringLiteral("platforms")));
-    if (object.contains(QStringLiteral("sendLevel")))
-        validateNode2223(object.value(QStringLiteral("sendLevel")), context, context.childPath(path, QStringLiteral("sendLevel")));
-    if (object.contains(QStringLiteral("targetBusID")))
-        validateNode2224(object.value(QStringLiteral("targetBusID")), context, context.childPath(path, QStringLiteral("targetBusID")));
-    context.rejectUnknownFields(object, QStringList{QStringLiteral("duckTarget"), QStringLiteral("id"), QStringLiteral("platforms"), QStringLiteral("sendLevel"), QStringLiteral("targetBusID")}, path);
-}
-
-void validateNode2216(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::Boolean}, path)) return;
-}
-
-void validateNode2217(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    validateProjectV10Node2539(value, context, path);
-}
-
-void validateNode2218(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
-    if (!value.isObject()) return;
-    const QJsonObject object = value.toObject();
-    for (auto it = object.constBegin(); it != object.constEnd(); ++it)
-        validateNode2222(it.key(), context, context.childPath(path, it.key()));
-    const QStringList knownFields = QStringList{};
-    for (auto it = object.constBegin(); it != object.constEnd(); ++it)
-        if (!knownFields.contains(it.key()))
-            validateNode2219(it.value(), context, context.childPath(path, it.key()));
-}
-
-void validateNode2219(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
-    context.requireMinProperties(value, 1, path);
-    if (!value.isObject()) return;
-    const QJsonObject object = value.toObject();
-    if (object.contains(QStringLiteral("duckTarget")))
-        validateNode2220(object.value(QStringLiteral("duckTarget")), context, context.childPath(path, QStringLiteral("duckTarget")));
-    if (object.contains(QStringLiteral("sendLevel")))
-        validateNode2221(object.value(QStringLiteral("sendLevel")), context, context.childPath(path, QStringLiteral("sendLevel")));
-    context.rejectUnknownFields(object, QStringList{QStringLiteral("duckTarget"), QStringLiteral("sendLevel")}, path);
-}
-
-void validateNode2220(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::Boolean}, path)) return;
-}
-
-void validateNode2221(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::Number}, path)) return;
-    context.requireMinimum(value, -96, path);
-    context.requireMaximum(value, 24, path);
-}
-
-void validateNode2222(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    validateProjectV10Node2313(value, context, path);
-}
-
-void validateNode2223(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::Number}, path)) return;
-    context.requireMinimum(value, -96, path);
-    context.requireMaximum(value, 24, path);
-}
-
-void validateNode2224(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    validateProjectV10Node2539(value, context, path);
-}
-
-void validateProjectV10Node2225(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateProjectV10Node2203(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     if (!context.requireTypes(value, {JsonType::Object}, path)) return;
     context.requireMinProperties(value, 1, path);
     if (!value.isObject()) return;
     const QJsonObject object = value.toObject();
     if (object.contains(QStringLiteral("spatialAttenuationDistanceScaling")))
-        validateNode2226(object.value(QStringLiteral("spatialAttenuationDistanceScaling")), context, context.childPath(path, QStringLiteral("spatialAttenuationDistanceScaling")));
+        validateNode2204(object.value(QStringLiteral("spatialAttenuationDistanceScaling")), context, context.childPath(path, QStringLiteral("spatialAttenuationDistanceScaling")));
     if (object.contains(QStringLiteral("spatialAttenuationRef")))
-        validateNode2227(object.value(QStringLiteral("spatialAttenuationRef")), context, context.childPath(path, QStringLiteral("spatialAttenuationRef")));
+        validateNode2205(object.value(QStringLiteral("spatialAttenuationRef")), context, context.childPath(path, QStringLiteral("spatialAttenuationRef")));
     if (object.contains(QStringLiteral("spatialIs3DEnabled")))
-        validateNode2228(object.value(QStringLiteral("spatialIs3DEnabled")), context, context.childPath(path, QStringLiteral("spatialIs3DEnabled")));
+        validateNode2206(object.value(QStringLiteral("spatialIs3DEnabled")), context, context.childPath(path, QStringLiteral("spatialIs3DEnabled")));
     if (object.contains(QStringLiteral("spatialPanning")))
-        validateNode2229(object.value(QStringLiteral("spatialPanning")), context, context.childPath(path, QStringLiteral("spatialPanning")));
+        validateNode2207(object.value(QStringLiteral("spatialPanning")), context, context.childPath(path, QStringLiteral("spatialPanning")));
     context.rejectUnknownFields(object, QStringList{QStringLiteral("spatialAttenuationDistanceScaling"), QStringLiteral("spatialAttenuationRef"), QStringLiteral("spatialIs3DEnabled"), QStringLiteral("spatialPanning")}, path);
 }
 
-void validateNode2226(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode2204(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     if (!context.requireTypes(value, {JsonType::Number}, path)) return;
     context.requireMinimum(value, 0.01, path);
     context.requireMaximum(value, 100, path);
 }
 
-void validateNode2227(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode2205(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    validateProjectV10Node2126(value, context, path);
+    validateProjectV10Node2124(value, context, path);
 }
 
-void validateNode2228(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode2206(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     if (!context.requireTypes(value, {JsonType::Boolean}, path)) return;
 }
 
-void validateNode2229(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode2207(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     if (!context.requireTypes(value, {JsonType::Number}, path)) return;
     context.requireMinimum(value, -1, path);
     context.requireMaximum(value, 1, path);
+}
+
+void validateProjectV10Node2208(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    context.requireFields(object, QStringList{QStringLiteral("spatialPanning"), QStringLiteral("spatialIs3DEnabled"), QStringLiteral("spatialAttenuationRef"), QStringLiteral("spatialAttenuationDistanceScaling")}, path);
+    if (object.contains(QStringLiteral("spatialAttenuationDistanceScaling")))
+        validateNode2209(object.value(QStringLiteral("spatialAttenuationDistanceScaling")), context, context.childPath(path, QStringLiteral("spatialAttenuationDistanceScaling")));
+    if (object.contains(QStringLiteral("spatialAttenuationRef")))
+        validateNode2210(object.value(QStringLiteral("spatialAttenuationRef")), context, context.childPath(path, QStringLiteral("spatialAttenuationRef")));
+    if (object.contains(QStringLiteral("spatialIs3DEnabled")))
+        validateNode2211(object.value(QStringLiteral("spatialIs3DEnabled")), context, context.childPath(path, QStringLiteral("spatialIs3DEnabled")));
+    if (object.contains(QStringLiteral("spatialPanning")))
+        validateNode2212(object.value(QStringLiteral("spatialPanning")), context, context.childPath(path, QStringLiteral("spatialPanning")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("spatialAttenuationDistanceScaling"), QStringLiteral("spatialAttenuationRef"), QStringLiteral("spatialIs3DEnabled"), QStringLiteral("spatialPanning")}, path);
+}
+
+void validateNode2209(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Number}, path)) return;
+    context.requireMinimum(value, 0.01, path);
+    context.requireMaximum(value, 100, path);
+}
+
+void validateNode2210(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV10Node2124(value, context, path);
+}
+
+void validateNode2211(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Boolean}, path)) return;
+}
+
+void validateNode2212(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Number}, path)) return;
+    context.requireMinimum(value, -1, path);
+    context.requireMaximum(value, 1, path);
+}
+
+void validateProjectV10Node2213(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    context.requireFields(object, QStringList{QStringLiteral("shared")}, path);
+    if (object.contains(QStringLiteral("platforms")))
+        validateNode2214(object.value(QStringLiteral("platforms")), context, context.childPath(path, QStringLiteral("platforms")));
+    if (object.contains(QStringLiteral("shared")))
+        validateNode2217(object.value(QStringLiteral("shared")), context, context.childPath(path, QStringLiteral("shared")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("platforms"), QStringLiteral("shared")}, path);
+}
+
+void validateNode2214(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    for (auto it = object.constBegin(); it != object.constEnd(); ++it)
+        validateNode2216(it.key(), context, context.childPath(path, it.key()));
+    const QStringList knownFields = QStringList{};
+    for (auto it = object.constBegin(); it != object.constEnd(); ++it)
+        if (!knownFields.contains(it.key()))
+            validateNode2215(it.value(), context, context.childPath(path, it.key()));
+}
+
+void validateNode2215(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV10Node2137(value, context, path);
+}
+
+void validateNode2216(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV10Node2282(value, context, path);
+}
+
+void validateNode2217(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV10Node2179(value, context, path);
+}
+
+void validateProjectV10Node2218(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    context.requireFields(object, QStringList{QStringLiteral("name"), QStringLiteral("type"), QStringLiteral("guid"), QStringLiteral("parentRef"), QStringLiteral("children"), QStringLiteral("order"), QStringLiteral("fieldGroups")}, path);
+    if (object.contains(QStringLiteral("children")))
+        validateNode2219(object.value(QStringLiteral("children")), context, context.childPath(path, QStringLiteral("children")));
+    if (object.contains(QStringLiteral("color")))
+        validateNode2220(object.value(QStringLiteral("color")), context, context.childPath(path, QStringLiteral("color")));
+    if (object.contains(QStringLiteral("components")))
+        validateNode2221(object.value(QStringLiteral("components")), context, context.childPath(path, QStringLiteral("components")));
+    if (object.contains(QStringLiteral("fieldGroups")))
+        validateNode2222(object.value(QStringLiteral("fieldGroups")), context, context.childPath(path, QStringLiteral("fieldGroups")));
+    if (object.contains(QStringLiteral("guid")))
+        validateNode2223(object.value(QStringLiteral("guid")), context, context.childPath(path, QStringLiteral("guid")));
+    if (object.contains(QStringLiteral("name")))
+        validateNode2224(object.value(QStringLiteral("name")), context, context.childPath(path, QStringLiteral("name")));
+    if (object.contains(QStringLiteral("notes")))
+        validateNode2225(object.value(QStringLiteral("notes")), context, context.childPath(path, QStringLiteral("notes")));
+    if (object.contains(QStringLiteral("order")))
+        validateNode2226(object.value(QStringLiteral("order")), context, context.childPath(path, QStringLiteral("order")));
+    if (object.contains(QStringLiteral("parentRef")))
+        validateNode2227(object.value(QStringLiteral("parentRef")), context, context.childPath(path, QStringLiteral("parentRef")));
+    if (object.contains(QStringLiteral("playableProperties")))
+        validateNode2228(object.value(QStringLiteral("playableProperties")), context, context.childPath(path, QStringLiteral("playableProperties")));
+    if (object.contains(QStringLiteral("type")))
+        validateNode2229(object.value(QStringLiteral("type")), context, context.childPath(path, QStringLiteral("type")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("children"), QStringLiteral("color"), QStringLiteral("components"), QStringLiteral("fieldGroups"), QStringLiteral("guid"), QStringLiteral("name"), QStringLiteral("notes"), QStringLiteral("order"), QStringLiteral("parentRef"), QStringLiteral("playableProperties"), QStringLiteral("type")}, path);
+}
+
+void validateNode2219(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Array}, path)) return;
+    context.requireMaxItems(value, 0, path);
+}
+
+void validateNode2220(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
+    context.requireMinimum(value, 0, path);
+}
+
+void validateNode2221(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV10Node2079(value, context, path);
+}
+
+void validateNode2222(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV10Node2213(value, context, path);
+}
+
+void validateNode2223(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV10Node2448(value, context, path);
+}
+
+void validateNode2224(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::String}, path)) return;
+}
+
+void validateNode2225(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::String}, path)) return;
+}
+
+void validateNode2226(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
+}
+
+void validateNode2227(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV10Node2251(value, context, path);
+}
+
+void validateNode2228(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV10Node2262(value, context, path);
+}
+
+void validateNode2229(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    context.requireEnum(value, QJsonArray{QJsonValue(QStringLiteral("Sound")), QJsonValue(QStringLiteral("Container")), QJsonValue(QStringLiteral("Track")), QJsonValue(QStringLiteral("Segment")), QJsonValue(QStringLiteral("Layer"))}, path);
 }
 
 void validateProjectV10Node2230(const QJsonValue& value, ValidationContext& context, const QString& path)
@@ -20529,56 +21098,58 @@ void validateProjectV10Node2230(const QJsonValue& value, ValidationContext& cont
     if (!context.requireTypes(value, {JsonType::Object}, path)) return;
     if (!value.isObject()) return;
     const QJsonObject object = value.toObject();
-    context.requireFields(object, QStringList{QStringLiteral("spatialPanning"), QStringLiteral("spatialIs3DEnabled"), QStringLiteral("spatialAttenuationRef"), QStringLiteral("spatialAttenuationDistanceScaling")}, path);
-    if (object.contains(QStringLiteral("spatialAttenuationDistanceScaling")))
-        validateNode2231(object.value(QStringLiteral("spatialAttenuationDistanceScaling")), context, context.childPath(path, QStringLiteral("spatialAttenuationDistanceScaling")));
-    if (object.contains(QStringLiteral("spatialAttenuationRef")))
-        validateNode2232(object.value(QStringLiteral("spatialAttenuationRef")), context, context.childPath(path, QStringLiteral("spatialAttenuationRef")));
-    if (object.contains(QStringLiteral("spatialIs3DEnabled")))
-        validateNode2233(object.value(QStringLiteral("spatialIs3DEnabled")), context, context.childPath(path, QStringLiteral("spatialIs3DEnabled")));
-    if (object.contains(QStringLiteral("spatialPanning")))
-        validateNode2234(object.value(QStringLiteral("spatialPanning")), context, context.childPath(path, QStringLiteral("spatialPanning")));
-    context.rejectUnknownFields(object, QStringList{QStringLiteral("spatialAttenuationDistanceScaling"), QStringLiteral("spatialAttenuationRef"), QStringLiteral("spatialIs3DEnabled"), QStringLiteral("spatialPanning")}, path);
+    if (object.contains(QStringLiteral("bindings")))
+        validateNode2231(object.value(QStringLiteral("bindings")), context, context.childPath(path, QStringLiteral("bindings")));
+    if (object.contains(QStringLiteral("effects")))
+        validateNode2233(object.value(QStringLiteral("effects")), context, context.childPath(path, QStringLiteral("effects")));
+    if (object.contains(QStringLiteral("effectsPlatforms")))
+        validateNode2235(object.value(QStringLiteral("effectsPlatforms")), context, context.childPath(path, QStringLiteral("effectsPlatforms")));
+    if (object.contains(QStringLiteral("outputBusRef")))
+        validateNode2239(object.value(QStringLiteral("outputBusRef")), context, context.childPath(path, QStringLiteral("outputBusRef")));
+    if (object.contains(QStringLiteral("outputBusVolume")))
+        validateNode2240(object.value(QStringLiteral("outputBusVolume")), context, context.childPath(path, QStringLiteral("outputBusVolume")));
+    if (object.contains(QStringLiteral("pitch")))
+        validateNode2241(object.value(QStringLiteral("pitch")), context, context.childPath(path, QStringLiteral("pitch")));
+    if (object.contains(QStringLiteral("sends")))
+        validateNode2242(object.value(QStringLiteral("sends")), context, context.childPath(path, QStringLiteral("sends")));
+    if (object.contains(QStringLiteral("volume")))
+        validateNode2244(object.value(QStringLiteral("volume")), context, context.childPath(path, QStringLiteral("volume")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("bindings"), QStringLiteral("effects"), QStringLiteral("effectsPlatforms"), QStringLiteral("outputBusRef"), QStringLiteral("outputBusVolume"), QStringLiteral("pitch"), QStringLiteral("sends"), QStringLiteral("volume")}, path);
 }
 
 void validateNode2231(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    if (!context.requireTypes(value, {JsonType::Number}, path)) return;
-    context.requireMinimum(value, 0.01, path);
-    context.requireMaximum(value, 100, path);
+    if (!context.requireTypes(value, {JsonType::Array}, path)) return;
+    if (value.isArray()) {
+        const QJsonArray array = value.toArray();
+        for (qsizetype index = 0; index < array.size(); ++index)
+            validateNode2232(array.at(index), context, path + QStringLiteral("[%1]").arg(index));
+    }
 }
 
 void validateNode2232(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    validateProjectV10Node2126(value, context, path);
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
 }
 
 void validateNode2233(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    if (!context.requireTypes(value, {JsonType::Boolean}, path)) return;
+    if (!context.requireTypes(value, {JsonType::Array}, path)) return;
+    if (value.isArray()) {
+        const QJsonArray array = value.toArray();
+        for (qsizetype index = 0; index < array.size(); ++index)
+            validateNode2234(array.at(index), context, path + QStringLiteral("[%1]").arg(index));
+    }
 }
 
 void validateNode2234(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    if (!context.requireTypes(value, {JsonType::Number}, path)) return;
-    context.requireMinimum(value, -1, path);
-    context.requireMaximum(value, 1, path);
+    validateProjectV10Node2103(value, context, path);
 }
 
-void validateProjectV10Node2235(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
-    if (!value.isObject()) return;
-    const QJsonObject object = value.toObject();
-    context.requireFields(object, QStringList{QStringLiteral("shared")}, path);
-    if (object.contains(QStringLiteral("platforms")))
-        validateNode2236(object.value(QStringLiteral("platforms")), context, context.childPath(path, QStringLiteral("platforms")));
-    if (object.contains(QStringLiteral("shared")))
-        validateNode2239(object.value(QStringLiteral("shared")), context, context.childPath(path, QStringLiteral("shared")));
-    context.rejectUnknownFields(object, QStringList{QStringLiteral("platforms"), QStringLiteral("shared")}, path);
-}
-
-void validateNode2236(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode2235(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     if (!context.requireTypes(value, {JsonType::Object}, path)) return;
     if (!value.isObject()) return;
@@ -20588,418 +21159,423 @@ void validateNode2236(const QJsonValue& value, ValidationContext& context, const
     const QStringList knownFields = QStringList{};
     for (auto it = object.constBegin(); it != object.constEnd(); ++it)
         if (!knownFields.contains(it.key()))
-            validateNode2237(it.value(), context, context.childPath(path, it.key()));
+            validateNode2236(it.value(), context, context.childPath(path, it.key()));
+}
+
+void validateNode2236(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Array}, path)) return;
+    if (value.isArray()) {
+        const QJsonArray array = value.toArray();
+        for (qsizetype index = 0; index < array.size(); ++index)
+            validateNode2237(array.at(index), context, path + QStringLiteral("[%1]").arg(index));
+    }
 }
 
 void validateNode2237(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    validateProjectV10Node2139(value, context, path);
+    validateProjectV10Node2103(value, context, path);
 }
 
 void validateNode2238(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    validateProjectV10Node2313(value, context, path);
+    validateProjectV10Node2282(value, context, path);
 }
 
 void validateNode2239(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    validateProjectV10Node2174(value, context, path);
+    validateProjectV10Node2248(value, context, path);
 }
 
-void validateProjectV10Node2240(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode2240(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
-    if (!value.isObject()) return;
-    const QJsonObject object = value.toObject();
-    context.requireFields(object, QStringList{QStringLiteral("name"), QStringLiteral("type"), QStringLiteral("guid"), QStringLiteral("parentRef"), QStringLiteral("children"), QStringLiteral("order"), QStringLiteral("fieldGroups")}, path);
-    if (object.contains(QStringLiteral("children")))
-        validateNode2241(object.value(QStringLiteral("children")), context, context.childPath(path, QStringLiteral("children")));
-    if (object.contains(QStringLiteral("color")))
-        validateNode2242(object.value(QStringLiteral("color")), context, context.childPath(path, QStringLiteral("color")));
-    if (object.contains(QStringLiteral("components")))
-        validateNode2243(object.value(QStringLiteral("components")), context, context.childPath(path, QStringLiteral("components")));
-    if (object.contains(QStringLiteral("fieldGroups")))
-        validateNode2244(object.value(QStringLiteral("fieldGroups")), context, context.childPath(path, QStringLiteral("fieldGroups")));
-    if (object.contains(QStringLiteral("guid")))
-        validateNode2245(object.value(QStringLiteral("guid")), context, context.childPath(path, QStringLiteral("guid")));
-    if (object.contains(QStringLiteral("name")))
-        validateNode2246(object.value(QStringLiteral("name")), context, context.childPath(path, QStringLiteral("name")));
-    if (object.contains(QStringLiteral("notes")))
-        validateNode2247(object.value(QStringLiteral("notes")), context, context.childPath(path, QStringLiteral("notes")));
-    if (object.contains(QStringLiteral("order")))
-        validateNode2248(object.value(QStringLiteral("order")), context, context.childPath(path, QStringLiteral("order")));
-    if (object.contains(QStringLiteral("parentRef")))
-        validateNode2249(object.value(QStringLiteral("parentRef")), context, context.childPath(path, QStringLiteral("parentRef")));
-    if (object.contains(QStringLiteral("playableProperties")))
-        validateNode2250(object.value(QStringLiteral("playableProperties")), context, context.childPath(path, QStringLiteral("playableProperties")));
-    if (object.contains(QStringLiteral("type")))
-        validateNode2251(object.value(QStringLiteral("type")), context, context.childPath(path, QStringLiteral("type")));
-    context.rejectUnknownFields(object, QStringList{QStringLiteral("children"), QStringLiteral("color"), QStringLiteral("components"), QStringLiteral("fieldGroups"), QStringLiteral("guid"), QStringLiteral("name"), QStringLiteral("notes"), QStringLiteral("order"), QStringLiteral("parentRef"), QStringLiteral("playableProperties"), QStringLiteral("type")}, path);
+    if (!context.requireTypes(value, {JsonType::Number}, path)) return;
 }
 
 void validateNode2241(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    if (!context.requireTypes(value, {JsonType::Array}, path)) return;
-    context.requireMaxItems(value, 0, path);
+    if (!context.requireTypes(value, {JsonType::Number}, path)) return;
 }
 
 void validateNode2242(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
-    context.requireMinimum(value, 0, path);
+    if (!context.requireTypes(value, {JsonType::Array}, path)) return;
+    if (value.isArray()) {
+        const QJsonArray array = value.toArray();
+        for (qsizetype index = 0; index < array.size(); ++index)
+            validateNode2243(array.at(index), context, path + QStringLiteral("[%1]").arg(index));
+    }
 }
 
 void validateNode2243(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    validateProjectV10Node2079(value, context, path);
+    validateProjectV10Node2378(value, context, path);
 }
 
 void validateNode2244(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    validateProjectV10Node2235(value, context, path);
-}
-
-void validateNode2245(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    validateProjectV10Node2539(value, context, path);
-}
-
-void validateNode2246(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::String}, path)) return;
-}
-
-void validateNode2247(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::String}, path)) return;
-}
-
-void validateNode2248(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
-}
-
-void validateNode2249(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    validateProjectV10Node2280(value, context, path);
-}
-
-void validateNode2250(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    validateProjectV10Node2291(value, context, path);
-}
-
-void validateNode2251(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    context.requireEnum(value, QJsonArray{QJsonValue(QStringLiteral("Sound")), QJsonValue(QStringLiteral("Container")), QJsonValue(QStringLiteral("Track")), QJsonValue(QStringLiteral("Segment")), QJsonValue(QStringLiteral("Layer"))}, path);
-}
-
-void validateProjectV10Node2252(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
-    if (!value.isObject()) return;
-    const QJsonObject object = value.toObject();
-    context.requireFields(object, QStringList{QStringLiteral("markerGuid"), QStringLiteral("kind"), QStringLiteral("name"), QStringLiteral("position")}, path);
-    if (object.contains(QStringLiteral("kind")))
-        validateNode2253(object.value(QStringLiteral("kind")), context, context.childPath(path, QStringLiteral("kind")));
-    if (object.contains(QStringLiteral("markerGuid")))
-        validateNode2254(object.value(QStringLiteral("markerGuid")), context, context.childPath(path, QStringLiteral("markerGuid")));
-    if (object.contains(QStringLiteral("name")))
-        validateNode2255(object.value(QStringLiteral("name")), context, context.childPath(path, QStringLiteral("name")));
-    if (object.contains(QStringLiteral("position")))
-        validateNode2256(object.value(QStringLiteral("position")), context, context.childPath(path, QStringLiteral("position")));
-    context.rejectUnknownFields(object, QStringList{QStringLiteral("kind"), QStringLiteral("markerGuid"), QStringLiteral("name"), QStringLiteral("position")}, path);
-}
-
-void validateNode2253(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    context.requireEnum(value, QJsonArray{QJsonValue(QStringLiteral("Entry")), QJsonValue(QStringLiteral("Exit")), QJsonValue(QStringLiteral("Custom"))}, path);
-}
-
-void validateNode2254(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    validateProjectV10Node2539(value, context, path);
-}
-
-void validateNode2255(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::String}, path)) return;
-}
-
-void validateNode2256(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
-}
-
-void validateProjectV10Node2257(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
-    if (!value.isObject()) return;
-    const QJsonObject object = value.toObject();
-    if (object.contains(QStringLiteral("bindings")))
-        validateNode2258(object.value(QStringLiteral("bindings")), context, context.childPath(path, QStringLiteral("bindings")));
-    if (object.contains(QStringLiteral("effects")))
-        validateNode2260(object.value(QStringLiteral("effects")), context, context.childPath(path, QStringLiteral("effects")));
-    if (object.contains(QStringLiteral("effectsPlatforms")))
-        validateNode2262(object.value(QStringLiteral("effectsPlatforms")), context, context.childPath(path, QStringLiteral("effectsPlatforms")));
-    if (object.contains(QStringLiteral("outputBusRef")))
-        validateNode2266(object.value(QStringLiteral("outputBusRef")), context, context.childPath(path, QStringLiteral("outputBusRef")));
-    if (object.contains(QStringLiteral("outputBusVolume")))
-        validateNode2267(object.value(QStringLiteral("outputBusVolume")), context, context.childPath(path, QStringLiteral("outputBusVolume")));
-    if (object.contains(QStringLiteral("pitch")))
-        validateNode2268(object.value(QStringLiteral("pitch")), context, context.childPath(path, QStringLiteral("pitch")));
-    if (object.contains(QStringLiteral("sends")))
-        validateNode2269(object.value(QStringLiteral("sends")), context, context.childPath(path, QStringLiteral("sends")));
-    if (object.contains(QStringLiteral("sidechains")))
-        validateNode2271(object.value(QStringLiteral("sidechains")), context, context.childPath(path, QStringLiteral("sidechains")));
-    if (object.contains(QStringLiteral("volume")))
-        validateNode2273(object.value(QStringLiteral("volume")), context, context.childPath(path, QStringLiteral("volume")));
-    context.rejectUnknownFields(object, QStringList{QStringLiteral("bindings"), QStringLiteral("effects"), QStringLiteral("effectsPlatforms"), QStringLiteral("outputBusRef"), QStringLiteral("outputBusVolume"), QStringLiteral("pitch"), QStringLiteral("sends"), QStringLiteral("sidechains"), QStringLiteral("volume")}, path);
-}
-
-void validateNode2258(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::Array}, path)) return;
-    if (value.isArray()) {
-        const QJsonArray array = value.toArray();
-        for (qsizetype index = 0; index < array.size(); ++index)
-            validateNode2259(array.at(index), context, path + QStringLiteral("[%1]").arg(index));
-    }
-}
-
-void validateNode2259(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
-    if (!value.isObject()) return;
-    const QJsonObject object = value.toObject();
-}
-
-void validateNode2260(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::Array}, path)) return;
-    if (value.isArray()) {
-        const QJsonArray array = value.toArray();
-        for (qsizetype index = 0; index < array.size(); ++index)
-            validateNode2261(array.at(index), context, path + QStringLiteral("[%1]").arg(index));
-    }
-}
-
-void validateNode2261(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    validateProjectV10Node2105(value, context, path);
-}
-
-void validateNode2262(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
-    if (!value.isObject()) return;
-    const QJsonObject object = value.toObject();
-    for (auto it = object.constBegin(); it != object.constEnd(); ++it)
-        validateNode2265(it.key(), context, context.childPath(path, it.key()));
-    const QStringList knownFields = QStringList{};
-    for (auto it = object.constBegin(); it != object.constEnd(); ++it)
-        if (!knownFields.contains(it.key()))
-            validateNode2263(it.value(), context, context.childPath(path, it.key()));
-}
-
-void validateNode2263(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::Array}, path)) return;
-    if (value.isArray()) {
-        const QJsonArray array = value.toArray();
-        for (qsizetype index = 0; index < array.size(); ++index)
-            validateNode2264(array.at(index), context, path + QStringLiteral("[%1]").arg(index));
-    }
-}
-
-void validateNode2264(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    validateProjectV10Node2105(value, context, path);
-}
-
-void validateNode2265(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    validateProjectV10Node2313(value, context, path);
-}
-
-void validateNode2266(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    validateProjectV10Node2277(value, context, path);
-}
-
-void validateNode2267(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
     if (!context.requireTypes(value, {JsonType::Number}, path)) return;
 }
 
-void validateNode2268(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::Number}, path)) return;
-}
-
-void validateNode2269(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::Array}, path)) return;
-    if (value.isArray()) {
-        const QJsonArray array = value.toArray();
-        for (qsizetype index = 0; index < array.size(); ++index)
-            validateNode2270(array.at(index), context, path + QStringLiteral("[%1]").arg(index));
-    }
-}
-
-void validateNode2270(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    validateProjectV10Node2423(value, context, path);
-}
-
-void validateNode2271(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::Array}, path)) return;
-    if (value.isArray()) {
-        const QJsonArray array = value.toArray();
-        for (qsizetype index = 0; index < array.size(); ++index)
-            validateNode2272(array.at(index), context, path + QStringLiteral("[%1]").arg(index));
-    }
-}
-
-void validateNode2272(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    validateProjectV10Node2431(value, context, path);
-}
-
-void validateNode2273(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::Number}, path)) return;
-}
-
-void validateProjectV10Node2274(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateProjectV10Node2245(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     if (!context.requireTypes(value, {JsonType::Object, JsonType::Null}, path)) return;
     if (!value.isObject()) return;
     const QJsonObject object = value.toObject();
     context.requireFields(object, QStringList{QStringLiteral("id")}, path);
     if (object.contains(QStringLiteral("documentId")))
-        validateNode2275(object.value(QStringLiteral("documentId")), context, context.childPath(path, QStringLiteral("documentId")));
+        validateNode2246(object.value(QStringLiteral("documentId")), context, context.childPath(path, QStringLiteral("documentId")));
     if (object.contains(QStringLiteral("id")))
-        validateNode2276(object.value(QStringLiteral("id")), context, context.childPath(path, QStringLiteral("id")));
+        validateNode2247(object.value(QStringLiteral("id")), context, context.childPath(path, QStringLiteral("id")));
     context.rejectUnknownFields(object, QStringList{QStringLiteral("documentId"), QStringLiteral("id")}, path);
 }
 
-void validateNode2275(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode2246(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    validateProjectV10Node2539(value, context, path);
+    validateProjectV10Node2448(value, context, path);
 }
 
-void validateNode2276(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode2247(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    validateProjectV10Node2539(value, context, path);
+    validateProjectV10Node2448(value, context, path);
 }
 
-void validateProjectV10Node2277(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateProjectV10Node2248(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     if (!context.requireTypes(value, {JsonType::Object}, path)) return;
     if (!value.isObject()) return;
     const QJsonObject object = value.toObject();
     context.requireFields(object, QStringList{QStringLiteral("id")}, path);
     if (object.contains(QStringLiteral("documentId")))
-        validateNode2278(object.value(QStringLiteral("documentId")), context, context.childPath(path, QStringLiteral("documentId")));
+        validateNode2249(object.value(QStringLiteral("documentId")), context, context.childPath(path, QStringLiteral("documentId")));
     if (object.contains(QStringLiteral("id")))
-        validateNode2279(object.value(QStringLiteral("id")), context, context.childPath(path, QStringLiteral("id")));
+        validateNode2250(object.value(QStringLiteral("id")), context, context.childPath(path, QStringLiteral("id")));
     context.rejectUnknownFields(object, QStringList{QStringLiteral("documentId"), QStringLiteral("id")}, path);
 }
 
-void validateNode2278(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode2249(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    validateProjectV10Node2539(value, context, path);
+    validateProjectV10Node2448(value, context, path);
 }
 
-void validateNode2279(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode2250(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    validateProjectV10Node2539(value, context, path);
+    validateProjectV10Node2448(value, context, path);
 }
 
-void validateProjectV10Node2280(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateProjectV10Node2251(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     if (!context.requireTypes(value, {JsonType::Object}, path)) return;
     if (!value.isObject()) return;
     const QJsonObject object = value.toObject();
     context.requireFields(object, QStringList{QStringLiteral("kind")}, path);
     if (object.contains(QStringLiteral("documentId")))
-        validateNode2281(object.value(QStringLiteral("documentId")), context, context.childPath(path, QStringLiteral("documentId")));
+        validateNode2252(object.value(QStringLiteral("documentId")), context, context.childPath(path, QStringLiteral("documentId")));
     if (object.contains(QStringLiteral("id")))
-        validateNode2282(object.value(QStringLiteral("id")), context, context.childPath(path, QStringLiteral("id")));
+        validateNode2253(object.value(QStringLiteral("id")), context, context.childPath(path, QStringLiteral("id")));
     if (object.contains(QStringLiteral("kind")))
-        validateNode2283(object.value(QStringLiteral("kind")), context, context.childPath(path, QStringLiteral("kind")));
+        validateNode2254(object.value(QStringLiteral("kind")), context, context.childPath(path, QStringLiteral("kind")));
     context.rejectUnknownFields(object, QStringList{QStringLiteral("documentId"), QStringLiteral("id"), QStringLiteral("kind")}, path);
 }
 
-void validateNode2281(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode2252(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    validateProjectV10Node2539(value, context, path);
+    validateProjectV10Node2448(value, context, path);
 }
 
-void validateNode2282(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode2253(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    validateProjectV10Node2539(value, context, path);
+    validateProjectV10Node2448(value, context, path);
 }
 
-void validateNode2283(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode2254(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     context.requireEnum(value, QJsonArray{QJsonValue(QStringLiteral("root")), QJsonValue(QStringLiteral("bus")), QJsonValue(QStringLiteral("item"))}, path);
 }
 
-void validateProjectV10Node2284(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateProjectV10Node2255(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     if (!context.requireTypes(value, {JsonType::Object}, path)) return;
     if (!value.isObject()) return;
     const QJsonObject object = value.toObject();
     context.requireFields(object, QStringList{QStringLiteral("platformId"), QStringLiteral("presence")}, path);
     if (object.contains(QStringLiteral("loopCount")))
-        validateNode2285(object.value(QStringLiteral("loopCount")), context, context.childPath(path, QStringLiteral("loopCount")));
+        validateNode2256(object.value(QStringLiteral("loopCount")), context, context.childPath(path, QStringLiteral("loopCount")));
     if (object.contains(QStringLiteral("pitch")))
-        validateNode2286(object.value(QStringLiteral("pitch")), context, context.childPath(path, QStringLiteral("pitch")));
+        validateNode2257(object.value(QStringLiteral("pitch")), context, context.childPath(path, QStringLiteral("pitch")));
     if (object.contains(QStringLiteral("platformId")))
-        validateNode2287(object.value(QStringLiteral("platformId")), context, context.childPath(path, QStringLiteral("platformId")));
+        validateNode2258(object.value(QStringLiteral("platformId")), context, context.childPath(path, QStringLiteral("platformId")));
     if (object.contains(QStringLiteral("presence")))
-        validateNode2288(object.value(QStringLiteral("presence")), context, context.childPath(path, QStringLiteral("presence")));
-    if (object.contains(QStringLiteral("voiceLimit")))
-        validateNode2289(object.value(QStringLiteral("voiceLimit")), context, context.childPath(path, QStringLiteral("voiceLimit")));
+        validateNode2259(object.value(QStringLiteral("presence")), context, context.childPath(path, QStringLiteral("presence")));
+    if (object.contains(QStringLiteral("streamingMode")))
+        validateNode2260(object.value(QStringLiteral("streamingMode")), context, context.childPath(path, QStringLiteral("streamingMode")));
     if (object.contains(QStringLiteral("volume")))
-        validateNode2290(object.value(QStringLiteral("volume")), context, context.childPath(path, QStringLiteral("volume")));
-    context.rejectUnknownFields(object, QStringList{QStringLiteral("loopCount"), QStringLiteral("pitch"), QStringLiteral("platformId"), QStringLiteral("presence"), QStringLiteral("voiceLimit"), QStringLiteral("volume")}, path);
+        validateNode2261(object.value(QStringLiteral("volume")), context, context.childPath(path, QStringLiteral("volume")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("loopCount"), QStringLiteral("pitch"), QStringLiteral("platformId"), QStringLiteral("presence"), QStringLiteral("streamingMode"), QStringLiteral("volume")}, path);
 }
 
-void validateNode2285(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode2256(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
     context.requireMinimum(value, 0, path);
     context.requireMaximum(value, 4294967295, path);
 }
 
-void validateNode2286(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode2257(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     if (!context.requireTypes(value, {JsonType::Number}, path)) return;
 }
 
+void validateNode2258(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV10Node2282(value, context, path);
+}
+
+void validateNode2259(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::String}, path)) return;
+    context.requirePattern(value, QStringLiteral("^00000000000000[01][0-38-b]$"), path);
+}
+
+void validateNode2260(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
+    context.requireEnum(value, QJsonArray{QJsonValue(0), QJsonValue(1)}, path);
+    context.requireMinimum(value, 0, path);
+    context.requireMaximum(value, 4294967295, path);
+}
+
+void validateNode2261(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Number}, path)) return;
+}
+
+void validateProjectV10Node2262(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    context.requireFields(object, QStringList{QStringLiteral("presence")}, path);
+    if (object.contains(QStringLiteral("loopCount")))
+        validateNode2263(object.value(QStringLiteral("loopCount")), context, context.childPath(path, QStringLiteral("loopCount")));
+    if (object.contains(QStringLiteral("pitch")))
+        validateNode2264(object.value(QStringLiteral("pitch")), context, context.childPath(path, QStringLiteral("pitch")));
+    if (object.contains(QStringLiteral("platformOverrides")))
+        validateNode2265(object.value(QStringLiteral("platformOverrides")), context, context.childPath(path, QStringLiteral("platformOverrides")));
+    if (object.contains(QStringLiteral("presence")))
+        validateNode2267(object.value(QStringLiteral("presence")), context, context.childPath(path, QStringLiteral("presence")));
+    if (object.contains(QStringLiteral("streamingMode")))
+        validateNode2268(object.value(QStringLiteral("streamingMode")), context, context.childPath(path, QStringLiteral("streamingMode")));
+    if (object.contains(QStringLiteral("volume")))
+        validateNode2269(object.value(QStringLiteral("volume")), context, context.childPath(path, QStringLiteral("volume")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("loopCount"), QStringLiteral("pitch"), QStringLiteral("platformOverrides"), QStringLiteral("presence"), QStringLiteral("streamingMode"), QStringLiteral("volume")}, path);
+}
+
+void validateNode2263(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
+    context.requireMinimum(value, 0, path);
+    context.requireMaximum(value, 4294967295, path);
+}
+
+void validateNode2264(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Number}, path)) return;
+}
+
+void validateNode2265(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Array}, path)) return;
+    if (value.isArray()) {
+        const QJsonArray array = value.toArray();
+        for (qsizetype index = 0; index < array.size(); ++index)
+            validateNode2266(array.at(index), context, path + QStringLiteral("[%1]").arg(index));
+    }
+}
+
+void validateNode2266(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV10Node2255(value, context, path);
+}
+
+void validateNode2267(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::String}, path)) return;
+    context.requirePattern(value, QStringLiteral("^00000000000000[01][0-38-b]$"), path);
+}
+
+void validateNode2268(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
+    context.requireEnum(value, QJsonArray{QJsonValue(0), QJsonValue(1)}, path);
+    context.requireMinimum(value, 0, path);
+    context.requireMaximum(value, 4294967295, path);
+}
+
+void validateNode2269(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Number}, path)) return;
+}
+
+void validateProjectV10Node2270(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
+    context.requireMinimum(value, 1, path);
+}
+
+void validateProjectV10Node2271(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    if (object.contains(QStringLiteral("channelConfig")))
+        validateNode2272(object.value(QStringLiteral("channelConfig")), context, context.childPath(path, QStringLiteral("channelConfig")));
+    if (object.contains(QStringLiteral("defaultConversions")))
+        validateNode2273(object.value(QStringLiteral("defaultConversions")), context, context.childPath(path, QStringLiteral("defaultConversions")));
+    if (object.contains(QStringLiteral("renderSampleRate")))
+        validateNode2275(object.value(QStringLiteral("renderSampleRate")), context, context.childPath(path, QStringLiteral("renderSampleRate")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("channelConfig"), QStringLiteral("defaultConversions"), QStringLiteral("renderSampleRate")}, path);
+}
+
+void validateNode2272(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
+    context.requireEnum(value, QJsonArray{QJsonValue(0), QJsonValue(1), QJsonValue(2), QJsonValue(3), QJsonValue(4)}, path);
+}
+
+void validateNode2273(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    const QStringList knownFields = QStringList{};
+    for (auto it = object.constBegin(); it != object.constEnd(); ++it)
+        if (!knownFields.contains(it.key()))
+            validateNode2274(it.value(), context, context.childPath(path, it.key()));
+}
+
+void validateNode2274(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV10Node2248(value, context, path);
+}
+
+void validateNode2275(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
+}
+
+void validateProjectV10Node2276(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    if (object.contains(QStringLiteral("name")))
+        validateNode2277(object.value(QStringLiteral("name")), context, context.childPath(path, QStringLiteral("name")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("name")}, path);
+}
+
+void validateNode2277(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::String}, path)) return;
+}
+
+void validateProjectV10Node2278(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    context.requireFields(object, QStringList{QStringLiteral("id"), QStringLiteral("name"), QStringLiteral("basePlatform")}, path);
+    if (object.contains(QStringLiteral("basePlatform")))
+        validateNode2279(object.value(QStringLiteral("basePlatform")), context, context.childPath(path, QStringLiteral("basePlatform")));
+    if (object.contains(QStringLiteral("id")))
+        validateNode2280(object.value(QStringLiteral("id")), context, context.childPath(path, QStringLiteral("id")));
+    if (object.contains(QStringLiteral("name")))
+        validateNode2281(object.value(QStringLiteral("name")), context, context.childPath(path, QStringLiteral("name")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("basePlatform"), QStringLiteral("id"), QStringLiteral("name")}, path);
+}
+
+void validateNode2279(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::String}, path)) return;
+    context.requireEnum(value, QJsonArray{QJsonValue(QStringLiteral("Windows")), QJsonValue(QStringLiteral("macOS")), QJsonValue(QStringLiteral("Linux")), QJsonValue(QStringLiteral("Android")), QJsonValue(QStringLiteral("iOS"))}, path);
+}
+
+void validateNode2280(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV10Node2282(value, context, path);
+}
+
+void validateNode2281(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::String}, path)) return;
+    context.requireMinLength(value, 1, path);
+    context.requireMaxLength(value, 120, path);
+}
+
+void validateProjectV10Node2282(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::String}, path)) return;
+    context.requirePattern(value, QStringLiteral("^(?!00000000-0000-0000-0000-000000000000$)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"), path);
+}
+
+void validateProjectV10Node2283(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    context.requireFields(object, QStringList{QStringLiteral("guid"), QStringLiteral("type"), QStringLiteral("name"), QStringLiteral("parentRef"), QStringLiteral("components")}, path);
+    if (object.contains(QStringLiteral("color")))
+        validateNode2284(object.value(QStringLiteral("color")), context, context.childPath(path, QStringLiteral("color")));
+    if (object.contains(QStringLiteral("components")))
+        validateNode2285(object.value(QStringLiteral("components")), context, context.childPath(path, QStringLiteral("components")));
+    if (object.contains(QStringLiteral("guid")))
+        validateNode2286(object.value(QStringLiteral("guid")), context, context.childPath(path, QStringLiteral("guid")));
+    if (object.contains(QStringLiteral("name")))
+        validateNode2287(object.value(QStringLiteral("name")), context, context.childPath(path, QStringLiteral("name")));
+    if (object.contains(QStringLiteral("notes")))
+        validateNode2288(object.value(QStringLiteral("notes")), context, context.childPath(path, QStringLiteral("notes")));
+    if (object.contains(QStringLiteral("parentRef")))
+        validateNode2289(object.value(QStringLiteral("parentRef")), context, context.childPath(path, QStringLiteral("parentRef")));
+    if (object.contains(QStringLiteral("type")))
+        validateNode2290(object.value(QStringLiteral("type")), context, context.childPath(path, QStringLiteral("type")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("color"), QStringLiteral("components"), QStringLiteral("guid"), QStringLiteral("name"), QStringLiteral("notes"), QStringLiteral("parentRef"), QStringLiteral("type")}, path);
+}
+
+void validateNode2284(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
+    context.requireMinimum(value, 0, path);
+}
+
+void validateNode2285(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV10Node2044(value, context, path);
+}
+
+void validateNode2286(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV10Node2448(value, context, path);
+}
+
 void validateNode2287(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    validateProjectV10Node2313(value, context, path);
+    if (!context.requireTypes(value, {JsonType::String}, path)) return;
+    context.requireMinLength(value, 1, path);
 }
 
 void validateNode2288(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     if (!context.requireTypes(value, {JsonType::String}, path)) return;
-    context.requirePattern(value, QStringLiteral("^000000000000000[0-38-b]$"), path);
 }
 
 void validateNode2289(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    validateProjectV10Node2555(value, context, path);
+    validateProjectV10Node2251(value, context, path);
 }
 
 void validateNode2290(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    if (!context.requireTypes(value, {JsonType::Number}, path)) return;
+    context.requireEnum(value, QJsonArray{QJsonValue(QStringLiteral("Variable")), QJsonValue(QStringLiteral("Attenuation")), QJsonValue(QStringLiteral("Effect")), QJsonValue(QStringLiteral("Conversion"))}, path);
 }
 
 void validateProjectV10Node2291(const QJsonValue& value, ValidationContext& context, const QString& path)
@@ -21007,415 +21583,124 @@ void validateProjectV10Node2291(const QJsonValue& value, ValidationContext& cont
     if (!context.requireTypes(value, {JsonType::Object}, path)) return;
     if (!value.isObject()) return;
     const QJsonObject object = value.toObject();
-    context.requireFields(object, QStringList{QStringLiteral("presence")}, path);
-    if (object.contains(QStringLiteral("loopCount")))
-        validateNode2292(object.value(QStringLiteral("loopCount")), context, context.childPath(path, QStringLiteral("loopCount")));
-    if (object.contains(QStringLiteral("pitch")))
-        validateNode2293(object.value(QStringLiteral("pitch")), context, context.childPath(path, QStringLiteral("pitch")));
-    if (object.contains(QStringLiteral("platformOverrides")))
-        validateNode2294(object.value(QStringLiteral("platformOverrides")), context, context.childPath(path, QStringLiteral("platformOverrides")));
-    if (object.contains(QStringLiteral("presence")))
-        validateNode2296(object.value(QStringLiteral("presence")), context, context.childPath(path, QStringLiteral("presence")));
-    if (object.contains(QStringLiteral("volume")))
-        validateNode2297(object.value(QStringLiteral("volume")), context, context.childPath(path, QStringLiteral("volume")));
-    context.rejectUnknownFields(object, QStringList{QStringLiteral("loopCount"), QStringLiteral("pitch"), QStringLiteral("platformOverrides"), QStringLiteral("presence"), QStringLiteral("volume")}, path);
+    context.rejectUnknownFields(object, QStringList{}, path);
 }
 
-void validateNode2292(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
-    context.requireMinimum(value, 0, path);
-    context.requireMaximum(value, 4294967295, path);
-}
-
-void validateNode2293(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::Number}, path)) return;
-}
-
-void validateNode2294(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::Array}, path)) return;
-    if (value.isArray()) {
-        const QJsonArray array = value.toArray();
-        for (qsizetype index = 0; index < array.size(); ++index)
-            validateNode2295(array.at(index), context, path + QStringLiteral("[%1]").arg(index));
-    }
-}
-
-void validateNode2295(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    validateProjectV10Node2284(value, context, path);
-}
-
-void validateNode2296(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::String}, path)) return;
-    context.requirePattern(value, QStringLiteral("^000000000000000[0-38-b]$"), path);
-}
-
-void validateNode2297(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::Number}, path)) return;
-}
-
-void validateProjectV10Node2298(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
-    context.requireMinimum(value, 1, path);
-}
-
-void validateProjectV10Node2299(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
-    if (!value.isObject()) return;
-    const QJsonObject object = value.toObject();
-    if (object.contains(QStringLiteral("channelConfig")))
-        validateNode2300(object.value(QStringLiteral("channelConfig")), context, context.childPath(path, QStringLiteral("channelConfig")));
-    if (object.contains(QStringLiteral("defaultConversions")))
-        validateNode2301(object.value(QStringLiteral("defaultConversions")), context, context.childPath(path, QStringLiteral("defaultConversions")));
-    if (object.contains(QStringLiteral("globalMaxVoiceInstances")))
-        validateNode2303(object.value(QStringLiteral("globalMaxVoiceInstances")), context, context.childPath(path, QStringLiteral("globalMaxVoiceInstances")));
-    if (object.contains(QStringLiteral("renderSampleRate")))
-        validateNode2306(object.value(QStringLiteral("renderSampleRate")), context, context.childPath(path, QStringLiteral("renderSampleRate")));
-    context.rejectUnknownFields(object, QStringList{QStringLiteral("channelConfig"), QStringLiteral("defaultConversions"), QStringLiteral("globalMaxVoiceInstances"), QStringLiteral("renderSampleRate")}, path);
-}
-
-void validateNode2300(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
-    context.requireEnum(value, QJsonArray{QJsonValue(0), QJsonValue(1), QJsonValue(2), QJsonValue(3), QJsonValue(4)}, path);
-}
-
-void validateNode2301(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
-    if (!value.isObject()) return;
-    const QJsonObject object = value.toObject();
-    const QStringList knownFields = QStringList{};
-    for (auto it = object.constBegin(); it != object.constEnd(); ++it)
-        if (!knownFields.contains(it.key()))
-            validateNode2302(it.value(), context, context.childPath(path, it.key()));
-}
-
-void validateNode2302(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    validateProjectV10Node2277(value, context, path);
-}
-
-void validateNode2303(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
-    if (!value.isObject()) return;
-    const QJsonObject object = value.toObject();
-    for (auto it = object.constBegin(); it != object.constEnd(); ++it)
-        validateNode2305(it.key(), context, context.childPath(path, it.key()));
-    const QStringList knownFields = QStringList{};
-    for (auto it = object.constBegin(); it != object.constEnd(); ++it)
-        if (!knownFields.contains(it.key()))
-            validateNode2304(it.value(), context, context.childPath(path, it.key()));
-}
-
-void validateNode2304(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
-    context.requireMinimum(value, 1, path);
-    context.requireMaximum(value, 1000, path);
-}
-
-void validateNode2305(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    validateProjectV10Node2313(value, context, path);
-}
-
-void validateNode2306(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
-}
-
-void validateProjectV10Node2307(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
-    if (!value.isObject()) return;
-    const QJsonObject object = value.toObject();
-    if (object.contains(QStringLiteral("name")))
-        validateNode2308(object.value(QStringLiteral("name")), context, context.childPath(path, QStringLiteral("name")));
-    context.rejectUnknownFields(object, QStringList{QStringLiteral("name")}, path);
-}
-
-void validateNode2308(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::String}, path)) return;
-}
-
-void validateProjectV10Node2309(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
-    if (!value.isObject()) return;
-    const QJsonObject object = value.toObject();
-    context.requireFields(object, QStringList{QStringLiteral("id"), QStringLiteral("name"), QStringLiteral("basePlatform")}, path);
-    if (object.contains(QStringLiteral("basePlatform")))
-        validateNode2310(object.value(QStringLiteral("basePlatform")), context, context.childPath(path, QStringLiteral("basePlatform")));
-    if (object.contains(QStringLiteral("id")))
-        validateNode2311(object.value(QStringLiteral("id")), context, context.childPath(path, QStringLiteral("id")));
-    if (object.contains(QStringLiteral("name")))
-        validateNode2312(object.value(QStringLiteral("name")), context, context.childPath(path, QStringLiteral("name")));
-    context.rejectUnknownFields(object, QStringList{QStringLiteral("basePlatform"), QStringLiteral("id"), QStringLiteral("name")}, path);
-}
-
-void validateNode2310(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::String}, path)) return;
-    context.requireEnum(value, QJsonArray{QJsonValue(QStringLiteral("Windows")), QJsonValue(QStringLiteral("macOS")), QJsonValue(QStringLiteral("Linux")), QJsonValue(QStringLiteral("Android")), QJsonValue(QStringLiteral("iOS"))}, path);
-}
-
-void validateNode2311(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    validateProjectV10Node2313(value, context, path);
-}
-
-void validateNode2312(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::String}, path)) return;
-    context.requireMinLength(value, 1, path);
-    context.requireMaxLength(value, 120, path);
-}
-
-void validateProjectV10Node2313(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::String}, path)) return;
-    context.requirePattern(value, QStringLiteral("^(?!00000000-0000-0000-0000-000000000000$)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"), path);
-}
-
-void validateProjectV10Node2314(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
-    if (!value.isObject()) return;
-    const QJsonObject object = value.toObject();
-    context.requireFields(object, QStringList{QStringLiteral("guid"), QStringLiteral("type"), QStringLiteral("name"), QStringLiteral("parentRef"), QStringLiteral("components")}, path);
-    if (object.contains(QStringLiteral("color")))
-        validateNode2315(object.value(QStringLiteral("color")), context, context.childPath(path, QStringLiteral("color")));
-    if (object.contains(QStringLiteral("components")))
-        validateNode2316(object.value(QStringLiteral("components")), context, context.childPath(path, QStringLiteral("components")));
-    if (object.contains(QStringLiteral("guid")))
-        validateNode2317(object.value(QStringLiteral("guid")), context, context.childPath(path, QStringLiteral("guid")));
-    if (object.contains(QStringLiteral("name")))
-        validateNode2318(object.value(QStringLiteral("name")), context, context.childPath(path, QStringLiteral("name")));
-    if (object.contains(QStringLiteral("notes")))
-        validateNode2319(object.value(QStringLiteral("notes")), context, context.childPath(path, QStringLiteral("notes")));
-    if (object.contains(QStringLiteral("parentRef")))
-        validateNode2320(object.value(QStringLiteral("parentRef")), context, context.childPath(path, QStringLiteral("parentRef")));
-    if (object.contains(QStringLiteral("type")))
-        validateNode2321(object.value(QStringLiteral("type")), context, context.childPath(path, QStringLiteral("type")));
-    context.rejectUnknownFields(object, QStringList{QStringLiteral("color"), QStringLiteral("components"), QStringLiteral("guid"), QStringLiteral("name"), QStringLiteral("notes"), QStringLiteral("parentRef"), QStringLiteral("type")}, path);
-}
-
-void validateNode2315(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
-    context.requireMinimum(value, 0, path);
-}
-
-void validateNode2316(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    validateProjectV10Node2045(value, context, path);
-}
-
-void validateNode2317(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    validateProjectV10Node2539(value, context, path);
-}
-
-void validateNode2318(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::String}, path)) return;
-    context.requireMinLength(value, 1, path);
-}
-
-void validateNode2319(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::String}, path)) return;
-}
-
-void validateNode2320(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    validateProjectV10Node2280(value, context, path);
-}
-
-void validateNode2321(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    context.requireEnum(value, QJsonArray{QJsonValue(QStringLiteral("Variable")), QJsonValue(QStringLiteral("Attenuation")), QJsonValue(QStringLiteral("Effect")), QJsonValue(QStringLiteral("Conversion"))}, path);
-}
-
-void validateProjectV10Node2322(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
-    if (!value.isObject()) return;
-    const QJsonObject object = value.toObject();
-    if (object.contains(QStringLiteral("exitFollowsContent")))
-        validateNode2323(object.value(QStringLiteral("exitFollowsContent")), context, context.childPath(path, QStringLiteral("exitFollowsContent")));
-    if (object.contains(QStringLiteral("markers")))
-        validateNode2324(object.value(QStringLiteral("markers")), context, context.childPath(path, QStringLiteral("markers")));
-    if (object.contains(QStringLiteral("time")))
-        validateNode2326(object.value(QStringLiteral("time")), context, context.childPath(path, QStringLiteral("time")));
-    context.rejectUnknownFields(object, QStringList{QStringLiteral("exitFollowsContent"), QStringLiteral("markers"), QStringLiteral("time")}, path);
-}
-
-void validateNode2323(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::Boolean}, path)) return;
-}
-
-void validateNode2324(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::Array}, path)) return;
-    if (value.isArray()) {
-        const QJsonArray array = value.toArray();
-        for (qsizetype index = 0; index < array.size(); ++index)
-            validateNode2325(array.at(index), context, path + QStringLiteral("[%1]").arg(index));
-    }
-}
-
-void validateNode2325(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    validateProjectV10Node2252(value, context, path);
-}
-
-void validateNode2326(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    validateProjectV10Node2491(value, context, path);
-}
-
-void validateProjectV10Node2327(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateProjectV10Node2292(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     if (!context.requireTypes(value, {JsonType::Object}, path)) return;
     if (!value.isObject()) return;
     const QJsonObject object = value.toObject();
     if (object.contains(QStringLiteral("avoidRepeat")))
-        validateNode2328(object.value(QStringLiteral("avoidRepeat")), context, context.childPath(path, QStringLiteral("avoidRepeat")));
+        validateNode2293(object.value(QStringLiteral("avoidRepeat")), context, context.childPath(path, QStringLiteral("avoidRepeat")));
     if (object.contains(QStringLiteral("discipline")))
-        validateNode2329(object.value(QStringLiteral("discipline")), context, context.childPath(path, QStringLiteral("discipline")));
+        validateNode2294(object.value(QStringLiteral("discipline")), context, context.childPath(path, QStringLiteral("discipline")));
     if (object.contains(QStringLiteral("memoryScope")))
-        validateNode2330(object.value(QStringLiteral("memoryScope")), context, context.childPath(path, QStringLiteral("memoryScope")));
+        validateNode2295(object.value(QStringLiteral("memoryScope")), context, context.childPath(path, QStringLiteral("memoryScope")));
     if (object.contains(QStringLiteral("resumeFromLast")))
-        validateNode2331(object.value(QStringLiteral("resumeFromLast")), context, context.childPath(path, QStringLiteral("resumeFromLast")));
+        validateNode2296(object.value(QStringLiteral("resumeFromLast")), context, context.childPath(path, QStringLiteral("resumeFromLast")));
     context.rejectUnknownFields(object, QStringList{QStringLiteral("avoidRepeat"), QStringLiteral("discipline"), QStringLiteral("memoryScope"), QStringLiteral("resumeFromLast")}, path);
 }
 
-void validateNode2328(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode2293(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
     context.requireMinimum(value, 0, path);
 }
 
-void validateNode2329(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode2294(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     context.requireEnum(value, QJsonArray{QJsonValue(QStringLiteral("draw")), QJsonValue(QStringLiteral("shuffle"))}, path);
 }
 
-void validateNode2330(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode2295(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     context.requireEnum(value, QJsonArray{QJsonValue(QStringLiteral("perEmitter")), QJsonValue(QStringLiteral("global"))}, path);
 }
 
-void validateNode2331(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode2296(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     if (!context.requireTypes(value, {JsonType::Boolean}, path)) return;
 }
 
-void validateProjectV10Node2332(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateProjectV10Node2297(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     if (!context.requireTypes(value, {JsonType::Object}, path)) return;
     if (!value.isObject()) return;
     const QJsonObject object = value.toObject();
     context.requireFields(object, QStringList{QStringLiteral("selections")}, path);
     if (object.contains(QStringLiteral("behavior")))
-        validateNode2333(object.value(QStringLiteral("behavior")), context, context.childPath(path, QStringLiteral("behavior")));
-    if (object.contains(QStringLiteral("blendPlayType")))
-        validateNode2334(object.value(QStringLiteral("blendPlayType")), context, context.childPath(path, QStringLiteral("blendPlayType")));
+        validateNode2298(object.value(QStringLiteral("behavior")), context, context.childPath(path, QStringLiteral("behavior")));
     if (object.contains(QStringLiteral("blendResponse")))
-        validateNode2335(object.value(QStringLiteral("blendResponse")), context, context.childPath(path, QStringLiteral("blendResponse")));
+        validateNode2299(object.value(QStringLiteral("blendResponse")), context, context.childPath(path, QStringLiteral("blendResponse")));
     if (object.contains(QStringLiteral("matchResponse")))
-        validateNode2336(object.value(QStringLiteral("matchResponse")), context, context.childPath(path, QStringLiteral("matchResponse")));
+        validateNode2300(object.value(QStringLiteral("matchResponse")), context, context.childPath(path, QStringLiteral("matchResponse")));
     if (object.contains(QStringLiteral("mode")))
-        validateNode2337(object.value(QStringLiteral("mode")), context, context.childPath(path, QStringLiteral("mode")));
+        validateNode2301(object.value(QStringLiteral("mode")), context, context.childPath(path, QStringLiteral("mode")));
     if (object.contains(QStringLiteral("playType")))
-        validateNode2338(object.value(QStringLiteral("playType")), context, context.childPath(path, QStringLiteral("playType")));
+        validateNode2302(object.value(QStringLiteral("playType")), context, context.childPath(path, QStringLiteral("playType")));
     if (object.contains(QStringLiteral("selections")))
-        validateNode2339(object.value(QStringLiteral("selections")), context, context.childPath(path, QStringLiteral("selections")));
-    if (object.contains(QStringLiteral("transitions")))
-        validateNode2340(object.value(QStringLiteral("transitions")), context, context.childPath(path, QStringLiteral("transitions")));
-    context.rejectUnknownFields(object, QStringList{QStringLiteral("behavior"), QStringLiteral("blendPlayType"), QStringLiteral("blendResponse"), QStringLiteral("matchResponse"), QStringLiteral("mode"), QStringLiteral("playType"), QStringLiteral("selections"), QStringLiteral("transitions")}, path);
+        validateNode2303(object.value(QStringLiteral("selections")), context, context.childPath(path, QStringLiteral("selections")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("behavior"), QStringLiteral("blendResponse"), QStringLiteral("matchResponse"), QStringLiteral("mode"), QStringLiteral("playType"), QStringLiteral("selections")}, path);
 }
 
-void validateNode2333(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode2298(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    validateProjectV10Node2327(value, context, path);
+    validateProjectV10Node2292(value, context, path);
 }
 
-void validateNode2334(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode2299(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
     context.requireEnum(value, QJsonArray{QJsonValue(0), QJsonValue(1)}, path);
 }
 
-void validateNode2335(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode2300(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
     context.requireEnum(value, QJsonArray{QJsonValue(0), QJsonValue(1)}, path);
 }
 
-void validateNode2336(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
-    context.requireEnum(value, QJsonArray{QJsonValue(0), QJsonValue(1)}, path);
-}
-
-void validateNode2337(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode2301(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     context.requireEnum(value, QJsonArray{QJsonValue(0), QJsonValue(2), QJsonValue(4), QJsonValue(5)}, path);
 }
 
-void validateNode2338(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode2302(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
     context.requireEnum(value, QJsonArray{QJsonValue(0), QJsonValue(1)}, path);
 }
 
-void validateNode2339(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode2303(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    validateProjectV10Node2410(value, context, path);
+    validateProjectV10Node2373(value, context, path);
 }
 
-void validateNode2340(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    validateProjectV10Node2523(value, context, path);
-}
-
-void validateProjectV10Node2341(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateProjectV10Node2304(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     if (!context.requireTypes(value, {JsonType::Object}, path)) return;
-    context.requireOneOf(value, {validateNode2350, validateNode2353, validateNode2356, validateNode2359, validateNode2362, validateNode2365, validateNode2368, validateNode2371}, path);
+    context.requireOneOf(value, {validateNode2313, validateNode2316, validateNode2319, validateNode2322, validateNode2325, validateNode2328, validateNode2331, validateNode2334}, path);
     if (!value.isObject()) return;
     const QJsonObject object = value.toObject();
     context.requireFields(object, QStringList{QStringLiteral("order"), QStringLiteral("blendGuid"), QStringLiteral("points"), QStringLiteral("handles")}, path);
     if (object.contains(QStringLiteral("blendGuid")))
-        validateNode2342(object.value(QStringLiteral("blendGuid")), context, context.childPath(path, QStringLiteral("blendGuid")));
+        validateNode2305(object.value(QStringLiteral("blendGuid")), context, context.childPath(path, QStringLiteral("blendGuid")));
     if (object.contains(QStringLiteral("handles")))
-        validateNode2343(object.value(QStringLiteral("handles")), context, context.childPath(path, QStringLiteral("handles")));
+        validateNode2306(object.value(QStringLiteral("handles")), context, context.childPath(path, QStringLiteral("handles")));
     if (object.contains(QStringLiteral("order")))
-        validateNode2346(object.value(QStringLiteral("order")), context, context.childPath(path, QStringLiteral("order")));
+        validateNode2309(object.value(QStringLiteral("order")), context, context.childPath(path, QStringLiteral("order")));
     if (object.contains(QStringLiteral("points")))
-        validateNode2347(object.value(QStringLiteral("points")), context, context.childPath(path, QStringLiteral("points")));
+        validateNode2310(object.value(QStringLiteral("points")), context, context.childPath(path, QStringLiteral("points")));
     context.rejectUnknownFields(object, QStringList{QStringLiteral("blendGuid"), QStringLiteral("handles"), QStringLiteral("order"), QStringLiteral("points")}, path);
 }
 
-void validateNode2342(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode2305(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    validateProjectV10Node2539(value, context, path);
+    validateProjectV10Node2448(value, context, path);
 }
 
-void validateNode2343(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode2306(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     if (!context.requireTypes(value, {JsonType::Array}, path)) return;
     context.requireMinItems(value, 0, path);
@@ -21423,11 +21708,11 @@ void validateNode2343(const QJsonValue& value, ValidationContext& context, const
     if (value.isArray()) {
         const QJsonArray array = value.toArray();
         for (qsizetype index = 0; index < array.size(); ++index)
-            validateNode2344(array.at(index), context, path + QStringLiteral("[%1]").arg(index));
+            validateNode2307(array.at(index), context, path + QStringLiteral("[%1]").arg(index));
     }
 }
 
-void validateNode2344(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode2307(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     if (!context.requireTypes(value, {JsonType::Array}, path)) return;
     context.requireMinItems(value, 4, path);
@@ -21435,23 +21720,23 @@ void validateNode2344(const QJsonValue& value, ValidationContext& context, const
     if (value.isArray()) {
         const QJsonArray array = value.toArray();
         for (qsizetype index = 0; index < array.size(); ++index)
-            validateNode2345(array.at(index), context, path + QStringLiteral("[%1]").arg(index));
+            validateNode2308(array.at(index), context, path + QStringLiteral("[%1]").arg(index));
     }
 }
 
-void validateNode2345(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode2308(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     if (!context.requireTypes(value, {JsonType::Number}, path)) return;
 }
 
-void validateNode2346(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode2309(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
     context.requireMinimum(value, 0, path);
     context.requireMaximum(value, 4294967295, path);
 }
 
-void validateNode2347(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode2310(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     if (!context.requireTypes(value, {JsonType::Array}, path)) return;
     context.requireMinItems(value, 0, path);
@@ -21459,11 +21744,11 @@ void validateNode2347(const QJsonValue& value, ValidationContext& context, const
     if (value.isArray()) {
         const QJsonArray array = value.toArray();
         for (qsizetype index = 0; index < array.size(); ++index)
-            validateNode2348(array.at(index), context, path + QStringLiteral("[%1]").arg(index));
+            validateNode2311(array.at(index), context, path + QStringLiteral("[%1]").arg(index));
     }
 }
 
-void validateNode2348(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode2311(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     if (!context.requireTypes(value, {JsonType::Array}, path)) return;
     context.requireMinItems(value, 2, path);
@@ -21471,471 +21756,771 @@ void validateNode2348(const QJsonValue& value, ValidationContext& context, const
     if (value.isArray()) {
         const QJsonArray array = value.toArray();
         for (qsizetype index = 0; index < array.size(); ++index)
-            validateNode2349(array.at(index), context, path + QStringLiteral("[%1]").arg(index));
+            validateNode2312(array.at(index), context, path + QStringLiteral("[%1]").arg(index));
     }
 }
 
-void validateNode2349(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode2312(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     if (!context.requireTypes(value, {JsonType::Number}, path)) return;
 }
 
-void validateNode2350(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode2313(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     if (!value.isObject()) return;
     const QJsonObject object = value.toObject();
     if (object.contains(QStringLiteral("handles")))
-        validateNode2351(object.value(QStringLiteral("handles")), context, context.childPath(path, QStringLiteral("handles")));
+        validateNode2314(object.value(QStringLiteral("handles")), context, context.childPath(path, QStringLiteral("handles")));
     if (object.contains(QStringLiteral("points")))
-        validateNode2352(object.value(QStringLiteral("points")), context, context.childPath(path, QStringLiteral("points")));
+        validateNode2315(object.value(QStringLiteral("points")), context, context.childPath(path, QStringLiteral("points")));
 }
 
-void validateNode2351(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode2314(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     context.requireMaxItems(value, 0, path);
 }
 
-void validateNode2352(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode2315(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     context.requireMaxItems(value, 0, path);
 }
 
-void validateNode2353(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode2316(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     if (!value.isObject()) return;
     const QJsonObject object = value.toObject();
     if (object.contains(QStringLiteral("handles")))
-        validateNode2354(object.value(QStringLiteral("handles")), context, context.childPath(path, QStringLiteral("handles")));
+        validateNode2317(object.value(QStringLiteral("handles")), context, context.childPath(path, QStringLiteral("handles")));
     if (object.contains(QStringLiteral("points")))
-        validateNode2355(object.value(QStringLiteral("points")), context, context.childPath(path, QStringLiteral("points")));
+        validateNode2318(object.value(QStringLiteral("points")), context, context.childPath(path, QStringLiteral("points")));
 }
 
-void validateNode2354(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode2317(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     context.requireMinItems(value, 1, path);
     context.requireMaxItems(value, 1, path);
 }
 
-void validateNode2355(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode2318(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     context.requireMinItems(value, 2, path);
     context.requireMaxItems(value, 2, path);
 }
 
-void validateNode2356(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode2319(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     if (!value.isObject()) return;
     const QJsonObject object = value.toObject();
     if (object.contains(QStringLiteral("handles")))
-        validateNode2357(object.value(QStringLiteral("handles")), context, context.childPath(path, QStringLiteral("handles")));
+        validateNode2320(object.value(QStringLiteral("handles")), context, context.childPath(path, QStringLiteral("handles")));
     if (object.contains(QStringLiteral("points")))
-        validateNode2358(object.value(QStringLiteral("points")), context, context.childPath(path, QStringLiteral("points")));
+        validateNode2321(object.value(QStringLiteral("points")), context, context.childPath(path, QStringLiteral("points")));
 }
 
-void validateNode2357(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode2320(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     context.requireMinItems(value, 2, path);
     context.requireMaxItems(value, 2, path);
 }
 
-void validateNode2358(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode2321(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     context.requireMinItems(value, 3, path);
     context.requireMaxItems(value, 3, path);
 }
 
-void validateNode2359(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode2322(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     if (!value.isObject()) return;
     const QJsonObject object = value.toObject();
     if (object.contains(QStringLiteral("handles")))
-        validateNode2360(object.value(QStringLiteral("handles")), context, context.childPath(path, QStringLiteral("handles")));
+        validateNode2323(object.value(QStringLiteral("handles")), context, context.childPath(path, QStringLiteral("handles")));
     if (object.contains(QStringLiteral("points")))
-        validateNode2361(object.value(QStringLiteral("points")), context, context.childPath(path, QStringLiteral("points")));
+        validateNode2324(object.value(QStringLiteral("points")), context, context.childPath(path, QStringLiteral("points")));
 }
 
-void validateNode2360(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode2323(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     context.requireMinItems(value, 3, path);
     context.requireMaxItems(value, 3, path);
 }
 
-void validateNode2361(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode2324(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     context.requireMinItems(value, 4, path);
     context.requireMaxItems(value, 4, path);
 }
 
-void validateNode2362(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode2325(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     if (!value.isObject()) return;
     const QJsonObject object = value.toObject();
     if (object.contains(QStringLiteral("handles")))
-        validateNode2363(object.value(QStringLiteral("handles")), context, context.childPath(path, QStringLiteral("handles")));
+        validateNode2326(object.value(QStringLiteral("handles")), context, context.childPath(path, QStringLiteral("handles")));
     if (object.contains(QStringLiteral("points")))
-        validateNode2364(object.value(QStringLiteral("points")), context, context.childPath(path, QStringLiteral("points")));
+        validateNode2327(object.value(QStringLiteral("points")), context, context.childPath(path, QStringLiteral("points")));
 }
 
-void validateNode2363(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode2326(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     context.requireMinItems(value, 4, path);
     context.requireMaxItems(value, 4, path);
 }
 
-void validateNode2364(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode2327(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     context.requireMinItems(value, 5, path);
     context.requireMaxItems(value, 5, path);
 }
 
-void validateNode2365(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode2328(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     if (!value.isObject()) return;
     const QJsonObject object = value.toObject();
     if (object.contains(QStringLiteral("handles")))
-        validateNode2366(object.value(QStringLiteral("handles")), context, context.childPath(path, QStringLiteral("handles")));
+        validateNode2329(object.value(QStringLiteral("handles")), context, context.childPath(path, QStringLiteral("handles")));
     if (object.contains(QStringLiteral("points")))
-        validateNode2367(object.value(QStringLiteral("points")), context, context.childPath(path, QStringLiteral("points")));
+        validateNode2330(object.value(QStringLiteral("points")), context, context.childPath(path, QStringLiteral("points")));
 }
 
-void validateNode2366(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode2329(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     context.requireMinItems(value, 5, path);
     context.requireMaxItems(value, 5, path);
 }
 
-void validateNode2367(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode2330(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     context.requireMinItems(value, 6, path);
     context.requireMaxItems(value, 6, path);
 }
 
-void validateNode2368(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode2331(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     if (!value.isObject()) return;
     const QJsonObject object = value.toObject();
     if (object.contains(QStringLiteral("handles")))
-        validateNode2369(object.value(QStringLiteral("handles")), context, context.childPath(path, QStringLiteral("handles")));
+        validateNode2332(object.value(QStringLiteral("handles")), context, context.childPath(path, QStringLiteral("handles")));
     if (object.contains(QStringLiteral("points")))
-        validateNode2370(object.value(QStringLiteral("points")), context, context.childPath(path, QStringLiteral("points")));
+        validateNode2333(object.value(QStringLiteral("points")), context, context.childPath(path, QStringLiteral("points")));
 }
 
-void validateNode2369(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode2332(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     context.requireMinItems(value, 6, path);
     context.requireMaxItems(value, 6, path);
 }
 
-void validateNode2370(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode2333(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     context.requireMinItems(value, 7, path);
     context.requireMaxItems(value, 7, path);
 }
 
-void validateNode2371(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode2334(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     if (!value.isObject()) return;
     const QJsonObject object = value.toObject();
     if (object.contains(QStringLiteral("handles")))
-        validateNode2372(object.value(QStringLiteral("handles")), context, context.childPath(path, QStringLiteral("handles")));
+        validateNode2335(object.value(QStringLiteral("handles")), context, context.childPath(path, QStringLiteral("handles")));
     if (object.contains(QStringLiteral("points")))
-        validateNode2373(object.value(QStringLiteral("points")), context, context.childPath(path, QStringLiteral("points")));
+        validateNode2336(object.value(QStringLiteral("points")), context, context.childPath(path, QStringLiteral("points")));
 }
 
-void validateNode2372(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode2335(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     context.requireMinItems(value, 7, path);
     context.requireMaxItems(value, 7, path);
 }
 
-void validateNode2373(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode2336(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     context.requireMinItems(value, 8, path);
     context.requireMaxItems(value, 8, path);
 }
 
-void validateProjectV10Node2374(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateProjectV10Node2337(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     if (!context.requireTypes(value, {JsonType::Object}, path)) return;
     if (!value.isObject()) return;
     const QJsonObject object = value.toObject();
     context.requireFields(object, QStringList{QStringLiteral("childGuid"), QStringLiteral("stableMemberOrdinal"), QStringLiteral("occurrences"), QStringLiteral("curves")}, path);
     if (object.contains(QStringLiteral("childGuid")))
-        validateNode2375(object.value(QStringLiteral("childGuid")), context, context.childPath(path, QStringLiteral("childGuid")));
+        validateNode2338(object.value(QStringLiteral("childGuid")), context, context.childPath(path, QStringLiteral("childGuid")));
     if (object.contains(QStringLiteral("curves")))
-        validateNode2376(object.value(QStringLiteral("curves")), context, context.childPath(path, QStringLiteral("curves")));
+        validateNode2339(object.value(QStringLiteral("curves")), context, context.childPath(path, QStringLiteral("curves")));
     if (object.contains(QStringLiteral("occurrences")))
-        validateNode2378(object.value(QStringLiteral("occurrences")), context, context.childPath(path, QStringLiteral("occurrences")));
+        validateNode2341(object.value(QStringLiteral("occurrences")), context, context.childPath(path, QStringLiteral("occurrences")));
     if (object.contains(QStringLiteral("stableMemberOrdinal")))
-        validateNode2380(object.value(QStringLiteral("stableMemberOrdinal")), context, context.childPath(path, QStringLiteral("stableMemberOrdinal")));
+        validateNode2343(object.value(QStringLiteral("stableMemberOrdinal")), context, context.childPath(path, QStringLiteral("stableMemberOrdinal")));
     context.rejectUnknownFields(object, QStringList{QStringLiteral("childGuid"), QStringLiteral("curves"), QStringLiteral("occurrences"), QStringLiteral("stableMemberOrdinal")}, path);
 }
 
-void validateNode2375(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode2338(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    validateProjectV10Node2539(value, context, path);
+    validateProjectV10Node2448(value, context, path);
 }
 
-void validateNode2376(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode2339(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     if (!context.requireTypes(value, {JsonType::Array}, path)) return;
     if (value.isArray()) {
         const QJsonArray array = value.toArray();
         for (qsizetype index = 0; index < array.size(); ++index)
-            validateNode2377(array.at(index), context, path + QStringLiteral("[%1]").arg(index));
+            validateNode2340(array.at(index), context, path + QStringLiteral("[%1]").arg(index));
     }
 }
 
-void validateNode2377(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode2340(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    validateProjectV10Node2341(value, context, path);
+    validateProjectV10Node2304(value, context, path);
 }
 
-void validateNode2378(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode2341(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     if (!context.requireTypes(value, {JsonType::Array}, path)) return;
     context.requireMinItems(value, 1, path);
     if (value.isArray()) {
         const QJsonArray array = value.toArray();
         for (qsizetype index = 0; index < array.size(); ++index)
-            validateNode2379(array.at(index), context, path + QStringLiteral("[%1]").arg(index));
+            validateNode2342(array.at(index), context, path + QStringLiteral("[%1]").arg(index));
     }
 }
 
-void validateNode2379(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode2342(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    validateProjectV10Node2400(value, context, path);
+    validateProjectV10Node2354(value, context, path);
 }
 
-void validateNode2380(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode2343(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
     context.requireMinimum(value, 0, path);
     context.requireMaximum(value, 4294967295, path);
 }
 
-void validateProjectV10Node2381(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    context.requireOneOf(value, {validateNode2382, validateNode2383}, path);
-}
-
-void validateNode2382(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::Null}, path)) return;
-}
-
-void validateNode2383(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
-    if (!value.isObject()) return;
-    const QJsonObject object = value.toObject();
-    context.requireFields(object, QStringList{QStringLiteral("labelId")}, path);
-    if (object.contains(QStringLiteral("labelId")))
-        validateNode2384(object.value(QStringLiteral("labelId")), context, context.childPath(path, QStringLiteral("labelId")));
-    context.rejectUnknownFields(object, QStringList{QStringLiteral("labelId")}, path);
-}
-
-void validateNode2384(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    validateProjectV10Node2539(value, context, path);
-}
-
-void validateProjectV10Node2385(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateProjectV10Node2344(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     if (!context.requireTypes(value, {JsonType::Object}, path)) return;
     if (!value.isObject()) return;
     const QJsonObject object = value.toObject();
     context.requireFields(object, QStringList{QStringLiteral("stableRuleOrdinal"), QStringLiteral("target"), QStringLiteral("cells")}, path);
     if (object.contains(QStringLiteral("cells")))
-        validateNode2386(object.value(QStringLiteral("cells")), context, context.childPath(path, QStringLiteral("cells")));
+        validateNode2345(object.value(QStringLiteral("cells")), context, context.childPath(path, QStringLiteral("cells")));
     if (object.contains(QStringLiteral("stableRuleOrdinal")))
-        validateNode2389(object.value(QStringLiteral("stableRuleOrdinal")), context, context.childPath(path, QStringLiteral("stableRuleOrdinal")));
+        validateNode2350(object.value(QStringLiteral("stableRuleOrdinal")), context, context.childPath(path, QStringLiteral("stableRuleOrdinal")));
     if (object.contains(QStringLiteral("target")))
-        validateNode2390(object.value(QStringLiteral("target")), context, context.childPath(path, QStringLiteral("target")));
+        validateNode2351(object.value(QStringLiteral("target")), context, context.childPath(path, QStringLiteral("target")));
     context.rejectUnknownFields(object, QStringList{QStringLiteral("cells"), QStringLiteral("stableRuleOrdinal"), QStringLiteral("target")}, path);
 }
 
-void validateNode2386(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode2345(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
-    if (!value.isObject()) return;
-    const QJsonObject object = value.toObject();
-    for (auto it = object.constBegin(); it != object.constEnd(); ++it)
-        validateNode2388(it.key(), context, context.childPath(path, it.key()));
-    const QStringList knownFields = QStringList{};
-    for (auto it = object.constBegin(); it != object.constEnd(); ++it)
-        if (!knownFields.contains(it.key()))
-            validateNode2387(it.value(), context, context.childPath(path, it.key()));
+    if (!context.requireTypes(value, {JsonType::Array}, path)) return;
+    if (value.isArray()) {
+        const QJsonArray array = value.toArray();
+        for (qsizetype index = 0; index < array.size(); ++index)
+            validateNode2346(array.at(index), context, path + QStringLiteral("[%1]").arg(index));
+    }
 }
 
-void validateNode2387(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode2346(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    validateProjectV10Node2381(value, context, path);
+    context.requireOneOf(value, {validateNode2347, validateNode2348}, path);
 }
 
-void validateNode2388(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    validateProjectV10Node2539(value, context, path);
-}
-
-void validateNode2389(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
-    context.requireMinimum(value, 0, path);
-    context.requireMaximum(value, 4294967295, path);
-}
-
-void validateNode2390(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    context.requireOneOf(value, {validateNode2391, validateNode2392}, path);
-}
-
-void validateNode2391(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    validateProjectV10Node2539(value, context, path);
-}
-
-void validateNode2392(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode2347(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     if (!context.requireTypes(value, {JsonType::Null}, path)) return;
 }
 
-void validateProjectV10Node2393(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode2348(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     if (!context.requireTypes(value, {JsonType::Object}, path)) return;
     if (!value.isObject()) return;
     const QJsonObject object = value.toObject();
-    context.requireFields(object, QStringList{QStringLiteral("occurrenceOrdinalHighWater"), QStringLiteral("ruleOrdinalHighWater"), QStringLiteral("shared")}, path);
-    if (object.contains(QStringLiteral("occurrenceOrdinalHighWater")))
-        validateNode2394(object.value(QStringLiteral("occurrenceOrdinalHighWater")), context, context.childPath(path, QStringLiteral("occurrenceOrdinalHighWater")));
-    if (object.contains(QStringLiteral("platforms")))
-        validateNode2395(object.value(QStringLiteral("platforms")), context, context.childPath(path, QStringLiteral("platforms")));
-    if (object.contains(QStringLiteral("ruleOrdinalHighWater")))
-        validateNode2398(object.value(QStringLiteral("ruleOrdinalHighWater")), context, context.childPath(path, QStringLiteral("ruleOrdinalHighWater")));
-    if (object.contains(QStringLiteral("shared")))
-        validateNode2399(object.value(QStringLiteral("shared")), context, context.childPath(path, QStringLiteral("shared")));
-    context.rejectUnknownFields(object, QStringList{QStringLiteral("occurrenceOrdinalHighWater"), QStringLiteral("platforms"), QStringLiteral("ruleOrdinalHighWater"), QStringLiteral("shared")}, path);
+    context.requireFields(object, QStringList{QStringLiteral("labelId")}, path);
+    if (object.contains(QStringLiteral("labelId")))
+        validateNode2349(object.value(QStringLiteral("labelId")), context, context.childPath(path, QStringLiteral("labelId")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("labelId")}, path);
 }
 
-void validateNode2394(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode2349(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV10Node2448(value, context, path);
+}
+
+void validateNode2350(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
     context.requireMinimum(value, 0, path);
-    context.requireMaximum(value, 4294967296, path);
+    context.requireMaximum(value, 4294967295, path);
 }
 
-void validateNode2395(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode2351(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
-    context.requireMinProperties(value, 1, path);
-    if (!value.isObject()) return;
-    const QJsonObject object = value.toObject();
-    for (auto it = object.constBegin(); it != object.constEnd(); ++it)
-        validateNode2397(it.key(), context, context.childPath(path, it.key()));
-    const QStringList knownFields = QStringList{};
-    for (auto it = object.constBegin(); it != object.constEnd(); ++it)
-        if (!knownFields.contains(it.key()))
-            validateNode2396(it.value(), context, context.childPath(path, it.key()));
+    context.requireOneOf(value, {validateNode2352, validateNode2353}, path);
 }
 
-void validateNode2396(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode2352(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    validateProjectV10Node2405(value, context, path);
+    validateProjectV10Node2448(value, context, path);
 }
 
-void validateNode2397(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode2353(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    validateProjectV10Node2539(value, context, path);
+    if (!context.requireTypes(value, {JsonType::Null}, path)) return;
 }
 
-void validateNode2398(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
-    context.requireMinimum(value, 0, path);
-    context.requireMaximum(value, 4294967296, path);
-}
-
-void validateNode2399(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    validateProjectV10Node2405(value, context, path);
-}
-
-void validateProjectV10Node2400(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateProjectV10Node2354(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     if (!context.requireTypes(value, {JsonType::Object}, path)) return;
     if (!value.isObject()) return;
     const QJsonObject object = value.toObject();
-    context.requireFields(object, QStringList{QStringLiteral("stableOccurrenceOrdinal"), QStringLiteral("order"), QStringLiteral("weight"), QStringLiteral("repeat")}, path);
+    context.requireFields(object, QStringList{QStringLiteral("stableOccurrenceOrdinal"), QStringLiteral("order"), QStringLiteral("weight")}, path);
     if (object.contains(QStringLiteral("order")))
-        validateNode2401(object.value(QStringLiteral("order")), context, context.childPath(path, QStringLiteral("order")));
-    if (object.contains(QStringLiteral("repeat")))
-        validateNode2402(object.value(QStringLiteral("repeat")), context, context.childPath(path, QStringLiteral("repeat")));
+        validateNode2355(object.value(QStringLiteral("order")), context, context.childPath(path, QStringLiteral("order")));
     if (object.contains(QStringLiteral("stableOccurrenceOrdinal")))
-        validateNode2403(object.value(QStringLiteral("stableOccurrenceOrdinal")), context, context.childPath(path, QStringLiteral("stableOccurrenceOrdinal")));
+        validateNode2356(object.value(QStringLiteral("stableOccurrenceOrdinal")), context, context.childPath(path, QStringLiteral("stableOccurrenceOrdinal")));
     if (object.contains(QStringLiteral("weight")))
-        validateNode2404(object.value(QStringLiteral("weight")), context, context.childPath(path, QStringLiteral("weight")));
-    context.rejectUnknownFields(object, QStringList{QStringLiteral("order"), QStringLiteral("repeat"), QStringLiteral("stableOccurrenceOrdinal"), QStringLiteral("weight")}, path);
+        validateNode2357(object.value(QStringLiteral("weight")), context, context.childPath(path, QStringLiteral("weight")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("order"), QStringLiteral("stableOccurrenceOrdinal"), QStringLiteral("weight")}, path);
 }
 
-void validateNode2401(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode2355(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
     context.requireMinimum(value, 0, path);
     context.requireMaximum(value, 4294967295, path);
 }
 
-void validateNode2402(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode2356(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
     context.requireMinimum(value, 0, path);
     context.requireMaximum(value, 4294967295, path);
 }
 
-void validateNode2403(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
-    context.requireMinimum(value, 0, path);
-    context.requireMaximum(value, 4294967295, path);
-}
-
-void validateNode2404(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode2357(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
     context.requireMinimum(value, 0, path);
     context.requireMaximum(value, 100, path);
 }
 
-void validateProjectV10Node2405(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateProjectV10Node2358(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     if (!context.requireTypes(value, {JsonType::Object}, path)) return;
     if (!value.isObject()) return;
     const QJsonObject object = value.toObject();
-    context.requireFields(object, QStringList{QStringLiteral("entries"), QStringLiteral("matchRows")}, path);
+    context.requireFields(object, QStringList{QStringLiteral("occurrenceOrdinalHighWater"), QStringLiteral("ruleOrdinalHighWater"), QStringLiteral("entries"), QStringLiteral("matchAxes"), QStringLiteral("matchRows"), QStringLiteral("blendAxes")}, path);
+    if (object.contains(QStringLiteral("blendAxes")))
+        validateNode2359(object.value(QStringLiteral("blendAxes")), context, context.childPath(path, QStringLiteral("blendAxes")));
     if (object.contains(QStringLiteral("entries")))
-        validateNode2406(object.value(QStringLiteral("entries")), context, context.childPath(path, QStringLiteral("entries")));
+        validateNode2365(object.value(QStringLiteral("entries")), context, context.childPath(path, QStringLiteral("entries")));
+    if (object.contains(QStringLiteral("matchAxes")))
+        validateNode2367(object.value(QStringLiteral("matchAxes")), context, context.childPath(path, QStringLiteral("matchAxes")));
     if (object.contains(QStringLiteral("matchRows")))
-        validateNode2408(object.value(QStringLiteral("matchRows")), context, context.childPath(path, QStringLiteral("matchRows")));
-    context.rejectUnknownFields(object, QStringList{QStringLiteral("entries"), QStringLiteral("matchRows")}, path);
+        validateNode2369(object.value(QStringLiteral("matchRows")), context, context.childPath(path, QStringLiteral("matchRows")));
+    if (object.contains(QStringLiteral("occurrenceOrdinalHighWater")))
+        validateNode2371(object.value(QStringLiteral("occurrenceOrdinalHighWater")), context, context.childPath(path, QStringLiteral("occurrenceOrdinalHighWater")));
+    if (object.contains(QStringLiteral("ruleOrdinalHighWater")))
+        validateNode2372(object.value(QStringLiteral("ruleOrdinalHighWater")), context, context.childPath(path, QStringLiteral("ruleOrdinalHighWater")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("blendAxes"), QStringLiteral("entries"), QStringLiteral("matchAxes"), QStringLiteral("matchRows"), QStringLiteral("occurrenceOrdinalHighWater"), QStringLiteral("ruleOrdinalHighWater")}, path);
 }
 
-void validateNode2406(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode2359(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     if (!context.requireTypes(value, {JsonType::Array}, path)) return;
     if (value.isArray()) {
         const QJsonArray array = value.toArray();
         for (qsizetype index = 0; index < array.size(); ++index)
-            validateNode2407(array.at(index), context, path + QStringLiteral("[%1]").arg(index));
+            validateNode2360(array.at(index), context, path + QStringLiteral("[%1]").arg(index));
     }
+}
+
+void validateNode2360(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    context.requireFields(object, QStringList{QStringLiteral("guid"), QStringLiteral("variable")}, path);
+    if (object.contains(QStringLiteral("guid")))
+        validateNode2361(object.value(QStringLiteral("guid")), context, context.childPath(path, QStringLiteral("guid")));
+    if (object.contains(QStringLiteral("variable")))
+        validateNode2362(object.value(QStringLiteral("variable")), context, context.childPath(path, QStringLiteral("variable")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("guid"), QStringLiteral("variable")}, path);
+}
+
+void validateNode2361(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV10Node2448(value, context, path);
+}
+
+void validateNode2362(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    context.requireOneOf(value, {validateNode2363, validateNode2364}, path);
+}
+
+void validateNode2363(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV10Node2448(value, context, path);
+}
+
+void validateNode2364(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Null}, path)) return;
+}
+
+void validateNode2365(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Array}, path)) return;
+    if (value.isArray()) {
+        const QJsonArray array = value.toArray();
+        for (qsizetype index = 0; index < array.size(); ++index)
+            validateNode2366(array.at(index), context, path + QStringLiteral("[%1]").arg(index));
+    }
+}
+
+void validateNode2366(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV10Node2337(value, context, path);
+}
+
+void validateNode2367(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Array}, path)) return;
+    if (value.isArray()) {
+        const QJsonArray array = value.toArray();
+        for (qsizetype index = 0; index < array.size(); ++index)
+            validateNode2368(array.at(index), context, path + QStringLiteral("[%1]").arg(index));
+    }
+}
+
+void validateNode2368(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV10Node2448(value, context, path);
+}
+
+void validateNode2369(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Array}, path)) return;
+    if (value.isArray()) {
+        const QJsonArray array = value.toArray();
+        for (qsizetype index = 0; index < array.size(); ++index)
+            validateNode2370(array.at(index), context, path + QStringLiteral("[%1]").arg(index));
+    }
+}
+
+void validateNode2370(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV10Node2344(value, context, path);
+}
+
+void validateNode2371(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
+    context.requireMinimum(value, 0, path);
+    context.requireMaximum(value, 4294967296, path);
+}
+
+void validateNode2372(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
+    context.requireMinimum(value, 0, path);
+    context.requireMaximum(value, 4294967296, path);
+}
+
+void validateProjectV10Node2373(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    context.requireFields(object, QStringList{QStringLiteral("shared"), QStringLiteral("platforms")}, path);
+    if (object.contains(QStringLiteral("platforms")))
+        validateNode2374(object.value(QStringLiteral("platforms")), context, context.childPath(path, QStringLiteral("platforms")));
+    if (object.contains(QStringLiteral("shared")))
+        validateNode2377(object.value(QStringLiteral("shared")), context, context.childPath(path, QStringLiteral("shared")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("platforms"), QStringLiteral("shared")}, path);
+}
+
+void validateNode2374(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    for (auto it = object.constBegin(); it != object.constEnd(); ++it)
+        validateNode2376(it.key(), context, context.childPath(path, it.key()));
+    const QStringList knownFields = QStringList{};
+    for (auto it = object.constBegin(); it != object.constEnd(); ++it)
+        if (!knownFields.contains(it.key()))
+            validateNode2375(it.value(), context, context.childPath(path, it.key()));
+}
+
+void validateNode2375(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV10Node2358(value, context, path);
+}
+
+void validateNode2376(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV10Node2448(value, context, path);
+}
+
+void validateNode2377(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV10Node2358(value, context, path);
+}
+
+void validateProjectV10Node2378(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    QStringList conditionErrors;
+    ValidationContext conditionContext(QString(), conditionErrors);
+    validateNode2383(value, conditionContext, path);
+    if (conditionErrors.isEmpty())
+        validateNode2385(value, context, path);
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    context.requireFields(object, QStringList{QStringLiteral("sendLevel"), QStringLiteral("targetBusRef")}, path);
+    if (object.contains(QStringLiteral("duckTarget")))
+        validateNode2379(object.value(QStringLiteral("duckTarget")), context, context.childPath(path, QStringLiteral("duckTarget")));
+    if (object.contains(QStringLiteral("sendLevel")))
+        validateNode2380(object.value(QStringLiteral("sendLevel")), context, context.childPath(path, QStringLiteral("sendLevel")));
+    if (object.contains(QStringLiteral("targetBusRef")))
+        validateNode2381(object.value(QStringLiteral("targetBusRef")), context, context.childPath(path, QStringLiteral("targetBusRef")));
+    if (object.contains(QStringLiteral("type")))
+        validateNode2382(object.value(QStringLiteral("type")), context, context.childPath(path, QStringLiteral("type")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("duckTarget"), QStringLiteral("sendLevel"), QStringLiteral("targetBusRef"), QStringLiteral("type")}, path);
+}
+
+void validateNode2379(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Boolean}, path)) return;
+}
+
+void validateNode2380(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Number}, path)) return;
+}
+
+void validateNode2381(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV10Node2248(value, context, path);
+}
+
+void validateNode2382(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::String}, path)) return;
+    context.requireEnum(value, QJsonArray{QJsonValue(QStringLiteral("Send")), QJsonValue(QStringLiteral("Sidechain"))}, path);
+}
+
+void validateNode2383(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    context.requireFields(object, QStringList{QStringLiteral("duckTarget")}, path);
+    if (object.contains(QStringLiteral("duckTarget")))
+        validateNode2384(object.value(QStringLiteral("duckTarget")), context, context.childPath(path, QStringLiteral("duckTarget")));
+}
+
+void validateNode2384(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    context.requireConst(value, QJsonValue(true), path);
+}
+
+void validateNode2385(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    context.requireFields(object, QStringList{QStringLiteral("type")}, path);
+    if (object.contains(QStringLiteral("type")))
+        validateNode2386(object.value(QStringLiteral("type")), context, context.childPath(path, QStringLiteral("type")));
+}
+
+void validateNode2386(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    context.requireConst(value, QJsonValue(QStringLiteral("Sidechain")), path);
+}
+
+void validateProjectV10Node2387(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    if (object.contains(QStringLiteral("distinguishLanguage")))
+        validateNode2388(object.value(QStringLiteral("distinguishLanguage")), context, context.childPath(path, QStringLiteral("distinguishLanguage")));
+    if (object.contains(QStringLiteral("scheduleOffsetSec")))
+        validateNode2389(object.value(QStringLiteral("scheduleOffsetSec")), context, context.childPath(path, QStringLiteral("scheduleOffsetSec")));
+    if (object.contains(QStringLiteral("sources")))
+        validateNode2390(object.value(QStringLiteral("sources")), context, context.childPath(path, QStringLiteral("sources")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("distinguishLanguage"), QStringLiteral("scheduleOffsetSec"), QStringLiteral("sources")}, path);
+}
+
+void validateNode2388(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Boolean}, path)) return;
+}
+
+void validateNode2389(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Number}, path)) return;
+    context.requireMinimum(value, 0, path);
+}
+
+void validateNode2390(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV10Node2424(value, context, path);
+}
+
+void validateProjectV10Node2391(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    context.requireFields(object, QStringList{QStringLiteral("entryId"), QStringLiteral("sourceId")}, path);
+    if (object.contains(QStringLiteral("entryId")))
+        validateNode2392(object.value(QStringLiteral("entryId")), context, context.childPath(path, QStringLiteral("entryId")));
+    if (object.contains(QStringLiteral("fadeIn")))
+        validateNode2393(object.value(QStringLiteral("fadeIn")), context, context.childPath(path, QStringLiteral("fadeIn")));
+    if (object.contains(QStringLiteral("fadeOut")))
+        validateNode2394(object.value(QStringLiteral("fadeOut")), context, context.childPath(path, QStringLiteral("fadeOut")));
+    if (object.contains(QStringLiteral("loopProvenance")))
+        validateNode2395(object.value(QStringLiteral("loopProvenance")), context, context.childPath(path, QStringLiteral("loopProvenance")));
+    if (object.contains(QStringLiteral("loopRegion")))
+        validateNode2396(object.value(QStringLiteral("loopRegion")), context, context.childPath(path, QStringLiteral("loopRegion")));
+    if (object.contains(QStringLiteral("name")))
+        validateNode2399(object.value(QStringLiteral("name")), context, context.childPath(path, QStringLiteral("name")));
+    if (object.contains(QStringLiteral("rangeContentHash")))
+        validateNode2400(object.value(QStringLiteral("rangeContentHash")), context, context.childPath(path, QStringLiteral("rangeContentHash")));
+    if (object.contains(QStringLiteral("sourceId")))
+        validateNode2401(object.value(QStringLiteral("sourceId")), context, context.childPath(path, QStringLiteral("sourceId")));
+    if (object.contains(QStringLiteral("trimEndFrame")))
+        validateNode2402(object.value(QStringLiteral("trimEndFrame")), context, context.childPath(path, QStringLiteral("trimEndFrame")));
+    if (object.contains(QStringLiteral("trimStartFrame")))
+        validateNode2403(object.value(QStringLiteral("trimStartFrame")), context, context.childPath(path, QStringLiteral("trimStartFrame")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("entryId"), QStringLiteral("fadeIn"), QStringLiteral("fadeOut"), QStringLiteral("loopProvenance"), QStringLiteral("loopRegion"), QStringLiteral("name"), QStringLiteral("rangeContentHash"), QStringLiteral("sourceId"), QStringLiteral("trimEndFrame"), QStringLiteral("trimStartFrame")}, path);
+}
+
+void validateNode2392(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV10Node2448(value, context, path);
+}
+
+void validateNode2393(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV10Node2404(value, context, path);
+}
+
+void validateNode2394(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV10Node2410(value, context, path);
+}
+
+void validateNode2395(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    context.requireEnum(value, QJsonArray{QJsonValue(QStringLiteral("file")), QJsonValue(QStringLiteral("authored"))}, path);
+}
+
+void validateNode2396(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    context.requireFields(object, QStringList{QStringLiteral("startFrame"), QStringLiteral("endFrame")}, path);
+    if (object.contains(QStringLiteral("endFrame")))
+        validateNode2397(object.value(QStringLiteral("endFrame")), context, context.childPath(path, QStringLiteral("endFrame")));
+    if (object.contains(QStringLiteral("startFrame")))
+        validateNode2398(object.value(QStringLiteral("startFrame")), context, context.childPath(path, QStringLiteral("startFrame")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("endFrame"), QStringLiteral("startFrame")}, path);
+}
+
+void validateNode2397(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
+    context.requireMinimum(value, 0, path);
+}
+
+void validateNode2398(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
+    context.requireMinimum(value, 0, path);
+}
+
+void validateNode2399(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::String}, path)) return;
+    context.requireMinLength(value, 1, path);
+}
+
+void validateNode2400(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::String}, path)) return;
+    context.requireMinLength(value, 1, path);
+}
+
+void validateNode2401(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV10Node2270(value, context, path);
+}
+
+void validateNode2402(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
+    context.requireMinimum(value, 0, path);
+}
+
+void validateNode2403(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
+    context.requireMinimum(value, 0, path);
+}
+
+void validateProjectV10Node2404(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    context.requireFields(object, QStringList{QStringLiteral("durationFrames"), QStringLiteral("curve"), QStringLiteral("handles")}, path);
+    if (object.contains(QStringLiteral("curve")))
+        validateNode2405(object.value(QStringLiteral("curve")), context, context.childPath(path, QStringLiteral("curve")));
+    if (object.contains(QStringLiteral("durationFrames")))
+        validateNode2406(object.value(QStringLiteral("durationFrames")), context, context.childPath(path, QStringLiteral("durationFrames")));
+    if (object.contains(QStringLiteral("handles")))
+        validateNode2407(object.value(QStringLiteral("handles")), context, context.childPath(path, QStringLiteral("handles")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("curve"), QStringLiteral("durationFrames"), QStringLiteral("handles")}, path);
+}
+
+void validateNode2405(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Array}, path)) return;
+    context.requireConst(value, QJsonValue(QJsonArray{QJsonValue(QJsonObject{{QStringLiteral("value"), QJsonValue(0)}, {QStringLiteral("x"), QJsonValue(0)}}), QJsonValue(QJsonObject{{QStringLiteral("value"), QJsonValue(1)}, {QStringLiteral("x"), QJsonValue(1)}})}), path);
+}
+
+void validateNode2406(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
+    context.requireMinimum(value, 0, path);
+    context.requireMaximum(value, 9007199254740992, path);
 }
 
 void validateNode2407(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    validateProjectV10Node2374(value, context, path);
+    if (!context.requireTypes(value, {JsonType::Array}, path)) return;
+    context.requireMinItems(value, 1, path);
+    context.requireMaxItems(value, 1, path);
+    if (value.isArray()) {
+        const QJsonArray array = value.toArray();
+        for (qsizetype index = 0; index < array.size(); ++index)
+            validateNode2408(array.at(index), context, path + QStringLiteral("[%1]").arg(index));
+    }
 }
 
 void validateNode2408(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     if (!context.requireTypes(value, {JsonType::Array}, path)) return;
+    context.requireMinItems(value, 4, path);
+    context.requireMaxItems(value, 4, path);
     if (value.isArray()) {
         const QJsonArray array = value.toArray();
         for (qsizetype index = 0; index < array.size(); ++index)
@@ -21945,7 +22530,9 @@ void validateNode2408(const QJsonValue& value, ValidationContext& context, const
 
 void validateNode2409(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    validateProjectV10Node2385(value, context, path);
+    if (!context.requireTypes(value, {JsonType::Number}, path)) return;
+    context.requireMinimum(value, 0, path);
+    context.requireMaximum(value, 1, path);
 }
 
 void validateProjectV10Node2410(const QJsonValue& value, ValidationContext& context, const QString& path)
@@ -21953,120 +22540,140 @@ void validateProjectV10Node2410(const QJsonValue& value, ValidationContext& cont
     if (!context.requireTypes(value, {JsonType::Object}, path)) return;
     if (!value.isObject()) return;
     const QJsonObject object = value.toObject();
-    context.requireFields(object, QStringList{QStringLiteral("matchAxes"), QStringLiteral("blendAxes"), QStringLiteral("random"), QStringLiteral("sequence"), QStringLiteral("match"), QStringLiteral("blend")}, path);
-    if (object.contains(QStringLiteral("blend")))
-        validateNode2411(object.value(QStringLiteral("blend")), context, context.childPath(path, QStringLiteral("blend")));
-    if (object.contains(QStringLiteral("blendAxes")))
-        validateNode2412(object.value(QStringLiteral("blendAxes")), context, context.childPath(path, QStringLiteral("blendAxes")));
-    if (object.contains(QStringLiteral("match")))
-        validateNode2418(object.value(QStringLiteral("match")), context, context.childPath(path, QStringLiteral("match")));
-    if (object.contains(QStringLiteral("matchAxes")))
-        validateNode2419(object.value(QStringLiteral("matchAxes")), context, context.childPath(path, QStringLiteral("matchAxes")));
-    if (object.contains(QStringLiteral("random")))
-        validateNode2421(object.value(QStringLiteral("random")), context, context.childPath(path, QStringLiteral("random")));
-    if (object.contains(QStringLiteral("sequence")))
-        validateNode2422(object.value(QStringLiteral("sequence")), context, context.childPath(path, QStringLiteral("sequence")));
-    context.rejectUnknownFields(object, QStringList{QStringLiteral("blend"), QStringLiteral("blendAxes"), QStringLiteral("match"), QStringLiteral("matchAxes"), QStringLiteral("random"), QStringLiteral("sequence")}, path);
+    context.requireFields(object, QStringList{QStringLiteral("durationFrames"), QStringLiteral("curve"), QStringLiteral("handles")}, path);
+    if (object.contains(QStringLiteral("curve")))
+        validateNode2411(object.value(QStringLiteral("curve")), context, context.childPath(path, QStringLiteral("curve")));
+    if (object.contains(QStringLiteral("durationFrames")))
+        validateNode2412(object.value(QStringLiteral("durationFrames")), context, context.childPath(path, QStringLiteral("durationFrames")));
+    if (object.contains(QStringLiteral("handles")))
+        validateNode2413(object.value(QStringLiteral("handles")), context, context.childPath(path, QStringLiteral("handles")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("curve"), QStringLiteral("durationFrames"), QStringLiteral("handles")}, path);
 }
 
 void validateNode2411(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    validateProjectV10Node2393(value, context, path);
+    if (!context.requireTypes(value, {JsonType::Array}, path)) return;
+    context.requireConst(value, QJsonValue(QJsonArray{QJsonValue(QJsonObject{{QStringLiteral("value"), QJsonValue(1)}, {QStringLiteral("x"), QJsonValue(0)}}), QJsonValue(QJsonObject{{QStringLiteral("value"), QJsonValue(0)}, {QStringLiteral("x"), QJsonValue(1)}})}), path);
 }
 
 void validateNode2412(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    if (!context.requireTypes(value, {JsonType::Array}, path)) return;
-    if (value.isArray()) {
-        const QJsonArray array = value.toArray();
-        for (qsizetype index = 0; index < array.size(); ++index)
-            validateNode2413(array.at(index), context, path + QStringLiteral("[%1]").arg(index));
-    }
+    if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
+    context.requireMinimum(value, 0, path);
+    context.requireMaximum(value, 9007199254740992, path);
 }
 
 void validateNode2413(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
-    if (!value.isObject()) return;
-    const QJsonObject object = value.toObject();
-    context.requireFields(object, QStringList{QStringLiteral("guid"), QStringLiteral("variable")}, path);
-    if (object.contains(QStringLiteral("guid")))
-        validateNode2414(object.value(QStringLiteral("guid")), context, context.childPath(path, QStringLiteral("guid")));
-    if (object.contains(QStringLiteral("variable")))
-        validateNode2415(object.value(QStringLiteral("variable")), context, context.childPath(path, QStringLiteral("variable")));
-    context.rejectUnknownFields(object, QStringList{QStringLiteral("guid"), QStringLiteral("variable")}, path);
+    if (!context.requireTypes(value, {JsonType::Array}, path)) return;
+    context.requireMinItems(value, 1, path);
+    context.requireMaxItems(value, 1, path);
+    if (value.isArray()) {
+        const QJsonArray array = value.toArray();
+        for (qsizetype index = 0; index < array.size(); ++index)
+            validateNode2414(array.at(index), context, path + QStringLiteral("[%1]").arg(index));
+    }
 }
 
 void validateNode2414(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    validateProjectV10Node2539(value, context, path);
+    if (!context.requireTypes(value, {JsonType::Array}, path)) return;
+    context.requireMinItems(value, 4, path);
+    context.requireMaxItems(value, 4, path);
+    if (value.isArray()) {
+        const QJsonArray array = value.toArray();
+        for (qsizetype index = 0; index < array.size(); ++index)
+            validateNode2415(array.at(index), context, path + QStringLiteral("[%1]").arg(index));
+    }
 }
 
 void validateNode2415(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    context.requireOneOf(value, {validateNode2416, validateNode2417}, path);
+    if (!context.requireTypes(value, {JsonType::Number}, path)) return;
+    context.requireMinimum(value, 0, path);
+    context.requireMaximum(value, 1, path);
 }
 
-void validateNode2416(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateProjectV10Node2416(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    validateProjectV10Node2539(value, context, path);
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    context.requireFields(object, QStringList{QStringLiteral("entries"), QStringLiteral("active"), QStringLiteral("platforms")}, path);
+    if (object.contains(QStringLiteral("active")))
+        validateNode2417(object.value(QStringLiteral("active")), context, context.childPath(path, QStringLiteral("active")));
+    if (object.contains(QStringLiteral("entries")))
+        validateNode2418(object.value(QStringLiteral("entries")), context, context.childPath(path, QStringLiteral("entries")));
+    if (object.contains(QStringLiteral("platforms")))
+        validateNode2420(object.value(QStringLiteral("platforms")), context, context.childPath(path, QStringLiteral("platforms")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("active"), QStringLiteral("entries"), QStringLiteral("platforms")}, path);
 }
 
 void validateNode2417(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    if (!context.requireTypes(value, {JsonType::Null}, path)) return;
+    if (!context.requireTypes(value, {JsonType::String, JsonType::Null}, path)) return;
 }
 
 void validateNode2418(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    validateProjectV10Node2393(value, context, path);
-}
-
-void validateNode2419(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     if (!context.requireTypes(value, {JsonType::Array}, path)) return;
     if (value.isArray()) {
         const QJsonArray array = value.toArray();
         for (qsizetype index = 0; index < array.size(); ++index)
-            validateNode2420(array.at(index), context, path + QStringLiteral("[%1]").arg(index));
+            validateNode2419(array.at(index), context, path + QStringLiteral("[%1]").arg(index));
     }
+}
+
+void validateNode2419(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV10Node2391(value, context, path);
 }
 
 void validateNode2420(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    validateProjectV10Node2539(value, context, path);
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    for (auto it = object.constBegin(); it != object.constEnd(); ++it)
+        validateNode2423(it.key(), context, context.childPath(path, it.key()));
+    const QStringList knownFields = QStringList{};
+    for (auto it = object.constBegin(); it != object.constEnd(); ++it)
+        if (!knownFields.contains(it.key()))
+            validateNode2421(it.value(), context, context.childPath(path, it.key()));
 }
 
 void validateNode2421(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    validateProjectV10Node2393(value, context, path);
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    context.requireFields(object, QStringList{QStringLiteral("active")}, path);
+    if (object.contains(QStringLiteral("active")))
+        validateNode2422(object.value(QStringLiteral("active")), context, context.childPath(path, QStringLiteral("active")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("active")}, path);
 }
 
 void validateNode2422(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    validateProjectV10Node2393(value, context, path);
+    if (!context.requireTypes(value, {JsonType::String, JsonType::Null}, path)) return;
 }
 
-void validateProjectV10Node2423(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode2423(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV10Node2448(value, context, path);
+}
+
+void validateProjectV10Node2424(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     if (!context.requireTypes(value, {JsonType::Object}, path)) return;
     if (!value.isObject()) return;
     const QJsonObject object = value.toObject();
-    context.requireFields(object, QStringList{QStringLiteral("id"), QStringLiteral("targetBusRef"), QStringLiteral("sendLevel")}, path);
-    if (object.contains(QStringLiteral("id")))
-        validateNode2424(object.value(QStringLiteral("id")), context, context.childPath(path, QStringLiteral("id")));
-    if (object.contains(QStringLiteral("platforms")))
-        validateNode2425(object.value(QStringLiteral("platforms")), context, context.childPath(path, QStringLiteral("platforms")));
-    if (object.contains(QStringLiteral("sendLevel")))
-        validateNode2429(object.value(QStringLiteral("sendLevel")), context, context.childPath(path, QStringLiteral("sendLevel")));
-    if (object.contains(QStringLiteral("targetBusRef")))
-        validateNode2430(object.value(QStringLiteral("targetBusRef")), context, context.childPath(path, QStringLiteral("targetBusRef")));
-    context.rejectUnknownFields(object, QStringList{QStringLiteral("id"), QStringLiteral("platforms"), QStringLiteral("sendLevel"), QStringLiteral("targetBusRef")}, path);
-}
-
-void validateNode2424(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    validateProjectV10Node2539(value, context, path);
+    context.requireFields(object, QStringList{QStringLiteral("plain"), QStringLiteral("localized")}, path);
+    if (object.contains(QStringLiteral("localized")))
+        validateNode2425(object.value(QStringLiteral("localized")), context, context.childPath(path, QStringLiteral("localized")));
+    if (object.contains(QStringLiteral("plain")))
+        validateNode2428(object.value(QStringLiteral("plain")), context, context.childPath(path, QStringLiteral("plain")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("localized"), QStringLiteral("plain")}, path);
 }
 
 void validateNode2425(const QJsonValue& value, ValidationContext& context, const QString& path)
@@ -22075,7 +22682,7 @@ void validateNode2425(const QJsonValue& value, ValidationContext& context, const
     if (!value.isObject()) return;
     const QJsonObject object = value.toObject();
     for (auto it = object.constBegin(); it != object.constEnd(); ++it)
-        validateNode2428(it.key(), context, context.childPath(path, it.key()));
+        validateNode2427(it.key(), context, context.childPath(path, it.key()));
     const QStringList knownFields = QStringList{};
     for (auto it = object.constBegin(); it != object.constEnd(); ++it)
         if (!knownFields.contains(it.key()))
@@ -22084,313 +22691,288 @@ void validateNode2425(const QJsonValue& value, ValidationContext& context, const
 
 void validateNode2426(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
-    context.requireMinProperties(value, 1, path);
-    if (!value.isObject()) return;
-    const QJsonObject object = value.toObject();
-    if (object.contains(QStringLiteral("sendLevel")))
-        validateNode2427(object.value(QStringLiteral("sendLevel")), context, context.childPath(path, QStringLiteral("sendLevel")));
-    context.rejectUnknownFields(object, QStringList{QStringLiteral("sendLevel")}, path);
+    validateProjectV10Node2416(value, context, path);
 }
 
 void validateNode2427(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    if (!context.requireTypes(value, {JsonType::Number}, path)) return;
-    context.requireMinimum(value, -96, path);
-    context.requireMaximum(value, 24, path);
+    if (!context.requireTypes(value, {JsonType::String}, path)) return;
+    context.requireMinLength(value, 1, path);
 }
 
 void validateNode2428(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    validateProjectV10Node2313(value, context, path);
+    validateProjectV10Node2416(value, context, path);
 }
 
-void validateNode2429(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateProjectV10Node2429(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    if (!context.requireTypes(value, {JsonType::Number}, path)) return;
-    context.requireMinimum(value, -96, path);
-    context.requireMaximum(value, 24, path);
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    if (object.contains(QStringLiteral("attenuation")))
+        validateNode2430(object.value(QStringLiteral("attenuation")), context, context.childPath(path, QStringLiteral("attenuation")));
+    if (object.contains(QStringLiteral("attenuationDistanceScaling")))
+        validateNode2431(object.value(QStringLiteral("attenuationDistanceScaling")), context, context.childPath(path, QStringLiteral("attenuationDistanceScaling")));
+    if (object.contains(QStringLiteral("attenuationGuid")))
+        validateNode2432(object.value(QStringLiteral("attenuationGuid")), context, context.childPath(path, QStringLiteral("attenuationGuid")));
+    if (object.contains(QStringLiteral("is3DEnabled")))
+        validateNode2433(object.value(QStringLiteral("is3DEnabled")), context, context.childPath(path, QStringLiteral("is3DEnabled")));
+    if (object.contains(QStringLiteral("spatializationMix")))
+        validateNode2434(object.value(QStringLiteral("spatializationMix")), context, context.childPath(path, QStringLiteral("spatializationMix")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("attenuation"), QStringLiteral("attenuationDistanceScaling"), QStringLiteral("attenuationGuid"), QStringLiteral("is3DEnabled"), QStringLiteral("spatializationMix")}, path);
 }
 
 void validateNode2430(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    validateProjectV10Node2277(value, context, path);
+    if (!context.requireTypes(value, {JsonType::String}, path)) return;
 }
 
-void validateProjectV10Node2431(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode2431(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
-    if (!value.isObject()) return;
-    const QJsonObject object = value.toObject();
-    context.requireFields(object, QStringList{QStringLiteral("id"), QStringLiteral("targetBusRef"), QStringLiteral("sendLevel")}, path);
-    if (object.contains(QStringLiteral("duckTarget")))
-        validateNode2432(object.value(QStringLiteral("duckTarget")), context, context.childPath(path, QStringLiteral("duckTarget")));
-    if (object.contains(QStringLiteral("id")))
-        validateNode2433(object.value(QStringLiteral("id")), context, context.childPath(path, QStringLiteral("id")));
-    if (object.contains(QStringLiteral("platforms")))
-        validateNode2434(object.value(QStringLiteral("platforms")), context, context.childPath(path, QStringLiteral("platforms")));
-    if (object.contains(QStringLiteral("sendLevel")))
-        validateNode2439(object.value(QStringLiteral("sendLevel")), context, context.childPath(path, QStringLiteral("sendLevel")));
-    if (object.contains(QStringLiteral("targetBusRef")))
-        validateNode2440(object.value(QStringLiteral("targetBusRef")), context, context.childPath(path, QStringLiteral("targetBusRef")));
-    context.rejectUnknownFields(object, QStringList{QStringLiteral("duckTarget"), QStringLiteral("id"), QStringLiteral("platforms"), QStringLiteral("sendLevel"), QStringLiteral("targetBusRef")}, path);
+    if (!context.requireTypes(value, {JsonType::Number}, path)) return;
 }
 
 void validateNode2432(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    if (!context.requireTypes(value, {JsonType::Boolean}, path)) return;
+    validateProjectV10Node2448(value, context, path);
 }
 
 void validateNode2433(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    validateProjectV10Node2539(value, context, path);
+    if (!context.requireTypes(value, {JsonType::Boolean}, path)) return;
 }
 
 void validateNode2434(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
-    if (!value.isObject()) return;
-    const QJsonObject object = value.toObject();
-    for (auto it = object.constBegin(); it != object.constEnd(); ++it)
-        validateNode2438(it.key(), context, context.childPath(path, it.key()));
-    const QStringList knownFields = QStringList{};
-    for (auto it = object.constBegin(); it != object.constEnd(); ++it)
-        if (!knownFields.contains(it.key()))
-            validateNode2435(it.value(), context, context.childPath(path, it.key()));
+    if (!context.requireTypes(value, {JsonType::Number}, path)) return;
 }
 
-void validateNode2435(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateProjectV10Node2435(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
-    context.requireMinProperties(value, 1, path);
-    if (!value.isObject()) return;
-    const QJsonObject object = value.toObject();
-    if (object.contains(QStringLiteral("duckTarget")))
-        validateNode2436(object.value(QStringLiteral("duckTarget")), context, context.childPath(path, QStringLiteral("duckTarget")));
-    if (object.contains(QStringLiteral("sendLevel")))
-        validateNode2437(object.value(QStringLiteral("sendLevel")), context, context.childPath(path, QStringLiteral("sendLevel")));
-    context.rejectUnknownFields(object, QStringList{QStringLiteral("duckTarget"), QStringLiteral("sendLevel")}, path);
+    if (!context.requireTypes(value, {JsonType::Array}, path)) return;
+    if (value.isArray()) {
+        const QJsonArray array = value.toArray();
+        for (qsizetype index = 0; index < array.size(); ++index)
+            validateNode2436(array.at(index), context, path + QStringLiteral("[%1]").arg(index));
+    }
 }
 
 void validateNode2436(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    if (!context.requireTypes(value, {JsonType::Boolean}, path)) return;
+    if (!context.requireTypes(value, {JsonType::String}, path)) return;
 }
 
-void validateNode2437(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateProjectV10Node2437(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    if (!context.requireTypes(value, {JsonType::Number}, path)) return;
-    context.requireMinimum(value, -96, path);
-    context.requireMaximum(value, 24, path);
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    context.requireFields(object, QStringList{QStringLiteral("clipGuid"), QStringLiteral("targetGuid"), QStringLiteral("start"), QStringLiteral("duration"), QStringLiteral("stableOccurrenceOrdinal"), QStringLiteral("playableProperties")}, path);
+    if (object.contains(QStringLiteral("clipGuid")))
+        validateNode2438(object.value(QStringLiteral("clipGuid")), context, context.childPath(path, QStringLiteral("clipGuid")));
+    if (object.contains(QStringLiteral("duration")))
+        validateNode2439(object.value(QStringLiteral("duration")), context, context.childPath(path, QStringLiteral("duration")));
+    if (object.contains(QStringLiteral("playableProperties")))
+        validateNode2440(object.value(QStringLiteral("playableProperties")), context, context.childPath(path, QStringLiteral("playableProperties")));
+    if (object.contains(QStringLiteral("stableOccurrenceOrdinal")))
+        validateNode2441(object.value(QStringLiteral("stableOccurrenceOrdinal")), context, context.childPath(path, QStringLiteral("stableOccurrenceOrdinal")));
+    if (object.contains(QStringLiteral("start")))
+        validateNode2442(object.value(QStringLiteral("start")), context, context.childPath(path, QStringLiteral("start")));
+    if (object.contains(QStringLiteral("targetGuid")))
+        validateNode2443(object.value(QStringLiteral("targetGuid")), context, context.childPath(path, QStringLiteral("targetGuid")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("clipGuid"), QStringLiteral("duration"), QStringLiteral("playableProperties"), QStringLiteral("stableOccurrenceOrdinal"), QStringLiteral("start"), QStringLiteral("targetGuid")}, path);
 }
 
 void validateNode2438(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    validateProjectV10Node2313(value, context, path);
+    validateProjectV10Node2448(value, context, path);
 }
 
 void validateNode2439(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    if (!context.requireTypes(value, {JsonType::Number}, path)) return;
-    context.requireMinimum(value, -96, path);
-    context.requireMaximum(value, 24, path);
+    if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
+    context.requireMinimum(value, 1, path);
 }
 
 void validateNode2440(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    validateProjectV10Node2277(value, context, path);
+    validateProjectV10Node2262(value, context, path);
 }
 
-void validateProjectV10Node2441(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode2441(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
-    if (!value.isObject()) return;
-    const QJsonObject object = value.toObject();
-    if (object.contains(QStringLiteral("distinguishLanguage")))
-        validateNode2442(object.value(QStringLiteral("distinguishLanguage")), context, context.childPath(path, QStringLiteral("distinguishLanguage")));
-    if (object.contains(QStringLiteral("scheduleOffsetSec")))
-        validateNode2443(object.value(QStringLiteral("scheduleOffsetSec")), context, context.childPath(path, QStringLiteral("scheduleOffsetSec")));
-    if (object.contains(QStringLiteral("sources")))
-        validateNode2444(object.value(QStringLiteral("sources")), context, context.childPath(path, QStringLiteral("sources")));
-    context.rejectUnknownFields(object, QStringList{QStringLiteral("distinguishLanguage"), QStringLiteral("scheduleOffsetSec"), QStringLiteral("sources")}, path);
+    if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
+    context.requireMinimum(value, 0, path);
+    context.requireMaximum(value, 4294967295, path);
 }
 
 void validateNode2442(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    if (!context.requireTypes(value, {JsonType::Boolean}, path)) return;
+    if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
 }
 
 void validateNode2443(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    if (!context.requireTypes(value, {JsonType::Number}, path)) return;
-    context.requireMinimum(value, 0, path);
+    validateProjectV10Node2448(value, context, path);
 }
 
-void validateNode2444(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    validateProjectV10Node2478(value, context, path);
-}
-
-void validateProjectV10Node2445(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateProjectV10Node2444(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     if (!context.requireTypes(value, {JsonType::Object}, path)) return;
     if (!value.isObject()) return;
     const QJsonObject object = value.toObject();
-    context.requireFields(object, QStringList{QStringLiteral("entryId"), QStringLiteral("sourceId")}, path);
-    if (object.contains(QStringLiteral("entryId")))
-        validateNode2446(object.value(QStringLiteral("entryId")), context, context.childPath(path, QStringLiteral("entryId")));
-    if (object.contains(QStringLiteral("fadeIn")))
-        validateNode2447(object.value(QStringLiteral("fadeIn")), context, context.childPath(path, QStringLiteral("fadeIn")));
-    if (object.contains(QStringLiteral("fadeOut")))
-        validateNode2448(object.value(QStringLiteral("fadeOut")), context, context.childPath(path, QStringLiteral("fadeOut")));
-    if (object.contains(QStringLiteral("loopProvenance")))
-        validateNode2449(object.value(QStringLiteral("loopProvenance")), context, context.childPath(path, QStringLiteral("loopProvenance")));
-    if (object.contains(QStringLiteral("loopRegion")))
-        validateNode2450(object.value(QStringLiteral("loopRegion")), context, context.childPath(path, QStringLiteral("loopRegion")));
-    if (object.contains(QStringLiteral("name")))
-        validateNode2453(object.value(QStringLiteral("name")), context, context.childPath(path, QStringLiteral("name")));
-    if (object.contains(QStringLiteral("rangeContentHash")))
-        validateNode2454(object.value(QStringLiteral("rangeContentHash")), context, context.childPath(path, QStringLiteral("rangeContentHash")));
-    if (object.contains(QStringLiteral("sourceId")))
-        validateNode2455(object.value(QStringLiteral("sourceId")), context, context.childPath(path, QStringLiteral("sourceId")));
-    if (object.contains(QStringLiteral("trimEndFrame")))
-        validateNode2456(object.value(QStringLiteral("trimEndFrame")), context, context.childPath(path, QStringLiteral("trimEndFrame")));
-    if (object.contains(QStringLiteral("trimStartFrame")))
-        validateNode2457(object.value(QStringLiteral("trimStartFrame")), context, context.childPath(path, QStringLiteral("trimStartFrame")));
-    context.rejectUnknownFields(object, QStringList{QStringLiteral("entryId"), QStringLiteral("fadeIn"), QStringLiteral("fadeOut"), QStringLiteral("loopProvenance"), QStringLiteral("loopRegion"), QStringLiteral("name"), QStringLiteral("rangeContentHash"), QStringLiteral("sourceId"), QStringLiteral("trimEndFrame"), QStringLiteral("trimStartFrame")}, path);
+    if (object.contains(QStringLiteral("clips")))
+        validateNode2445(object.value(QStringLiteral("clips")), context, context.childPath(path, QStringLiteral("clips")));
+    if (object.contains(QStringLiteral("occurrenceOrdinalHighWater")))
+        validateNode2447(object.value(QStringLiteral("occurrenceOrdinalHighWater")), context, context.childPath(path, QStringLiteral("occurrenceOrdinalHighWater")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("clips"), QStringLiteral("occurrenceOrdinalHighWater")}, path);
+}
+
+void validateNode2445(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Array}, path)) return;
+    if (value.isArray()) {
+        const QJsonArray array = value.toArray();
+        for (qsizetype index = 0; index < array.size(); ++index)
+            validateNode2446(array.at(index), context, path + QStringLiteral("[%1]").arg(index));
+    }
 }
 
 void validateNode2446(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    validateProjectV10Node2539(value, context, path);
+    validateProjectV10Node2437(value, context, path);
 }
 
 void validateNode2447(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    validateProjectV10Node2458(value, context, path);
+    if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
+    context.requireMinimum(value, 0, path);
+    context.requireMaximum(value, 4294967296, path);
 }
 
-void validateNode2448(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateProjectV10Node2448(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    validateProjectV10Node2464(value, context, path);
+    if (!context.requireTypes(value, {JsonType::String}, path)) return;
+    context.requireUuid(value, path);
 }
 
-void validateNode2449(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    context.requireEnum(value, QJsonArray{QJsonValue(QStringLiteral("file")), QJsonValue(QStringLiteral("authored"))}, path);
-}
-
-void validateNode2450(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateProjectV10Node2449(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     if (!context.requireTypes(value, {JsonType::Object}, path)) return;
     if (!value.isObject()) return;
     const QJsonObject object = value.toObject();
-    context.requireFields(object, QStringList{QStringLiteral("startFrame"), QStringLiteral("endFrame")}, path);
-    if (object.contains(QStringLiteral("endFrame")))
-        validateNode2451(object.value(QStringLiteral("endFrame")), context, context.childPath(path, QStringLiteral("endFrame")));
-    if (object.contains(QStringLiteral("startFrame")))
-        validateNode2452(object.value(QStringLiteral("startFrame")), context, context.childPath(path, QStringLiteral("startFrame")));
-    context.rejectUnknownFields(object, QStringList{QStringLiteral("endFrame"), QStringLiteral("startFrame")}, path);
+    if (object.contains(QStringLiteral("defaultValue")))
+        validateNode2450(object.value(QStringLiteral("defaultValue")), context, context.childPath(path, QStringLiteral("defaultValue")));
+    if (object.contains(QStringLiteral("description")))
+        validateNode2451(object.value(QStringLiteral("description")), context, context.childPath(path, QStringLiteral("description")));
+    if (object.contains(QStringLiteral("displayScale")))
+        validateNode2452(object.value(QStringLiteral("displayScale")), context, context.childPath(path, QStringLiteral("displayScale")));
+    if (object.contains(QStringLiteral("kind")))
+        validateNode2453(object.value(QStringLiteral("kind")), context, context.childPath(path, QStringLiteral("kind")));
+    if (object.contains(QStringLiteral("labels")))
+        validateNode2454(object.value(QStringLiteral("labels")), context, context.childPath(path, QStringLiteral("labels")));
+    if (object.contains(QStringLiteral("precision")))
+        validateNode2459(object.value(QStringLiteral("precision")), context, context.childPath(path, QStringLiteral("precision")));
+    if (object.contains(QStringLiteral("rangeMax")))
+        validateNode2460(object.value(QStringLiteral("rangeMax")), context, context.childPath(path, QStringLiteral("rangeMax")));
+    if (object.contains(QStringLiteral("rangeMin")))
+        validateNode2461(object.value(QStringLiteral("rangeMin")), context, context.childPath(path, QStringLiteral("rangeMin")));
+    if (object.contains(QStringLiteral("unit")))
+        validateNode2462(object.value(QStringLiteral("unit")), context, context.childPath(path, QStringLiteral("unit")));
+    if (object.contains(QStringLiteral("writers")))
+        validateNode2463(object.value(QStringLiteral("writers")), context, context.childPath(path, QStringLiteral("writers")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("defaultValue"), QStringLiteral("description"), QStringLiteral("displayScale"), QStringLiteral("kind"), QStringLiteral("labels"), QStringLiteral("precision"), QStringLiteral("rangeMax"), QStringLiteral("rangeMin"), QStringLiteral("unit"), QStringLiteral("writers")}, path);
+}
+
+void validateNode2450(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Number}, path)) return;
 }
 
 void validateNode2451(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
-    context.requireMinimum(value, 0, path);
+    if (!context.requireTypes(value, {JsonType::String}, path)) return;
 }
 
 void validateNode2452(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
     context.requireMinimum(value, 0, path);
+    context.requireMaximum(value, 255, path);
 }
 
 void validateNode2453(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    if (!context.requireTypes(value, {JsonType::String}, path)) return;
-    context.requireMinLength(value, 1, path);
+    context.requireEnum(value, QJsonArray{QJsonValue(0), QJsonValue(1)}, path);
 }
 
 void validateNode2454(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    if (!context.requireTypes(value, {JsonType::String}, path)) return;
-    context.requireMinLength(value, 1, path);
+    if (!context.requireTypes(value, {JsonType::Array}, path)) return;
+    if (value.isArray()) {
+        const QJsonArray array = value.toArray();
+        for (qsizetype index = 0; index < array.size(); ++index)
+            validateNode2455(array.at(index), context, path + QStringLiteral("[%1]").arg(index));
+    }
 }
 
 void validateNode2455(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    validateProjectV10Node2298(value, context, path);
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    context.requireFields(object, QStringList{QStringLiteral("anchor"), QStringLiteral("name")}, path);
+    if (object.contains(QStringLiteral("anchor")))
+        validateNode2456(object.value(QStringLiteral("anchor")), context, context.childPath(path, QStringLiteral("anchor")));
+    if (object.contains(QStringLiteral("id")))
+        validateNode2457(object.value(QStringLiteral("id")), context, context.childPath(path, QStringLiteral("id")));
+    if (object.contains(QStringLiteral("name")))
+        validateNode2458(object.value(QStringLiteral("name")), context, context.childPath(path, QStringLiteral("name")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("anchor"), QStringLiteral("id"), QStringLiteral("name")}, path);
 }
 
 void validateNode2456(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
-    context.requireMinimum(value, 0, path);
 }
 
 void validateNode2457(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
-    context.requireMinimum(value, 0, path);
+    validateProjectV10Node2448(value, context, path);
 }
 
-void validateProjectV10Node2458(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode2458(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
-    if (!value.isObject()) return;
-    const QJsonObject object = value.toObject();
-    context.requireFields(object, QStringList{QStringLiteral("durationFrames"), QStringLiteral("curve"), QStringLiteral("handles")}, path);
-    if (object.contains(QStringLiteral("curve")))
-        validateNode2459(object.value(QStringLiteral("curve")), context, context.childPath(path, QStringLiteral("curve")));
-    if (object.contains(QStringLiteral("durationFrames")))
-        validateNode2460(object.value(QStringLiteral("durationFrames")), context, context.childPath(path, QStringLiteral("durationFrames")));
-    if (object.contains(QStringLiteral("handles")))
-        validateNode2461(object.value(QStringLiteral("handles")), context, context.childPath(path, QStringLiteral("handles")));
-    context.rejectUnknownFields(object, QStringList{QStringLiteral("curve"), QStringLiteral("durationFrames"), QStringLiteral("handles")}, path);
+    if (!context.requireTypes(value, {JsonType::String}, path)) return;
 }
 
 void validateNode2459(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    if (!context.requireTypes(value, {JsonType::Array}, path)) return;
-    context.requireConst(value, QJsonValue(QJsonArray{QJsonValue(QJsonObject{{QStringLiteral("x"), QJsonValue(0)}, {QStringLiteral("value"), QJsonValue(0)}}), QJsonValue(QJsonObject{{QStringLiteral("x"), QJsonValue(1)}, {QStringLiteral("value"), QJsonValue(1)}})}), path);
+    if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
 }
 
 void validateNode2460(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
-    context.requireMinimum(value, 0, path);
-    context.requireMaximum(value, 9007199254740992, path);
+    if (!context.requireTypes(value, {JsonType::Number}, path)) return;
 }
 
 void validateNode2461(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    if (!context.requireTypes(value, {JsonType::Array}, path)) return;
-    context.requireMinItems(value, 1, path);
-    context.requireMaxItems(value, 1, path);
-    if (value.isArray()) {
-        const QJsonArray array = value.toArray();
-        for (qsizetype index = 0; index < array.size(); ++index)
-            validateNode2462(array.at(index), context, path + QStringLiteral("[%1]").arg(index));
-    }
+    if (!context.requireTypes(value, {JsonType::Number}, path)) return;
 }
 
 void validateNode2462(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    if (!context.requireTypes(value, {JsonType::Array}, path)) return;
-    context.requireMinItems(value, 4, path);
-    context.requireMaxItems(value, 4, path);
-    if (value.isArray()) {
-        const QJsonArray array = value.toArray();
-        for (qsizetype index = 0; index < array.size(); ++index)
-            validateNode2463(array.at(index), context, path + QStringLiteral("[%1]").arg(index));
-    }
+    if (!context.requireTypes(value, {JsonType::String}, path)) return;
 }
 
 void validateNode2463(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    if (!context.requireTypes(value, {JsonType::Number}, path)) return;
-    context.requireMinimum(value, 0, path);
-    context.requireMaximum(value, 1, path);
+    if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
+    context.requireEnum(value, QJsonArray{QJsonValue(1), QJsonValue(2), QJsonValue(3)}, path);
+    context.requireMinimum(value, 1, path);
+    context.requireMaximum(value, 3, path);
 }
 
 void validateProjectV10Node2464(const QJsonValue& value, ValidationContext& context, const QString& path)
@@ -22398,322 +22980,317 @@ void validateProjectV10Node2464(const QJsonValue& value, ValidationContext& cont
     if (!context.requireTypes(value, {JsonType::Object}, path)) return;
     if (!value.isObject()) return;
     const QJsonObject object = value.toObject();
-    context.requireFields(object, QStringList{QStringLiteral("durationFrames"), QStringLiteral("curve"), QStringLiteral("handles")}, path);
-    if (object.contains(QStringLiteral("curve")))
-        validateNode2465(object.value(QStringLiteral("curve")), context, context.childPath(path, QStringLiteral("curve")));
-    if (object.contains(QStringLiteral("durationFrames")))
-        validateNode2466(object.value(QStringLiteral("durationFrames")), context, context.childPath(path, QStringLiteral("durationFrames")));
-    if (object.contains(QStringLiteral("handles")))
-        validateNode2467(object.value(QStringLiteral("handles")), context, context.childPath(path, QStringLiteral("handles")));
-    context.rejectUnknownFields(object, QStringList{QStringLiteral("curve"), QStringLiteral("durationFrames"), QStringLiteral("handles")}, path);
+    context.requireFields(object, QStringList{QStringLiteral("harkenDocument"), QStringLiteral("content")}, path);
+    if (object.contains(QStringLiteral("content")))
+        validateNode2465(object.value(QStringLiteral("content")), context, context.childPath(path, QStringLiteral("content")));
+    if (object.contains(QStringLiteral("harkenDocument")))
+        validateNode2473(object.value(QStringLiteral("harkenDocument")), context, context.childPath(path, QStringLiteral("harkenDocument")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("content"), QStringLiteral("harkenDocument")}, path);
 }
 
 void validateNode2465(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    if (!context.requireTypes(value, {JsonType::Array}, path)) return;
-    context.requireConst(value, QJsonValue(QJsonArray{QJsonValue(QJsonObject{{QStringLiteral("x"), QJsonValue(0)}, {QStringLiteral("value"), QJsonValue(1)}}), QJsonValue(QJsonObject{{QStringLiteral("x"), QJsonValue(1)}, {QStringLiteral("value"), QJsonValue(0)}})}), path);
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    context.requireFields(object, QStringList{QStringLiteral("guid"), QStringLiteral("type"), QStringLiteral("name"), QStringLiteral("parentRef"), QStringLiteral("actions")}, path);
+    if (object.contains(QStringLiteral("actions")))
+        validateNode2466(object.value(QStringLiteral("actions")), context, context.childPath(path, QStringLiteral("actions")));
+    if (object.contains(QStringLiteral("guid")))
+        validateNode2468(object.value(QStringLiteral("guid")), context, context.childPath(path, QStringLiteral("guid")));
+    if (object.contains(QStringLiteral("name")))
+        validateNode2469(object.value(QStringLiteral("name")), context, context.childPath(path, QStringLiteral("name")));
+    if (object.contains(QStringLiteral("notes")))
+        validateNode2470(object.value(QStringLiteral("notes")), context, context.childPath(path, QStringLiteral("notes")));
+    if (object.contains(QStringLiteral("parentRef")))
+        validateNode2471(object.value(QStringLiteral("parentRef")), context, context.childPath(path, QStringLiteral("parentRef")));
+    if (object.contains(QStringLiteral("type")))
+        validateNode2472(object.value(QStringLiteral("type")), context, context.childPath(path, QStringLiteral("type")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("actions"), QStringLiteral("guid"), QStringLiteral("name"), QStringLiteral("notes"), QStringLiteral("parentRef"), QStringLiteral("type")}, path);
 }
 
 void validateNode2466(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
-    context.requireMinimum(value, 0, path);
-    context.requireMaximum(value, 9007199254740992, path);
+    if (!context.requireTypes(value, {JsonType::Array}, path)) return;
+    if (value.isArray()) {
+        const QJsonArray array = value.toArray();
+        for (qsizetype index = 0; index < array.size(); ++index)
+            validateNode2467(array.at(index), context, path + QStringLiteral("[%1]").arg(index));
+    }
 }
 
 void validateNode2467(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    if (!context.requireTypes(value, {JsonType::Array}, path)) return;
-    context.requireMinItems(value, 1, path);
-    context.requireMaxItems(value, 1, path);
-    if (value.isArray()) {
-        const QJsonArray array = value.toArray();
-        for (qsizetype index = 0; index < array.size(); ++index)
-            validateNode2468(array.at(index), context, path + QStringLiteral("[%1]").arg(index));
-    }
+    validateProjectV10Node1982(value, context, path);
 }
 
 void validateNode2468(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    if (!context.requireTypes(value, {JsonType::Array}, path)) return;
-    context.requireMinItems(value, 4, path);
-    context.requireMaxItems(value, 4, path);
-    if (value.isArray()) {
-        const QJsonArray array = value.toArray();
-        for (qsizetype index = 0; index < array.size(); ++index)
-            validateNode2469(array.at(index), context, path + QStringLiteral("[%1]").arg(index));
-    }
+    validateProjectV10Node2448(value, context, path);
 }
 
 void validateNode2469(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::Number}, path)) return;
-    context.requireMinimum(value, 0, path);
-    context.requireMaximum(value, 1, path);
-}
-
-void validateProjectV10Node2470(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
-    if (!value.isObject()) return;
-    const QJsonObject object = value.toObject();
-    context.requireFields(object, QStringList{QStringLiteral("entries"), QStringLiteral("active"), QStringLiteral("platforms")}, path);
-    if (object.contains(QStringLiteral("active")))
-        validateNode2471(object.value(QStringLiteral("active")), context, context.childPath(path, QStringLiteral("active")));
-    if (object.contains(QStringLiteral("entries")))
-        validateNode2472(object.value(QStringLiteral("entries")), context, context.childPath(path, QStringLiteral("entries")));
-    if (object.contains(QStringLiteral("platforms")))
-        validateNode2474(object.value(QStringLiteral("platforms")), context, context.childPath(path, QStringLiteral("platforms")));
-    context.rejectUnknownFields(object, QStringList{QStringLiteral("active"), QStringLiteral("entries"), QStringLiteral("platforms")}, path);
-}
-
-void validateNode2471(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::String, JsonType::Null}, path)) return;
-}
-
-void validateNode2472(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::Array}, path)) return;
-    if (value.isArray()) {
-        const QJsonArray array = value.toArray();
-        for (qsizetype index = 0; index < array.size(); ++index)
-            validateNode2473(array.at(index), context, path + QStringLiteral("[%1]").arg(index));
-    }
-}
-
-void validateNode2473(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    validateProjectV10Node2445(value, context, path);
-}
-
-void validateNode2474(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
-    if (!value.isObject()) return;
-    const QJsonObject object = value.toObject();
-    for (auto it = object.constBegin(); it != object.constEnd(); ++it)
-        validateNode2477(it.key(), context, context.childPath(path, it.key()));
-    const QStringList knownFields = QStringList{};
-    for (auto it = object.constBegin(); it != object.constEnd(); ++it)
-        if (!knownFields.contains(it.key()))
-            validateNode2475(it.value(), context, context.childPath(path, it.key()));
-}
-
-void validateNode2475(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
-    if (!value.isObject()) return;
-    const QJsonObject object = value.toObject();
-    context.requireFields(object, QStringList{QStringLiteral("active")}, path);
-    if (object.contains(QStringLiteral("active")))
-        validateNode2476(object.value(QStringLiteral("active")), context, context.childPath(path, QStringLiteral("active")));
-    context.rejectUnknownFields(object, QStringList{QStringLiteral("active")}, path);
-}
-
-void validateNode2476(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::String, JsonType::Null}, path)) return;
-}
-
-void validateNode2477(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    validateProjectV10Node2539(value, context, path);
-}
-
-void validateProjectV10Node2478(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
-    if (!value.isObject()) return;
-    const QJsonObject object = value.toObject();
-    context.requireFields(object, QStringList{QStringLiteral("plain"), QStringLiteral("localized")}, path);
-    if (object.contains(QStringLiteral("localized")))
-        validateNode2479(object.value(QStringLiteral("localized")), context, context.childPath(path, QStringLiteral("localized")));
-    if (object.contains(QStringLiteral("plain")))
-        validateNode2482(object.value(QStringLiteral("plain")), context, context.childPath(path, QStringLiteral("plain")));
-    context.rejectUnknownFields(object, QStringList{QStringLiteral("localized"), QStringLiteral("plain")}, path);
-}
-
-void validateNode2479(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
-    if (!value.isObject()) return;
-    const QJsonObject object = value.toObject();
-    for (auto it = object.constBegin(); it != object.constEnd(); ++it)
-        validateNode2481(it.key(), context, context.childPath(path, it.key()));
-    const QStringList knownFields = QStringList{};
-    for (auto it = object.constBegin(); it != object.constEnd(); ++it)
-        if (!knownFields.contains(it.key()))
-            validateNode2480(it.value(), context, context.childPath(path, it.key()));
-}
-
-void validateNode2480(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    validateProjectV10Node2470(value, context, path);
-}
-
-void validateNode2481(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     if (!context.requireTypes(value, {JsonType::String}, path)) return;
     context.requireMinLength(value, 1, path);
 }
 
-void validateNode2482(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    validateProjectV10Node2470(value, context, path);
-}
-
-void validateProjectV10Node2483(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
-    if (!value.isObject()) return;
-    const QJsonObject object = value.toObject();
-    if (object.contains(QStringLiteral("attenuation")))
-        validateNode2484(object.value(QStringLiteral("attenuation")), context, context.childPath(path, QStringLiteral("attenuation")));
-    if (object.contains(QStringLiteral("attenuationDistanceScaling")))
-        validateNode2485(object.value(QStringLiteral("attenuationDistanceScaling")), context, context.childPath(path, QStringLiteral("attenuationDistanceScaling")));
-    if (object.contains(QStringLiteral("attenuationGuid")))
-        validateNode2486(object.value(QStringLiteral("attenuationGuid")), context, context.childPath(path, QStringLiteral("attenuationGuid")));
-    if (object.contains(QStringLiteral("is3DEnabled")))
-        validateNode2487(object.value(QStringLiteral("is3DEnabled")), context, context.childPath(path, QStringLiteral("is3DEnabled")));
-    if (object.contains(QStringLiteral("spatializationMix")))
-        validateNode2488(object.value(QStringLiteral("spatializationMix")), context, context.childPath(path, QStringLiteral("spatializationMix")));
-    context.rejectUnknownFields(object, QStringList{QStringLiteral("attenuation"), QStringLiteral("attenuationDistanceScaling"), QStringLiteral("attenuationGuid"), QStringLiteral("is3DEnabled"), QStringLiteral("spatializationMix")}, path);
-}
-
-void validateNode2484(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode2470(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     if (!context.requireTypes(value, {JsonType::String}, path)) return;
 }
 
+void validateNode2471(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV10Node2251(value, context, path);
+}
+
+void validateNode2472(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::String}, path)) return;
+    context.requireConst(value, QJsonValue(QStringLiteral("Action")), path);
+}
+
+void validateNode2473(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    for (auto it = object.constBegin(); it != object.constEnd(); ++it)
+        validateNode2478(it.key(), context, context.childPath(path, it.key()));
+    context.requireFields(object, QStringList{QStringLiteral("type"), QStringLiteral("id"), QStringLiteral("projectId"), QStringLiteral("schemaVersion")}, path);
+    if (object.contains(QStringLiteral("id")))
+        validateNode2474(object.value(QStringLiteral("id")), context, context.childPath(path, QStringLiteral("id")));
+    if (object.contains(QStringLiteral("projectId")))
+        validateNode2475(object.value(QStringLiteral("projectId")), context, context.childPath(path, QStringLiteral("projectId")));
+    if (object.contains(QStringLiteral("schemaVersion")))
+        validateNode2476(object.value(QStringLiteral("schemaVersion")), context, context.childPath(path, QStringLiteral("schemaVersion")));
+    if (object.contains(QStringLiteral("type")))
+        validateNode2477(object.value(QStringLiteral("type")), context, context.childPath(path, QStringLiteral("type")));
+}
+
+void validateNode2474(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::String}, path)) return;
+    context.requireUuid(value, path);
+}
+
+void validateNode2475(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::String}, path)) return;
+    context.requireUuid(value, path);
+}
+
+void validateNode2476(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
+    context.requireConst(value, QJsonValue(10), path);
+}
+
+void validateNode2477(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::String}, path)) return;
+    context.requireConst(value, QJsonValue(QStringLiteral("project.action")), path);
+}
+
+void validateNode2478(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    context.requirePattern(value, QStringLiteral("^(?!(studioVersion|savedStudioVersion|propertyModel)$)"), path);
+}
+
+void validateProjectV10Node2479(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    context.requireFields(object, QStringList{QStringLiteral("harkenDocument"), QStringLiteral("content")}, path);
+    if (object.contains(QStringLiteral("content")))
+        validateNode2480(object.value(QStringLiteral("content")), context, context.childPath(path, QStringLiteral("content")));
+    if (object.contains(QStringLiteral("harkenDocument")))
+        validateNode2481(object.value(QStringLiteral("harkenDocument")), context, context.childPath(path, QStringLiteral("harkenDocument")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("content"), QStringLiteral("harkenDocument")}, path);
+}
+
+void validateNode2480(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV10Node2283(value, context, path);
+}
+
+void validateNode2481(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    for (auto it = object.constBegin(); it != object.constEnd(); ++it)
+        validateNode2486(it.key(), context, context.childPath(path, it.key()));
+    context.requireFields(object, QStringList{QStringLiteral("type"), QStringLiteral("id"), QStringLiteral("projectId"), QStringLiteral("schemaVersion")}, path);
+    if (object.contains(QStringLiteral("id")))
+        validateNode2482(object.value(QStringLiteral("id")), context, context.childPath(path, QStringLiteral("id")));
+    if (object.contains(QStringLiteral("projectId")))
+        validateNode2483(object.value(QStringLiteral("projectId")), context, context.childPath(path, QStringLiteral("projectId")));
+    if (object.contains(QStringLiteral("schemaVersion")))
+        validateNode2484(object.value(QStringLiteral("schemaVersion")), context, context.childPath(path, QStringLiteral("schemaVersion")));
+    if (object.contains(QStringLiteral("type")))
+        validateNode2485(object.value(QStringLiteral("type")), context, context.childPath(path, QStringLiteral("type")));
+}
+
+void validateNode2482(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::String}, path)) return;
+    context.requireUuid(value, path);
+}
+
+void validateNode2483(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::String}, path)) return;
+    context.requireUuid(value, path);
+}
+
+void validateNode2484(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
+    context.requireConst(value, QJsonValue(10), path);
+}
+
 void validateNode2485(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    if (!context.requireTypes(value, {JsonType::Number}, path)) return;
+    if (!context.requireTypes(value, {JsonType::String}, path)) return;
+    context.requireConst(value, QJsonValue(QStringLiteral("project.attenuation")), path);
 }
 
 void validateNode2486(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    validateProjectV10Node2539(value, context, path);
+    context.requirePattern(value, QStringLiteral("^(?!(studioVersion|savedStudioVersion|propertyModel)$)"), path);
 }
 
-void validateNode2487(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateProjectV10Node2487(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    if (!context.requireTypes(value, {JsonType::Boolean}, path)) return;
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    context.requireFields(object, QStringList{QStringLiteral("harkenDocument"), QStringLiteral("content")}, path);
+    if (object.contains(QStringLiteral("content")))
+        validateNode2488(object.value(QStringLiteral("content")), context, context.childPath(path, QStringLiteral("content")));
+    if (object.contains(QStringLiteral("harkenDocument")))
+        validateNode2489(object.value(QStringLiteral("harkenDocument")), context, context.childPath(path, QStringLiteral("harkenDocument")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("content"), QStringLiteral("harkenDocument")}, path);
 }
 
 void validateNode2488(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    if (!context.requireTypes(value, {JsonType::Number}, path)) return;
+    validateProjectV10Node2283(value, context, path);
 }
 
-void validateProjectV10Node2489(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode2489(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    if (!context.requireTypes(value, {JsonType::Array}, path)) return;
-    if (value.isArray()) {
-        const QJsonArray array = value.toArray();
-        for (qsizetype index = 0; index < array.size(); ++index)
-            validateNode2490(array.at(index), context, path + QStringLiteral("[%1]").arg(index));
-    }
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    for (auto it = object.constBegin(); it != object.constEnd(); ++it)
+        validateNode2494(it.key(), context, context.childPath(path, it.key()));
+    context.requireFields(object, QStringList{QStringLiteral("type"), QStringLiteral("id"), QStringLiteral("projectId"), QStringLiteral("schemaVersion")}, path);
+    if (object.contains(QStringLiteral("id")))
+        validateNode2490(object.value(QStringLiteral("id")), context, context.childPath(path, QStringLiteral("id")));
+    if (object.contains(QStringLiteral("projectId")))
+        validateNode2491(object.value(QStringLiteral("projectId")), context, context.childPath(path, QStringLiteral("projectId")));
+    if (object.contains(QStringLiteral("schemaVersion")))
+        validateNode2492(object.value(QStringLiteral("schemaVersion")), context, context.childPath(path, QStringLiteral("schemaVersion")));
+    if (object.contains(QStringLiteral("type")))
+        validateNode2493(object.value(QStringLiteral("type")), context, context.childPath(path, QStringLiteral("type")));
 }
 
 void validateNode2490(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     if (!context.requireTypes(value, {JsonType::String}, path)) return;
+    context.requireUuid(value, path);
 }
 
-void validateProjectV10Node2491(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode2491(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
-    if (!value.isObject()) return;
-    const QJsonObject object = value.toObject();
-    context.requireFields(object, QStringList{QStringLiteral("microsecondsPerQuarter"), QStringLiteral("numerator"), QStringLiteral("denominator"), QStringLiteral("base")}, path);
-    if (object.contains(QStringLiteral("base")))
-        validateNode2492(object.value(QStringLiteral("base")), context, context.childPath(path, QStringLiteral("base")));
-    if (object.contains(QStringLiteral("denominator")))
-        validateNode2493(object.value(QStringLiteral("denominator")), context, context.childPath(path, QStringLiteral("denominator")));
-    if (object.contains(QStringLiteral("microsecondsPerQuarter")))
-        validateNode2494(object.value(QStringLiteral("microsecondsPerQuarter")), context, context.childPath(path, QStringLiteral("microsecondsPerQuarter")));
-    if (object.contains(QStringLiteral("numerator")))
-        validateNode2495(object.value(QStringLiteral("numerator")), context, context.childPath(path, QStringLiteral("numerator")));
-    context.rejectUnknownFields(object, QStringList{QStringLiteral("base"), QStringLiteral("denominator"), QStringLiteral("microsecondsPerQuarter"), QStringLiteral("numerator")}, path);
+    if (!context.requireTypes(value, {JsonType::String}, path)) return;
+    context.requireUuid(value, path);
 }
 
 void validateNode2492(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    context.requireEnum(value, QJsonArray{QJsonValue(QStringLiteral("Absolute")), QJsonValue(QStringLiteral("Musical"))}, path);
+    if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
+    context.requireConst(value, QJsonValue(10), path);
 }
 
 void validateNode2493(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    context.requireEnum(value, QJsonArray{QJsonValue(1), QJsonValue(2), QJsonValue(4), QJsonValue(8), QJsonValue(16), QJsonValue(32)}, path);
+    if (!context.requireTypes(value, {JsonType::String}, path)) return;
+    context.requireConst(value, QJsonValue(QStringLiteral("project.effect")), path);
 }
 
 void validateNode2494(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
-    context.requireMinimum(value, 60060, path);
-    context.requireMaximum(value, 60000000, path);
+    context.requirePattern(value, QStringLiteral("^(?!(studioVersion|savedStudioVersion|propertyModel)$)"), path);
 }
 
-void validateNode2495(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
-    context.requireMinimum(value, 1, path);
-    context.requireMaximum(value, 32, path);
-}
-
-void validateProjectV10Node2496(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateProjectV10Node2495(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     if (!context.requireTypes(value, {JsonType::Object}, path)) return;
     if (!value.isObject()) return;
     const QJsonObject object = value.toObject();
-    context.requireFields(object, QStringList{QStringLiteral("clipGuid"), QStringLiteral("targetGuid"), QStringLiteral("start"), QStringLiteral("duration"), QStringLiteral("stableOccurrenceOrdinal"), QStringLiteral("playableProperties")}, path);
-    if (object.contains(QStringLiteral("clipGuid")))
-        validateNode2497(object.value(QStringLiteral("clipGuid")), context, context.childPath(path, QStringLiteral("clipGuid")));
-    if (object.contains(QStringLiteral("duration")))
-        validateNode2498(object.value(QStringLiteral("duration")), context, context.childPath(path, QStringLiteral("duration")));
-    if (object.contains(QStringLiteral("playableProperties")))
-        validateNode2499(object.value(QStringLiteral("playableProperties")), context, context.childPath(path, QStringLiteral("playableProperties")));
-    if (object.contains(QStringLiteral("stableOccurrenceOrdinal")))
-        validateNode2500(object.value(QStringLiteral("stableOccurrenceOrdinal")), context, context.childPath(path, QStringLiteral("stableOccurrenceOrdinal")));
-    if (object.contains(QStringLiteral("start")))
-        validateNode2501(object.value(QStringLiteral("start")), context, context.childPath(path, QStringLiteral("start")));
-    if (object.contains(QStringLiteral("targetGuid")))
-        validateNode2502(object.value(QStringLiteral("targetGuid")), context, context.childPath(path, QStringLiteral("targetGuid")));
-    context.rejectUnknownFields(object, QStringList{QStringLiteral("clipGuid"), QStringLiteral("duration"), QStringLiteral("playableProperties"), QStringLiteral("stableOccurrenceOrdinal"), QStringLiteral("start"), QStringLiteral("targetGuid")}, path);
+    context.requireFields(object, QStringList{QStringLiteral("harkenDocument"), QStringLiteral("content")}, path);
+    if (object.contains(QStringLiteral("content")))
+        validateNode2496(object.value(QStringLiteral("content")), context, context.childPath(path, QStringLiteral("content")));
+    if (object.contains(QStringLiteral("harkenDocument")))
+        validateNode2497(object.value(QStringLiteral("harkenDocument")), context, context.childPath(path, QStringLiteral("harkenDocument")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("content"), QStringLiteral("harkenDocument")}, path);
+}
+
+void validateNode2496(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV10Node2283(value, context, path);
 }
 
 void validateNode2497(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    validateProjectV10Node2539(value, context, path);
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    for (auto it = object.constBegin(); it != object.constEnd(); ++it)
+        validateNode2502(it.key(), context, context.childPath(path, it.key()));
+    context.requireFields(object, QStringList{QStringLiteral("type"), QStringLiteral("id"), QStringLiteral("projectId"), QStringLiteral("schemaVersion")}, path);
+    if (object.contains(QStringLiteral("id")))
+        validateNode2498(object.value(QStringLiteral("id")), context, context.childPath(path, QStringLiteral("id")));
+    if (object.contains(QStringLiteral("projectId")))
+        validateNode2499(object.value(QStringLiteral("projectId")), context, context.childPath(path, QStringLiteral("projectId")));
+    if (object.contains(QStringLiteral("schemaVersion")))
+        validateNode2500(object.value(QStringLiteral("schemaVersion")), context, context.childPath(path, QStringLiteral("schemaVersion")));
+    if (object.contains(QStringLiteral("type")))
+        validateNode2501(object.value(QStringLiteral("type")), context, context.childPath(path, QStringLiteral("type")));
 }
 
 void validateNode2498(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
-    context.requireMinimum(value, 1, path);
+    if (!context.requireTypes(value, {JsonType::String}, path)) return;
+    context.requireUuid(value, path);
 }
 
 void validateNode2499(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    validateProjectV10Node2291(value, context, path);
+    if (!context.requireTypes(value, {JsonType::String}, path)) return;
+    context.requireUuid(value, path);
 }
 
 void validateNode2500(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
-    context.requireMinimum(value, 0, path);
-    context.requireMaximum(value, 4294967295, path);
+    context.requireConst(value, QJsonValue(10), path);
 }
 
 void validateNode2501(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
+    if (!context.requireTypes(value, {JsonType::String}, path)) return;
+    context.requireConst(value, QJsonValue(QStringLiteral("project.conversion")), path);
 }
 
 void validateNode2502(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    validateProjectV10Node2539(value, context, path);
+    context.requirePattern(value, QStringLiteral("^(?!(studioVersion|savedStudioVersion|packSchemaVersion|propertyModel)$)"), path);
 }
 
 void validateProjectV10Node2503(const QJsonValue& value, ValidationContext& context, const QString& path)
@@ -22721,84 +23298,72 @@ void validateProjectV10Node2503(const QJsonValue& value, ValidationContext& cont
     if (!context.requireTypes(value, {JsonType::Object}, path)) return;
     if (!value.isObject()) return;
     const QJsonObject object = value.toObject();
-    if (object.contains(QStringLiteral("clips")))
-        validateNode2504(object.value(QStringLiteral("clips")), context, context.childPath(path, QStringLiteral("clips")));
-    if (object.contains(QStringLiteral("exitFollowsContent")))
-        validateNode2506(object.value(QStringLiteral("exitFollowsContent")), context, context.childPath(path, QStringLiteral("exitFollowsContent")));
-    if (object.contains(QStringLiteral("markers")))
-        validateNode2507(object.value(QStringLiteral("markers")), context, context.childPath(path, QStringLiteral("markers")));
-    if (object.contains(QStringLiteral("occurrenceOrdinalHighWater")))
-        validateNode2509(object.value(QStringLiteral("occurrenceOrdinalHighWater")), context, context.childPath(path, QStringLiteral("occurrenceOrdinalHighWater")));
-    context.rejectUnknownFields(object, QStringList{QStringLiteral("clips"), QStringLiteral("exitFollowsContent"), QStringLiteral("markers"), QStringLiteral("occurrenceOrdinalHighWater")}, path);
+    context.requireFields(object, QStringList{QStringLiteral("harkenDocument"), QStringLiteral("content")}, path);
+    if (object.contains(QStringLiteral("content")))
+        validateNode2504(object.value(QStringLiteral("content")), context, context.childPath(path, QStringLiteral("content")));
+    if (object.contains(QStringLiteral("harkenDocument")))
+        validateNode2512(object.value(QStringLiteral("harkenDocument")), context, context.childPath(path, QStringLiteral("harkenDocument")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("content"), QStringLiteral("harkenDocument")}, path);
 }
 
 void validateNode2504(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    if (!context.requireTypes(value, {JsonType::Array}, path)) return;
-    if (value.isArray()) {
-        const QJsonArray array = value.toArray();
-        for (qsizetype index = 0; index < array.size(); ++index)
-            validateNode2505(array.at(index), context, path + QStringLiteral("[%1]").arg(index));
-    }
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    context.requireFields(object, QStringList{QStringLiteral("type"), QStringLiteral("guid"), QStringLiteral("name"), QStringLiteral("parentRef"), QStringLiteral("components")}, path);
+    if (object.contains(QStringLiteral("components")))
+        validateNode2505(object.value(QStringLiteral("components")), context, context.childPath(path, QStringLiteral("components")));
+    if (object.contains(QStringLiteral("guid")))
+        validateNode2506(object.value(QStringLiteral("guid")), context, context.childPath(path, QStringLiteral("guid")));
+    if (object.contains(QStringLiteral("name")))
+        validateNode2507(object.value(QStringLiteral("name")), context, context.childPath(path, QStringLiteral("name")));
+    if (object.contains(QStringLiteral("notes")))
+        validateNode2508(object.value(QStringLiteral("notes")), context, context.childPath(path, QStringLiteral("notes")));
+    if (object.contains(QStringLiteral("parentRef")))
+        validateNode2509(object.value(QStringLiteral("parentRef")), context, context.childPath(path, QStringLiteral("parentRef")));
+    if (object.contains(QStringLiteral("playableProperties")))
+        validateNode2510(object.value(QStringLiteral("playableProperties")), context, context.childPath(path, QStringLiteral("playableProperties")));
+    if (object.contains(QStringLiteral("type")))
+        validateNode2511(object.value(QStringLiteral("type")), context, context.childPath(path, QStringLiteral("type")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("components"), QStringLiteral("guid"), QStringLiteral("name"), QStringLiteral("notes"), QStringLiteral("parentRef"), QStringLiteral("playableProperties"), QStringLiteral("type")}, path);
 }
 
 void validateNode2505(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    validateProjectV10Node2496(value, context, path);
+    validateProjectV10Node2044(value, context, path);
 }
 
 void validateNode2506(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    if (!context.requireTypes(value, {JsonType::Boolean}, path)) return;
+    validateProjectV10Node2448(value, context, path);
 }
 
 void validateNode2507(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    if (!context.requireTypes(value, {JsonType::Array}, path)) return;
-    if (value.isArray()) {
-        const QJsonArray array = value.toArray();
-        for (qsizetype index = 0; index < array.size(); ++index)
-            validateNode2508(array.at(index), context, path + QStringLiteral("[%1]").arg(index));
-    }
+    if (!context.requireTypes(value, {JsonType::String}, path)) return;
+    context.requireMinLength(value, 1, path);
 }
 
 void validateNode2508(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    validateProjectV10Node2252(value, context, path);
+    if (!context.requireTypes(value, {JsonType::String}, path)) return;
 }
 
 void validateNode2509(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
-    context.requireMinimum(value, 0, path);
-    context.requireMaximum(value, 4294967296, path);
+    validateProjectV10Node2251(value, context, path);
 }
 
-void validateProjectV10Node2510(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode2510(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
-    if (!value.isObject()) return;
-    const QJsonObject object = value.toObject();
-    context.requireFields(object, QStringList{QStringLiteral("durationSeconds"), QStringLiteral("offsetSeconds"), QStringLiteral("curve"), QStringLiteral("handles")}, path);
-    if (object.contains(QStringLiteral("curve")))
-        validateNode2511(object.value(QStringLiteral("curve")), context, context.childPath(path, QStringLiteral("curve")));
-    if (object.contains(QStringLiteral("durationSeconds")))
-        validateNode2515(object.value(QStringLiteral("durationSeconds")), context, context.childPath(path, QStringLiteral("durationSeconds")));
-    if (object.contains(QStringLiteral("handles")))
-        validateNode2516(object.value(QStringLiteral("handles")), context, context.childPath(path, QStringLiteral("handles")));
-    if (object.contains(QStringLiteral("offsetSeconds")))
-        validateNode2522(object.value(QStringLiteral("offsetSeconds")), context, context.childPath(path, QStringLiteral("offsetSeconds")));
-    context.rejectUnknownFields(object, QStringList{QStringLiteral("curve"), QStringLiteral("durationSeconds"), QStringLiteral("handles"), QStringLiteral("offsetSeconds")}, path);
+    validateProjectV10Node2028(value, context, path);
 }
 
 void validateNode2511(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    if (!context.requireTypes(value, {JsonType::Array}, path)) return;
-    if (value.isArray()) {
-        const QJsonArray array = value.toArray();
-        for (qsizetype index = 0; index < array.size(); ++index)
-            validateNode2512(array.at(index), context, path + QStringLiteral("[%1]").arg(index));
-    }
+    if (!context.requireTypes(value, {JsonType::String}, path)) return;
+    context.requireConst(value, QJsonValue(QStringLiteral("Bus")), path);
 }
 
 void validateNode2512(const QJsonValue& value, ValidationContext& context, const QString& path)
@@ -22806,150 +23371,165 @@ void validateNode2512(const QJsonValue& value, ValidationContext& context, const
     if (!context.requireTypes(value, {JsonType::Object}, path)) return;
     if (!value.isObject()) return;
     const QJsonObject object = value.toObject();
-    context.requireFields(object, QStringList{QStringLiteral("x"), QStringLiteral("value")}, path);
-    if (object.contains(QStringLiteral("value")))
-        validateNode2513(object.value(QStringLiteral("value")), context, context.childPath(path, QStringLiteral("value")));
-    if (object.contains(QStringLiteral("x")))
-        validateNode2514(object.value(QStringLiteral("x")), context, context.childPath(path, QStringLiteral("x")));
-    context.rejectUnknownFields(object, QStringList{QStringLiteral("value"), QStringLiteral("x")}, path);
+    for (auto it = object.constBegin(); it != object.constEnd(); ++it)
+        validateNode2517(it.key(), context, context.childPath(path, it.key()));
+    context.requireFields(object, QStringList{QStringLiteral("type"), QStringLiteral("id"), QStringLiteral("projectId"), QStringLiteral("schemaVersion")}, path);
+    if (object.contains(QStringLiteral("id")))
+        validateNode2513(object.value(QStringLiteral("id")), context, context.childPath(path, QStringLiteral("id")));
+    if (object.contains(QStringLiteral("projectId")))
+        validateNode2514(object.value(QStringLiteral("projectId")), context, context.childPath(path, QStringLiteral("projectId")));
+    if (object.contains(QStringLiteral("schemaVersion")))
+        validateNode2515(object.value(QStringLiteral("schemaVersion")), context, context.childPath(path, QStringLiteral("schemaVersion")));
+    if (object.contains(QStringLiteral("type")))
+        validateNode2516(object.value(QStringLiteral("type")), context, context.childPath(path, QStringLiteral("type")));
 }
 
 void validateNode2513(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    if (!context.requireTypes(value, {JsonType::Number}, path)) return;
+    if (!context.requireTypes(value, {JsonType::String}, path)) return;
+    context.requireUuid(value, path);
 }
 
 void validateNode2514(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    if (!context.requireTypes(value, {JsonType::Number}, path)) return;
+    if (!context.requireTypes(value, {JsonType::String}, path)) return;
+    context.requireUuid(value, path);
 }
 
 void validateNode2515(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    if (!context.requireTypes(value, {JsonType::Number}, path)) return;
-    context.requireMinimum(value, 0, path);
+    if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
+    context.requireConst(value, QJsonValue(10), path);
 }
 
 void validateNode2516(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    if (!context.requireTypes(value, {JsonType::Array}, path)) return;
-    if (value.isArray()) {
-        const QJsonArray array = value.toArray();
-        for (qsizetype index = 0; index < array.size(); ++index)
-            validateNode2517(array.at(index), context, path + QStringLiteral("[%1]").arg(index));
-    }
+    if (!context.requireTypes(value, {JsonType::String}, path)) return;
+    context.requireConst(value, QJsonValue(QStringLiteral("project.bus")), path);
 }
 
 void validateNode2517(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
+    context.requirePattern(value, QStringLiteral("^(?!(studioVersion|savedStudioVersion|propertyModel)$)"), path);
+}
+
+void validateProjectV10Node2518(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
     if (!context.requireTypes(value, {JsonType::Object}, path)) return;
     if (!value.isObject()) return;
     const QJsonObject object = value.toObject();
-    context.requireFields(object, QStringList{QStringLiteral("h1x"), QStringLiteral("h1y"), QStringLiteral("h2x"), QStringLiteral("h2y")}, path);
-    if (object.contains(QStringLiteral("h1x")))
-        validateNode2518(object.value(QStringLiteral("h1x")), context, context.childPath(path, QStringLiteral("h1x")));
-    if (object.contains(QStringLiteral("h1y")))
-        validateNode2519(object.value(QStringLiteral("h1y")), context, context.childPath(path, QStringLiteral("h1y")));
-    if (object.contains(QStringLiteral("h2x")))
-        validateNode2520(object.value(QStringLiteral("h2x")), context, context.childPath(path, QStringLiteral("h2x")));
-    if (object.contains(QStringLiteral("h2y")))
-        validateNode2521(object.value(QStringLiteral("h2y")), context, context.childPath(path, QStringLiteral("h2y")));
-    context.rejectUnknownFields(object, QStringList{QStringLiteral("h1x"), QStringLiteral("h1y"), QStringLiteral("h2x"), QStringLiteral("h2y")}, path);
-}
-
-void validateNode2518(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::Number}, path)) return;
+    context.requireFields(object, QStringList{QStringLiteral("harkenDocument"), QStringLiteral("content")}, path);
+    if (object.contains(QStringLiteral("content")))
+        validateNode2519(object.value(QStringLiteral("content")), context, context.childPath(path, QStringLiteral("content")));
+    if (object.contains(QStringLiteral("harkenDocument")))
+        validateNode2520(object.value(QStringLiteral("harkenDocument")), context, context.childPath(path, QStringLiteral("harkenDocument")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("content"), QStringLiteral("harkenDocument")}, path);
 }
 
 void validateNode2519(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    if (!context.requireTypes(value, {JsonType::Number}, path)) return;
+    validateProjectV10Node2218(value, context, path);
 }
 
 void validateNode2520(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    if (!context.requireTypes(value, {JsonType::Number}, path)) return;
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    for (auto it = object.constBegin(); it != object.constEnd(); ++it)
+        validateNode2525(it.key(), context, context.childPath(path, it.key()));
+    context.requireFields(object, QStringList{QStringLiteral("type"), QStringLiteral("id"), QStringLiteral("projectId"), QStringLiteral("schemaVersion")}, path);
+    if (object.contains(QStringLiteral("id")))
+        validateNode2521(object.value(QStringLiteral("id")), context, context.childPath(path, QStringLiteral("id")));
+    if (object.contains(QStringLiteral("projectId")))
+        validateNode2522(object.value(QStringLiteral("projectId")), context, context.childPath(path, QStringLiteral("projectId")));
+    if (object.contains(QStringLiteral("schemaVersion")))
+        validateNode2523(object.value(QStringLiteral("schemaVersion")), context, context.childPath(path, QStringLiteral("schemaVersion")));
+    if (object.contains(QStringLiteral("type")))
+        validateNode2524(object.value(QStringLiteral("type")), context, context.childPath(path, QStringLiteral("type")));
 }
 
 void validateNode2521(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    if (!context.requireTypes(value, {JsonType::Number}, path)) return;
+    if (!context.requireTypes(value, {JsonType::String}, path)) return;
+    context.requireUuid(value, path);
 }
 
 void validateNode2522(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    if (!context.requireTypes(value, {JsonType::Number}, path)) return;
+    if (!context.requireTypes(value, {JsonType::String}, path)) return;
+    context.requireUuid(value, path);
 }
 
-void validateProjectV10Node2523(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode2523(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
-    if (!value.isObject()) return;
-    const QJsonObject object = value.toObject();
-    context.requireFields(object, QStringList{QStringLiteral("rules")}, path);
-    if (object.contains(QStringLiteral("rules")))
-        validateNode2524(object.value(QStringLiteral("rules")), context, context.childPath(path, QStringLiteral("rules")));
-    context.rejectUnknownFields(object, QStringList{QStringLiteral("rules")}, path);
+    if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
+    context.requireConst(value, QJsonValue(10), path);
 }
 
 void validateNode2524(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    if (!context.requireTypes(value, {JsonType::Array}, path)) return;
-    if (value.isArray()) {
-        const QJsonArray array = value.toArray();
-        for (qsizetype index = 0; index < array.size(); ++index)
-            validateNode2525(array.at(index), context, path + QStringLiteral("[%1]").arg(index));
-    }
+    if (!context.requireTypes(value, {JsonType::String}, path)) return;
+    context.requireConst(value, QJsonValue(QStringLiteral("project.layer")), path);
 }
 
 void validateNode2525(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
+    context.requirePattern(value, QStringLiteral("^(?!(studioVersion|savedStudioVersion|propertyModel)$)"), path);
+}
+
+void validateProjectV10Node2526(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
     if (!context.requireTypes(value, {JsonType::Object}, path)) return;
     if (!value.isObject()) return;
     const QJsonObject object = value.toObject();
-    context.requireFields(object, QStringList{QStringLiteral("source"), QStringLiteral("target"), QStringLiteral("enterAt"), QStringLiteral("fadeOut"), QStringLiteral("fadeIn"), QStringLiteral("postExit"), QStringLiteral("preEntry"), QStringLiteral("whenLate")}, path);
-    if (object.contains(QStringLiteral("enterAt")))
-        validateNode2526(object.value(QStringLiteral("enterAt")), context, context.childPath(path, QStringLiteral("enterAt")));
-    if (object.contains(QStringLiteral("exitAt")))
-        validateNode2527(object.value(QStringLiteral("exitAt")), context, context.childPath(path, QStringLiteral("exitAt")));
-    if (object.contains(QStringLiteral("fadeIn")))
-        validateNode2528(object.value(QStringLiteral("fadeIn")), context, context.childPath(path, QStringLiteral("fadeIn")));
-    if (object.contains(QStringLiteral("fadeOut")))
-        validateNode2529(object.value(QStringLiteral("fadeOut")), context, context.childPath(path, QStringLiteral("fadeOut")));
-    if (object.contains(QStringLiteral("postExit")))
-        validateNode2530(object.value(QStringLiteral("postExit")), context, context.childPath(path, QStringLiteral("postExit")));
-    if (object.contains(QStringLiteral("preEntry")))
-        validateNode2531(object.value(QStringLiteral("preEntry")), context, context.childPath(path, QStringLiteral("preEntry")));
-    if (object.contains(QStringLiteral("source")))
-        validateNode2532(object.value(QStringLiteral("source")), context, context.childPath(path, QStringLiteral("source")));
-    if (object.contains(QStringLiteral("target")))
-        validateNode2535(object.value(QStringLiteral("target")), context, context.childPath(path, QStringLiteral("target")));
-    if (object.contains(QStringLiteral("whenLate")))
-        validateNode2538(object.value(QStringLiteral("whenLate")), context, context.childPath(path, QStringLiteral("whenLate")));
-    context.rejectUnknownFields(object, QStringList{QStringLiteral("enterAt"), QStringLiteral("exitAt"), QStringLiteral("fadeIn"), QStringLiteral("fadeOut"), QStringLiteral("postExit"), QStringLiteral("preEntry"), QStringLiteral("source"), QStringLiteral("target"), QStringLiteral("whenLate")}, path);
-}
-
-void validateNode2526(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::String}, path)) return;
-    context.requireEnum(value, QJsonArray{QJsonValue(QStringLiteral("EntryPoint")), QJsonValue(QStringLiteral("SamePosition"))}, path);
+    context.requireFields(object, QStringList{QStringLiteral("harkenDocument"), QStringLiteral("content")}, path);
+    if (object.contains(QStringLiteral("content")))
+        validateNode2527(object.value(QStringLiteral("content")), context, context.childPath(path, QStringLiteral("content")));
+    if (object.contains(QStringLiteral("harkenDocument")))
+        validateNode2542(object.value(QStringLiteral("harkenDocument")), context, context.childPath(path, QStringLiteral("harkenDocument")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("content"), QStringLiteral("harkenDocument")}, path);
 }
 
 void validateNode2527(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    if (!context.requireTypes(value, {JsonType::String}, path)) return;
-    context.requireEnum(value, QJsonArray{QJsonValue(QStringLiteral("Immediate")), QJsonValue(QStringLiteral("NextBeat")), QJsonValue(QStringLiteral("NextBar")), QJsonValue(QStringLiteral("ExitPoint"))}, path);
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    context.requireFields(object, QStringList{QStringLiteral("metadata"), QStringLiteral("deployPlatforms")}, path);
+    if (object.contains(QStringLiteral("audio")))
+        validateNode2528(object.value(QStringLiteral("audio")), context, context.childPath(path, QStringLiteral("audio")));
+    if (object.contains(QStringLiteral("buildExportPackMetadata")))
+        validateNode2529(object.value(QStringLiteral("buildExportPackMetadata")), context, context.childPath(path, QStringLiteral("buildExportPackMetadata")));
+    if (object.contains(QStringLiteral("buildExportProjectData")))
+        validateNode2530(object.value(QStringLiteral("buildExportProjectData")), context, context.childPath(path, QStringLiteral("buildExportProjectData")));
+    if (object.contains(QStringLiteral("buildExportWaveforms")))
+        validateNode2531(object.value(QStringLiteral("buildExportWaveforms")), context, context.childPath(path, QStringLiteral("buildExportWaveforms")));
+    if (object.contains(QStringLiteral("buildWaveformOutputDir")))
+        validateNode2532(object.value(QStringLiteral("buildWaveformOutputDir")), context, context.childPath(path, QStringLiteral("buildWaveformOutputDir")));
+    if (object.contains(QStringLiteral("defaultLanguage")))
+        validateNode2533(object.value(QStringLiteral("defaultLanguage")), context, context.childPath(path, QStringLiteral("defaultLanguage")));
+    if (object.contains(QStringLiteral("deployLanguages")))
+        validateNode2534(object.value(QStringLiteral("deployLanguages")), context, context.childPath(path, QStringLiteral("deployLanguages")));
+    if (object.contains(QStringLiteral("deployPlatforms")))
+        validateNode2535(object.value(QStringLiteral("deployPlatforms")), context, context.childPath(path, QStringLiteral("deployPlatforms")));
+    if (object.contains(QStringLiteral("metadata")))
+        validateNode2537(object.value(QStringLiteral("metadata")), context, context.childPath(path, QStringLiteral("metadata")));
+    if (object.contains(QStringLiteral("packBuildOutputDir")))
+        validateNode2538(object.value(QStringLiteral("packBuildOutputDir")), context, context.childPath(path, QStringLiteral("packBuildOutputDir")));
+    if (object.contains(QStringLiteral("sourceAssets")))
+        validateNode2539(object.value(QStringLiteral("sourceAssets")), context, context.childPath(path, QStringLiteral("sourceAssets")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("audio"), QStringLiteral("buildExportPackMetadata"), QStringLiteral("buildExportProjectData"), QStringLiteral("buildExportWaveforms"), QStringLiteral("buildWaveformOutputDir"), QStringLiteral("defaultLanguage"), QStringLiteral("deployLanguages"), QStringLiteral("deployPlatforms"), QStringLiteral("metadata"), QStringLiteral("packBuildOutputDir"), QStringLiteral("sourceAssets")}, path);
 }
 
 void validateNode2528(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    validateProjectV10Node2510(value, context, path);
+    validateProjectV10Node2271(value, context, path);
 }
 
 void validateNode2529(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    validateProjectV10Node2510(value, context, path);
+    if (!context.requireTypes(value, {JsonType::Boolean}, path)) return;
 }
 
 void validateNode2530(const QJsonValue& value, ValidationContext& context, const QString& path)
@@ -22964,1351 +23544,1297 @@ void validateNode2531(const QJsonValue& value, ValidationContext& context, const
 
 void validateNode2532(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    context.requireOneOf(value, {validateNode2533, validateNode2534}, path);
+    if (!context.requireTypes(value, {JsonType::String}, path)) return;
 }
 
 void validateNode2533(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     if (!context.requireTypes(value, {JsonType::String}, path)) return;
-    context.requireEnum(value, QJsonArray{QJsonValue(QStringLiteral("Any")), QJsonValue(QStringLiteral("None"))}, path);
 }
 
 void validateNode2534(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    if (!context.requireTypes(value, {JsonType::String}, path)) return;
-    context.requireUuid(value, path);
+    validateProjectV10Node2435(value, context, path);
 }
 
 void validateNode2535(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    context.requireOneOf(value, {validateNode2536, validateNode2537}, path);
-}
-
-void validateNode2536(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::String}, path)) return;
-    context.requireEnum(value, QJsonArray{QJsonValue(QStringLiteral("Any")), QJsonValue(QStringLiteral("None"))}, path);
-}
-
-void validateNode2537(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::String}, path)) return;
-    context.requireUuid(value, path);
-}
-
-void validateNode2538(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::String}, path)) return;
-    context.requireEnum(value, QJsonArray{QJsonValue(QStringLiteral("Postpone")), QJsonValue(QStringLiteral("StayOnTime"))}, path);
-}
-
-void validateProjectV10Node2539(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::String}, path)) return;
-    context.requireUuid(value, path);
-}
-
-void validateProjectV10Node2540(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
-    if (!value.isObject()) return;
-    const QJsonObject object = value.toObject();
-    if (object.contains(QStringLiteral("defaultValue")))
-        validateNode2541(object.value(QStringLiteral("defaultValue")), context, context.childPath(path, QStringLiteral("defaultValue")));
-    if (object.contains(QStringLiteral("description")))
-        validateNode2542(object.value(QStringLiteral("description")), context, context.childPath(path, QStringLiteral("description")));
-    if (object.contains(QStringLiteral("displayScale")))
-        validateNode2543(object.value(QStringLiteral("displayScale")), context, context.childPath(path, QStringLiteral("displayScale")));
-    if (object.contains(QStringLiteral("kind")))
-        validateNode2544(object.value(QStringLiteral("kind")), context, context.childPath(path, QStringLiteral("kind")));
-    if (object.contains(QStringLiteral("labels")))
-        validateNode2545(object.value(QStringLiteral("labels")), context, context.childPath(path, QStringLiteral("labels")));
-    if (object.contains(QStringLiteral("precision")))
-        validateNode2550(object.value(QStringLiteral("precision")), context, context.childPath(path, QStringLiteral("precision")));
-    if (object.contains(QStringLiteral("rangeMax")))
-        validateNode2551(object.value(QStringLiteral("rangeMax")), context, context.childPath(path, QStringLiteral("rangeMax")));
-    if (object.contains(QStringLiteral("rangeMin")))
-        validateNode2552(object.value(QStringLiteral("rangeMin")), context, context.childPath(path, QStringLiteral("rangeMin")));
-    if (object.contains(QStringLiteral("unit")))
-        validateNode2553(object.value(QStringLiteral("unit")), context, context.childPath(path, QStringLiteral("unit")));
-    if (object.contains(QStringLiteral("writers")))
-        validateNode2554(object.value(QStringLiteral("writers")), context, context.childPath(path, QStringLiteral("writers")));
-    context.rejectUnknownFields(object, QStringList{QStringLiteral("defaultValue"), QStringLiteral("description"), QStringLiteral("displayScale"), QStringLiteral("kind"), QStringLiteral("labels"), QStringLiteral("precision"), QStringLiteral("rangeMax"), QStringLiteral("rangeMin"), QStringLiteral("unit"), QStringLiteral("writers")}, path);
-}
-
-void validateNode2541(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::Number}, path)) return;
-}
-
-void validateNode2542(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::String}, path)) return;
-}
-
-void validateNode2543(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
-    context.requireMinimum(value, 0, path);
-    context.requireMaximum(value, 255, path);
-}
-
-void validateNode2544(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    context.requireEnum(value, QJsonArray{QJsonValue(0), QJsonValue(1)}, path);
-}
-
-void validateNode2545(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::Array}, path)) return;
-    if (value.isArray()) {
-        const QJsonArray array = value.toArray();
-        for (qsizetype index = 0; index < array.size(); ++index)
-            validateNode2546(array.at(index), context, path + QStringLiteral("[%1]").arg(index));
-    }
-}
-
-void validateNode2546(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
-    if (!value.isObject()) return;
-    const QJsonObject object = value.toObject();
-    context.requireFields(object, QStringList{QStringLiteral("anchor"), QStringLiteral("name")}, path);
-    if (object.contains(QStringLiteral("anchor")))
-        validateNode2547(object.value(QStringLiteral("anchor")), context, context.childPath(path, QStringLiteral("anchor")));
-    if (object.contains(QStringLiteral("id")))
-        validateNode2548(object.value(QStringLiteral("id")), context, context.childPath(path, QStringLiteral("id")));
-    if (object.contains(QStringLiteral("name")))
-        validateNode2549(object.value(QStringLiteral("name")), context, context.childPath(path, QStringLiteral("name")));
-    context.rejectUnknownFields(object, QStringList{QStringLiteral("anchor"), QStringLiteral("id"), QStringLiteral("name")}, path);
-}
-
-void validateNode2547(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
-}
-
-void validateNode2548(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    validateProjectV10Node2539(value, context, path);
-}
-
-void validateNode2549(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::String}, path)) return;
-}
-
-void validateNode2550(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
-}
-
-void validateNode2551(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::Number}, path)) return;
-}
-
-void validateNode2552(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::Number}, path)) return;
-}
-
-void validateNode2553(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::String}, path)) return;
-}
-
-void validateNode2554(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
-    context.requireEnum(value, QJsonArray{QJsonValue(1), QJsonValue(2), QJsonValue(3)}, path);
-    context.requireMinimum(value, 1, path);
-    context.requireMaximum(value, 3, path);
-}
-
-void validateProjectV10Node2555(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
-    if (!value.isObject()) return;
-    const QJsonObject object = value.toObject();
-    context.requireFields(object, QStringList{QStringLiteral("enabled"), QStringLiteral("maxInstances"), QStringLiteral("scope"), QStringLiteral("behavior")}, path);
-    if (object.contains(QStringLiteral("behavior")))
-        validateNode2556(object.value(QStringLiteral("behavior")), context, context.childPath(path, QStringLiteral("behavior")));
-    if (object.contains(QStringLiteral("enabled")))
-        validateNode2557(object.value(QStringLiteral("enabled")), context, context.childPath(path, QStringLiteral("enabled")));
-    if (object.contains(QStringLiteral("maxInstances")))
-        validateNode2558(object.value(QStringLiteral("maxInstances")), context, context.childPath(path, QStringLiteral("maxInstances")));
-    if (object.contains(QStringLiteral("scope")))
-        validateNode2559(object.value(QStringLiteral("scope")), context, context.childPath(path, QStringLiteral("scope")));
-    context.rejectUnknownFields(object, QStringList{QStringLiteral("behavior"), QStringLiteral("enabled"), QStringLiteral("maxInstances"), QStringLiteral("scope")}, path);
-}
-
-void validateNode2556(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    context.requireEnum(value, QJsonArray{QJsonValue(QStringLiteral("rejectNew")), QJsonValue(QStringLiteral("stopOldest"))}, path);
-}
-
-void validateNode2557(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::Boolean}, path)) return;
-}
-
-void validateNode2558(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
-    context.requireMinimum(value, 1, path);
-    context.requireMaximum(value, 1000, path);
-}
-
-void validateNode2559(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    context.requireEnum(value, QJsonArray{QJsonValue(QStringLiteral("global")), QJsonValue(QStringLiteral("perEmitter"))}, path);
-}
-
-void validateProjectV10Node2560(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
-    if (!value.isObject()) return;
-    const QJsonObject object = value.toObject();
-    context.requireFields(object, QStringList{QStringLiteral("harkenDocument"), QStringLiteral("content")}, path);
-    if (object.contains(QStringLiteral("content")))
-        validateNode2561(object.value(QStringLiteral("content")), context, context.childPath(path, QStringLiteral("content")));
-    if (object.contains(QStringLiteral("harkenDocument")))
-        validateNode2569(object.value(QStringLiteral("harkenDocument")), context, context.childPath(path, QStringLiteral("harkenDocument")));
-    context.rejectUnknownFields(object, QStringList{QStringLiteral("content"), QStringLiteral("harkenDocument")}, path);
-}
-
-void validateNode2561(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
-    if (!value.isObject()) return;
-    const QJsonObject object = value.toObject();
-    context.requireFields(object, QStringList{QStringLiteral("guid"), QStringLiteral("type"), QStringLiteral("name"), QStringLiteral("parentRef"), QStringLiteral("actions")}, path);
-    if (object.contains(QStringLiteral("actions")))
-        validateNode2562(object.value(QStringLiteral("actions")), context, context.childPath(path, QStringLiteral("actions")));
-    if (object.contains(QStringLiteral("guid")))
-        validateNode2564(object.value(QStringLiteral("guid")), context, context.childPath(path, QStringLiteral("guid")));
-    if (object.contains(QStringLiteral("name")))
-        validateNode2565(object.value(QStringLiteral("name")), context, context.childPath(path, QStringLiteral("name")));
-    if (object.contains(QStringLiteral("notes")))
-        validateNode2566(object.value(QStringLiteral("notes")), context, context.childPath(path, QStringLiteral("notes")));
-    if (object.contains(QStringLiteral("parentRef")))
-        validateNode2567(object.value(QStringLiteral("parentRef")), context, context.childPath(path, QStringLiteral("parentRef")));
-    if (object.contains(QStringLiteral("type")))
-        validateNode2568(object.value(QStringLiteral("type")), context, context.childPath(path, QStringLiteral("type")));
-    context.rejectUnknownFields(object, QStringList{QStringLiteral("actions"), QStringLiteral("guid"), QStringLiteral("name"), QStringLiteral("notes"), QStringLiteral("parentRef"), QStringLiteral("type")}, path);
-}
-
-void validateNode2562(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::Array}, path)) return;
-    if (value.isArray()) {
-        const QJsonArray array = value.toArray();
-        for (qsizetype index = 0; index < array.size(); ++index)
-            validateNode2563(array.at(index), context, path + QStringLiteral("[%1]").arg(index));
-    }
-}
-
-void validateNode2563(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    validateProjectV10Node1986(value, context, path);
-}
-
-void validateNode2564(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    validateProjectV10Node2539(value, context, path);
-}
-
-void validateNode2565(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::String}, path)) return;
-    context.requireMinLength(value, 1, path);
-}
-
-void validateNode2566(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::String}, path)) return;
-}
-
-void validateNode2567(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    validateProjectV10Node2280(value, context, path);
-}
-
-void validateNode2568(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::String}, path)) return;
-    context.requireConst(value, QJsonValue(QStringLiteral("Action")), path);
-}
-
-void validateNode2569(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
-    if (!value.isObject()) return;
-    const QJsonObject object = value.toObject();
-    for (auto it = object.constBegin(); it != object.constEnd(); ++it)
-        validateNode2574(it.key(), context, context.childPath(path, it.key()));
-    context.requireFields(object, QStringList{QStringLiteral("type"), QStringLiteral("id"), QStringLiteral("projectId"), QStringLiteral("schemaVersion")}, path);
-    if (object.contains(QStringLiteral("id")))
-        validateNode2570(object.value(QStringLiteral("id")), context, context.childPath(path, QStringLiteral("id")));
-    if (object.contains(QStringLiteral("projectId")))
-        validateNode2571(object.value(QStringLiteral("projectId")), context, context.childPath(path, QStringLiteral("projectId")));
-    if (object.contains(QStringLiteral("schemaVersion")))
-        validateNode2572(object.value(QStringLiteral("schemaVersion")), context, context.childPath(path, QStringLiteral("schemaVersion")));
-    if (object.contains(QStringLiteral("type")))
-        validateNode2573(object.value(QStringLiteral("type")), context, context.childPath(path, QStringLiteral("type")));
-}
-
-void validateNode2570(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::String}, path)) return;
-    context.requireUuid(value, path);
-}
-
-void validateNode2571(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::String}, path)) return;
-    context.requireUuid(value, path);
-}
-
-void validateNode2572(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
-    context.requireConst(value, QJsonValue(10), path);
-}
-
-void validateNode2573(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::String}, path)) return;
-    context.requireConst(value, QJsonValue(QStringLiteral("project.action")), path);
-}
-
-void validateNode2574(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    context.requirePattern(value, QStringLiteral("^(?!(studioVersion|savedStudioVersion|propertyModel)$)"), path);
-}
-
-void validateProjectV10Node2575(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
-    if (!value.isObject()) return;
-    const QJsonObject object = value.toObject();
-    context.requireFields(object, QStringList{QStringLiteral("harkenDocument"), QStringLiteral("content")}, path);
-    if (object.contains(QStringLiteral("content")))
-        validateNode2576(object.value(QStringLiteral("content")), context, context.childPath(path, QStringLiteral("content")));
-    if (object.contains(QStringLiteral("harkenDocument")))
-        validateNode2577(object.value(QStringLiteral("harkenDocument")), context, context.childPath(path, QStringLiteral("harkenDocument")));
-    context.rejectUnknownFields(object, QStringList{QStringLiteral("content"), QStringLiteral("harkenDocument")}, path);
-}
-
-void validateNode2576(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    validateProjectV10Node2314(value, context, path);
-}
-
-void validateNode2577(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
-    if (!value.isObject()) return;
-    const QJsonObject object = value.toObject();
-    for (auto it = object.constBegin(); it != object.constEnd(); ++it)
-        validateNode2582(it.key(), context, context.childPath(path, it.key()));
-    context.requireFields(object, QStringList{QStringLiteral("type"), QStringLiteral("id"), QStringLiteral("projectId"), QStringLiteral("schemaVersion")}, path);
-    if (object.contains(QStringLiteral("id")))
-        validateNode2578(object.value(QStringLiteral("id")), context, context.childPath(path, QStringLiteral("id")));
-    if (object.contains(QStringLiteral("projectId")))
-        validateNode2579(object.value(QStringLiteral("projectId")), context, context.childPath(path, QStringLiteral("projectId")));
-    if (object.contains(QStringLiteral("schemaVersion")))
-        validateNode2580(object.value(QStringLiteral("schemaVersion")), context, context.childPath(path, QStringLiteral("schemaVersion")));
-    if (object.contains(QStringLiteral("type")))
-        validateNode2581(object.value(QStringLiteral("type")), context, context.childPath(path, QStringLiteral("type")));
-}
-
-void validateNode2578(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::String}, path)) return;
-    context.requireUuid(value, path);
-}
-
-void validateNode2579(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::String}, path)) return;
-    context.requireUuid(value, path);
-}
-
-void validateNode2580(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
-    context.requireConst(value, QJsonValue(10), path);
-}
-
-void validateNode2581(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::String}, path)) return;
-    context.requireConst(value, QJsonValue(QStringLiteral("project.attenuation")), path);
-}
-
-void validateNode2582(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    context.requirePattern(value, QStringLiteral("^(?!(studioVersion|savedStudioVersion|propertyModel)$)"), path);
-}
-
-void validateProjectV10Node2583(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
-    if (!value.isObject()) return;
-    const QJsonObject object = value.toObject();
-    context.requireFields(object, QStringList{QStringLiteral("harkenDocument"), QStringLiteral("content")}, path);
-    if (object.contains(QStringLiteral("content")))
-        validateNode2584(object.value(QStringLiteral("content")), context, context.childPath(path, QStringLiteral("content")));
-    if (object.contains(QStringLiteral("harkenDocument")))
-        validateNode2585(object.value(QStringLiteral("harkenDocument")), context, context.childPath(path, QStringLiteral("harkenDocument")));
-    context.rejectUnknownFields(object, QStringList{QStringLiteral("content"), QStringLiteral("harkenDocument")}, path);
-}
-
-void validateNode2584(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    validateProjectV10Node2314(value, context, path);
-}
-
-void validateNode2585(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
-    if (!value.isObject()) return;
-    const QJsonObject object = value.toObject();
-    for (auto it = object.constBegin(); it != object.constEnd(); ++it)
-        validateNode2590(it.key(), context, context.childPath(path, it.key()));
-    context.requireFields(object, QStringList{QStringLiteral("type"), QStringLiteral("id"), QStringLiteral("projectId"), QStringLiteral("schemaVersion")}, path);
-    if (object.contains(QStringLiteral("id")))
-        validateNode2586(object.value(QStringLiteral("id")), context, context.childPath(path, QStringLiteral("id")));
-    if (object.contains(QStringLiteral("projectId")))
-        validateNode2587(object.value(QStringLiteral("projectId")), context, context.childPath(path, QStringLiteral("projectId")));
-    if (object.contains(QStringLiteral("schemaVersion")))
-        validateNode2588(object.value(QStringLiteral("schemaVersion")), context, context.childPath(path, QStringLiteral("schemaVersion")));
-    if (object.contains(QStringLiteral("type")))
-        validateNode2589(object.value(QStringLiteral("type")), context, context.childPath(path, QStringLiteral("type")));
-}
-
-void validateNode2586(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::String}, path)) return;
-    context.requireUuid(value, path);
-}
-
-void validateNode2587(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::String}, path)) return;
-    context.requireUuid(value, path);
-}
-
-void validateNode2588(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
-    context.requireConst(value, QJsonValue(10), path);
-}
-
-void validateNode2589(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::String}, path)) return;
-    context.requireConst(value, QJsonValue(QStringLiteral("project.effect")), path);
-}
-
-void validateNode2590(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    context.requirePattern(value, QStringLiteral("^(?!(studioVersion|savedStudioVersion|propertyModel)$)"), path);
-}
-
-void validateProjectV10Node2591(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
-    if (!value.isObject()) return;
-    const QJsonObject object = value.toObject();
-    context.requireFields(object, QStringList{QStringLiteral("harkenDocument"), QStringLiteral("content")}, path);
-    if (object.contains(QStringLiteral("content")))
-        validateNode2592(object.value(QStringLiteral("content")), context, context.childPath(path, QStringLiteral("content")));
-    if (object.contains(QStringLiteral("harkenDocument")))
-        validateNode2593(object.value(QStringLiteral("harkenDocument")), context, context.childPath(path, QStringLiteral("harkenDocument")));
-    context.rejectUnknownFields(object, QStringList{QStringLiteral("content"), QStringLiteral("harkenDocument")}, path);
-}
-
-void validateNode2592(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    validateProjectV10Node2314(value, context, path);
-}
-
-void validateNode2593(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
-    if (!value.isObject()) return;
-    const QJsonObject object = value.toObject();
-    for (auto it = object.constBegin(); it != object.constEnd(); ++it)
-        validateNode2598(it.key(), context, context.childPath(path, it.key()));
-    context.requireFields(object, QStringList{QStringLiteral("type"), QStringLiteral("id"), QStringLiteral("projectId"), QStringLiteral("schemaVersion")}, path);
-    if (object.contains(QStringLiteral("id")))
-        validateNode2594(object.value(QStringLiteral("id")), context, context.childPath(path, QStringLiteral("id")));
-    if (object.contains(QStringLiteral("projectId")))
-        validateNode2595(object.value(QStringLiteral("projectId")), context, context.childPath(path, QStringLiteral("projectId")));
-    if (object.contains(QStringLiteral("schemaVersion")))
-        validateNode2596(object.value(QStringLiteral("schemaVersion")), context, context.childPath(path, QStringLiteral("schemaVersion")));
-    if (object.contains(QStringLiteral("type")))
-        validateNode2597(object.value(QStringLiteral("type")), context, context.childPath(path, QStringLiteral("type")));
-}
-
-void validateNode2594(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::String}, path)) return;
-    context.requireUuid(value, path);
-}
-
-void validateNode2595(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::String}, path)) return;
-    context.requireUuid(value, path);
-}
-
-void validateNode2596(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
-    context.requireConst(value, QJsonValue(10), path);
-}
-
-void validateNode2597(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::String}, path)) return;
-    context.requireConst(value, QJsonValue(QStringLiteral("project.conversion")), path);
-}
-
-void validateNode2598(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    context.requirePattern(value, QStringLiteral("^(?!(studioVersion|savedStudioVersion|packSchemaVersion|propertyModel)$)"), path);
-}
-
-void validateProjectV10Node2599(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
-    if (!value.isObject()) return;
-    const QJsonObject object = value.toObject();
-    context.requireFields(object, QStringList{QStringLiteral("harkenDocument"), QStringLiteral("content")}, path);
-    if (object.contains(QStringLiteral("content")))
-        validateNode2600(object.value(QStringLiteral("content")), context, context.childPath(path, QStringLiteral("content")));
-    if (object.contains(QStringLiteral("harkenDocument")))
-        validateNode2608(object.value(QStringLiteral("harkenDocument")), context, context.childPath(path, QStringLiteral("harkenDocument")));
-    context.rejectUnknownFields(object, QStringList{QStringLiteral("content"), QStringLiteral("harkenDocument")}, path);
-}
-
-void validateNode2600(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
-    if (!value.isObject()) return;
-    const QJsonObject object = value.toObject();
-    context.requireFields(object, QStringList{QStringLiteral("type"), QStringLiteral("guid"), QStringLiteral("name"), QStringLiteral("parentRef"), QStringLiteral("components")}, path);
-    if (object.contains(QStringLiteral("components")))
-        validateNode2601(object.value(QStringLiteral("components")), context, context.childPath(path, QStringLiteral("components")));
-    if (object.contains(QStringLiteral("guid")))
-        validateNode2602(object.value(QStringLiteral("guid")), context, context.childPath(path, QStringLiteral("guid")));
-    if (object.contains(QStringLiteral("name")))
-        validateNode2603(object.value(QStringLiteral("name")), context, context.childPath(path, QStringLiteral("name")));
-    if (object.contains(QStringLiteral("notes")))
-        validateNode2604(object.value(QStringLiteral("notes")), context, context.childPath(path, QStringLiteral("notes")));
-    if (object.contains(QStringLiteral("parentRef")))
-        validateNode2605(object.value(QStringLiteral("parentRef")), context, context.childPath(path, QStringLiteral("parentRef")));
-    if (object.contains(QStringLiteral("playableProperties")))
-        validateNode2606(object.value(QStringLiteral("playableProperties")), context, context.childPath(path, QStringLiteral("playableProperties")));
-    if (object.contains(QStringLiteral("type")))
-        validateNode2607(object.value(QStringLiteral("type")), context, context.childPath(path, QStringLiteral("type")));
-    context.rejectUnknownFields(object, QStringList{QStringLiteral("components"), QStringLiteral("guid"), QStringLiteral("name"), QStringLiteral("notes"), QStringLiteral("parentRef"), QStringLiteral("playableProperties"), QStringLiteral("type")}, path);
-}
-
-void validateNode2601(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    validateProjectV10Node2045(value, context, path);
-}
-
-void validateNode2602(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    validateProjectV10Node2539(value, context, path);
-}
-
-void validateNode2603(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::String}, path)) return;
-    context.requireMinLength(value, 1, path);
-}
-
-void validateNode2604(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::String}, path)) return;
-}
-
-void validateNode2605(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    validateProjectV10Node2280(value, context, path);
-}
-
-void validateNode2606(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    validateProjectV10Node2030(value, context, path);
-}
-
-void validateNode2607(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::String}, path)) return;
-    context.requireConst(value, QJsonValue(QStringLiteral("Bus")), path);
-}
-
-void validateNode2608(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
-    if (!value.isObject()) return;
-    const QJsonObject object = value.toObject();
-    for (auto it = object.constBegin(); it != object.constEnd(); ++it)
-        validateNode2613(it.key(), context, context.childPath(path, it.key()));
-    context.requireFields(object, QStringList{QStringLiteral("type"), QStringLiteral("id"), QStringLiteral("projectId"), QStringLiteral("schemaVersion")}, path);
-    if (object.contains(QStringLiteral("id")))
-        validateNode2609(object.value(QStringLiteral("id")), context, context.childPath(path, QStringLiteral("id")));
-    if (object.contains(QStringLiteral("projectId")))
-        validateNode2610(object.value(QStringLiteral("projectId")), context, context.childPath(path, QStringLiteral("projectId")));
-    if (object.contains(QStringLiteral("schemaVersion")))
-        validateNode2611(object.value(QStringLiteral("schemaVersion")), context, context.childPath(path, QStringLiteral("schemaVersion")));
-    if (object.contains(QStringLiteral("type")))
-        validateNode2612(object.value(QStringLiteral("type")), context, context.childPath(path, QStringLiteral("type")));
-}
-
-void validateNode2609(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::String}, path)) return;
-    context.requireUuid(value, path);
-}
-
-void validateNode2610(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::String}, path)) return;
-    context.requireUuid(value, path);
-}
-
-void validateNode2611(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
-    context.requireConst(value, QJsonValue(10), path);
-}
-
-void validateNode2612(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::String}, path)) return;
-    context.requireConst(value, QJsonValue(QStringLiteral("project.bus")), path);
-}
-
-void validateNode2613(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    context.requirePattern(value, QStringLiteral("^(?!(studioVersion|savedStudioVersion|propertyModel)$)"), path);
-}
-
-void validateProjectV10Node2614(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
-    if (!value.isObject()) return;
-    const QJsonObject object = value.toObject();
-    context.requireFields(object, QStringList{QStringLiteral("harkenDocument"), QStringLiteral("content")}, path);
-    if (object.contains(QStringLiteral("content")))
-        validateNode2615(object.value(QStringLiteral("content")), context, context.childPath(path, QStringLiteral("content")));
-    if (object.contains(QStringLiteral("harkenDocument")))
-        validateNode2616(object.value(QStringLiteral("harkenDocument")), context, context.childPath(path, QStringLiteral("harkenDocument")));
-    context.rejectUnknownFields(object, QStringList{QStringLiteral("content"), QStringLiteral("harkenDocument")}, path);
-}
-
-void validateNode2615(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    validateProjectV10Node2240(value, context, path);
-}
-
-void validateNode2616(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
-    if (!value.isObject()) return;
-    const QJsonObject object = value.toObject();
-    for (auto it = object.constBegin(); it != object.constEnd(); ++it)
-        validateNode2621(it.key(), context, context.childPath(path, it.key()));
-    context.requireFields(object, QStringList{QStringLiteral("type"), QStringLiteral("id"), QStringLiteral("projectId"), QStringLiteral("schemaVersion")}, path);
-    if (object.contains(QStringLiteral("id")))
-        validateNode2617(object.value(QStringLiteral("id")), context, context.childPath(path, QStringLiteral("id")));
-    if (object.contains(QStringLiteral("projectId")))
-        validateNode2618(object.value(QStringLiteral("projectId")), context, context.childPath(path, QStringLiteral("projectId")));
-    if (object.contains(QStringLiteral("schemaVersion")))
-        validateNode2619(object.value(QStringLiteral("schemaVersion")), context, context.childPath(path, QStringLiteral("schemaVersion")));
-    if (object.contains(QStringLiteral("type")))
-        validateNode2620(object.value(QStringLiteral("type")), context, context.childPath(path, QStringLiteral("type")));
-}
-
-void validateNode2617(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::String}, path)) return;
-    context.requireUuid(value, path);
-}
-
-void validateNode2618(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::String}, path)) return;
-    context.requireUuid(value, path);
-}
-
-void validateNode2619(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
-    context.requireConst(value, QJsonValue(10), path);
-}
-
-void validateNode2620(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::String}, path)) return;
-    context.requireConst(value, QJsonValue(QStringLiteral("project.layer")), path);
-}
-
-void validateNode2621(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    context.requirePattern(value, QStringLiteral("^(?!(studioVersion|savedStudioVersion|propertyModel)$)"), path);
-}
-
-void validateProjectV10Node2622(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
-    if (!value.isObject()) return;
-    const QJsonObject object = value.toObject();
-    context.requireFields(object, QStringList{QStringLiteral("harkenDocument"), QStringLiteral("content")}, path);
-    if (object.contains(QStringLiteral("content")))
-        validateNode2623(object.value(QStringLiteral("content")), context, context.childPath(path, QStringLiteral("content")));
-    if (object.contains(QStringLiteral("harkenDocument")))
-        validateNode2639(object.value(QStringLiteral("harkenDocument")), context, context.childPath(path, QStringLiteral("harkenDocument")));
-    context.rejectUnknownFields(object, QStringList{QStringLiteral("content"), QStringLiteral("harkenDocument")}, path);
-}
-
-void validateNode2623(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
-    if (!value.isObject()) return;
-    const QJsonObject object = value.toObject();
-    context.requireFields(object, QStringList{QStringLiteral("metadata"), QStringLiteral("deployPlatforms")}, path);
-    if (object.contains(QStringLiteral("audio")))
-        validateNode2624(object.value(QStringLiteral("audio")), context, context.childPath(path, QStringLiteral("audio")));
-    if (object.contains(QStringLiteral("buildAutoCleanRedundantExports")))
-        validateNode2625(object.value(QStringLiteral("buildAutoCleanRedundantExports")), context, context.childPath(path, QStringLiteral("buildAutoCleanRedundantExports")));
-    if (object.contains(QStringLiteral("buildExportPackMetadata")))
-        validateNode2626(object.value(QStringLiteral("buildExportPackMetadata")), context, context.childPath(path, QStringLiteral("buildExportPackMetadata")));
-    if (object.contains(QStringLiteral("buildExportProjectData")))
-        validateNode2627(object.value(QStringLiteral("buildExportProjectData")), context, context.childPath(path, QStringLiteral("buildExportProjectData")));
-    if (object.contains(QStringLiteral("buildExportWaveforms")))
-        validateNode2628(object.value(QStringLiteral("buildExportWaveforms")), context, context.childPath(path, QStringLiteral("buildExportWaveforms")));
-    if (object.contains(QStringLiteral("buildWaveformOutputDir")))
-        validateNode2629(object.value(QStringLiteral("buildWaveformOutputDir")), context, context.childPath(path, QStringLiteral("buildWaveformOutputDir")));
-    if (object.contains(QStringLiteral("defaultLanguage")))
-        validateNode2630(object.value(QStringLiteral("defaultLanguage")), context, context.childPath(path, QStringLiteral("defaultLanguage")));
-    if (object.contains(QStringLiteral("deployLanguages")))
-        validateNode2631(object.value(QStringLiteral("deployLanguages")), context, context.childPath(path, QStringLiteral("deployLanguages")));
-    if (object.contains(QStringLiteral("deployPlatforms")))
-        validateNode2632(object.value(QStringLiteral("deployPlatforms")), context, context.childPath(path, QStringLiteral("deployPlatforms")));
-    if (object.contains(QStringLiteral("metadata")))
-        validateNode2634(object.value(QStringLiteral("metadata")), context, context.childPath(path, QStringLiteral("metadata")));
-    if (object.contains(QStringLiteral("packBuildOutputDir")))
-        validateNode2635(object.value(QStringLiteral("packBuildOutputDir")), context, context.childPath(path, QStringLiteral("packBuildOutputDir")));
-    if (object.contains(QStringLiteral("sourceAssets")))
-        validateNode2636(object.value(QStringLiteral("sourceAssets")), context, context.childPath(path, QStringLiteral("sourceAssets")));
-    context.rejectUnknownFields(object, QStringList{QStringLiteral("audio"), QStringLiteral("buildAutoCleanRedundantExports"), QStringLiteral("buildExportPackMetadata"), QStringLiteral("buildExportProjectData"), QStringLiteral("buildExportWaveforms"), QStringLiteral("buildWaveformOutputDir"), QStringLiteral("defaultLanguage"), QStringLiteral("deployLanguages"), QStringLiteral("deployPlatforms"), QStringLiteral("metadata"), QStringLiteral("packBuildOutputDir"), QStringLiteral("sourceAssets")}, path);
-}
-
-void validateNode2624(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    validateProjectV10Node2299(value, context, path);
-}
-
-void validateNode2625(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::Boolean}, path)) return;
-}
-
-void validateNode2626(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::Boolean}, path)) return;
-}
-
-void validateNode2627(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::Boolean}, path)) return;
-}
-
-void validateNode2628(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::Boolean}, path)) return;
-}
-
-void validateNode2629(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::String}, path)) return;
-}
-
-void validateNode2630(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::String}, path)) return;
-}
-
-void validateNode2631(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    validateProjectV10Node2489(value, context, path);
-}
-
-void validateNode2632(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     if (!context.requireTypes(value, {JsonType::Array}, path)) return;
     context.requireMinItems(value, 1, path);
     if (value.isArray()) {
         const QJsonArray array = value.toArray();
         for (qsizetype index = 0; index < array.size(); ++index)
-            validateNode2633(array.at(index), context, path + QStringLiteral("[%1]").arg(index));
+            validateNode2536(array.at(index), context, path + QStringLiteral("[%1]").arg(index));
     }
 }
 
-void validateNode2633(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode2536(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    validateProjectV10Node2309(value, context, path);
+    validateProjectV10Node2278(value, context, path);
 }
 
-void validateNode2634(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode2537(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    validateProjectV10Node2307(value, context, path);
+    validateProjectV10Node2276(value, context, path);
 }
 
-void validateNode2635(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode2538(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     if (!context.requireTypes(value, {JsonType::String}, path)) return;
 }
 
-void validateNode2636(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode2539(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     if (!context.requireTypes(value, {JsonType::Object}, path)) return;
     if (!value.isObject()) return;
     const QJsonObject object = value.toObject();
     for (auto it = object.constBegin(); it != object.constEnd(); ++it)
-        validateNode2638(it.key(), context, context.childPath(path, it.key()));
+        validateNode2541(it.key(), context, context.childPath(path, it.key()));
     const QStringList knownFields = QStringList{};
     for (auto it = object.constBegin(); it != object.constEnd(); ++it)
         if (!knownFields.contains(it.key()))
-            validateNode2637(it.value(), context, context.childPath(path, it.key()));
+            validateNode2540(it.value(), context, context.childPath(path, it.key()));
 }
 
-void validateNode2637(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode2540(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     if (!context.requireTypes(value, {JsonType::String}, path)) return;
     context.requireMinLength(value, 1, path);
 }
 
-void validateNode2638(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode2541(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     context.requirePattern(value, QStringLiteral("^[1-9][0-9]{0,9}$"), path);
 }
 
-void validateNode2639(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode2542(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     if (!context.requireTypes(value, {JsonType::Object}, path)) return;
     if (!value.isObject()) return;
     const QJsonObject object = value.toObject();
     for (auto it = object.constBegin(); it != object.constEnd(); ++it)
-        validateNode2645(it.key(), context, context.childPath(path, it.key()));
+        validateNode2548(it.key(), context, context.childPath(path, it.key()));
     context.requireFields(object, QStringList{QStringLiteral("type"), QStringLiteral("id"), QStringLiteral("projectId"), QStringLiteral("schemaVersion"), QStringLiteral("studioVersion")}, path);
     if (object.contains(QStringLiteral("id")))
-        validateNode2640(object.value(QStringLiteral("id")), context, context.childPath(path, QStringLiteral("id")));
+        validateNode2543(object.value(QStringLiteral("id")), context, context.childPath(path, QStringLiteral("id")));
     if (object.contains(QStringLiteral("projectId")))
-        validateNode2641(object.value(QStringLiteral("projectId")), context, context.childPath(path, QStringLiteral("projectId")));
+        validateNode2544(object.value(QStringLiteral("projectId")), context, context.childPath(path, QStringLiteral("projectId")));
     if (object.contains(QStringLiteral("schemaVersion")))
-        validateNode2642(object.value(QStringLiteral("schemaVersion")), context, context.childPath(path, QStringLiteral("schemaVersion")));
+        validateNode2545(object.value(QStringLiteral("schemaVersion")), context, context.childPath(path, QStringLiteral("schemaVersion")));
     if (object.contains(QStringLiteral("studioVersion")))
-        validateNode2643(object.value(QStringLiteral("studioVersion")), context, context.childPath(path, QStringLiteral("studioVersion")));
+        validateNode2546(object.value(QStringLiteral("studioVersion")), context, context.childPath(path, QStringLiteral("studioVersion")));
     if (object.contains(QStringLiteral("type")))
-        validateNode2644(object.value(QStringLiteral("type")), context, context.childPath(path, QStringLiteral("type")));
+        validateNode2547(object.value(QStringLiteral("type")), context, context.childPath(path, QStringLiteral("type")));
 }
 
-void validateNode2640(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode2543(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     if (!context.requireTypes(value, {JsonType::String}, path)) return;
     context.requireUuid(value, path);
 }
 
-void validateNode2641(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode2544(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     if (!context.requireTypes(value, {JsonType::String}, path)) return;
     context.requireUuid(value, path);
 }
 
-void validateNode2642(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode2545(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
     context.requireConst(value, QJsonValue(10), path);
 }
 
-void validateNode2643(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode2546(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     if (!context.requireTypes(value, {JsonType::String}, path)) return;
     context.requireMinLength(value, 1, path);
 }
 
-void validateNode2644(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode2547(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     if (!context.requireTypes(value, {JsonType::String}, path)) return;
     context.requireConst(value, QJsonValue(QStringLiteral("project.root")), path);
 }
 
-void validateNode2645(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode2548(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     context.requirePattern(value, QStringLiteral("^(?!(savedStudioVersion|propertyModel)$)"), path);
 }
 
-void validateProjectV10Node2646(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateProjectV10Node2549(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     if (!context.requireTypes(value, {JsonType::Object}, path)) return;
     if (!value.isObject()) return;
     const QJsonObject object = value.toObject();
     context.requireFields(object, QStringList{QStringLiteral("harkenDocument"), QStringLiteral("content")}, path);
     if (object.contains(QStringLiteral("content")))
-        validateNode2647(object.value(QStringLiteral("content")), context, context.childPath(path, QStringLiteral("content")));
+        validateNode2550(object.value(QStringLiteral("content")), context, context.childPath(path, QStringLiteral("content")));
     if (object.contains(QStringLiteral("harkenDocument")))
-        validateNode2648(object.value(QStringLiteral("harkenDocument")), context, context.childPath(path, QStringLiteral("harkenDocument")));
+        validateNode2551(object.value(QStringLiteral("harkenDocument")), context, context.childPath(path, QStringLiteral("harkenDocument")));
     context.rejectUnknownFields(object, QStringList{QStringLiteral("content"), QStringLiteral("harkenDocument")}, path);
 }
 
-void validateNode2647(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode2550(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    validateProjectV10Node2314(value, context, path);
+    validateProjectV10Node2283(value, context, path);
 }
 
-void validateNode2648(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode2551(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     if (!context.requireTypes(value, {JsonType::Object}, path)) return;
     if (!value.isObject()) return;
     const QJsonObject object = value.toObject();
     for (auto it = object.constBegin(); it != object.constEnd(); ++it)
-        validateNode2653(it.key(), context, context.childPath(path, it.key()));
+        validateNode2556(it.key(), context, context.childPath(path, it.key()));
     context.requireFields(object, QStringList{QStringLiteral("type"), QStringLiteral("id"), QStringLiteral("projectId"), QStringLiteral("schemaVersion")}, path);
     if (object.contains(QStringLiteral("id")))
-        validateNode2649(object.value(QStringLiteral("id")), context, context.childPath(path, QStringLiteral("id")));
+        validateNode2552(object.value(QStringLiteral("id")), context, context.childPath(path, QStringLiteral("id")));
     if (object.contains(QStringLiteral("projectId")))
-        validateNode2650(object.value(QStringLiteral("projectId")), context, context.childPath(path, QStringLiteral("projectId")));
+        validateNode2553(object.value(QStringLiteral("projectId")), context, context.childPath(path, QStringLiteral("projectId")));
     if (object.contains(QStringLiteral("schemaVersion")))
-        validateNode2651(object.value(QStringLiteral("schemaVersion")), context, context.childPath(path, QStringLiteral("schemaVersion")));
+        validateNode2554(object.value(QStringLiteral("schemaVersion")), context, context.childPath(path, QStringLiteral("schemaVersion")));
     if (object.contains(QStringLiteral("type")))
-        validateNode2652(object.value(QStringLiteral("type")), context, context.childPath(path, QStringLiteral("type")));
+        validateNode2555(object.value(QStringLiteral("type")), context, context.childPath(path, QStringLiteral("type")));
 }
 
-void validateNode2649(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode2552(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     if (!context.requireTypes(value, {JsonType::String}, path)) return;
     context.requireUuid(value, path);
 }
 
-void validateNode2650(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode2553(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     if (!context.requireTypes(value, {JsonType::String}, path)) return;
     context.requireUuid(value, path);
 }
 
-void validateNode2651(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode2554(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
     context.requireConst(value, QJsonValue(10), path);
 }
 
-void validateNode2652(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode2555(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     if (!context.requireTypes(value, {JsonType::String}, path)) return;
     context.requireConst(value, QJsonValue(QStringLiteral("project.variable")), path);
 }
 
-void validateNode2653(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode2556(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     context.requirePattern(value, QStringLiteral("^(?!(studioVersion|savedStudioVersion|propertyModel)$)"), path);
 }
 
-void validatePackV5Node2654(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::String}, path)) return;
-    context.requirePattern(value, QStringLiteral("^(?!00000000-0000-0000-0000-000000000000$)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"), path);
-}
-
-void validatePackV5Node2655(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateProjectV11Node2557(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     if (!context.requireTypes(value, {JsonType::Object}, path)) return;
     if (!value.isObject()) return;
     const QJsonObject object = value.toObject();
-    context.requireFields(object, QStringList{QStringLiteral("name"), QStringLiteral("guid")}, path);
-    if (object.contains(QStringLiteral("guid")))
-        validateNode2656(object.value(QStringLiteral("guid")), context, context.childPath(path, QStringLiteral("guid")));
-    if (object.contains(QStringLiteral("name")))
-        validateNode2657(object.value(QStringLiteral("name")), context, context.childPath(path, QStringLiteral("name")));
-    context.rejectUnknownFields(object, QStringList{QStringLiteral("guid"), QStringLiteral("name")}, path);
+    if (object.contains(QStringLiteral("steps")))
+        validateNode2558(object.value(QStringLiteral("steps")), context, context.childPath(path, QStringLiteral("steps")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("steps")}, path);
+}
+
+void validateNode2558(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Array}, path)) return;
+    if (value.isArray()) {
+        const QJsonArray array = value.toArray();
+        for (qsizetype index = 0; index < array.size(); ++index)
+            validateNode2559(array.at(index), context, path + QStringLiteral("[%1]").arg(index));
+    }
+}
+
+void validateNode2559(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node2564(value, context, path);
+}
+
+void validateProjectV11Node2560(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    if (object.contains(QStringLiteral("ifSilent")))
+        validateNode2561(object.value(QStringLiteral("ifSilent")), context, context.childPath(path, QStringLiteral("ifSilent")));
+    if (object.contains(QStringLiteral("referenceRef")))
+        validateNode2562(object.value(QStringLiteral("referenceRef")), context, context.childPath(path, QStringLiteral("referenceRef")));
+    if (object.contains(QStringLiteral("timing")))
+        validateNode2563(object.value(QStringLiteral("timing")), context, context.childPath(path, QStringLiteral("timing")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("ifSilent"), QStringLiteral("referenceRef"), QStringLiteral("timing")}, path);
+}
+
+void validateNode2561(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    context.requireEnum(value, QJsonArray{QJsonValue(QStringLiteral("Immediate")), QJsonValue(QStringLiteral("Drop"))}, path);
+}
+
+void validateNode2562(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node2855(value, context, path);
+}
+
+void validateNode2563(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    context.requireEnum(value, QJsonArray{QJsonValue(QStringLiteral("Immediate")), QJsonValue(QStringLiteral("NextBeat")), QJsonValue(QStringLiteral("NextBar")), QJsonValue(QStringLiteral("NextMarker")), QJsonValue(QStringLiteral("NaturalEnd")), QJsonValue(QStringLiteral("CurrentLoopEnd")), QJsonValue(QStringLiteral("EntryMarker")), QJsonValue(QStringLiteral("ExitMarker"))}, path);
+}
+
+void validateProjectV11Node2564(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    context.requireFields(object, QStringList{QStringLiteral("type"), QStringLiteral("delay")}, path);
+    if (object.contains(QStringLiteral("delay")))
+        validateNode2565(object.value(QStringLiteral("delay")), context, context.childPath(path, QStringLiteral("delay")));
+    if (object.contains(QStringLiteral("fadeTime")))
+        validateNode2566(object.value(QStringLiteral("fadeTime")), context, context.childPath(path, QStringLiteral("fadeTime")));
+    if (object.contains(QStringLiteral("probability")))
+        validateNode2567(object.value(QStringLiteral("probability")), context, context.childPath(path, QStringLiteral("probability")));
+    if (object.contains(QStringLiteral("quantize")))
+        validateNode2568(object.value(QStringLiteral("quantize")), context, context.childPath(path, QStringLiteral("quantize")));
+    if (object.contains(QStringLiteral("resetScope")))
+        validateNode2569(object.value(QStringLiteral("resetScope")), context, context.childPath(path, QStringLiteral("resetScope")));
+    if (object.contains(QStringLiteral("scope")))
+        validateNode2570(object.value(QStringLiteral("scope")), context, context.childPath(path, QStringLiteral("scope")));
+    if (object.contains(QStringLiteral("targetRef")))
+        validateNode2571(object.value(QStringLiteral("targetRef")), context, context.childPath(path, QStringLiteral("targetRef")));
+    if (object.contains(QStringLiteral("type")))
+        validateNode2572(object.value(QStringLiteral("type")), context, context.childPath(path, QStringLiteral("type")));
+    if (object.contains(QStringLiteral("value")))
+        validateNode2573(object.value(QStringLiteral("value")), context, context.childPath(path, QStringLiteral("value")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("delay"), QStringLiteral("fadeTime"), QStringLiteral("probability"), QStringLiteral("quantize"), QStringLiteral("resetScope"), QStringLiteral("scope"), QStringLiteral("targetRef"), QStringLiteral("type"), QStringLiteral("value")}, path);
+}
+
+void validateNode2565(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Number}, path)) return;
+}
+
+void validateNode2566(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Number}, path)) return;
+}
+
+void validateNode2567(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
+    context.requireMinimum(value, 0, path);
+    context.requireMaximum(value, 100, path);
+}
+
+void validateNode2568(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node2560(value, context, path);
+}
+
+void validateNode2569(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    context.requireEnum(value, QJsonArray{QJsonValue(QStringLiteral("Emitter")), QJsonValue(QStringLiteral("Global"))}, path);
+}
+
+void validateNode2570(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    context.requireEnum(value, QJsonArray{QJsonValue(QStringLiteral("Global")), QJsonValue(QStringLiteral("Emitter"))}, path);
+}
+
+void validateNode2571(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node2855(value, context, path);
+}
+
+void validateNode2572(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    context.requireEnum(value, QJsonArray{QJsonValue(QStringLiteral("Play")), QJsonValue(QStringLiteral("Stop")), QJsonValue(QStringLiteral("Post Action")), QJsonValue(QStringLiteral("SetVariable")), QJsonValue(QStringLiteral("Reset"))}, path);
+}
+
+void validateNode2573(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Number}, path)) return;
+}
+
+void validateProjectV11Node2574(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    context.requireFields(object, QStringList{QStringLiteral("maxDistance"), QStringLiteral("dimensions")}, path);
+    if (object.contains(QStringLiteral("dimensions")))
+        validateNode2575(object.value(QStringLiteral("dimensions")), context, context.childPath(path, QStringLiteral("dimensions")));
+    if (object.contains(QStringLiteral("maxDistance")))
+        validateNode2577(object.value(QStringLiteral("maxDistance")), context, context.childPath(path, QStringLiteral("maxDistance")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("dimensions"), QStringLiteral("maxDistance")}, path);
+}
+
+void validateNode2575(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Array}, path)) return;
+    if (value.isArray()) {
+        const QJsonArray array = value.toArray();
+        for (qsizetype index = 0; index < array.size(); ++index)
+            validateNode2576(array.at(index), context, path + QStringLiteral("[%1]").arg(index));
+    }
+}
+
+void validateNode2576(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node2578(value, context, path);
+}
+
+void validateNode2577(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Number}, path)) return;
+}
+
+void validateProjectV11Node2578(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    context.requireFields(object, QStringList{QStringLiteral("type"), QStringLiteral("points")}, path);
+    if (object.contains(QStringLiteral("handles")))
+        validateNode2579(object.value(QStringLiteral("handles")), context, context.childPath(path, QStringLiteral("handles")));
+    if (object.contains(QStringLiteral("points")))
+        validateNode2582(object.value(QStringLiteral("points")), context, context.childPath(path, QStringLiteral("points")));
+    if (object.contains(QStringLiteral("type")))
+        validateNode2586(object.value(QStringLiteral("type")), context, context.childPath(path, QStringLiteral("type")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("handles"), QStringLiteral("points"), QStringLiteral("type")}, path);
+}
+
+void validateNode2579(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Array}, path)) return;
+    if (value.isArray()) {
+        const QJsonArray array = value.toArray();
+        for (qsizetype index = 0; index < array.size(); ++index)
+            validateNode2580(array.at(index), context, path + QStringLiteral("[%1]").arg(index));
+    }
+}
+
+void validateNode2580(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Array}, path)) return;
+    context.requireMinItems(value, 4, path);
+    context.requireMaxItems(value, 4, path);
+    if (value.isArray()) {
+        const QJsonArray array = value.toArray();
+        for (qsizetype index = 0; index < array.size(); ++index)
+            validateNode2581(array.at(index), context, path + QStringLiteral("[%1]").arg(index));
+    }
+}
+
+void validateNode2581(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Number}, path)) return;
+}
+
+void validateNode2582(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Array}, path)) return;
+    if (value.isArray()) {
+        const QJsonArray array = value.toArray();
+        for (qsizetype index = 0; index < array.size(); ++index)
+            validateNode2583(array.at(index), context, path + QStringLiteral("[%1]").arg(index));
+    }
+}
+
+void validateNode2583(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    context.requireFields(object, QStringList{QStringLiteral("distance"), QStringLiteral("value")}, path);
+    if (object.contains(QStringLiteral("distance")))
+        validateNode2584(object.value(QStringLiteral("distance")), context, context.childPath(path, QStringLiteral("distance")));
+    if (object.contains(QStringLiteral("value")))
+        validateNode2585(object.value(QStringLiteral("value")), context, context.childPath(path, QStringLiteral("value")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("distance"), QStringLiteral("value")}, path);
+}
+
+void validateNode2584(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Number}, path)) return;
+}
+
+void validateNode2585(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Number}, path)) return;
+}
+
+void validateNode2586(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    context.requireEnum(value, QJsonArray{QJsonValue(QStringLiteral("volume")), QJsonValue(QStringLiteral("pitch"))}, path);
+}
+
+void validateProjectV11Node2587(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    if (object.contains(QStringLiteral("Priority")))
+        validateNode2588(object.value(QStringLiteral("Priority")), context, context.childPath(path, QStringLiteral("Priority")));
+    if (object.contains(QStringLiteral("loopCount")))
+        validateNode2589(object.value(QStringLiteral("loopCount")), context, context.childPath(path, QStringLiteral("loopCount")));
+    if (object.contains(QStringLiteral("outputBusOverride")))
+        validateNode2590(object.value(QStringLiteral("outputBusOverride")), context, context.childPath(path, QStringLiteral("outputBusOverride")));
+    if (object.contains(QStringLiteral("overrideBits")))
+        validateNode2591(object.value(QStringLiteral("overrideBits")), context, context.childPath(path, QStringLiteral("overrideBits")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("Priority"), QStringLiteral("loopCount"), QStringLiteral("outputBusOverride"), QStringLiteral("overrideBits")}, path);
+}
+
+void validateNode2588(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
+    context.requireMinimum(value, 0, path);
+    context.requireMaximum(value, 100, path);
+}
+
+void validateNode2589(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
+    context.requireMinimum(value, 0, path);
+    context.requireMaximum(value, 4294967295, path);
+}
+
+void validateNode2590(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Boolean}, path)) return;
+}
+
+void validateNode2591(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
+    context.requireMinimum(value, 0, path);
+    context.requireMaximum(value, 65535, path);
+}
+
+void validateProjectV11Node2592(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    if (object.contains(QStringLiteral("channelConfig")))
+        validateNode2593(object.value(QStringLiteral("channelConfig")), context, context.childPath(path, QStringLiteral("channelConfig")));
+    if (object.contains(QStringLiteral("listenerRelativeRouting")))
+        validateNode2594(object.value(QStringLiteral("listenerRelativeRouting")), context, context.childPath(path, QStringLiteral("listenerRelativeRouting")));
+    if (object.contains(QStringLiteral("pan")))
+        validateNode2595(object.value(QStringLiteral("pan")), context, context.childPath(path, QStringLiteral("pan")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("channelConfig"), QStringLiteral("listenerRelativeRouting"), QStringLiteral("pan")}, path);
+}
+
+void validateNode2593(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
+    context.requireMinimum(value, 0, path);
+    context.requireMaximum(value, 255, path);
+}
+
+void validateNode2594(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Boolean}, path)) return;
+}
+
+void validateNode2595(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Number}, path)) return;
+}
+
+void validateProjectV11Node2596(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    context.requireFields(object, QStringList{QStringLiteral("platformId"), QStringLiteral("presence")}, path);
+    if (object.contains(QStringLiteral("loopCount")))
+        validateNode2597(object.value(QStringLiteral("loopCount")), context, context.childPath(path, QStringLiteral("loopCount")));
+    if (object.contains(QStringLiteral("outputBusRef")))
+        validateNode2598(object.value(QStringLiteral("outputBusRef")), context, context.childPath(path, QStringLiteral("outputBusRef")));
+    if (object.contains(QStringLiteral("outputBusVolume")))
+        validateNode2599(object.value(QStringLiteral("outputBusVolume")), context, context.childPath(path, QStringLiteral("outputBusVolume")));
+    if (object.contains(QStringLiteral("pitch")))
+        validateNode2600(object.value(QStringLiteral("pitch")), context, context.childPath(path, QStringLiteral("pitch")));
+    if (object.contains(QStringLiteral("platformId")))
+        validateNode2601(object.value(QStringLiteral("platformId")), context, context.childPath(path, QStringLiteral("platformId")));
+    if (object.contains(QStringLiteral("presence")))
+        validateNode2602(object.value(QStringLiteral("presence")), context, context.childPath(path, QStringLiteral("presence")));
+    if (object.contains(QStringLiteral("spatial.attenuationDistanceScaling")))
+        validateNode2603(object.value(QStringLiteral("spatial.attenuationDistanceScaling")), context, context.childPath(path, QStringLiteral("spatial.attenuationDistanceScaling")));
+    if (object.contains(QStringLiteral("spatial.attenuationRef")))
+        validateNode2604(object.value(QStringLiteral("spatial.attenuationRef")), context, context.childPath(path, QStringLiteral("spatial.attenuationRef")));
+    if (object.contains(QStringLiteral("spatial.is3DEnabled")))
+        validateNode2605(object.value(QStringLiteral("spatial.is3DEnabled")), context, context.childPath(path, QStringLiteral("spatial.is3DEnabled")));
+    if (object.contains(QStringLiteral("spatial.panning")))
+        validateNode2606(object.value(QStringLiteral("spatial.panning")), context, context.childPath(path, QStringLiteral("spatial.panning")));
+    if (object.contains(QStringLiteral("volume")))
+        validateNode2607(object.value(QStringLiteral("volume")), context, context.childPath(path, QStringLiteral("volume")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("loopCount"), QStringLiteral("outputBusRef"), QStringLiteral("outputBusVolume"), QStringLiteral("pitch"), QStringLiteral("platformId"), QStringLiteral("presence"), QStringLiteral("spatial.attenuationDistanceScaling"), QStringLiteral("spatial.attenuationRef"), QStringLiteral("spatial.is3DEnabled"), QStringLiteral("spatial.panning"), QStringLiteral("volume")}, path);
+}
+
+void validateNode2597(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
+    context.requireMinimum(value, 0, path);
+    context.requireMaximum(value, 4294967295, path);
+}
+
+void validateNode2598(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node2852(value, context, path);
+}
+
+void validateNode2599(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Number}, path)) return;
+}
+
+void validateNode2600(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Number}, path)) return;
+}
+
+void validateNode2601(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node2891(value, context, path);
+}
+
+void validateNode2602(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::String}, path)) return;
+    context.requirePattern(value, QStringLiteral("^000000000000[02][014589cd][02468ace][0-38-b]$"), path);
+}
+
+void validateNode2603(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Number}, path)) return;
+}
+
+void validateNode2604(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node2852(value, context, path);
+}
+
+void validateNode2605(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Boolean}, path)) return;
+}
+
+void validateNode2606(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Number}, path)) return;
+}
+
+void validateNode2607(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Number}, path)) return;
+}
+
+void validateProjectV11Node2608(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    context.requireFields(object, QStringList{QStringLiteral("presence")}, path);
+    if (object.contains(QStringLiteral("loopCount")))
+        validateNode2609(object.value(QStringLiteral("loopCount")), context, context.childPath(path, QStringLiteral("loopCount")));
+    if (object.contains(QStringLiteral("outputBusRef")))
+        validateNode2610(object.value(QStringLiteral("outputBusRef")), context, context.childPath(path, QStringLiteral("outputBusRef")));
+    if (object.contains(QStringLiteral("outputBusVolume")))
+        validateNode2611(object.value(QStringLiteral("outputBusVolume")), context, context.childPath(path, QStringLiteral("outputBusVolume")));
+    if (object.contains(QStringLiteral("pitch")))
+        validateNode2612(object.value(QStringLiteral("pitch")), context, context.childPath(path, QStringLiteral("pitch")));
+    if (object.contains(QStringLiteral("platformOverrides")))
+        validateNode2613(object.value(QStringLiteral("platformOverrides")), context, context.childPath(path, QStringLiteral("platformOverrides")));
+    if (object.contains(QStringLiteral("presence")))
+        validateNode2615(object.value(QStringLiteral("presence")), context, context.childPath(path, QStringLiteral("presence")));
+    if (object.contains(QStringLiteral("sends")))
+        validateNode2616(object.value(QStringLiteral("sends")), context, context.childPath(path, QStringLiteral("sends")));
+    if (object.contains(QStringLiteral("spatial.attenuationDistanceScaling")))
+        validateNode2618(object.value(QStringLiteral("spatial.attenuationDistanceScaling")), context, context.childPath(path, QStringLiteral("spatial.attenuationDistanceScaling")));
+    if (object.contains(QStringLiteral("spatial.attenuationRef")))
+        validateNode2619(object.value(QStringLiteral("spatial.attenuationRef")), context, context.childPath(path, QStringLiteral("spatial.attenuationRef")));
+    if (object.contains(QStringLiteral("spatial.is3DEnabled")))
+        validateNode2620(object.value(QStringLiteral("spatial.is3DEnabled")), context, context.childPath(path, QStringLiteral("spatial.is3DEnabled")));
+    if (object.contains(QStringLiteral("spatial.panning")))
+        validateNode2621(object.value(QStringLiteral("spatial.panning")), context, context.childPath(path, QStringLiteral("spatial.panning")));
+    if (object.contains(QStringLiteral("volume")))
+        validateNode2622(object.value(QStringLiteral("volume")), context, context.childPath(path, QStringLiteral("volume")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("loopCount"), QStringLiteral("outputBusRef"), QStringLiteral("outputBusVolume"), QStringLiteral("pitch"), QStringLiteral("platformOverrides"), QStringLiteral("presence"), QStringLiteral("sends"), QStringLiteral("spatial.attenuationDistanceScaling"), QStringLiteral("spatial.attenuationRef"), QStringLiteral("spatial.is3DEnabled"), QStringLiteral("spatial.panning"), QStringLiteral("volume")}, path);
+}
+
+void validateNode2609(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
+    context.requireMinimum(value, 0, path);
+    context.requireMaximum(value, 4294967295, path);
+}
+
+void validateNode2610(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node2852(value, context, path);
+}
+
+void validateNode2611(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Number}, path)) return;
+}
+
+void validateNode2612(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Number}, path)) return;
+}
+
+void validateNode2613(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Array}, path)) return;
+    if (value.isArray()) {
+        const QJsonArray array = value.toArray();
+        for (qsizetype index = 0; index < array.size(); ++index)
+            validateNode2614(array.at(index), context, path + QStringLiteral("[%1]").arg(index));
+    }
+}
+
+void validateNode2614(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node2596(value, context, path);
+}
+
+void validateNode2615(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::String}, path)) return;
+    context.requirePattern(value, QStringLiteral("^000000000000[02][014589cd][02468ace][0-38-b]$"), path);
+}
+
+void validateNode2616(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Array}, path)) return;
+    if (value.isArray()) {
+        const QJsonArray array = value.toArray();
+        for (qsizetype index = 0; index < array.size(); ++index)
+            validateNode2617(array.at(index), context, path + QStringLiteral("[%1]").arg(index));
+    }
+}
+
+void validateNode2617(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node3001(value, context, path);
+}
+
+void validateNode2618(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Number}, path)) return;
+}
+
+void validateNode2619(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node2852(value, context, path);
+}
+
+void validateNode2620(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Boolean}, path)) return;
+}
+
+void validateNode2621(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Number}, path)) return;
+}
+
+void validateNode2622(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Number}, path)) return;
+}
+
+void validateProjectV11Node2623(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    if (object.contains(QStringLiteral("action")))
+        validateNode2624(object.value(QStringLiteral("action")), context, context.childPath(path, QStringLiteral("action")));
+    if (object.contains(QStringLiteral("attenuation")))
+        validateNode2625(object.value(QStringLiteral("attenuation")), context, context.childPath(path, QStringLiteral("attenuation")));
+    if (object.contains(QStringLiteral("audio")))
+        validateNode2626(object.value(QStringLiteral("audio")), context, context.childPath(path, QStringLiteral("audio")));
+    if (object.contains(QStringLiteral("bus")))
+        validateNode2627(object.value(QStringLiteral("bus")), context, context.childPath(path, QStringLiteral("bus")));
+    if (object.contains(QStringLiteral("conversion")))
+        validateNode2628(object.value(QStringLiteral("conversion")), context, context.childPath(path, QStringLiteral("conversion")));
+    if (object.contains(QStringLiteral("effect")))
+        validateNode2629(object.value(QStringLiteral("effect")), context, context.childPath(path, QStringLiteral("effect")));
+    if (object.contains(QStringLiteral("mixnode")))
+        validateNode2630(object.value(QStringLiteral("mixnode")), context, context.childPath(path, QStringLiteral("mixnode")));
+    if (object.contains(QStringLiteral("segmenttimeline")))
+        validateNode2631(object.value(QStringLiteral("segmenttimeline")), context, context.childPath(path, QStringLiteral("segmenttimeline")));
+    if (object.contains(QStringLiteral("selection")))
+        validateNode2632(object.value(QStringLiteral("selection")), context, context.childPath(path, QStringLiteral("selection")));
+    if (object.contains(QStringLiteral("sound")))
+        validateNode2633(object.value(QStringLiteral("sound")), context, context.childPath(path, QStringLiteral("sound")));
+    if (object.contains(QStringLiteral("spatial")))
+        validateNode2634(object.value(QStringLiteral("spatial")), context, context.childPath(path, QStringLiteral("spatial")));
+    if (object.contains(QStringLiteral("tracktimeline")))
+        validateNode2635(object.value(QStringLiteral("tracktimeline")), context, context.childPath(path, QStringLiteral("tracktimeline")));
+    if (object.contains(QStringLiteral("variable")))
+        validateNode2636(object.value(QStringLiteral("variable")), context, context.childPath(path, QStringLiteral("variable")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("action"), QStringLiteral("attenuation"), QStringLiteral("audio"), QStringLiteral("bus"), QStringLiteral("conversion"), QStringLiteral("effect"), QStringLiteral("mixnode"), QStringLiteral("segmenttimeline"), QStringLiteral("selection"), QStringLiteral("sound"), QStringLiteral("spatial"), QStringLiteral("tracktimeline"), QStringLiteral("variable")}, path);
+}
+
+void validateNode2624(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node2557(value, context, path);
+}
+
+void validateNode2625(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node2574(value, context, path);
+}
+
+void validateNode2626(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node2587(value, context, path);
+}
+
+void validateNode2627(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node2592(value, context, path);
+}
+
+void validateNode2628(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node2637(value, context, path);
+}
+
+void validateNode2629(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node2679(value, context, path);
+}
+
+void validateNode2630(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node2835(value, context, path);
+}
+
+void validateNode2631(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node2900(value, context, path);
+}
+
+void validateNode2632(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node2910(value, context, path);
+}
+
+void validateNode2633(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node3019(value, context, path);
+}
+
+void validateNode2634(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node3061(value, context, path);
+}
+
+void validateNode2635(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node3081(value, context, path);
+}
+
+void validateNode2636(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node3118(value, context, path);
+}
+
+void validateProjectV11Node2637(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    context.requireFields(object, QStringList{QStringLiteral("rules")}, path);
+    if (object.contains(QStringLiteral("rules")))
+        validateNode2638(object.value(QStringLiteral("rules")), context, context.childPath(path, QStringLiteral("rules")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("rules")}, path);
+}
+
+void validateNode2638(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Array}, path)) return;
+    context.requireMinItems(value, 1, path);
+    if (value.isArray()) {
+        const QJsonArray array = value.toArray();
+        for (qsizetype index = 0; index < array.size(); ++index)
+            validateNode2639(array.at(index), context, path + QStringLiteral("[%1]").arg(index));
+    }
+}
+
+void validateNode2639(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node2640(value, context, path);
+}
+
+void validateProjectV11Node2640(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    context.requireOneOf(value, {validateNode2641, validateNode2645}, path);
+}
+
+void validateNode2641(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    context.requireFields(object, QStringList{QStringLiteral("maxBytes"), QStringLiteral("sampleRate"), QStringLiteral("format")}, path);
+    if (object.contains(QStringLiteral("format")))
+        validateNode2642(object.value(QStringLiteral("format")), context, context.childPath(path, QStringLiteral("format")));
+    if (object.contains(QStringLiteral("maxBytes")))
+        validateNode2643(object.value(QStringLiteral("maxBytes")), context, context.childPath(path, QStringLiteral("maxBytes")));
+    if (object.contains(QStringLiteral("sampleRate")))
+        validateNode2644(object.value(QStringLiteral("sampleRate")), context, context.childPath(path, QStringLiteral("sampleRate")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("format"), QStringLiteral("maxBytes"), QStringLiteral("sampleRate")}, path);
+}
+
+void validateNode2642(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    context.requireConst(value, QJsonValue(QStringLiteral("PCM")), path);
+}
+
+void validateNode2643(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node2651(value, context, path);
+}
+
+void validateNode2644(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node2650(value, context, path);
+}
+
+void validateNode2645(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    context.requireFields(object, QStringList{QStringLiteral("maxBytes"), QStringLiteral("sampleRate"), QStringLiteral("format"), QStringLiteral("quality")}, path);
+    if (object.contains(QStringLiteral("format")))
+        validateNode2646(object.value(QStringLiteral("format")), context, context.childPath(path, QStringLiteral("format")));
+    if (object.contains(QStringLiteral("maxBytes")))
+        validateNode2647(object.value(QStringLiteral("maxBytes")), context, context.childPath(path, QStringLiteral("maxBytes")));
+    if (object.contains(QStringLiteral("quality")))
+        validateNode2648(object.value(QStringLiteral("quality")), context, context.childPath(path, QStringLiteral("quality")));
+    if (object.contains(QStringLiteral("sampleRate")))
+        validateNode2649(object.value(QStringLiteral("sampleRate")), context, context.childPath(path, QStringLiteral("sampleRate")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("format"), QStringLiteral("maxBytes"), QStringLiteral("quality"), QStringLiteral("sampleRate")}, path);
+}
+
+void validateNode2646(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    context.requireConst(value, QJsonValue(QStringLiteral("Vorbis")), path);
+}
+
+void validateNode2647(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node2651(value, context, path);
+}
+
+void validateNode2648(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
+    context.requireMinimum(value, 0, path);
+    context.requireMaximum(value, 10, path);
+}
+
+void validateNode2649(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node2650(value, context, path);
+}
+
+void validateProjectV11Node2650(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
+    context.requireEnum(value, QJsonArray{QJsonValue(0), QJsonValue(8000), QJsonValue(11025), QJsonValue(16000), QJsonValue(22050), QJsonValue(24000), QJsonValue(32000), QJsonValue(44100), QJsonValue(48000)}, path);
+}
+
+void validateProjectV11Node2651(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    context.requireOneOf(value, {validateNode2652, validateNode2653}, path);
+}
+
+void validateNode2652(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
+    context.requireMinimum(value, 0, path);
+    context.requireMaximum(value, 9223372036854775807, path);
+}
+
+void validateNode2653(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Null}, path)) return;
+}
+
+void validateProjectV11Node2654(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    if (object.contains(QStringLiteral("Priority")))
+        validateNode2655(object.value(QStringLiteral("Priority")), context, context.childPath(path, QStringLiteral("Priority")));
+    if (object.contains(QStringLiteral("loopCount")))
+        validateNode2656(object.value(QStringLiteral("loopCount")), context, context.childPath(path, QStringLiteral("loopCount")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("Priority"), QStringLiteral("loopCount")}, path);
+}
+
+void validateNode2655(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
+    context.requireMinimum(value, 0, path);
+    context.requireMaximum(value, 100, path);
 }
 
 void validateNode2656(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    validatePackV5Node2654(value, context, path);
+    if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
+    context.requireMinimum(value, 0, path);
+    context.requireMaximum(value, 4294967295, path);
 }
 
-void validateNode2657(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateProjectV11Node2657(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    if (!context.requireTypes(value, {JsonType::String}, path)) return;
-    context.requireMinLength(value, 1, path);
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    if (object.contains(QStringLiteral("action")))
+        validateNode2658(object.value(QStringLiteral("action")), context, context.childPath(path, QStringLiteral("action")));
+    if (object.contains(QStringLiteral("attenuation")))
+        validateNode2659(object.value(QStringLiteral("attenuation")), context, context.childPath(path, QStringLiteral("attenuation")));
+    if (object.contains(QStringLiteral("audio")))
+        validateNode2660(object.value(QStringLiteral("audio")), context, context.childPath(path, QStringLiteral("audio")));
+    if (object.contains(QStringLiteral("bus")))
+        validateNode2661(object.value(QStringLiteral("bus")), context, context.childPath(path, QStringLiteral("bus")));
+    if (object.contains(QStringLiteral("effect")))
+        validateNode2662(object.value(QStringLiteral("effect")), context, context.childPath(path, QStringLiteral("effect")));
+    if (object.contains(QStringLiteral("mixnode")))
+        validateNode2663(object.value(QStringLiteral("mixnode")), context, context.childPath(path, QStringLiteral("mixnode")));
+    if (object.contains(QStringLiteral("segmenttimeline")))
+        validateNode2664(object.value(QStringLiteral("segmenttimeline")), context, context.childPath(path, QStringLiteral("segmenttimeline")));
+    if (object.contains(QStringLiteral("selection")))
+        validateNode2665(object.value(QStringLiteral("selection")), context, context.childPath(path, QStringLiteral("selection")));
+    if (object.contains(QStringLiteral("sound")))
+        validateNode2666(object.value(QStringLiteral("sound")), context, context.childPath(path, QStringLiteral("sound")));
+    if (object.contains(QStringLiteral("spatial")))
+        validateNode2667(object.value(QStringLiteral("spatial")), context, context.childPath(path, QStringLiteral("spatial")));
+    if (object.contains(QStringLiteral("tracktimeline")))
+        validateNode2668(object.value(QStringLiteral("tracktimeline")), context, context.childPath(path, QStringLiteral("tracktimeline")));
+    if (object.contains(QStringLiteral("variable")))
+        validateNode2669(object.value(QStringLiteral("variable")), context, context.childPath(path, QStringLiteral("variable")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("action"), QStringLiteral("attenuation"), QStringLiteral("audio"), QStringLiteral("bus"), QStringLiteral("effect"), QStringLiteral("mixnode"), QStringLiteral("segmenttimeline"), QStringLiteral("selection"), QStringLiteral("sound"), QStringLiteral("spatial"), QStringLiteral("tracktimeline"), QStringLiteral("variable")}, path);
 }
 
-void validatePackV5Node2658(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode2658(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    if (!context.requireTypes(value, {JsonType::Array}, path)) return;
-    if (value.isArray()) {
-        const QJsonArray array = value.toArray();
-        for (qsizetype index = 0; index < array.size(); ++index)
-            validateNode2659(array.at(index), context, path + QStringLiteral("[%1]").arg(index));
-    }
+    validateProjectV11Node2557(value, context, path);
 }
 
 void validateNode2659(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    if (!context.requireTypes(value, {JsonType::String}, path)) return;
-    context.requirePattern(value, QStringLiteral("^Media/(?:[A-Za-z0-9_]{1,32}/)?(?!00000000-0000-0000-0000-000000000000(?:\\.|$))[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?:\\.[A-Za-z0-9_-]+)?$"), path);
+    validateProjectV11Node2574(value, context, path);
 }
 
-void validatePackV5Node2660(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode2660(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
-    if (!value.isObject()) return;
-    const QJsonObject object = value.toObject();
-    context.requireFields(object, QStringList{QStringLiteral("packStableId"), QStringLiteral("platform"), QStringLiteral("language"), QStringLiteral("objects")}, path);
-    if (object.contains(QStringLiteral("language")))
-        validateNode2661(object.value(QStringLiteral("language")), context, context.childPath(path, QStringLiteral("language")));
-    if (object.contains(QStringLiteral("objects")))
-        validateNode2662(object.value(QStringLiteral("objects")), context, context.childPath(path, QStringLiteral("objects")));
-    if (object.contains(QStringLiteral("packStableId")))
-        validateNode2668(object.value(QStringLiteral("packStableId")), context, context.childPath(path, QStringLiteral("packStableId")));
-    if (object.contains(QStringLiteral("platform")))
-        validateNode2669(object.value(QStringLiteral("platform")), context, context.childPath(path, QStringLiteral("platform")));
-    context.rejectUnknownFields(object, QStringList{QStringLiteral("language"), QStringLiteral("objects"), QStringLiteral("packStableId"), QStringLiteral("platform")}, path);
+    validateProjectV11Node2654(value, context, path);
 }
 
 void validateNode2661(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    if (!context.requireTypes(value, {JsonType::String}, path)) return;
+    validateProjectV11Node2592(value, context, path);
 }
 
 void validateNode2662(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    if (!context.requireTypes(value, {JsonType::Array}, path)) return;
-    if (value.isArray()) {
-        const QJsonArray array = value.toArray();
-        for (qsizetype index = 0; index < array.size(); ++index)
-            validateNode2663(array.at(index), context, path + QStringLiteral("[%1]").arg(index));
-    }
+    validateProjectV11Node2679(value, context, path);
 }
 
 void validateNode2663(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
-    if (!value.isObject()) return;
-    const QJsonObject object = value.toObject();
-    context.requireFields(object, QStringList{QStringLiteral("guid"), QStringLiteral("name"), QStringLiteral("type"), QStringLiteral("path")}, path);
-    if (object.contains(QStringLiteral("guid")))
-        validateNode2664(object.value(QStringLiteral("guid")), context, context.childPath(path, QStringLiteral("guid")));
-    if (object.contains(QStringLiteral("name")))
-        validateNode2665(object.value(QStringLiteral("name")), context, context.childPath(path, QStringLiteral("name")));
-    if (object.contains(QStringLiteral("path")))
-        validateNode2666(object.value(QStringLiteral("path")), context, context.childPath(path, QStringLiteral("path")));
-    if (object.contains(QStringLiteral("type")))
-        validateNode2667(object.value(QStringLiteral("type")), context, context.childPath(path, QStringLiteral("type")));
-    context.rejectUnknownFields(object, QStringList{QStringLiteral("guid"), QStringLiteral("name"), QStringLiteral("path"), QStringLiteral("type")}, path);
+    validateProjectV11Node2670(value, context, path);
 }
 
 void validateNode2664(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    validatePackV5Node2654(value, context, path);
+    validateProjectV11Node2900(value, context, path);
 }
 
 void validateNode2665(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    if (!context.requireTypes(value, {JsonType::String}, path)) return;
-    context.requireMinLength(value, 1, path);
+    validateProjectV11Node2910(value, context, path);
 }
 
 void validateNode2666(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    if (!context.requireTypes(value, {JsonType::String}, path)) return;
+    validateProjectV11Node3019(value, context, path);
 }
 
 void validateNode2667(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    if (!context.requireTypes(value, {JsonType::String}, path)) return;
-    context.requireEnum(value, QJsonArray{QJsonValue(QStringLiteral("Action")), QJsonValue(QStringLiteral("Sound")), QJsonValue(QStringLiteral("Container")), QJsonValue(QStringLiteral("Track")), QJsonValue(QStringLiteral("Segment")), QJsonValue(QStringLiteral("Layer")), QJsonValue(QStringLiteral("Variable")), QJsonValue(QStringLiteral("Attenuation")), QJsonValue(QStringLiteral("Bus"))}, path);
+    validateProjectV11Node2677(value, context, path);
 }
 
 void validateNode2668(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    if (!context.requireTypes(value, {JsonType::String}, path)) return;
-    context.requirePattern(value, QStringLiteral("^[1-9][0-9]{0,19}$"), path);
+    validateProjectV11Node3081(value, context, path);
 }
 
 void validateNode2669(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    if (!context.requireTypes(value, {JsonType::String}, path)) return;
-    context.requireMinLength(value, 1, path);
+    validateProjectV11Node3118(value, context, path);
 }
 
-void validatePackV5Node2670(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
-    context.requireConst(value, QJsonValue(5), path);
-}
-
-void validatePackV5Node2671(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateProjectV11Node2670(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     if (!context.requireTypes(value, {JsonType::Object}, path)) return;
     if (!value.isObject()) return;
     const QJsonObject object = value.toObject();
-    context.requireFields(object, QStringList{QStringLiteral("packMetadataVersion"), QStringLiteral("projectGuid"), QStringLiteral("projectName"), QStringLiteral("studioVersion"), QStringLiteral("studioSchemaVersion"), QStringLiteral("platforms"), QStringLiteral("languages")}, path);
-    if (object.contains(QStringLiteral("languages")))
-        validateNode2672(object.value(QStringLiteral("languages")), context, context.childPath(path, QStringLiteral("languages")));
-    if (object.contains(QStringLiteral("packMetadataVersion")))
-        validateNode2674(object.value(QStringLiteral("packMetadataVersion")), context, context.childPath(path, QStringLiteral("packMetadataVersion")));
-    if (object.contains(QStringLiteral("platforms")))
-        validateNode2675(object.value(QStringLiteral("platforms")), context, context.childPath(path, QStringLiteral("platforms")));
-    if (object.contains(QStringLiteral("projectGuid")))
-        validateNode2680(object.value(QStringLiteral("projectGuid")), context, context.childPath(path, QStringLiteral("projectGuid")));
-    if (object.contains(QStringLiteral("projectName")))
-        validateNode2681(object.value(QStringLiteral("projectName")), context, context.childPath(path, QStringLiteral("projectName")));
-    if (object.contains(QStringLiteral("studioSchemaVersion")))
-        validateNode2682(object.value(QStringLiteral("studioSchemaVersion")), context, context.childPath(path, QStringLiteral("studioSchemaVersion")));
-    if (object.contains(QStringLiteral("studioVersion")))
-        validateNode2683(object.value(QStringLiteral("studioVersion")), context, context.childPath(path, QStringLiteral("studioVersion")));
-    context.rejectUnknownFields(object, QStringList{QStringLiteral("languages"), QStringLiteral("packMetadataVersion"), QStringLiteral("platforms"), QStringLiteral("projectGuid"), QStringLiteral("projectName"), QStringLiteral("studioSchemaVersion"), QStringLiteral("studioVersion")}, path);
+    if (object.contains(QStringLiteral("bindings")))
+        validateNode2671(object.value(QStringLiteral("bindings")), context, context.childPath(path, QStringLiteral("bindings")));
+    if (object.contains(QStringLiteral("ignoreParentVoiceLimit")))
+        validateNode2673(object.value(QStringLiteral("ignoreParentVoiceLimit")), context, context.childPath(path, QStringLiteral("ignoreParentVoiceLimit")));
+    if (object.contains(QStringLiteral("pitch")))
+        validateNode2674(object.value(QStringLiteral("pitch")), context, context.childPath(path, QStringLiteral("pitch")));
+    if (object.contains(QStringLiteral("voiceLimit")))
+        validateNode2675(object.value(QStringLiteral("voiceLimit")), context, context.childPath(path, QStringLiteral("voiceLimit")));
+    if (object.contains(QStringLiteral("volume")))
+        validateNode2676(object.value(QStringLiteral("volume")), context, context.childPath(path, QStringLiteral("volume")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("bindings"), QStringLiteral("ignoreParentVoiceLimit"), QStringLiteral("pitch"), QStringLiteral("voiceLimit"), QStringLiteral("volume")}, path);
+}
+
+void validateNode2671(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Array}, path)) return;
+    if (value.isArray()) {
+        const QJsonArray array = value.toArray();
+        for (qsizetype index = 0; index < array.size(); ++index)
+            validateNode2672(array.at(index), context, path + QStringLiteral("[%1]").arg(index));
+    }
 }
 
 void validateNode2672(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    if (!context.requireTypes(value, {JsonType::Array}, path)) return;
-    if (value.isArray()) {
-        const QJsonArray array = value.toArray();
-        for (qsizetype index = 0; index < array.size(); ++index)
-            validateNode2673(array.at(index), context, path + QStringLiteral("[%1]").arg(index));
-    }
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
 }
 
 void validateNode2673(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    if (!context.requireTypes(value, {JsonType::String}, path)) return;
-    context.requireMinLength(value, 1, path);
-    context.requirePattern(value, QStringLiteral("^(?![Ss][Ff][Xx]$).+$"), path);
+    if (!context.requireTypes(value, {JsonType::Boolean}, path)) return;
 }
 
 void validateNode2674(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    validatePackV5Node2670(value, context, path);
+    if (!context.requireTypes(value, {JsonType::Number}, path)) return;
 }
 
 void validateNode2675(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    if (!context.requireTypes(value, {JsonType::Array}, path)) return;
-    if (value.isArray()) {
-        const QJsonArray array = value.toArray();
-        for (qsizetype index = 0; index < array.size(); ++index)
-            validateNode2676(array.at(index), context, path + QStringLiteral("[%1]").arg(index));
-    }
+    validateProjectV11Node3133(value, context, path);
 }
 
 void validateNode2676(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
+    if (!context.requireTypes(value, {JsonType::Number}, path)) return;
+}
+
+void validateProjectV11Node2677(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
     if (!context.requireTypes(value, {JsonType::Object}, path)) return;
     if (!value.isObject()) return;
     const QJsonObject object = value.toObject();
-    context.requireFields(object, QStringList{QStringLiteral("guid"), QStringLiteral("name"), QStringLiteral("basePlatform")}, path);
-    if (object.contains(QStringLiteral("basePlatform")))
-        validateNode2677(object.value(QStringLiteral("basePlatform")), context, context.childPath(path, QStringLiteral("basePlatform")));
-    if (object.contains(QStringLiteral("guid")))
-        validateNode2678(object.value(QStringLiteral("guid")), context, context.childPath(path, QStringLiteral("guid")));
-    if (object.contains(QStringLiteral("name")))
-        validateNode2679(object.value(QStringLiteral("name")), context, context.childPath(path, QStringLiteral("name")));
-    context.rejectUnknownFields(object, QStringList{QStringLiteral("basePlatform"), QStringLiteral("guid"), QStringLiteral("name")}, path);
-}
-
-void validateNode2677(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::String}, path)) return;
-    context.requireEnum(value, QJsonArray{QJsonValue(QStringLiteral("Windows")), QJsonValue(QStringLiteral("macOS")), QJsonValue(QStringLiteral("Linux")), QJsonValue(QStringLiteral("Android")), QJsonValue(QStringLiteral("iOS"))}, path);
+    if (object.contains(QStringLiteral("spatializationMix")))
+        validateNode2678(object.value(QStringLiteral("spatializationMix")), context, context.childPath(path, QStringLiteral("spatializationMix")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("spatializationMix")}, path);
 }
 
 void validateNode2678(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    validatePackV5Node2654(value, context, path);
+    if (!context.requireTypes(value, {JsonType::Number}, path)) return;
 }
 
-void validateNode2679(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::String}, path)) return;
-    context.requireMinLength(value, 1, path);
-}
-
-void validateNode2680(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    validatePackV5Node2654(value, context, path);
-}
-
-void validateNode2681(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::String}, path)) return;
-    context.requireMinLength(value, 1, path);
-}
-
-void validateNode2682(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
-    context.requireMinimum(value, 1, path);
-}
-
-void validateNode2683(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    if (!context.requireTypes(value, {JsonType::String}, path)) return;
-    context.requireMinLength(value, 1, path);
-}
-
-void validatePackV5Node2684(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateProjectV11Node2679(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     if (!context.requireTypes(value, {JsonType::Object}, path)) return;
     if (!value.isObject()) return;
     const QJsonObject object = value.toObject();
-    context.requireFields(object, QStringList{QStringLiteral("name"), QStringLiteral("guid"), QStringLiteral("labels")}, path);
-    if (object.contains(QStringLiteral("guid")))
-        validateNode2685(object.value(QStringLiteral("guid")), context, context.childPath(path, QStringLiteral("guid")));
-    if (object.contains(QStringLiteral("labels")))
-        validateNode2686(object.value(QStringLiteral("labels")), context, context.childPath(path, QStringLiteral("labels")));
-    if (object.contains(QStringLiteral("name")))
-        validateNode2688(object.value(QStringLiteral("name")), context, context.childPath(path, QStringLiteral("name")));
-    context.rejectUnknownFields(object, QStringList{QStringLiteral("guid"), QStringLiteral("labels"), QStringLiteral("name")}, path);
+    context.requireFields(object, QStringList{QStringLiteral("type"), QStringLiteral("parameters")}, path);
+    if (object.contains(QStringLiteral("parameters")))
+        validateNode2680(object.value(QStringLiteral("parameters")), context, context.childPath(path, QStringLiteral("parameters")));
+    if (object.contains(QStringLiteral("type")))
+        validateNode2682(object.value(QStringLiteral("type")), context, context.childPath(path, QStringLiteral("type")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("parameters"), QStringLiteral("type")}, path);
 }
 
-void validateNode2685(const QJsonValue& value, ValidationContext& context, const QString& path)
-{
-    validatePackV5Node2654(value, context, path);
-}
-
-void validateNode2686(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode2680(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     if (!context.requireTypes(value, {JsonType::Array}, path)) return;
     if (value.isArray()) {
         const QJsonArray array = value.toArray();
         for (qsizetype index = 0; index < array.size(); ++index)
-            validateNode2687(array.at(index), context, path + QStringLiteral("[%1]").arg(index));
+            validateNode2681(array.at(index), context, path + QStringLiteral("[%1]").arg(index));
     }
+}
+
+void validateNode2681(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Number}, path)) return;
+}
+
+void validateNode2682(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::String}, path)) return;
+    context.requireConst(value, QJsonValue(QStringLiteral("limiter")), path);
+}
+
+void validateProjectV11Node2683(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    context.requireOneOf(value, {validateNode2684, validateNode2690}, path);
+}
+
+void validateNode2684(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    for (auto it = object.constBegin(); it != object.constEnd(); ++it)
+        validateNode2689(it.key(), context, context.childPath(path, it.key()));
+    context.requireFields(object, QStringList{QStringLiteral("guid"), QStringLiteral("mode"), QStringLiteral("custom")}, path);
+    if (object.contains(QStringLiteral("bypass")))
+        validateNode2685(object.value(QStringLiteral("bypass")), context, context.childPath(path, QStringLiteral("bypass")));
+    if (object.contains(QStringLiteral("custom")))
+        validateNode2686(object.value(QStringLiteral("custom")), context, context.childPath(path, QStringLiteral("custom")));
+    if (object.contains(QStringLiteral("guid")))
+        validateNode2687(object.value(QStringLiteral("guid")), context, context.childPath(path, QStringLiteral("guid")));
+    if (object.contains(QStringLiteral("mode")))
+        validateNode2688(object.value(QStringLiteral("mode")), context, context.childPath(path, QStringLiteral("mode")));
+}
+
+void validateNode2685(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Boolean}, path)) return;
+}
+
+void validateNode2686(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node2679(value, context, path);
 }
 
 void validateNode2687(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    validatePackV5Node2655(value, context, path);
+    validateProjectV11Node3117(value, context, path);
 }
 
 void validateNode2688(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     if (!context.requireTypes(value, {JsonType::String}, path)) return;
-    context.requireMinLength(value, 1, path);
+    context.requireConst(value, QJsonValue(QStringLiteral("custom")), path);
 }
 
-void validatePackV5Node2689(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode2689(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
-    if (!value.isObject()) return;
-    const QJsonObject object = value.toObject();
-    context.requireFields(object, QStringList{QStringLiteral("soundGuid"), QStringLiteral("file"), QStringLiteral("trimStartFrame"), QStringLiteral("trimEndFrame")}, path);
-    if (object.contains(QStringLiteral("file")))
-        validateNode2690(object.value(QStringLiteral("file")), context, context.childPath(path, QStringLiteral("file")));
-    if (object.contains(QStringLiteral("soundGuid")))
-        validateNode2691(object.value(QStringLiteral("soundGuid")), context, context.childPath(path, QStringLiteral("soundGuid")));
-    if (object.contains(QStringLiteral("trimEndFrame")))
-        validateNode2692(object.value(QStringLiteral("trimEndFrame")), context, context.childPath(path, QStringLiteral("trimEndFrame")));
-    if (object.contains(QStringLiteral("trimStartFrame")))
-        validateNode2693(object.value(QStringLiteral("trimStartFrame")), context, context.childPath(path, QStringLiteral("trimStartFrame")));
-    context.rejectUnknownFields(object, QStringList{QStringLiteral("file"), QStringLiteral("soundGuid"), QStringLiteral("trimEndFrame"), QStringLiteral("trimStartFrame")}, path);
+    context.requirePattern(value, QStringLiteral("^(?!(effectRef|effectGuid|type|parameters)$)"), path);
 }
 
 void validateNode2690(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    if (!context.requireTypes(value, {JsonType::String}, path)) return;
-    context.requireMinLength(value, 1, path);
-    context.requirePattern(value, QStringLiteral("^.+\\.vkd$"), path);
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    for (auto it = object.constBegin(); it != object.constEnd(); ++it)
+        validateNode2695(it.key(), context, context.childPath(path, it.key()));
+    context.requireFields(object, QStringList{QStringLiteral("guid"), QStringLiteral("effectRef")}, path);
+    if (object.contains(QStringLiteral("bypass")))
+        validateNode2691(object.value(QStringLiteral("bypass")), context, context.childPath(path, QStringLiteral("bypass")));
+    if (object.contains(QStringLiteral("effectRef")))
+        validateNode2692(object.value(QStringLiteral("effectRef")), context, context.childPath(path, QStringLiteral("effectRef")));
+    if (object.contains(QStringLiteral("guid")))
+        validateNode2693(object.value(QStringLiteral("guid")), context, context.childPath(path, QStringLiteral("guid")));
+    if (object.contains(QStringLiteral("mode")))
+        validateNode2694(object.value(QStringLiteral("mode")), context, context.childPath(path, QStringLiteral("mode")));
 }
 
 void validateNode2691(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    validatePackV5Node2654(value, context, path);
+    if (!context.requireTypes(value, {JsonType::Boolean}, path)) return;
 }
 
 void validateNode2692(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
-    context.requireMinimum(value, 1, path);
-    context.requireMaximum(value, 9007199254740992, path);
+    validateProjectV11Node2855(value, context, path);
 }
 
 void validateNode2693(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
-    context.requireMinimum(value, 0, path);
-    context.requireMaximum(value, 9007199254740992, path);
+    validateProjectV11Node3117(value, context, path);
 }
 
-void validatePackV5Node2694(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode2694(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
-    context.requireOneOf(value, {validateNode2695, validateNode2696, validateNode2704}, path);
+    if (!context.requireTypes(value, {JsonType::String}, path)) return;
+    context.requireConst(value, QJsonValue(QStringLiteral("shared")), path);
 }
 
 void validateNode2695(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    validatePackV5Node2671(value, context, path);
+    context.requirePattern(value, QStringLiteral("^(?!(custom|effectGuid|type|parameters)$)"), path);
 }
 
-void validateNode2696(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateProjectV11Node2696(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     if (!context.requireTypes(value, {JsonType::Object}, path)) return;
     if (!value.isObject()) return;
     const QJsonObject object = value.toObject();
-    context.requireFields(object, QStringList{QStringLiteral("packMetadataVersion"), QStringLiteral("name"), QStringLiteral("guid")}, path);
-    if (object.contains(QStringLiteral("guid")))
-        validateNode2697(object.value(QStringLiteral("guid")), context, context.childPath(path, QStringLiteral("guid")));
-    if (object.contains(QStringLiteral("media")))
-        validateNode2698(object.value(QStringLiteral("media")), context, context.childPath(path, QStringLiteral("media")));
-    if (object.contains(QStringLiteral("metadata")))
-        validateNode2699(object.value(QStringLiteral("metadata")), context, context.childPath(path, QStringLiteral("metadata")));
-    if (object.contains(QStringLiteral("name")))
-        validateNode2700(object.value(QStringLiteral("name")), context, context.childPath(path, QStringLiteral("name")));
-    if (object.contains(QStringLiteral("packMetadataVersion")))
-        validateNode2701(object.value(QStringLiteral("packMetadataVersion")), context, context.childPath(path, QStringLiteral("packMetadataVersion")));
-    if (object.contains(QStringLiteral("waveforms")))
-        validateNode2702(object.value(QStringLiteral("waveforms")), context, context.childPath(path, QStringLiteral("waveforms")));
-    context.rejectUnknownFields(object, QStringList{QStringLiteral("guid"), QStringLiteral("media"), QStringLiteral("metadata"), QStringLiteral("name"), QStringLiteral("packMetadataVersion"), QStringLiteral("waveforms")}, path);
+    context.requireFields(object, QStringList{QStringLiteral("settingsRef")}, path);
+    if (object.contains(QStringLiteral("settingsRef")))
+        validateNode2697(object.value(QStringLiteral("settingsRef")), context, context.childPath(path, QStringLiteral("settingsRef")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("settingsRef")}, path);
 }
 
 void validateNode2697(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    validatePackV5Node2654(value, context, path);
+    validateProjectV11Node2704(value, context, path);
 }
 
-void validateNode2698(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateProjectV11Node2698(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    validatePackV5Node2658(value, context, path);
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    context.requireMinProperties(value, 1, path);
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    if (object.contains(QStringLiteral("effects")))
+        validateNode2699(object.value(QStringLiteral("effects")), context, context.childPath(path, QStringLiteral("effects")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("effects")}, path);
 }
 
 void validateNode2699(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    validatePackV5Node2660(value, context, path);
+    if (!context.requireTypes(value, {JsonType::Array}, path)) return;
+    if (value.isArray()) {
+        const QJsonArray array = value.toArray();
+        for (qsizetype index = 0; index < array.size(); ++index)
+            validateNode2700(array.at(index), context, path + QStringLiteral("[%1]").arg(index));
+    }
 }
 
 void validateNode2700(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    if (!context.requireTypes(value, {JsonType::String}, path)) return;
-    context.requireMinLength(value, 1, path);
+    validateProjectV11Node2683(value, context, path);
 }
 
-void validateNode2701(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateProjectV11Node2701(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    validatePackV5Node2670(value, context, path);
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    context.requireFields(object, QStringList{QStringLiteral("effects")}, path);
+    if (object.contains(QStringLiteral("effects")))
+        validateNode2702(object.value(QStringLiteral("effects")), context, context.childPath(path, QStringLiteral("effects")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("effects")}, path);
 }
 
 void validateNode2702(const QJsonValue& value, ValidationContext& context, const QString& path)
@@ -24323,71 +24849,4708 @@ void validateNode2702(const QJsonValue& value, ValidationContext& context, const
 
 void validateNode2703(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    validatePackV5Node2689(value, context, path);
+    validateProjectV11Node2683(value, context, path);
 }
 
-void validateNode2704(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateProjectV11Node2704(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::String}, path)) return;
+    context.requirePattern(value, QStringLiteral("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"), path);
+}
+
+void validateProjectV11Node2705(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    context.requireFields(object, QStringList{QStringLiteral("separateMediaFile"), QStringLiteral("stream")}, path);
+    if (object.contains(QStringLiteral("separateMediaFile")))
+        validateNode2706(object.value(QStringLiteral("separateMediaFile")), context, context.childPath(path, QStringLiteral("separateMediaFile")));
+    if (object.contains(QStringLiteral("stream")))
+        validateNode2707(object.value(QStringLiteral("stream")), context, context.childPath(path, QStringLiteral("stream")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("separateMediaFile"), QStringLiteral("stream")}, path);
+}
+
+void validateNode2706(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Boolean}, path)) return;
+}
+
+void validateNode2707(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Boolean}, path)) return;
+}
+
+void validateProjectV11Node2708(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    context.requireMinProperties(value, 1, path);
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    if (object.contains(QStringLiteral("outputBusVolume")))
+        validateNode2709(object.value(QStringLiteral("outputBusVolume")), context, context.childPath(path, QStringLiteral("outputBusVolume")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("outputBusVolume")}, path);
+}
+
+void validateNode2709(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Number}, path)) return;
+}
+
+void validateProjectV11Node2710(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    context.requireFields(object, QStringList{QStringLiteral("outputBusRef"), QStringLiteral("outputBusVolume")}, path);
+    if (object.contains(QStringLiteral("outputBusRef")))
+        validateNode2711(object.value(QStringLiteral("outputBusRef")), context, context.childPath(path, QStringLiteral("outputBusRef")));
+    if (object.contains(QStringLiteral("outputBusVolume")))
+        validateNode2712(object.value(QStringLiteral("outputBusVolume")), context, context.childPath(path, QStringLiteral("outputBusVolume")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("outputBusRef"), QStringLiteral("outputBusVolume")}, path);
+}
+
+void validateNode2711(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node3117(value, context, path);
+}
+
+void validateNode2712(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Number}, path)) return;
+}
+
+void validateProjectV11Node2713(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    if (object.contains(QStringLiteral("values")))
+        validateNode2714(object.value(QStringLiteral("values")), context, context.childPath(path, QStringLiteral("values")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("values")}, path);
+}
+
+void validateNode2714(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node2696(value, context, path);
+}
+
+void validateProjectV11Node2715(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    if (object.contains(QStringLiteral("values")))
+        validateNode2716(object.value(QStringLiteral("values")), context, context.childPath(path, QStringLiteral("values")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("values")}, path);
+}
+
+void validateNode2716(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node2698(value, context, path);
+}
+
+void validateProjectV11Node2717(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    if (object.contains(QStringLiteral("conversion")))
+        validateNode2718(object.value(QStringLiteral("conversion")), context, context.childPath(path, QStringLiteral("conversion")));
+    if (object.contains(QStringLiteral("effect")))
+        validateNode2719(object.value(QStringLiteral("effect")), context, context.childPath(path, QStringLiteral("effect")));
+    if (object.contains(QStringLiteral("mediaLoading")))
+        validateNode2720(object.value(QStringLiteral("mediaLoading")), context, context.childPath(path, QStringLiteral("mediaLoading")));
+    if (object.contains(QStringLiteral("output")))
+        validateNode2721(object.value(QStringLiteral("output")), context, context.childPath(path, QStringLiteral("output")));
+    if (object.contains(QStringLiteral("spatialRating")))
+        validateNode2722(object.value(QStringLiteral("spatialRating")), context, context.childPath(path, QStringLiteral("spatialRating")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("conversion"), QStringLiteral("effect"), QStringLiteral("mediaLoading"), QStringLiteral("output"), QStringLiteral("spatialRating")}, path);
+}
+
+void validateNode2718(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node2713(value, context, path);
+}
+
+void validateNode2719(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node2715(value, context, path);
+}
+
+void validateNode2720(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node2723(value, context, path);
+}
+
+void validateNode2721(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node2725(value, context, path);
+}
+
+void validateNode2722(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node2727(value, context, path);
+}
+
+void validateProjectV11Node2723(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    context.requireFields(object, QStringList{QStringLiteral("values")}, path);
+    if (object.contains(QStringLiteral("values")))
+        validateNode2724(object.value(QStringLiteral("values")), context, context.childPath(path, QStringLiteral("values")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("values")}, path);
+}
+
+void validateNode2724(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node2705(value, context, path);
+}
+
+void validateProjectV11Node2725(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    if (object.contains(QStringLiteral("values")))
+        validateNode2726(object.value(QStringLiteral("values")), context, context.childPath(path, QStringLiteral("values")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("values")}, path);
+}
+
+void validateNode2726(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node2708(value, context, path);
+}
+
+void validateProjectV11Node2727(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    if (object.contains(QStringLiteral("values")))
+        validateNode2728(object.value(QStringLiteral("values")), context, context.childPath(path, QStringLiteral("values")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("values")}, path);
+}
+
+void validateNode2728(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node2803(value, context, path);
+}
+
+void validateProjectV11Node2729(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    context.requireFields(object, QStringList{QStringLiteral("sends")}, path);
+    if (object.contains(QStringLiteral("sends")))
+        validateNode2730(object.value(QStringLiteral("sends")), context, context.childPath(path, QStringLiteral("sends")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("sends")}, path);
+}
+
+void validateNode2730(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Array}, path)) return;
+    if (value.isArray()) {
+        const QJsonArray array = value.toArray();
+        for (qsizetype index = 0; index < array.size(); ++index)
+            validateNode2731(array.at(index), context, path + QStringLiteral("[%1]").arg(index));
+    }
+}
+
+void validateNode2731(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node2732(value, context, path);
+}
+
+void validateProjectV11Node2732(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    context.requireFields(object, QStringList{QStringLiteral("id"), QStringLiteral("targetBusID"), QStringLiteral("sendLevel")}, path);
+    if (object.contains(QStringLiteral("id")))
+        validateNode2733(object.value(QStringLiteral("id")), context, context.childPath(path, QStringLiteral("id")));
+    if (object.contains(QStringLiteral("platforms")))
+        validateNode2734(object.value(QStringLiteral("platforms")), context, context.childPath(path, QStringLiteral("platforms")));
+    if (object.contains(QStringLiteral("sendLevel")))
+        validateNode2738(object.value(QStringLiteral("sendLevel")), context, context.childPath(path, QStringLiteral("sendLevel")));
+    if (object.contains(QStringLiteral("targetBusID")))
+        validateNode2739(object.value(QStringLiteral("targetBusID")), context, context.childPath(path, QStringLiteral("targetBusID")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("id"), QStringLiteral("platforms"), QStringLiteral("sendLevel"), QStringLiteral("targetBusID")}, path);
+}
+
+void validateNode2733(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node3117(value, context, path);
+}
+
+void validateNode2734(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    for (auto it = object.constBegin(); it != object.constEnd(); ++it)
+        validateNode2737(it.key(), context, context.childPath(path, it.key()));
+    const QStringList knownFields = QStringList{};
+    for (auto it = object.constBegin(); it != object.constEnd(); ++it)
+        if (!knownFields.contains(it.key()))
+            validateNode2735(it.value(), context, context.childPath(path, it.key()));
+}
+
+void validateNode2735(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    context.requireMinProperties(value, 1, path);
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    if (object.contains(QStringLiteral("sendLevel")))
+        validateNode2736(object.value(QStringLiteral("sendLevel")), context, context.childPath(path, QStringLiteral("sendLevel")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("sendLevel")}, path);
+}
+
+void validateNode2736(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Number}, path)) return;
+    context.requireMinimum(value, -96, path);
+    context.requireMaximum(value, 24, path);
+}
+
+void validateNode2737(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node2891(value, context, path);
+}
+
+void validateNode2738(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Number}, path)) return;
+    context.requireMinimum(value, -96, path);
+    context.requireMaximum(value, 24, path);
+}
+
+void validateNode2739(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node3117(value, context, path);
+}
+
+void validateProjectV11Node2740(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    QStringList conditionErrors;
+    ValidationContext conditionContext(QString(), conditionErrors);
+    validateNode2743(value, conditionContext, path);
+    if (conditionErrors.isEmpty())
+        validateNode2745(value, context, path);
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    context.requireFields(object, QStringList{QStringLiteral("inherit")}, path);
+    if (object.contains(QStringLiteral("inherit")))
+        validateNode2741(object.value(QStringLiteral("inherit")), context, context.childPath(path, QStringLiteral("inherit")));
+    if (object.contains(QStringLiteral("values")))
+        validateNode2742(object.value(QStringLiteral("values")), context, context.childPath(path, QStringLiteral("values")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("inherit"), QStringLiteral("values")}, path);
+}
+
+void validateNode2741(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Boolean}, path)) return;
+}
+
+void validateNode2742(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node2696(value, context, path);
+}
+
+void validateNode2743(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    context.requireFields(object, QStringList{QStringLiteral("inherit")}, path);
+    if (object.contains(QStringLiteral("inherit")))
+        validateNode2744(object.value(QStringLiteral("inherit")), context, context.childPath(path, QStringLiteral("inherit")));
+}
+
+void validateNode2744(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    context.requireConst(value, QJsonValue(false), path);
+}
+
+void validateNode2745(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    context.requireFields(object, QStringList{QStringLiteral("values")}, path);
+}
+
+void validateProjectV11Node2746(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    QStringList conditionErrors;
+    ValidationContext conditionContext(QString(), conditionErrors);
+    validateNode2749(value, conditionContext, path);
+    if (conditionErrors.isEmpty())
+        validateNode2751(value, context, path);
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    context.requireFields(object, QStringList{QStringLiteral("inherit")}, path);
+    if (object.contains(QStringLiteral("inherit")))
+        validateNode2747(object.value(QStringLiteral("inherit")), context, context.childPath(path, QStringLiteral("inherit")));
+    if (object.contains(QStringLiteral("values")))
+        validateNode2748(object.value(QStringLiteral("values")), context, context.childPath(path, QStringLiteral("values")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("inherit"), QStringLiteral("values")}, path);
+}
+
+void validateNode2747(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Boolean}, path)) return;
+}
+
+void validateNode2748(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node2701(value, context, path);
+}
+
+void validateNode2749(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    context.requireFields(object, QStringList{QStringLiteral("inherit")}, path);
+    if (object.contains(QStringLiteral("inherit")))
+        validateNode2750(object.value(QStringLiteral("inherit")), context, context.childPath(path, QStringLiteral("inherit")));
+}
+
+void validateNode2750(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    context.requireConst(value, QJsonValue(false), path);
+}
+
+void validateNode2751(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    context.requireFields(object, QStringList{QStringLiteral("values")}, path);
+}
+
+void validateProjectV11Node2752(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    context.requireFields(object, QStringList{QStringLiteral("output"), QStringLiteral("send"), QStringLiteral("sidechain"), QStringLiteral("spatialRating"), QStringLiteral("effect"), QStringLiteral("conversion"), QStringLiteral("mediaLoading")}, path);
+    if (object.contains(QStringLiteral("conversion")))
+        validateNode2753(object.value(QStringLiteral("conversion")), context, context.childPath(path, QStringLiteral("conversion")));
+    if (object.contains(QStringLiteral("effect")))
+        validateNode2754(object.value(QStringLiteral("effect")), context, context.childPath(path, QStringLiteral("effect")));
+    if (object.contains(QStringLiteral("mediaLoading")))
+        validateNode2755(object.value(QStringLiteral("mediaLoading")), context, context.childPath(path, QStringLiteral("mediaLoading")));
+    if (object.contains(QStringLiteral("output")))
+        validateNode2756(object.value(QStringLiteral("output")), context, context.childPath(path, QStringLiteral("output")));
+    if (object.contains(QStringLiteral("send")))
+        validateNode2757(object.value(QStringLiteral("send")), context, context.childPath(path, QStringLiteral("send")));
+    if (object.contains(QStringLiteral("sidechain")))
+        validateNode2758(object.value(QStringLiteral("sidechain")), context, context.childPath(path, QStringLiteral("sidechain")));
+    if (object.contains(QStringLiteral("spatialRating")))
+        validateNode2759(object.value(QStringLiteral("spatialRating")), context, context.childPath(path, QStringLiteral("spatialRating")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("conversion"), QStringLiteral("effect"), QStringLiteral("mediaLoading"), QStringLiteral("output"), QStringLiteral("send"), QStringLiteral("sidechain"), QStringLiteral("spatialRating")}, path);
+}
+
+void validateNode2753(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node2740(value, context, path);
+}
+
+void validateNode2754(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node2746(value, context, path);
+}
+
+void validateNode2755(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node2760(value, context, path);
+}
+
+void validateNode2756(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node2766(value, context, path);
+}
+
+void validateNode2757(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node2772(value, context, path);
+}
+
+void validateNode2758(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node2778(value, context, path);
+}
+
+void validateNode2759(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node2784(value, context, path);
+}
+
+void validateProjectV11Node2760(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    QStringList conditionErrors;
+    ValidationContext conditionContext(QString(), conditionErrors);
+    validateNode2763(value, conditionContext, path);
+    if (conditionErrors.isEmpty())
+        validateNode2765(value, context, path);
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    context.requireFields(object, QStringList{QStringLiteral("inherit")}, path);
+    if (object.contains(QStringLiteral("inherit")))
+        validateNode2761(object.value(QStringLiteral("inherit")), context, context.childPath(path, QStringLiteral("inherit")));
+    if (object.contains(QStringLiteral("values")))
+        validateNode2762(object.value(QStringLiteral("values")), context, context.childPath(path, QStringLiteral("values")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("inherit"), QStringLiteral("values")}, path);
+}
+
+void validateNode2761(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Boolean}, path)) return;
+}
+
+void validateNode2762(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node2705(value, context, path);
+}
+
+void validateNode2763(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    context.requireFields(object, QStringList{QStringLiteral("inherit")}, path);
+    if (object.contains(QStringLiteral("inherit")))
+        validateNode2764(object.value(QStringLiteral("inherit")), context, context.childPath(path, QStringLiteral("inherit")));
+}
+
+void validateNode2764(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    context.requireConst(value, QJsonValue(false), path);
+}
+
+void validateNode2765(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    context.requireFields(object, QStringList{QStringLiteral("values")}, path);
+}
+
+void validateProjectV11Node2766(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    QStringList conditionErrors;
+    ValidationContext conditionContext(QString(), conditionErrors);
+    validateNode2769(value, conditionContext, path);
+    if (conditionErrors.isEmpty())
+        validateNode2771(value, context, path);
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    context.requireFields(object, QStringList{QStringLiteral("inherit")}, path);
+    if (object.contains(QStringLiteral("inherit")))
+        validateNode2767(object.value(QStringLiteral("inherit")), context, context.childPath(path, QStringLiteral("inherit")));
+    if (object.contains(QStringLiteral("values")))
+        validateNode2768(object.value(QStringLiteral("values")), context, context.childPath(path, QStringLiteral("values")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("inherit"), QStringLiteral("values")}, path);
+}
+
+void validateNode2767(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Boolean}, path)) return;
+}
+
+void validateNode2768(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node2710(value, context, path);
+}
+
+void validateNode2769(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    context.requireFields(object, QStringList{QStringLiteral("inherit")}, path);
+    if (object.contains(QStringLiteral("inherit")))
+        validateNode2770(object.value(QStringLiteral("inherit")), context, context.childPath(path, QStringLiteral("inherit")));
+}
+
+void validateNode2770(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    context.requireConst(value, QJsonValue(false), path);
+}
+
+void validateNode2771(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    context.requireFields(object, QStringList{QStringLiteral("values")}, path);
+}
+
+void validateProjectV11Node2772(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    QStringList conditionErrors;
+    ValidationContext conditionContext(QString(), conditionErrors);
+    validateNode2775(value, conditionContext, path);
+    if (conditionErrors.isEmpty())
+        validateNode2777(value, context, path);
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    context.requireFields(object, QStringList{QStringLiteral("inherit")}, path);
+    if (object.contains(QStringLiteral("inherit")))
+        validateNode2773(object.value(QStringLiteral("inherit")), context, context.childPath(path, QStringLiteral("inherit")));
+    if (object.contains(QStringLiteral("values")))
+        validateNode2774(object.value(QStringLiteral("values")), context, context.childPath(path, QStringLiteral("values")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("inherit"), QStringLiteral("values")}, path);
+}
+
+void validateNode2773(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Boolean}, path)) return;
+}
+
+void validateNode2774(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node2729(value, context, path);
+}
+
+void validateNode2775(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    context.requireFields(object, QStringList{QStringLiteral("inherit")}, path);
+    if (object.contains(QStringLiteral("inherit")))
+        validateNode2776(object.value(QStringLiteral("inherit")), context, context.childPath(path, QStringLiteral("inherit")));
+}
+
+void validateNode2776(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    context.requireConst(value, QJsonValue(false), path);
+}
+
+void validateNode2777(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    context.requireFields(object, QStringList{QStringLiteral("values")}, path);
+}
+
+void validateProjectV11Node2778(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    QStringList conditionErrors;
+    ValidationContext conditionContext(QString(), conditionErrors);
+    validateNode2781(value, conditionContext, path);
+    if (conditionErrors.isEmpty())
+        validateNode2783(value, context, path);
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    context.requireFields(object, QStringList{QStringLiteral("inherit")}, path);
+    if (object.contains(QStringLiteral("inherit")))
+        validateNode2779(object.value(QStringLiteral("inherit")), context, context.childPath(path, QStringLiteral("inherit")));
+    if (object.contains(QStringLiteral("values")))
+        validateNode2780(object.value(QStringLiteral("values")), context, context.childPath(path, QStringLiteral("values")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("inherit"), QStringLiteral("values")}, path);
+}
+
+void validateNode2779(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Boolean}, path)) return;
+}
+
+void validateNode2780(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node2790(value, context, path);
+}
+
+void validateNode2781(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    context.requireFields(object, QStringList{QStringLiteral("inherit")}, path);
+    if (object.contains(QStringLiteral("inherit")))
+        validateNode2782(object.value(QStringLiteral("inherit")), context, context.childPath(path, QStringLiteral("inherit")));
+}
+
+void validateNode2782(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    context.requireConst(value, QJsonValue(false), path);
+}
+
+void validateNode2783(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    context.requireFields(object, QStringList{QStringLiteral("values")}, path);
+}
+
+void validateProjectV11Node2784(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    QStringList conditionErrors;
+    ValidationContext conditionContext(QString(), conditionErrors);
+    validateNode2787(value, conditionContext, path);
+    if (conditionErrors.isEmpty())
+        validateNode2789(value, context, path);
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    context.requireFields(object, QStringList{QStringLiteral("inherit")}, path);
+    if (object.contains(QStringLiteral("inherit")))
+        validateNode2785(object.value(QStringLiteral("inherit")), context, context.childPath(path, QStringLiteral("inherit")));
+    if (object.contains(QStringLiteral("values")))
+        validateNode2786(object.value(QStringLiteral("values")), context, context.childPath(path, QStringLiteral("values")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("inherit"), QStringLiteral("values")}, path);
+}
+
+void validateNode2785(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Boolean}, path)) return;
+}
+
+void validateNode2786(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node2808(value, context, path);
+}
+
+void validateNode2787(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    context.requireFields(object, QStringList{QStringLiteral("inherit")}, path);
+    if (object.contains(QStringLiteral("inherit")))
+        validateNode2788(object.value(QStringLiteral("inherit")), context, context.childPath(path, QStringLiteral("inherit")));
+}
+
+void validateNode2788(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    context.requireConst(value, QJsonValue(false), path);
+}
+
+void validateNode2789(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    context.requireFields(object, QStringList{QStringLiteral("values")}, path);
+}
+
+void validateProjectV11Node2790(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    context.requireFields(object, QStringList{QStringLiteral("sidechains")}, path);
+    if (object.contains(QStringLiteral("sidechains")))
+        validateNode2791(object.value(QStringLiteral("sidechains")), context, context.childPath(path, QStringLiteral("sidechains")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("sidechains")}, path);
+}
+
+void validateNode2791(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Array}, path)) return;
+    if (value.isArray()) {
+        const QJsonArray array = value.toArray();
+        for (qsizetype index = 0; index < array.size(); ++index)
+            validateNode2792(array.at(index), context, path + QStringLiteral("[%1]").arg(index));
+    }
+}
+
+void validateNode2792(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node2793(value, context, path);
+}
+
+void validateProjectV11Node2793(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    context.requireFields(object, QStringList{QStringLiteral("id"), QStringLiteral("targetBusID"), QStringLiteral("sendLevel")}, path);
+    if (object.contains(QStringLiteral("duckTarget")))
+        validateNode2794(object.value(QStringLiteral("duckTarget")), context, context.childPath(path, QStringLiteral("duckTarget")));
+    if (object.contains(QStringLiteral("id")))
+        validateNode2795(object.value(QStringLiteral("id")), context, context.childPath(path, QStringLiteral("id")));
+    if (object.contains(QStringLiteral("platforms")))
+        validateNode2796(object.value(QStringLiteral("platforms")), context, context.childPath(path, QStringLiteral("platforms")));
+    if (object.contains(QStringLiteral("sendLevel")))
+        validateNode2801(object.value(QStringLiteral("sendLevel")), context, context.childPath(path, QStringLiteral("sendLevel")));
+    if (object.contains(QStringLiteral("targetBusID")))
+        validateNode2802(object.value(QStringLiteral("targetBusID")), context, context.childPath(path, QStringLiteral("targetBusID")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("duckTarget"), QStringLiteral("id"), QStringLiteral("platforms"), QStringLiteral("sendLevel"), QStringLiteral("targetBusID")}, path);
+}
+
+void validateNode2794(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Boolean}, path)) return;
+}
+
+void validateNode2795(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node3117(value, context, path);
+}
+
+void validateNode2796(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    for (auto it = object.constBegin(); it != object.constEnd(); ++it)
+        validateNode2800(it.key(), context, context.childPath(path, it.key()));
+    const QStringList knownFields = QStringList{};
+    for (auto it = object.constBegin(); it != object.constEnd(); ++it)
+        if (!knownFields.contains(it.key()))
+            validateNode2797(it.value(), context, context.childPath(path, it.key()));
+}
+
+void validateNode2797(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    context.requireMinProperties(value, 1, path);
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    if (object.contains(QStringLiteral("duckTarget")))
+        validateNode2798(object.value(QStringLiteral("duckTarget")), context, context.childPath(path, QStringLiteral("duckTarget")));
+    if (object.contains(QStringLiteral("sendLevel")))
+        validateNode2799(object.value(QStringLiteral("sendLevel")), context, context.childPath(path, QStringLiteral("sendLevel")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("duckTarget"), QStringLiteral("sendLevel")}, path);
+}
+
+void validateNode2798(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Boolean}, path)) return;
+}
+
+void validateNode2799(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Number}, path)) return;
+    context.requireMinimum(value, -96, path);
+    context.requireMaximum(value, 24, path);
+}
+
+void validateNode2800(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node2891(value, context, path);
+}
+
+void validateNode2801(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Number}, path)) return;
+    context.requireMinimum(value, -96, path);
+    context.requireMaximum(value, 24, path);
+}
+
+void validateNode2802(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node3117(value, context, path);
+}
+
+void validateProjectV11Node2803(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    context.requireMinProperties(value, 1, path);
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    if (object.contains(QStringLiteral("spatialAttenuationDistanceScaling")))
+        validateNode2804(object.value(QStringLiteral("spatialAttenuationDistanceScaling")), context, context.childPath(path, QStringLiteral("spatialAttenuationDistanceScaling")));
+    if (object.contains(QStringLiteral("spatialAttenuationRef")))
+        validateNode2805(object.value(QStringLiteral("spatialAttenuationRef")), context, context.childPath(path, QStringLiteral("spatialAttenuationRef")));
+    if (object.contains(QStringLiteral("spatialIs3DEnabled")))
+        validateNode2806(object.value(QStringLiteral("spatialIs3DEnabled")), context, context.childPath(path, QStringLiteral("spatialIs3DEnabled")));
+    if (object.contains(QStringLiteral("spatialPanning")))
+        validateNode2807(object.value(QStringLiteral("spatialPanning")), context, context.childPath(path, QStringLiteral("spatialPanning")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("spatialAttenuationDistanceScaling"), QStringLiteral("spatialAttenuationRef"), QStringLiteral("spatialIs3DEnabled"), QStringLiteral("spatialPanning")}, path);
+}
+
+void validateNode2804(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Number}, path)) return;
+    context.requireMinimum(value, 0.01, path);
+    context.requireMaximum(value, 100, path);
+}
+
+void validateNode2805(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node2704(value, context, path);
+}
+
+void validateNode2806(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Boolean}, path)) return;
+}
+
+void validateNode2807(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Number}, path)) return;
+    context.requireMinimum(value, -1, path);
+    context.requireMaximum(value, 1, path);
+}
+
+void validateProjectV11Node2808(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    context.requireFields(object, QStringList{QStringLiteral("spatialPanning"), QStringLiteral("spatialIs3DEnabled"), QStringLiteral("spatialAttenuationRef"), QStringLiteral("spatialAttenuationDistanceScaling")}, path);
+    if (object.contains(QStringLiteral("spatialAttenuationDistanceScaling")))
+        validateNode2809(object.value(QStringLiteral("spatialAttenuationDistanceScaling")), context, context.childPath(path, QStringLiteral("spatialAttenuationDistanceScaling")));
+    if (object.contains(QStringLiteral("spatialAttenuationRef")))
+        validateNode2810(object.value(QStringLiteral("spatialAttenuationRef")), context, context.childPath(path, QStringLiteral("spatialAttenuationRef")));
+    if (object.contains(QStringLiteral("spatialIs3DEnabled")))
+        validateNode2811(object.value(QStringLiteral("spatialIs3DEnabled")), context, context.childPath(path, QStringLiteral("spatialIs3DEnabled")));
+    if (object.contains(QStringLiteral("spatialPanning")))
+        validateNode2812(object.value(QStringLiteral("spatialPanning")), context, context.childPath(path, QStringLiteral("spatialPanning")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("spatialAttenuationDistanceScaling"), QStringLiteral("spatialAttenuationRef"), QStringLiteral("spatialIs3DEnabled"), QStringLiteral("spatialPanning")}, path);
+}
+
+void validateNode2809(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Number}, path)) return;
+    context.requireMinimum(value, 0.01, path);
+    context.requireMaximum(value, 100, path);
+}
+
+void validateNode2810(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node2704(value, context, path);
+}
+
+void validateNode2811(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Boolean}, path)) return;
+}
+
+void validateNode2812(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Number}, path)) return;
+    context.requireMinimum(value, -1, path);
+    context.requireMaximum(value, 1, path);
+}
+
+void validateProjectV11Node2813(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    context.requireFields(object, QStringList{QStringLiteral("shared")}, path);
+    if (object.contains(QStringLiteral("platforms")))
+        validateNode2814(object.value(QStringLiteral("platforms")), context, context.childPath(path, QStringLiteral("platforms")));
+    if (object.contains(QStringLiteral("shared")))
+        validateNode2817(object.value(QStringLiteral("shared")), context, context.childPath(path, QStringLiteral("shared")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("platforms"), QStringLiteral("shared")}, path);
+}
+
+void validateNode2814(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    for (auto it = object.constBegin(); it != object.constEnd(); ++it)
+        validateNode2816(it.key(), context, context.childPath(path, it.key()));
+    const QStringList knownFields = QStringList{};
+    for (auto it = object.constBegin(); it != object.constEnd(); ++it)
+        if (!knownFields.contains(it.key()))
+            validateNode2815(it.value(), context, context.childPath(path, it.key()));
+}
+
+void validateNode2815(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node2717(value, context, path);
+}
+
+void validateNode2816(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node2891(value, context, path);
+}
+
+void validateNode2817(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node2752(value, context, path);
+}
+
+void validateProjectV11Node2818(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    context.requireFields(object, QStringList{QStringLiteral("name"), QStringLiteral("type"), QStringLiteral("guid"), QStringLiteral("parentRef"), QStringLiteral("children"), QStringLiteral("order"), QStringLiteral("fieldGroups")}, path);
+    if (object.contains(QStringLiteral("children")))
+        validateNode2819(object.value(QStringLiteral("children")), context, context.childPath(path, QStringLiteral("children")));
+    if (object.contains(QStringLiteral("color")))
+        validateNode2820(object.value(QStringLiteral("color")), context, context.childPath(path, QStringLiteral("color")));
+    if (object.contains(QStringLiteral("components")))
+        validateNode2821(object.value(QStringLiteral("components")), context, context.childPath(path, QStringLiteral("components")));
+    if (object.contains(QStringLiteral("fieldGroups")))
+        validateNode2822(object.value(QStringLiteral("fieldGroups")), context, context.childPath(path, QStringLiteral("fieldGroups")));
+    if (object.contains(QStringLiteral("guid")))
+        validateNode2823(object.value(QStringLiteral("guid")), context, context.childPath(path, QStringLiteral("guid")));
+    if (object.contains(QStringLiteral("name")))
+        validateNode2824(object.value(QStringLiteral("name")), context, context.childPath(path, QStringLiteral("name")));
+    if (object.contains(QStringLiteral("notes")))
+        validateNode2825(object.value(QStringLiteral("notes")), context, context.childPath(path, QStringLiteral("notes")));
+    if (object.contains(QStringLiteral("order")))
+        validateNode2826(object.value(QStringLiteral("order")), context, context.childPath(path, QStringLiteral("order")));
+    if (object.contains(QStringLiteral("parentRef")))
+        validateNode2827(object.value(QStringLiteral("parentRef")), context, context.childPath(path, QStringLiteral("parentRef")));
+    if (object.contains(QStringLiteral("playableProperties")))
+        validateNode2828(object.value(QStringLiteral("playableProperties")), context, context.childPath(path, QStringLiteral("playableProperties")));
+    if (object.contains(QStringLiteral("type")))
+        validateNode2829(object.value(QStringLiteral("type")), context, context.childPath(path, QStringLiteral("type")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("children"), QStringLiteral("color"), QStringLiteral("components"), QStringLiteral("fieldGroups"), QStringLiteral("guid"), QStringLiteral("name"), QStringLiteral("notes"), QStringLiteral("order"), QStringLiteral("parentRef"), QStringLiteral("playableProperties"), QStringLiteral("type")}, path);
+}
+
+void validateNode2819(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Array}, path)) return;
+    context.requireMaxItems(value, 0, path);
+}
+
+void validateNode2820(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
+    context.requireMinimum(value, 0, path);
+}
+
+void validateNode2821(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node2657(value, context, path);
+}
+
+void validateNode2822(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node2813(value, context, path);
+}
+
+void validateNode2823(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node3117(value, context, path);
+}
+
+void validateNode2824(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::String}, path)) return;
+}
+
+void validateNode2825(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::String}, path)) return;
+}
+
+void validateNode2826(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
+}
+
+void validateNode2827(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node2858(value, context, path);
+}
+
+void validateNode2828(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node2869(value, context, path);
+}
+
+void validateNode2829(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    context.requireEnum(value, QJsonArray{QJsonValue(QStringLiteral("Sound")), QJsonValue(QStringLiteral("Container")), QJsonValue(QStringLiteral("Track")), QJsonValue(QStringLiteral("Segment")), QJsonValue(QStringLiteral("Layer"))}, path);
+}
+
+void validateProjectV11Node2830(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    context.requireFields(object, QStringList{QStringLiteral("markerGuid"), QStringLiteral("kind"), QStringLiteral("name"), QStringLiteral("position")}, path);
+    if (object.contains(QStringLiteral("kind")))
+        validateNode2831(object.value(QStringLiteral("kind")), context, context.childPath(path, QStringLiteral("kind")));
+    if (object.contains(QStringLiteral("markerGuid")))
+        validateNode2832(object.value(QStringLiteral("markerGuid")), context, context.childPath(path, QStringLiteral("markerGuid")));
+    if (object.contains(QStringLiteral("name")))
+        validateNode2833(object.value(QStringLiteral("name")), context, context.childPath(path, QStringLiteral("name")));
+    if (object.contains(QStringLiteral("position")))
+        validateNode2834(object.value(QStringLiteral("position")), context, context.childPath(path, QStringLiteral("position")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("kind"), QStringLiteral("markerGuid"), QStringLiteral("name"), QStringLiteral("position")}, path);
+}
+
+void validateNode2831(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    context.requireEnum(value, QJsonArray{QJsonValue(QStringLiteral("Entry")), QJsonValue(QStringLiteral("Exit")), QJsonValue(QStringLiteral("Custom"))}, path);
+}
+
+void validateNode2832(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node3117(value, context, path);
+}
+
+void validateNode2833(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::String}, path)) return;
+}
+
+void validateNode2834(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
+}
+
+void validateProjectV11Node2835(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    if (object.contains(QStringLiteral("bindings")))
+        validateNode2836(object.value(QStringLiteral("bindings")), context, context.childPath(path, QStringLiteral("bindings")));
+    if (object.contains(QStringLiteral("effects")))
+        validateNode2838(object.value(QStringLiteral("effects")), context, context.childPath(path, QStringLiteral("effects")));
+    if (object.contains(QStringLiteral("effectsPlatforms")))
+        validateNode2840(object.value(QStringLiteral("effectsPlatforms")), context, context.childPath(path, QStringLiteral("effectsPlatforms")));
+    if (object.contains(QStringLiteral("outputBusRef")))
+        validateNode2844(object.value(QStringLiteral("outputBusRef")), context, context.childPath(path, QStringLiteral("outputBusRef")));
+    if (object.contains(QStringLiteral("outputBusVolume")))
+        validateNode2845(object.value(QStringLiteral("outputBusVolume")), context, context.childPath(path, QStringLiteral("outputBusVolume")));
+    if (object.contains(QStringLiteral("pitch")))
+        validateNode2846(object.value(QStringLiteral("pitch")), context, context.childPath(path, QStringLiteral("pitch")));
+    if (object.contains(QStringLiteral("sends")))
+        validateNode2847(object.value(QStringLiteral("sends")), context, context.childPath(path, QStringLiteral("sends")));
+    if (object.contains(QStringLiteral("sidechains")))
+        validateNode2849(object.value(QStringLiteral("sidechains")), context, context.childPath(path, QStringLiteral("sidechains")));
+    if (object.contains(QStringLiteral("volume")))
+        validateNode2851(object.value(QStringLiteral("volume")), context, context.childPath(path, QStringLiteral("volume")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("bindings"), QStringLiteral("effects"), QStringLiteral("effectsPlatforms"), QStringLiteral("outputBusRef"), QStringLiteral("outputBusVolume"), QStringLiteral("pitch"), QStringLiteral("sends"), QStringLiteral("sidechains"), QStringLiteral("volume")}, path);
+}
+
+void validateNode2836(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Array}, path)) return;
+    if (value.isArray()) {
+        const QJsonArray array = value.toArray();
+        for (qsizetype index = 0; index < array.size(); ++index)
+            validateNode2837(array.at(index), context, path + QStringLiteral("[%1]").arg(index));
+    }
+}
+
+void validateNode2837(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+}
+
+void validateNode2838(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Array}, path)) return;
+    if (value.isArray()) {
+        const QJsonArray array = value.toArray();
+        for (qsizetype index = 0; index < array.size(); ++index)
+            validateNode2839(array.at(index), context, path + QStringLiteral("[%1]").arg(index));
+    }
+}
+
+void validateNode2839(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node2683(value, context, path);
+}
+
+void validateNode2840(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    for (auto it = object.constBegin(); it != object.constEnd(); ++it)
+        validateNode2843(it.key(), context, context.childPath(path, it.key()));
+    const QStringList knownFields = QStringList{};
+    for (auto it = object.constBegin(); it != object.constEnd(); ++it)
+        if (!knownFields.contains(it.key()))
+            validateNode2841(it.value(), context, context.childPath(path, it.key()));
+}
+
+void validateNode2841(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Array}, path)) return;
+    if (value.isArray()) {
+        const QJsonArray array = value.toArray();
+        for (qsizetype index = 0; index < array.size(); ++index)
+            validateNode2842(array.at(index), context, path + QStringLiteral("[%1]").arg(index));
+    }
+}
+
+void validateNode2842(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node2683(value, context, path);
+}
+
+void validateNode2843(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node2891(value, context, path);
+}
+
+void validateNode2844(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node2855(value, context, path);
+}
+
+void validateNode2845(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Number}, path)) return;
+}
+
+void validateNode2846(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Number}, path)) return;
+}
+
+void validateNode2847(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Array}, path)) return;
+    if (value.isArray()) {
+        const QJsonArray array = value.toArray();
+        for (qsizetype index = 0; index < array.size(); ++index)
+            validateNode2848(array.at(index), context, path + QStringLiteral("[%1]").arg(index));
+    }
+}
+
+void validateNode2848(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node3001(value, context, path);
+}
+
+void validateNode2849(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Array}, path)) return;
+    if (value.isArray()) {
+        const QJsonArray array = value.toArray();
+        for (qsizetype index = 0; index < array.size(); ++index)
+            validateNode2850(array.at(index), context, path + QStringLiteral("[%1]").arg(index));
+    }
+}
+
+void validateNode2850(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node3009(value, context, path);
+}
+
+void validateNode2851(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Number}, path)) return;
+}
+
+void validateProjectV11Node2852(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Object, JsonType::Null}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    context.requireFields(object, QStringList{QStringLiteral("id")}, path);
+    if (object.contains(QStringLiteral("documentId")))
+        validateNode2853(object.value(QStringLiteral("documentId")), context, context.childPath(path, QStringLiteral("documentId")));
+    if (object.contains(QStringLiteral("id")))
+        validateNode2854(object.value(QStringLiteral("id")), context, context.childPath(path, QStringLiteral("id")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("documentId"), QStringLiteral("id")}, path);
+}
+
+void validateNode2853(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node3117(value, context, path);
+}
+
+void validateNode2854(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node3117(value, context, path);
+}
+
+void validateProjectV11Node2855(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    context.requireFields(object, QStringList{QStringLiteral("id")}, path);
+    if (object.contains(QStringLiteral("documentId")))
+        validateNode2856(object.value(QStringLiteral("documentId")), context, context.childPath(path, QStringLiteral("documentId")));
+    if (object.contains(QStringLiteral("id")))
+        validateNode2857(object.value(QStringLiteral("id")), context, context.childPath(path, QStringLiteral("id")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("documentId"), QStringLiteral("id")}, path);
+}
+
+void validateNode2856(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node3117(value, context, path);
+}
+
+void validateNode2857(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node3117(value, context, path);
+}
+
+void validateProjectV11Node2858(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    context.requireFields(object, QStringList{QStringLiteral("kind")}, path);
+    if (object.contains(QStringLiteral("documentId")))
+        validateNode2859(object.value(QStringLiteral("documentId")), context, context.childPath(path, QStringLiteral("documentId")));
+    if (object.contains(QStringLiteral("id")))
+        validateNode2860(object.value(QStringLiteral("id")), context, context.childPath(path, QStringLiteral("id")));
+    if (object.contains(QStringLiteral("kind")))
+        validateNode2861(object.value(QStringLiteral("kind")), context, context.childPath(path, QStringLiteral("kind")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("documentId"), QStringLiteral("id"), QStringLiteral("kind")}, path);
+}
+
+void validateNode2859(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node3117(value, context, path);
+}
+
+void validateNode2860(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node3117(value, context, path);
+}
+
+void validateNode2861(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    context.requireEnum(value, QJsonArray{QJsonValue(QStringLiteral("root")), QJsonValue(QStringLiteral("bus")), QJsonValue(QStringLiteral("item"))}, path);
+}
+
+void validateProjectV11Node2862(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    context.requireFields(object, QStringList{QStringLiteral("platformId"), QStringLiteral("presence")}, path);
+    if (object.contains(QStringLiteral("loopCount")))
+        validateNode2863(object.value(QStringLiteral("loopCount")), context, context.childPath(path, QStringLiteral("loopCount")));
+    if (object.contains(QStringLiteral("pitch")))
+        validateNode2864(object.value(QStringLiteral("pitch")), context, context.childPath(path, QStringLiteral("pitch")));
+    if (object.contains(QStringLiteral("platformId")))
+        validateNode2865(object.value(QStringLiteral("platformId")), context, context.childPath(path, QStringLiteral("platformId")));
+    if (object.contains(QStringLiteral("presence")))
+        validateNode2866(object.value(QStringLiteral("presence")), context, context.childPath(path, QStringLiteral("presence")));
+    if (object.contains(QStringLiteral("voiceLimit")))
+        validateNode2867(object.value(QStringLiteral("voiceLimit")), context, context.childPath(path, QStringLiteral("voiceLimit")));
+    if (object.contains(QStringLiteral("volume")))
+        validateNode2868(object.value(QStringLiteral("volume")), context, context.childPath(path, QStringLiteral("volume")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("loopCount"), QStringLiteral("pitch"), QStringLiteral("platformId"), QStringLiteral("presence"), QStringLiteral("voiceLimit"), QStringLiteral("volume")}, path);
+}
+
+void validateNode2863(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
+    context.requireMinimum(value, 0, path);
+    context.requireMaximum(value, 4294967295, path);
+}
+
+void validateNode2864(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Number}, path)) return;
+}
+
+void validateNode2865(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node2891(value, context, path);
+}
+
+void validateNode2866(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::String}, path)) return;
+    context.requirePattern(value, QStringLiteral("^000000000000000[0-38-b]$"), path);
+}
+
+void validateNode2867(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node3133(value, context, path);
+}
+
+void validateNode2868(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Number}, path)) return;
+}
+
+void validateProjectV11Node2869(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    context.requireFields(object, QStringList{QStringLiteral("presence")}, path);
+    if (object.contains(QStringLiteral("loopCount")))
+        validateNode2870(object.value(QStringLiteral("loopCount")), context, context.childPath(path, QStringLiteral("loopCount")));
+    if (object.contains(QStringLiteral("pitch")))
+        validateNode2871(object.value(QStringLiteral("pitch")), context, context.childPath(path, QStringLiteral("pitch")));
+    if (object.contains(QStringLiteral("platformOverrides")))
+        validateNode2872(object.value(QStringLiteral("platformOverrides")), context, context.childPath(path, QStringLiteral("platformOverrides")));
+    if (object.contains(QStringLiteral("presence")))
+        validateNode2874(object.value(QStringLiteral("presence")), context, context.childPath(path, QStringLiteral("presence")));
+    if (object.contains(QStringLiteral("volume")))
+        validateNode2875(object.value(QStringLiteral("volume")), context, context.childPath(path, QStringLiteral("volume")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("loopCount"), QStringLiteral("pitch"), QStringLiteral("platformOverrides"), QStringLiteral("presence"), QStringLiteral("volume")}, path);
+}
+
+void validateNode2870(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
+    context.requireMinimum(value, 0, path);
+    context.requireMaximum(value, 4294967295, path);
+}
+
+void validateNode2871(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Number}, path)) return;
+}
+
+void validateNode2872(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Array}, path)) return;
+    if (value.isArray()) {
+        const QJsonArray array = value.toArray();
+        for (qsizetype index = 0; index < array.size(); ++index)
+            validateNode2873(array.at(index), context, path + QStringLiteral("[%1]").arg(index));
+    }
+}
+
+void validateNode2873(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node2862(value, context, path);
+}
+
+void validateNode2874(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::String}, path)) return;
+    context.requirePattern(value, QStringLiteral("^000000000000000[0-38-b]$"), path);
+}
+
+void validateNode2875(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Number}, path)) return;
+}
+
+void validateProjectV11Node2876(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
+    context.requireMinimum(value, 1, path);
+}
+
+void validateProjectV11Node2877(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    if (object.contains(QStringLiteral("channelConfig")))
+        validateNode2878(object.value(QStringLiteral("channelConfig")), context, context.childPath(path, QStringLiteral("channelConfig")));
+    if (object.contains(QStringLiteral("defaultConversions")))
+        validateNode2879(object.value(QStringLiteral("defaultConversions")), context, context.childPath(path, QStringLiteral("defaultConversions")));
+    if (object.contains(QStringLiteral("globalMaxVoiceInstances")))
+        validateNode2881(object.value(QStringLiteral("globalMaxVoiceInstances")), context, context.childPath(path, QStringLiteral("globalMaxVoiceInstances")));
+    if (object.contains(QStringLiteral("renderSampleRate")))
+        validateNode2884(object.value(QStringLiteral("renderSampleRate")), context, context.childPath(path, QStringLiteral("renderSampleRate")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("channelConfig"), QStringLiteral("defaultConversions"), QStringLiteral("globalMaxVoiceInstances"), QStringLiteral("renderSampleRate")}, path);
+}
+
+void validateNode2878(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
+    context.requireEnum(value, QJsonArray{QJsonValue(0), QJsonValue(1), QJsonValue(2), QJsonValue(3), QJsonValue(4)}, path);
+}
+
+void validateNode2879(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    const QStringList knownFields = QStringList{};
+    for (auto it = object.constBegin(); it != object.constEnd(); ++it)
+        if (!knownFields.contains(it.key()))
+            validateNode2880(it.value(), context, context.childPath(path, it.key()));
+}
+
+void validateNode2880(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node2855(value, context, path);
+}
+
+void validateNode2881(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    for (auto it = object.constBegin(); it != object.constEnd(); ++it)
+        validateNode2883(it.key(), context, context.childPath(path, it.key()));
+    const QStringList knownFields = QStringList{};
+    for (auto it = object.constBegin(); it != object.constEnd(); ++it)
+        if (!knownFields.contains(it.key()))
+            validateNode2882(it.value(), context, context.childPath(path, it.key()));
+}
+
+void validateNode2882(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
+    context.requireMinimum(value, 1, path);
+    context.requireMaximum(value, 1000, path);
+}
+
+void validateNode2883(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node2891(value, context, path);
+}
+
+void validateNode2884(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
+}
+
+void validateProjectV11Node2885(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    if (object.contains(QStringLiteral("name")))
+        validateNode2886(object.value(QStringLiteral("name")), context, context.childPath(path, QStringLiteral("name")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("name")}, path);
+}
+
+void validateNode2886(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::String}, path)) return;
+}
+
+void validateProjectV11Node2887(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    context.requireFields(object, QStringList{QStringLiteral("id"), QStringLiteral("name"), QStringLiteral("basePlatform")}, path);
+    if (object.contains(QStringLiteral("basePlatform")))
+        validateNode2888(object.value(QStringLiteral("basePlatform")), context, context.childPath(path, QStringLiteral("basePlatform")));
+    if (object.contains(QStringLiteral("id")))
+        validateNode2889(object.value(QStringLiteral("id")), context, context.childPath(path, QStringLiteral("id")));
+    if (object.contains(QStringLiteral("name")))
+        validateNode2890(object.value(QStringLiteral("name")), context, context.childPath(path, QStringLiteral("name")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("basePlatform"), QStringLiteral("id"), QStringLiteral("name")}, path);
+}
+
+void validateNode2888(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::String}, path)) return;
+    context.requireEnum(value, QJsonArray{QJsonValue(QStringLiteral("Windows")), QJsonValue(QStringLiteral("macOS")), QJsonValue(QStringLiteral("Linux")), QJsonValue(QStringLiteral("Android")), QJsonValue(QStringLiteral("iOS"))}, path);
+}
+
+void validateNode2889(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node2891(value, context, path);
+}
+
+void validateNode2890(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::String}, path)) return;
+    context.requireMinLength(value, 1, path);
+    context.requireMaxLength(value, 120, path);
+}
+
+void validateProjectV11Node2891(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::String}, path)) return;
+    context.requirePattern(value, QStringLiteral("^(?!00000000-0000-0000-0000-000000000000$)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"), path);
+}
+
+void validateProjectV11Node2892(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    context.requireFields(object, QStringList{QStringLiteral("guid"), QStringLiteral("type"), QStringLiteral("name"), QStringLiteral("parentRef"), QStringLiteral("components")}, path);
+    if (object.contains(QStringLiteral("color")))
+        validateNode2893(object.value(QStringLiteral("color")), context, context.childPath(path, QStringLiteral("color")));
+    if (object.contains(QStringLiteral("components")))
+        validateNode2894(object.value(QStringLiteral("components")), context, context.childPath(path, QStringLiteral("components")));
+    if (object.contains(QStringLiteral("guid")))
+        validateNode2895(object.value(QStringLiteral("guid")), context, context.childPath(path, QStringLiteral("guid")));
+    if (object.contains(QStringLiteral("name")))
+        validateNode2896(object.value(QStringLiteral("name")), context, context.childPath(path, QStringLiteral("name")));
+    if (object.contains(QStringLiteral("notes")))
+        validateNode2897(object.value(QStringLiteral("notes")), context, context.childPath(path, QStringLiteral("notes")));
+    if (object.contains(QStringLiteral("parentRef")))
+        validateNode2898(object.value(QStringLiteral("parentRef")), context, context.childPath(path, QStringLiteral("parentRef")));
+    if (object.contains(QStringLiteral("type")))
+        validateNode2899(object.value(QStringLiteral("type")), context, context.childPath(path, QStringLiteral("type")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("color"), QStringLiteral("components"), QStringLiteral("guid"), QStringLiteral("name"), QStringLiteral("notes"), QStringLiteral("parentRef"), QStringLiteral("type")}, path);
+}
+
+void validateNode2893(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
+    context.requireMinimum(value, 0, path);
+}
+
+void validateNode2894(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node2623(value, context, path);
+}
+
+void validateNode2895(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node3117(value, context, path);
+}
+
+void validateNode2896(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::String}, path)) return;
+    context.requireMinLength(value, 1, path);
+}
+
+void validateNode2897(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::String}, path)) return;
+}
+
+void validateNode2898(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node2858(value, context, path);
+}
+
+void validateNode2899(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    context.requireEnum(value, QJsonArray{QJsonValue(QStringLiteral("Variable")), QJsonValue(QStringLiteral("Attenuation")), QJsonValue(QStringLiteral("Effect")), QJsonValue(QStringLiteral("Conversion"))}, path);
+}
+
+void validateProjectV11Node2900(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    if (object.contains(QStringLiteral("exitFollowsContent")))
+        validateNode2901(object.value(QStringLiteral("exitFollowsContent")), context, context.childPath(path, QStringLiteral("exitFollowsContent")));
+    if (object.contains(QStringLiteral("markers")))
+        validateNode2902(object.value(QStringLiteral("markers")), context, context.childPath(path, QStringLiteral("markers")));
+    if (object.contains(QStringLiteral("time")))
+        validateNode2904(object.value(QStringLiteral("time")), context, context.childPath(path, QStringLiteral("time")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("exitFollowsContent"), QStringLiteral("markers"), QStringLiteral("time")}, path);
+}
+
+void validateNode2901(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Boolean}, path)) return;
+}
+
+void validateNode2902(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Array}, path)) return;
+    if (value.isArray()) {
+        const QJsonArray array = value.toArray();
+        for (qsizetype index = 0; index < array.size(); ++index)
+            validateNode2903(array.at(index), context, path + QStringLiteral("[%1]").arg(index));
+    }
+}
+
+void validateNode2903(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node2830(value, context, path);
+}
+
+void validateNode2904(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node3069(value, context, path);
+}
+
+void validateProjectV11Node2905(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    if (object.contains(QStringLiteral("avoidRepeat")))
+        validateNode2906(object.value(QStringLiteral("avoidRepeat")), context, context.childPath(path, QStringLiteral("avoidRepeat")));
+    if (object.contains(QStringLiteral("discipline")))
+        validateNode2907(object.value(QStringLiteral("discipline")), context, context.childPath(path, QStringLiteral("discipline")));
+    if (object.contains(QStringLiteral("memoryScope")))
+        validateNode2908(object.value(QStringLiteral("memoryScope")), context, context.childPath(path, QStringLiteral("memoryScope")));
+    if (object.contains(QStringLiteral("resumeFromLast")))
+        validateNode2909(object.value(QStringLiteral("resumeFromLast")), context, context.childPath(path, QStringLiteral("resumeFromLast")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("avoidRepeat"), QStringLiteral("discipline"), QStringLiteral("memoryScope"), QStringLiteral("resumeFromLast")}, path);
+}
+
+void validateNode2906(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
+    context.requireMinimum(value, 0, path);
+}
+
+void validateNode2907(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    context.requireEnum(value, QJsonArray{QJsonValue(QStringLiteral("draw")), QJsonValue(QStringLiteral("shuffle"))}, path);
+}
+
+void validateNode2908(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    context.requireEnum(value, QJsonArray{QJsonValue(QStringLiteral("perEmitter")), QJsonValue(QStringLiteral("global"))}, path);
+}
+
+void validateNode2909(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Boolean}, path)) return;
+}
+
+void validateProjectV11Node2910(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    context.requireFields(object, QStringList{QStringLiteral("selections")}, path);
+    if (object.contains(QStringLiteral("behavior")))
+        validateNode2911(object.value(QStringLiteral("behavior")), context, context.childPath(path, QStringLiteral("behavior")));
+    if (object.contains(QStringLiteral("blendPlayType")))
+        validateNode2912(object.value(QStringLiteral("blendPlayType")), context, context.childPath(path, QStringLiteral("blendPlayType")));
+    if (object.contains(QStringLiteral("blendResponse")))
+        validateNode2913(object.value(QStringLiteral("blendResponse")), context, context.childPath(path, QStringLiteral("blendResponse")));
+    if (object.contains(QStringLiteral("matchResponse")))
+        validateNode2914(object.value(QStringLiteral("matchResponse")), context, context.childPath(path, QStringLiteral("matchResponse")));
+    if (object.contains(QStringLiteral("mode")))
+        validateNode2915(object.value(QStringLiteral("mode")), context, context.childPath(path, QStringLiteral("mode")));
+    if (object.contains(QStringLiteral("playType")))
+        validateNode2916(object.value(QStringLiteral("playType")), context, context.childPath(path, QStringLiteral("playType")));
+    if (object.contains(QStringLiteral("selections")))
+        validateNode2917(object.value(QStringLiteral("selections")), context, context.childPath(path, QStringLiteral("selections")));
+    if (object.contains(QStringLiteral("transitions")))
+        validateNode2918(object.value(QStringLiteral("transitions")), context, context.childPath(path, QStringLiteral("transitions")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("behavior"), QStringLiteral("blendPlayType"), QStringLiteral("blendResponse"), QStringLiteral("matchResponse"), QStringLiteral("mode"), QStringLiteral("playType"), QStringLiteral("selections"), QStringLiteral("transitions")}, path);
+}
+
+void validateNode2911(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node2905(value, context, path);
+}
+
+void validateNode2912(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
+    context.requireEnum(value, QJsonArray{QJsonValue(0), QJsonValue(1)}, path);
+}
+
+void validateNode2913(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
+    context.requireEnum(value, QJsonArray{QJsonValue(0), QJsonValue(1)}, path);
+}
+
+void validateNode2914(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
+    context.requireEnum(value, QJsonArray{QJsonValue(0), QJsonValue(1)}, path);
+}
+
+void validateNode2915(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    context.requireEnum(value, QJsonArray{QJsonValue(0), QJsonValue(2), QJsonValue(4), QJsonValue(5)}, path);
+}
+
+void validateNode2916(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
+    context.requireEnum(value, QJsonArray{QJsonValue(0), QJsonValue(1)}, path);
+}
+
+void validateNode2917(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node2988(value, context, path);
+}
+
+void validateNode2918(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node3101(value, context, path);
+}
+
+void validateProjectV11Node2919(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    context.requireOneOf(value, {validateNode2928, validateNode2931, validateNode2934, validateNode2937, validateNode2940, validateNode2943, validateNode2946, validateNode2949}, path);
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    context.requireFields(object, QStringList{QStringLiteral("order"), QStringLiteral("blendGuid"), QStringLiteral("points"), QStringLiteral("handles")}, path);
+    if (object.contains(QStringLiteral("blendGuid")))
+        validateNode2920(object.value(QStringLiteral("blendGuid")), context, context.childPath(path, QStringLiteral("blendGuid")));
+    if (object.contains(QStringLiteral("handles")))
+        validateNode2921(object.value(QStringLiteral("handles")), context, context.childPath(path, QStringLiteral("handles")));
+    if (object.contains(QStringLiteral("order")))
+        validateNode2924(object.value(QStringLiteral("order")), context, context.childPath(path, QStringLiteral("order")));
+    if (object.contains(QStringLiteral("points")))
+        validateNode2925(object.value(QStringLiteral("points")), context, context.childPath(path, QStringLiteral("points")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("blendGuid"), QStringLiteral("handles"), QStringLiteral("order"), QStringLiteral("points")}, path);
+}
+
+void validateNode2920(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node3117(value, context, path);
+}
+
+void validateNode2921(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Array}, path)) return;
+    context.requireMinItems(value, 0, path);
+    context.requireMaxItems(value, 7, path);
+    if (value.isArray()) {
+        const QJsonArray array = value.toArray();
+        for (qsizetype index = 0; index < array.size(); ++index)
+            validateNode2922(array.at(index), context, path + QStringLiteral("[%1]").arg(index));
+    }
+}
+
+void validateNode2922(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Array}, path)) return;
+    context.requireMinItems(value, 4, path);
+    context.requireMaxItems(value, 4, path);
+    if (value.isArray()) {
+        const QJsonArray array = value.toArray();
+        for (qsizetype index = 0; index < array.size(); ++index)
+            validateNode2923(array.at(index), context, path + QStringLiteral("[%1]").arg(index));
+    }
+}
+
+void validateNode2923(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Number}, path)) return;
+}
+
+void validateNode2924(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
+    context.requireMinimum(value, 0, path);
+    context.requireMaximum(value, 4294967295, path);
+}
+
+void validateNode2925(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Array}, path)) return;
+    context.requireMinItems(value, 0, path);
+    context.requireMaxItems(value, 8, path);
+    if (value.isArray()) {
+        const QJsonArray array = value.toArray();
+        for (qsizetype index = 0; index < array.size(); ++index)
+            validateNode2926(array.at(index), context, path + QStringLiteral("[%1]").arg(index));
+    }
+}
+
+void validateNode2926(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Array}, path)) return;
+    context.requireMinItems(value, 2, path);
+    context.requireMaxItems(value, 2, path);
+    if (value.isArray()) {
+        const QJsonArray array = value.toArray();
+        for (qsizetype index = 0; index < array.size(); ++index)
+            validateNode2927(array.at(index), context, path + QStringLiteral("[%1]").arg(index));
+    }
+}
+
+void validateNode2927(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Number}, path)) return;
+}
+
+void validateNode2928(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    if (object.contains(QStringLiteral("handles")))
+        validateNode2929(object.value(QStringLiteral("handles")), context, context.childPath(path, QStringLiteral("handles")));
+    if (object.contains(QStringLiteral("points")))
+        validateNode2930(object.value(QStringLiteral("points")), context, context.childPath(path, QStringLiteral("points")));
+}
+
+void validateNode2929(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    context.requireMaxItems(value, 0, path);
+}
+
+void validateNode2930(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    context.requireMaxItems(value, 0, path);
+}
+
+void validateNode2931(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    if (object.contains(QStringLiteral("handles")))
+        validateNode2932(object.value(QStringLiteral("handles")), context, context.childPath(path, QStringLiteral("handles")));
+    if (object.contains(QStringLiteral("points")))
+        validateNode2933(object.value(QStringLiteral("points")), context, context.childPath(path, QStringLiteral("points")));
+}
+
+void validateNode2932(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    context.requireMinItems(value, 1, path);
+    context.requireMaxItems(value, 1, path);
+}
+
+void validateNode2933(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    context.requireMinItems(value, 2, path);
+    context.requireMaxItems(value, 2, path);
+}
+
+void validateNode2934(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    if (object.contains(QStringLiteral("handles")))
+        validateNode2935(object.value(QStringLiteral("handles")), context, context.childPath(path, QStringLiteral("handles")));
+    if (object.contains(QStringLiteral("points")))
+        validateNode2936(object.value(QStringLiteral("points")), context, context.childPath(path, QStringLiteral("points")));
+}
+
+void validateNode2935(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    context.requireMinItems(value, 2, path);
+    context.requireMaxItems(value, 2, path);
+}
+
+void validateNode2936(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    context.requireMinItems(value, 3, path);
+    context.requireMaxItems(value, 3, path);
+}
+
+void validateNode2937(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    if (object.contains(QStringLiteral("handles")))
+        validateNode2938(object.value(QStringLiteral("handles")), context, context.childPath(path, QStringLiteral("handles")));
+    if (object.contains(QStringLiteral("points")))
+        validateNode2939(object.value(QStringLiteral("points")), context, context.childPath(path, QStringLiteral("points")));
+}
+
+void validateNode2938(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    context.requireMinItems(value, 3, path);
+    context.requireMaxItems(value, 3, path);
+}
+
+void validateNode2939(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    context.requireMinItems(value, 4, path);
+    context.requireMaxItems(value, 4, path);
+}
+
+void validateNode2940(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    if (object.contains(QStringLiteral("handles")))
+        validateNode2941(object.value(QStringLiteral("handles")), context, context.childPath(path, QStringLiteral("handles")));
+    if (object.contains(QStringLiteral("points")))
+        validateNode2942(object.value(QStringLiteral("points")), context, context.childPath(path, QStringLiteral("points")));
+}
+
+void validateNode2941(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    context.requireMinItems(value, 4, path);
+    context.requireMaxItems(value, 4, path);
+}
+
+void validateNode2942(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    context.requireMinItems(value, 5, path);
+    context.requireMaxItems(value, 5, path);
+}
+
+void validateNode2943(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    if (object.contains(QStringLiteral("handles")))
+        validateNode2944(object.value(QStringLiteral("handles")), context, context.childPath(path, QStringLiteral("handles")));
+    if (object.contains(QStringLiteral("points")))
+        validateNode2945(object.value(QStringLiteral("points")), context, context.childPath(path, QStringLiteral("points")));
+}
+
+void validateNode2944(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    context.requireMinItems(value, 5, path);
+    context.requireMaxItems(value, 5, path);
+}
+
+void validateNode2945(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    context.requireMinItems(value, 6, path);
+    context.requireMaxItems(value, 6, path);
+}
+
+void validateNode2946(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    if (object.contains(QStringLiteral("handles")))
+        validateNode2947(object.value(QStringLiteral("handles")), context, context.childPath(path, QStringLiteral("handles")));
+    if (object.contains(QStringLiteral("points")))
+        validateNode2948(object.value(QStringLiteral("points")), context, context.childPath(path, QStringLiteral("points")));
+}
+
+void validateNode2947(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    context.requireMinItems(value, 6, path);
+    context.requireMaxItems(value, 6, path);
+}
+
+void validateNode2948(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    context.requireMinItems(value, 7, path);
+    context.requireMaxItems(value, 7, path);
+}
+
+void validateNode2949(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    if (object.contains(QStringLiteral("handles")))
+        validateNode2950(object.value(QStringLiteral("handles")), context, context.childPath(path, QStringLiteral("handles")));
+    if (object.contains(QStringLiteral("points")))
+        validateNode2951(object.value(QStringLiteral("points")), context, context.childPath(path, QStringLiteral("points")));
+}
+
+void validateNode2950(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    context.requireMinItems(value, 7, path);
+    context.requireMaxItems(value, 7, path);
+}
+
+void validateNode2951(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    context.requireMinItems(value, 8, path);
+    context.requireMaxItems(value, 8, path);
+}
+
+void validateProjectV11Node2952(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    context.requireFields(object, QStringList{QStringLiteral("childGuid"), QStringLiteral("stableMemberOrdinal"), QStringLiteral("occurrences"), QStringLiteral("curves")}, path);
+    if (object.contains(QStringLiteral("childGuid")))
+        validateNode2953(object.value(QStringLiteral("childGuid")), context, context.childPath(path, QStringLiteral("childGuid")));
+    if (object.contains(QStringLiteral("curves")))
+        validateNode2954(object.value(QStringLiteral("curves")), context, context.childPath(path, QStringLiteral("curves")));
+    if (object.contains(QStringLiteral("occurrences")))
+        validateNode2956(object.value(QStringLiteral("occurrences")), context, context.childPath(path, QStringLiteral("occurrences")));
+    if (object.contains(QStringLiteral("stableMemberOrdinal")))
+        validateNode2958(object.value(QStringLiteral("stableMemberOrdinal")), context, context.childPath(path, QStringLiteral("stableMemberOrdinal")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("childGuid"), QStringLiteral("curves"), QStringLiteral("occurrences"), QStringLiteral("stableMemberOrdinal")}, path);
+}
+
+void validateNode2953(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node3117(value, context, path);
+}
+
+void validateNode2954(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Array}, path)) return;
+    if (value.isArray()) {
+        const QJsonArray array = value.toArray();
+        for (qsizetype index = 0; index < array.size(); ++index)
+            validateNode2955(array.at(index), context, path + QStringLiteral("[%1]").arg(index));
+    }
+}
+
+void validateNode2955(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node2919(value, context, path);
+}
+
+void validateNode2956(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Array}, path)) return;
+    context.requireMinItems(value, 1, path);
+    if (value.isArray()) {
+        const QJsonArray array = value.toArray();
+        for (qsizetype index = 0; index < array.size(); ++index)
+            validateNode2957(array.at(index), context, path + QStringLiteral("[%1]").arg(index));
+    }
+}
+
+void validateNode2957(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node2978(value, context, path);
+}
+
+void validateNode2958(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
+    context.requireMinimum(value, 0, path);
+    context.requireMaximum(value, 4294967295, path);
+}
+
+void validateProjectV11Node2959(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    context.requireOneOf(value, {validateNode2960, validateNode2961}, path);
+}
+
+void validateNode2960(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Null}, path)) return;
+}
+
+void validateNode2961(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    context.requireFields(object, QStringList{QStringLiteral("labelId")}, path);
+    if (object.contains(QStringLiteral("labelId")))
+        validateNode2962(object.value(QStringLiteral("labelId")), context, context.childPath(path, QStringLiteral("labelId")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("labelId")}, path);
+}
+
+void validateNode2962(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node3117(value, context, path);
+}
+
+void validateProjectV11Node2963(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    context.requireFields(object, QStringList{QStringLiteral("stableRuleOrdinal"), QStringLiteral("target"), QStringLiteral("cells")}, path);
+    if (object.contains(QStringLiteral("cells")))
+        validateNode2964(object.value(QStringLiteral("cells")), context, context.childPath(path, QStringLiteral("cells")));
+    if (object.contains(QStringLiteral("stableRuleOrdinal")))
+        validateNode2967(object.value(QStringLiteral("stableRuleOrdinal")), context, context.childPath(path, QStringLiteral("stableRuleOrdinal")));
+    if (object.contains(QStringLiteral("target")))
+        validateNode2968(object.value(QStringLiteral("target")), context, context.childPath(path, QStringLiteral("target")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("cells"), QStringLiteral("stableRuleOrdinal"), QStringLiteral("target")}, path);
+}
+
+void validateNode2964(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    for (auto it = object.constBegin(); it != object.constEnd(); ++it)
+        validateNode2966(it.key(), context, context.childPath(path, it.key()));
+    const QStringList knownFields = QStringList{};
+    for (auto it = object.constBegin(); it != object.constEnd(); ++it)
+        if (!knownFields.contains(it.key()))
+            validateNode2965(it.value(), context, context.childPath(path, it.key()));
+}
+
+void validateNode2965(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node2959(value, context, path);
+}
+
+void validateNode2966(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node3117(value, context, path);
+}
+
+void validateNode2967(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
+    context.requireMinimum(value, 0, path);
+    context.requireMaximum(value, 4294967295, path);
+}
+
+void validateNode2968(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    context.requireOneOf(value, {validateNode2969, validateNode2970}, path);
+}
+
+void validateNode2969(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node3117(value, context, path);
+}
+
+void validateNode2970(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Null}, path)) return;
+}
+
+void validateProjectV11Node2971(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    context.requireFields(object, QStringList{QStringLiteral("occurrenceOrdinalHighWater"), QStringLiteral("ruleOrdinalHighWater"), QStringLiteral("shared")}, path);
+    if (object.contains(QStringLiteral("occurrenceOrdinalHighWater")))
+        validateNode2972(object.value(QStringLiteral("occurrenceOrdinalHighWater")), context, context.childPath(path, QStringLiteral("occurrenceOrdinalHighWater")));
+    if (object.contains(QStringLiteral("platforms")))
+        validateNode2973(object.value(QStringLiteral("platforms")), context, context.childPath(path, QStringLiteral("platforms")));
+    if (object.contains(QStringLiteral("ruleOrdinalHighWater")))
+        validateNode2976(object.value(QStringLiteral("ruleOrdinalHighWater")), context, context.childPath(path, QStringLiteral("ruleOrdinalHighWater")));
+    if (object.contains(QStringLiteral("shared")))
+        validateNode2977(object.value(QStringLiteral("shared")), context, context.childPath(path, QStringLiteral("shared")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("occurrenceOrdinalHighWater"), QStringLiteral("platforms"), QStringLiteral("ruleOrdinalHighWater"), QStringLiteral("shared")}, path);
+}
+
+void validateNode2972(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
+    context.requireMinimum(value, 0, path);
+    context.requireMaximum(value, 4294967296, path);
+}
+
+void validateNode2973(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    context.requireMinProperties(value, 1, path);
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    for (auto it = object.constBegin(); it != object.constEnd(); ++it)
+        validateNode2975(it.key(), context, context.childPath(path, it.key()));
+    const QStringList knownFields = QStringList{};
+    for (auto it = object.constBegin(); it != object.constEnd(); ++it)
+        if (!knownFields.contains(it.key()))
+            validateNode2974(it.value(), context, context.childPath(path, it.key()));
+}
+
+void validateNode2974(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node2983(value, context, path);
+}
+
+void validateNode2975(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node3117(value, context, path);
+}
+
+void validateNode2976(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
+    context.requireMinimum(value, 0, path);
+    context.requireMaximum(value, 4294967296, path);
+}
+
+void validateNode2977(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node2983(value, context, path);
+}
+
+void validateProjectV11Node2978(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    context.requireFields(object, QStringList{QStringLiteral("stableOccurrenceOrdinal"), QStringLiteral("order"), QStringLiteral("weight"), QStringLiteral("repeat")}, path);
+    if (object.contains(QStringLiteral("order")))
+        validateNode2979(object.value(QStringLiteral("order")), context, context.childPath(path, QStringLiteral("order")));
+    if (object.contains(QStringLiteral("repeat")))
+        validateNode2980(object.value(QStringLiteral("repeat")), context, context.childPath(path, QStringLiteral("repeat")));
+    if (object.contains(QStringLiteral("stableOccurrenceOrdinal")))
+        validateNode2981(object.value(QStringLiteral("stableOccurrenceOrdinal")), context, context.childPath(path, QStringLiteral("stableOccurrenceOrdinal")));
+    if (object.contains(QStringLiteral("weight")))
+        validateNode2982(object.value(QStringLiteral("weight")), context, context.childPath(path, QStringLiteral("weight")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("order"), QStringLiteral("repeat"), QStringLiteral("stableOccurrenceOrdinal"), QStringLiteral("weight")}, path);
+}
+
+void validateNode2979(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
+    context.requireMinimum(value, 0, path);
+    context.requireMaximum(value, 4294967295, path);
+}
+
+void validateNode2980(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
+    context.requireMinimum(value, 0, path);
+    context.requireMaximum(value, 4294967295, path);
+}
+
+void validateNode2981(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
+    context.requireMinimum(value, 0, path);
+    context.requireMaximum(value, 4294967295, path);
+}
+
+void validateNode2982(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
+    context.requireMinimum(value, 0, path);
+    context.requireMaximum(value, 100, path);
+}
+
+void validateProjectV11Node2983(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    context.requireFields(object, QStringList{QStringLiteral("entries"), QStringLiteral("matchRows")}, path);
+    if (object.contains(QStringLiteral("entries")))
+        validateNode2984(object.value(QStringLiteral("entries")), context, context.childPath(path, QStringLiteral("entries")));
+    if (object.contains(QStringLiteral("matchRows")))
+        validateNode2986(object.value(QStringLiteral("matchRows")), context, context.childPath(path, QStringLiteral("matchRows")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("entries"), QStringLiteral("matchRows")}, path);
+}
+
+void validateNode2984(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Array}, path)) return;
+    if (value.isArray()) {
+        const QJsonArray array = value.toArray();
+        for (qsizetype index = 0; index < array.size(); ++index)
+            validateNode2985(array.at(index), context, path + QStringLiteral("[%1]").arg(index));
+    }
+}
+
+void validateNode2985(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node2952(value, context, path);
+}
+
+void validateNode2986(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Array}, path)) return;
+    if (value.isArray()) {
+        const QJsonArray array = value.toArray();
+        for (qsizetype index = 0; index < array.size(); ++index)
+            validateNode2987(array.at(index), context, path + QStringLiteral("[%1]").arg(index));
+    }
+}
+
+void validateNode2987(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node2963(value, context, path);
+}
+
+void validateProjectV11Node2988(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    context.requireFields(object, QStringList{QStringLiteral("matchAxes"), QStringLiteral("blendAxes"), QStringLiteral("random"), QStringLiteral("sequence"), QStringLiteral("match"), QStringLiteral("blend")}, path);
+    if (object.contains(QStringLiteral("blend")))
+        validateNode2989(object.value(QStringLiteral("blend")), context, context.childPath(path, QStringLiteral("blend")));
+    if (object.contains(QStringLiteral("blendAxes")))
+        validateNode2990(object.value(QStringLiteral("blendAxes")), context, context.childPath(path, QStringLiteral("blendAxes")));
+    if (object.contains(QStringLiteral("match")))
+        validateNode2996(object.value(QStringLiteral("match")), context, context.childPath(path, QStringLiteral("match")));
+    if (object.contains(QStringLiteral("matchAxes")))
+        validateNode2997(object.value(QStringLiteral("matchAxes")), context, context.childPath(path, QStringLiteral("matchAxes")));
+    if (object.contains(QStringLiteral("random")))
+        validateNode2999(object.value(QStringLiteral("random")), context, context.childPath(path, QStringLiteral("random")));
+    if (object.contains(QStringLiteral("sequence")))
+        validateNode3000(object.value(QStringLiteral("sequence")), context, context.childPath(path, QStringLiteral("sequence")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("blend"), QStringLiteral("blendAxes"), QStringLiteral("match"), QStringLiteral("matchAxes"), QStringLiteral("random"), QStringLiteral("sequence")}, path);
+}
+
+void validateNode2989(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node2971(value, context, path);
+}
+
+void validateNode2990(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Array}, path)) return;
+    if (value.isArray()) {
+        const QJsonArray array = value.toArray();
+        for (qsizetype index = 0; index < array.size(); ++index)
+            validateNode2991(array.at(index), context, path + QStringLiteral("[%1]").arg(index));
+    }
+}
+
+void validateNode2991(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    context.requireFields(object, QStringList{QStringLiteral("guid"), QStringLiteral("variable")}, path);
+    if (object.contains(QStringLiteral("guid")))
+        validateNode2992(object.value(QStringLiteral("guid")), context, context.childPath(path, QStringLiteral("guid")));
+    if (object.contains(QStringLiteral("variable")))
+        validateNode2993(object.value(QStringLiteral("variable")), context, context.childPath(path, QStringLiteral("variable")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("guid"), QStringLiteral("variable")}, path);
+}
+
+void validateNode2992(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node3117(value, context, path);
+}
+
+void validateNode2993(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    context.requireOneOf(value, {validateNode2994, validateNode2995}, path);
+}
+
+void validateNode2994(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node3117(value, context, path);
+}
+
+void validateNode2995(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Null}, path)) return;
+}
+
+void validateNode2996(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node2971(value, context, path);
+}
+
+void validateNode2997(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Array}, path)) return;
+    if (value.isArray()) {
+        const QJsonArray array = value.toArray();
+        for (qsizetype index = 0; index < array.size(); ++index)
+            validateNode2998(array.at(index), context, path + QStringLiteral("[%1]").arg(index));
+    }
+}
+
+void validateNode2998(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node3117(value, context, path);
+}
+
+void validateNode2999(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node2971(value, context, path);
+}
+
+void validateNode3000(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node2971(value, context, path);
+}
+
+void validateProjectV11Node3001(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    context.requireFields(object, QStringList{QStringLiteral("id"), QStringLiteral("targetBusRef"), QStringLiteral("sendLevel")}, path);
+    if (object.contains(QStringLiteral("id")))
+        validateNode3002(object.value(QStringLiteral("id")), context, context.childPath(path, QStringLiteral("id")));
+    if (object.contains(QStringLiteral("platforms")))
+        validateNode3003(object.value(QStringLiteral("platforms")), context, context.childPath(path, QStringLiteral("platforms")));
+    if (object.contains(QStringLiteral("sendLevel")))
+        validateNode3007(object.value(QStringLiteral("sendLevel")), context, context.childPath(path, QStringLiteral("sendLevel")));
+    if (object.contains(QStringLiteral("targetBusRef")))
+        validateNode3008(object.value(QStringLiteral("targetBusRef")), context, context.childPath(path, QStringLiteral("targetBusRef")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("id"), QStringLiteral("platforms"), QStringLiteral("sendLevel"), QStringLiteral("targetBusRef")}, path);
+}
+
+void validateNode3002(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node3117(value, context, path);
+}
+
+void validateNode3003(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    for (auto it = object.constBegin(); it != object.constEnd(); ++it)
+        validateNode3006(it.key(), context, context.childPath(path, it.key()));
+    const QStringList knownFields = QStringList{};
+    for (auto it = object.constBegin(); it != object.constEnd(); ++it)
+        if (!knownFields.contains(it.key()))
+            validateNode3004(it.value(), context, context.childPath(path, it.key()));
+}
+
+void validateNode3004(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    context.requireMinProperties(value, 1, path);
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    if (object.contains(QStringLiteral("sendLevel")))
+        validateNode3005(object.value(QStringLiteral("sendLevel")), context, context.childPath(path, QStringLiteral("sendLevel")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("sendLevel")}, path);
+}
+
+void validateNode3005(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Number}, path)) return;
+    context.requireMinimum(value, -96, path);
+    context.requireMaximum(value, 24, path);
+}
+
+void validateNode3006(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node2891(value, context, path);
+}
+
+void validateNode3007(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Number}, path)) return;
+    context.requireMinimum(value, -96, path);
+    context.requireMaximum(value, 24, path);
+}
+
+void validateNode3008(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node2855(value, context, path);
+}
+
+void validateProjectV11Node3009(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    context.requireFields(object, QStringList{QStringLiteral("id"), QStringLiteral("targetBusRef"), QStringLiteral("sendLevel")}, path);
+    if (object.contains(QStringLiteral("duckTarget")))
+        validateNode3010(object.value(QStringLiteral("duckTarget")), context, context.childPath(path, QStringLiteral("duckTarget")));
+    if (object.contains(QStringLiteral("id")))
+        validateNode3011(object.value(QStringLiteral("id")), context, context.childPath(path, QStringLiteral("id")));
+    if (object.contains(QStringLiteral("platforms")))
+        validateNode3012(object.value(QStringLiteral("platforms")), context, context.childPath(path, QStringLiteral("platforms")));
+    if (object.contains(QStringLiteral("sendLevel")))
+        validateNode3017(object.value(QStringLiteral("sendLevel")), context, context.childPath(path, QStringLiteral("sendLevel")));
+    if (object.contains(QStringLiteral("targetBusRef")))
+        validateNode3018(object.value(QStringLiteral("targetBusRef")), context, context.childPath(path, QStringLiteral("targetBusRef")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("duckTarget"), QStringLiteral("id"), QStringLiteral("platforms"), QStringLiteral("sendLevel"), QStringLiteral("targetBusRef")}, path);
+}
+
+void validateNode3010(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Boolean}, path)) return;
+}
+
+void validateNode3011(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node3117(value, context, path);
+}
+
+void validateNode3012(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    for (auto it = object.constBegin(); it != object.constEnd(); ++it)
+        validateNode3016(it.key(), context, context.childPath(path, it.key()));
+    const QStringList knownFields = QStringList{};
+    for (auto it = object.constBegin(); it != object.constEnd(); ++it)
+        if (!knownFields.contains(it.key()))
+            validateNode3013(it.value(), context, context.childPath(path, it.key()));
+}
+
+void validateNode3013(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    context.requireMinProperties(value, 1, path);
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    if (object.contains(QStringLiteral("duckTarget")))
+        validateNode3014(object.value(QStringLiteral("duckTarget")), context, context.childPath(path, QStringLiteral("duckTarget")));
+    if (object.contains(QStringLiteral("sendLevel")))
+        validateNode3015(object.value(QStringLiteral("sendLevel")), context, context.childPath(path, QStringLiteral("sendLevel")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("duckTarget"), QStringLiteral("sendLevel")}, path);
+}
+
+void validateNode3014(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Boolean}, path)) return;
+}
+
+void validateNode3015(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Number}, path)) return;
+    context.requireMinimum(value, -96, path);
+    context.requireMaximum(value, 24, path);
+}
+
+void validateNode3016(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node2891(value, context, path);
+}
+
+void validateNode3017(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Number}, path)) return;
+    context.requireMinimum(value, -96, path);
+    context.requireMaximum(value, 24, path);
+}
+
+void validateNode3018(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node2855(value, context, path);
+}
+
+void validateProjectV11Node3019(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    if (object.contains(QStringLiteral("distinguishLanguage")))
+        validateNode3020(object.value(QStringLiteral("distinguishLanguage")), context, context.childPath(path, QStringLiteral("distinguishLanguage")));
+    if (object.contains(QStringLiteral("scheduleOffsetSec")))
+        validateNode3021(object.value(QStringLiteral("scheduleOffsetSec")), context, context.childPath(path, QStringLiteral("scheduleOffsetSec")));
+    if (object.contains(QStringLiteral("sources")))
+        validateNode3022(object.value(QStringLiteral("sources")), context, context.childPath(path, QStringLiteral("sources")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("distinguishLanguage"), QStringLiteral("scheduleOffsetSec"), QStringLiteral("sources")}, path);
+}
+
+void validateNode3020(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Boolean}, path)) return;
+}
+
+void validateNode3021(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Number}, path)) return;
+    context.requireMinimum(value, 0, path);
+}
+
+void validateNode3022(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node3056(value, context, path);
+}
+
+void validateProjectV11Node3023(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    context.requireFields(object, QStringList{QStringLiteral("entryId"), QStringLiteral("sourceId")}, path);
+    if (object.contains(QStringLiteral("entryId")))
+        validateNode3024(object.value(QStringLiteral("entryId")), context, context.childPath(path, QStringLiteral("entryId")));
+    if (object.contains(QStringLiteral("fadeIn")))
+        validateNode3025(object.value(QStringLiteral("fadeIn")), context, context.childPath(path, QStringLiteral("fadeIn")));
+    if (object.contains(QStringLiteral("fadeOut")))
+        validateNode3026(object.value(QStringLiteral("fadeOut")), context, context.childPath(path, QStringLiteral("fadeOut")));
+    if (object.contains(QStringLiteral("loopProvenance")))
+        validateNode3027(object.value(QStringLiteral("loopProvenance")), context, context.childPath(path, QStringLiteral("loopProvenance")));
+    if (object.contains(QStringLiteral("loopRegion")))
+        validateNode3028(object.value(QStringLiteral("loopRegion")), context, context.childPath(path, QStringLiteral("loopRegion")));
+    if (object.contains(QStringLiteral("name")))
+        validateNode3031(object.value(QStringLiteral("name")), context, context.childPath(path, QStringLiteral("name")));
+    if (object.contains(QStringLiteral("rangeContentHash")))
+        validateNode3032(object.value(QStringLiteral("rangeContentHash")), context, context.childPath(path, QStringLiteral("rangeContentHash")));
+    if (object.contains(QStringLiteral("sourceId")))
+        validateNode3033(object.value(QStringLiteral("sourceId")), context, context.childPath(path, QStringLiteral("sourceId")));
+    if (object.contains(QStringLiteral("trimEndFrame")))
+        validateNode3034(object.value(QStringLiteral("trimEndFrame")), context, context.childPath(path, QStringLiteral("trimEndFrame")));
+    if (object.contains(QStringLiteral("trimStartFrame")))
+        validateNode3035(object.value(QStringLiteral("trimStartFrame")), context, context.childPath(path, QStringLiteral("trimStartFrame")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("entryId"), QStringLiteral("fadeIn"), QStringLiteral("fadeOut"), QStringLiteral("loopProvenance"), QStringLiteral("loopRegion"), QStringLiteral("name"), QStringLiteral("rangeContentHash"), QStringLiteral("sourceId"), QStringLiteral("trimEndFrame"), QStringLiteral("trimStartFrame")}, path);
+}
+
+void validateNode3024(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node3117(value, context, path);
+}
+
+void validateNode3025(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node3036(value, context, path);
+}
+
+void validateNode3026(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node3042(value, context, path);
+}
+
+void validateNode3027(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    context.requireEnum(value, QJsonArray{QJsonValue(QStringLiteral("file")), QJsonValue(QStringLiteral("authored"))}, path);
+}
+
+void validateNode3028(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    context.requireFields(object, QStringList{QStringLiteral("startFrame"), QStringLiteral("endFrame")}, path);
+    if (object.contains(QStringLiteral("endFrame")))
+        validateNode3029(object.value(QStringLiteral("endFrame")), context, context.childPath(path, QStringLiteral("endFrame")));
+    if (object.contains(QStringLiteral("startFrame")))
+        validateNode3030(object.value(QStringLiteral("startFrame")), context, context.childPath(path, QStringLiteral("startFrame")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("endFrame"), QStringLiteral("startFrame")}, path);
+}
+
+void validateNode3029(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
+    context.requireMinimum(value, 0, path);
+}
+
+void validateNode3030(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
+    context.requireMinimum(value, 0, path);
+}
+
+void validateNode3031(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::String}, path)) return;
+    context.requireMinLength(value, 1, path);
+}
+
+void validateNode3032(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::String}, path)) return;
+    context.requireMinLength(value, 1, path);
+}
+
+void validateNode3033(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node2876(value, context, path);
+}
+
+void validateNode3034(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
+    context.requireMinimum(value, 0, path);
+}
+
+void validateNode3035(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
+    context.requireMinimum(value, 0, path);
+}
+
+void validateProjectV11Node3036(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    context.requireFields(object, QStringList{QStringLiteral("durationFrames"), QStringLiteral("curve"), QStringLiteral("handles")}, path);
+    if (object.contains(QStringLiteral("curve")))
+        validateNode3037(object.value(QStringLiteral("curve")), context, context.childPath(path, QStringLiteral("curve")));
+    if (object.contains(QStringLiteral("durationFrames")))
+        validateNode3038(object.value(QStringLiteral("durationFrames")), context, context.childPath(path, QStringLiteral("durationFrames")));
+    if (object.contains(QStringLiteral("handles")))
+        validateNode3039(object.value(QStringLiteral("handles")), context, context.childPath(path, QStringLiteral("handles")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("curve"), QStringLiteral("durationFrames"), QStringLiteral("handles")}, path);
+}
+
+void validateNode3037(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Array}, path)) return;
+    context.requireConst(value, QJsonValue(QJsonArray{QJsonValue(QJsonObject{{QStringLiteral("x"), QJsonValue(0)}, {QStringLiteral("value"), QJsonValue(0)}}), QJsonValue(QJsonObject{{QStringLiteral("x"), QJsonValue(1)}, {QStringLiteral("value"), QJsonValue(1)}})}), path);
+}
+
+void validateNode3038(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
+    context.requireMinimum(value, 0, path);
+    context.requireMaximum(value, 9007199254740992, path);
+}
+
+void validateNode3039(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Array}, path)) return;
+    context.requireMinItems(value, 1, path);
+    context.requireMaxItems(value, 1, path);
+    if (value.isArray()) {
+        const QJsonArray array = value.toArray();
+        for (qsizetype index = 0; index < array.size(); ++index)
+            validateNode3040(array.at(index), context, path + QStringLiteral("[%1]").arg(index));
+    }
+}
+
+void validateNode3040(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Array}, path)) return;
+    context.requireMinItems(value, 4, path);
+    context.requireMaxItems(value, 4, path);
+    if (value.isArray()) {
+        const QJsonArray array = value.toArray();
+        for (qsizetype index = 0; index < array.size(); ++index)
+            validateNode3041(array.at(index), context, path + QStringLiteral("[%1]").arg(index));
+    }
+}
+
+void validateNode3041(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Number}, path)) return;
+    context.requireMinimum(value, 0, path);
+    context.requireMaximum(value, 1, path);
+}
+
+void validateProjectV11Node3042(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    context.requireFields(object, QStringList{QStringLiteral("durationFrames"), QStringLiteral("curve"), QStringLiteral("handles")}, path);
+    if (object.contains(QStringLiteral("curve")))
+        validateNode3043(object.value(QStringLiteral("curve")), context, context.childPath(path, QStringLiteral("curve")));
+    if (object.contains(QStringLiteral("durationFrames")))
+        validateNode3044(object.value(QStringLiteral("durationFrames")), context, context.childPath(path, QStringLiteral("durationFrames")));
+    if (object.contains(QStringLiteral("handles")))
+        validateNode3045(object.value(QStringLiteral("handles")), context, context.childPath(path, QStringLiteral("handles")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("curve"), QStringLiteral("durationFrames"), QStringLiteral("handles")}, path);
+}
+
+void validateNode3043(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Array}, path)) return;
+    context.requireConst(value, QJsonValue(QJsonArray{QJsonValue(QJsonObject{{QStringLiteral("x"), QJsonValue(0)}, {QStringLiteral("value"), QJsonValue(1)}}), QJsonValue(QJsonObject{{QStringLiteral("x"), QJsonValue(1)}, {QStringLiteral("value"), QJsonValue(0)}})}), path);
+}
+
+void validateNode3044(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
+    context.requireMinimum(value, 0, path);
+    context.requireMaximum(value, 9007199254740992, path);
+}
+
+void validateNode3045(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Array}, path)) return;
+    context.requireMinItems(value, 1, path);
+    context.requireMaxItems(value, 1, path);
+    if (value.isArray()) {
+        const QJsonArray array = value.toArray();
+        for (qsizetype index = 0; index < array.size(); ++index)
+            validateNode3046(array.at(index), context, path + QStringLiteral("[%1]").arg(index));
+    }
+}
+
+void validateNode3046(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Array}, path)) return;
+    context.requireMinItems(value, 4, path);
+    context.requireMaxItems(value, 4, path);
+    if (value.isArray()) {
+        const QJsonArray array = value.toArray();
+        for (qsizetype index = 0; index < array.size(); ++index)
+            validateNode3047(array.at(index), context, path + QStringLiteral("[%1]").arg(index));
+    }
+}
+
+void validateNode3047(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Number}, path)) return;
+    context.requireMinimum(value, 0, path);
+    context.requireMaximum(value, 1, path);
+}
+
+void validateProjectV11Node3048(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    context.requireFields(object, QStringList{QStringLiteral("entries"), QStringLiteral("active"), QStringLiteral("platforms")}, path);
+    if (object.contains(QStringLiteral("active")))
+        validateNode3049(object.value(QStringLiteral("active")), context, context.childPath(path, QStringLiteral("active")));
+    if (object.contains(QStringLiteral("entries")))
+        validateNode3050(object.value(QStringLiteral("entries")), context, context.childPath(path, QStringLiteral("entries")));
+    if (object.contains(QStringLiteral("platforms")))
+        validateNode3052(object.value(QStringLiteral("platforms")), context, context.childPath(path, QStringLiteral("platforms")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("active"), QStringLiteral("entries"), QStringLiteral("platforms")}, path);
+}
+
+void validateNode3049(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::String, JsonType::Null}, path)) return;
+}
+
+void validateNode3050(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Array}, path)) return;
+    if (value.isArray()) {
+        const QJsonArray array = value.toArray();
+        for (qsizetype index = 0; index < array.size(); ++index)
+            validateNode3051(array.at(index), context, path + QStringLiteral("[%1]").arg(index));
+    }
+}
+
+void validateNode3051(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node3023(value, context, path);
+}
+
+void validateNode3052(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    for (auto it = object.constBegin(); it != object.constEnd(); ++it)
+        validateNode3055(it.key(), context, context.childPath(path, it.key()));
+    const QStringList knownFields = QStringList{};
+    for (auto it = object.constBegin(); it != object.constEnd(); ++it)
+        if (!knownFields.contains(it.key()))
+            validateNode3053(it.value(), context, context.childPath(path, it.key()));
+}
+
+void validateNode3053(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    context.requireFields(object, QStringList{QStringLiteral("active")}, path);
+    if (object.contains(QStringLiteral("active")))
+        validateNode3054(object.value(QStringLiteral("active")), context, context.childPath(path, QStringLiteral("active")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("active")}, path);
+}
+
+void validateNode3054(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::String, JsonType::Null}, path)) return;
+}
+
+void validateNode3055(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node3117(value, context, path);
+}
+
+void validateProjectV11Node3056(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    context.requireFields(object, QStringList{QStringLiteral("plain"), QStringLiteral("localized")}, path);
+    if (object.contains(QStringLiteral("localized")))
+        validateNode3057(object.value(QStringLiteral("localized")), context, context.childPath(path, QStringLiteral("localized")));
+    if (object.contains(QStringLiteral("plain")))
+        validateNode3060(object.value(QStringLiteral("plain")), context, context.childPath(path, QStringLiteral("plain")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("localized"), QStringLiteral("plain")}, path);
+}
+
+void validateNode3057(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    for (auto it = object.constBegin(); it != object.constEnd(); ++it)
+        validateNode3059(it.key(), context, context.childPath(path, it.key()));
+    const QStringList knownFields = QStringList{};
+    for (auto it = object.constBegin(); it != object.constEnd(); ++it)
+        if (!knownFields.contains(it.key()))
+            validateNode3058(it.value(), context, context.childPath(path, it.key()));
+}
+
+void validateNode3058(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node3048(value, context, path);
+}
+
+void validateNode3059(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::String}, path)) return;
+    context.requireMinLength(value, 1, path);
+}
+
+void validateNode3060(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node3048(value, context, path);
+}
+
+void validateProjectV11Node3061(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    if (object.contains(QStringLiteral("attenuation")))
+        validateNode3062(object.value(QStringLiteral("attenuation")), context, context.childPath(path, QStringLiteral("attenuation")));
+    if (object.contains(QStringLiteral("attenuationDistanceScaling")))
+        validateNode3063(object.value(QStringLiteral("attenuationDistanceScaling")), context, context.childPath(path, QStringLiteral("attenuationDistanceScaling")));
+    if (object.contains(QStringLiteral("attenuationGuid")))
+        validateNode3064(object.value(QStringLiteral("attenuationGuid")), context, context.childPath(path, QStringLiteral("attenuationGuid")));
+    if (object.contains(QStringLiteral("is3DEnabled")))
+        validateNode3065(object.value(QStringLiteral("is3DEnabled")), context, context.childPath(path, QStringLiteral("is3DEnabled")));
+    if (object.contains(QStringLiteral("spatializationMix")))
+        validateNode3066(object.value(QStringLiteral("spatializationMix")), context, context.childPath(path, QStringLiteral("spatializationMix")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("attenuation"), QStringLiteral("attenuationDistanceScaling"), QStringLiteral("attenuationGuid"), QStringLiteral("is3DEnabled"), QStringLiteral("spatializationMix")}, path);
+}
+
+void validateNode3062(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::String}, path)) return;
+}
+
+void validateNode3063(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Number}, path)) return;
+}
+
+void validateNode3064(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node3117(value, context, path);
+}
+
+void validateNode3065(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Boolean}, path)) return;
+}
+
+void validateNode3066(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Number}, path)) return;
+}
+
+void validateProjectV11Node3067(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Array}, path)) return;
+    if (value.isArray()) {
+        const QJsonArray array = value.toArray();
+        for (qsizetype index = 0; index < array.size(); ++index)
+            validateNode3068(array.at(index), context, path + QStringLiteral("[%1]").arg(index));
+    }
+}
+
+void validateNode3068(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::String}, path)) return;
+}
+
+void validateProjectV11Node3069(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    context.requireFields(object, QStringList{QStringLiteral("microsecondsPerQuarter"), QStringLiteral("numerator"), QStringLiteral("denominator"), QStringLiteral("base")}, path);
+    if (object.contains(QStringLiteral("base")))
+        validateNode3070(object.value(QStringLiteral("base")), context, context.childPath(path, QStringLiteral("base")));
+    if (object.contains(QStringLiteral("denominator")))
+        validateNode3071(object.value(QStringLiteral("denominator")), context, context.childPath(path, QStringLiteral("denominator")));
+    if (object.contains(QStringLiteral("microsecondsPerQuarter")))
+        validateNode3072(object.value(QStringLiteral("microsecondsPerQuarter")), context, context.childPath(path, QStringLiteral("microsecondsPerQuarter")));
+    if (object.contains(QStringLiteral("numerator")))
+        validateNode3073(object.value(QStringLiteral("numerator")), context, context.childPath(path, QStringLiteral("numerator")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("base"), QStringLiteral("denominator"), QStringLiteral("microsecondsPerQuarter"), QStringLiteral("numerator")}, path);
+}
+
+void validateNode3070(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    context.requireEnum(value, QJsonArray{QJsonValue(QStringLiteral("Absolute")), QJsonValue(QStringLiteral("Musical"))}, path);
+}
+
+void validateNode3071(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    context.requireEnum(value, QJsonArray{QJsonValue(1), QJsonValue(2), QJsonValue(4), QJsonValue(8), QJsonValue(16), QJsonValue(32)}, path);
+}
+
+void validateNode3072(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
+    context.requireMinimum(value, 60060, path);
+    context.requireMaximum(value, 60000000, path);
+}
+
+void validateNode3073(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
+    context.requireMinimum(value, 1, path);
+    context.requireMaximum(value, 32, path);
+}
+
+void validateProjectV11Node3074(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    context.requireFields(object, QStringList{QStringLiteral("clipGuid"), QStringLiteral("targetGuid"), QStringLiteral("start"), QStringLiteral("duration"), QStringLiteral("stableOccurrenceOrdinal"), QStringLiteral("playableProperties")}, path);
+    if (object.contains(QStringLiteral("clipGuid")))
+        validateNode3075(object.value(QStringLiteral("clipGuid")), context, context.childPath(path, QStringLiteral("clipGuid")));
+    if (object.contains(QStringLiteral("duration")))
+        validateNode3076(object.value(QStringLiteral("duration")), context, context.childPath(path, QStringLiteral("duration")));
+    if (object.contains(QStringLiteral("playableProperties")))
+        validateNode3077(object.value(QStringLiteral("playableProperties")), context, context.childPath(path, QStringLiteral("playableProperties")));
+    if (object.contains(QStringLiteral("stableOccurrenceOrdinal")))
+        validateNode3078(object.value(QStringLiteral("stableOccurrenceOrdinal")), context, context.childPath(path, QStringLiteral("stableOccurrenceOrdinal")));
+    if (object.contains(QStringLiteral("start")))
+        validateNode3079(object.value(QStringLiteral("start")), context, context.childPath(path, QStringLiteral("start")));
+    if (object.contains(QStringLiteral("targetGuid")))
+        validateNode3080(object.value(QStringLiteral("targetGuid")), context, context.childPath(path, QStringLiteral("targetGuid")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("clipGuid"), QStringLiteral("duration"), QStringLiteral("playableProperties"), QStringLiteral("stableOccurrenceOrdinal"), QStringLiteral("start"), QStringLiteral("targetGuid")}, path);
+}
+
+void validateNode3075(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node3117(value, context, path);
+}
+
+void validateNode3076(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
+    context.requireMinimum(value, 1, path);
+}
+
+void validateNode3077(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node2869(value, context, path);
+}
+
+void validateNode3078(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
+    context.requireMinimum(value, 0, path);
+    context.requireMaximum(value, 4294967295, path);
+}
+
+void validateNode3079(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
+}
+
+void validateNode3080(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node3117(value, context, path);
+}
+
+void validateProjectV11Node3081(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    if (object.contains(QStringLiteral("clips")))
+        validateNode3082(object.value(QStringLiteral("clips")), context, context.childPath(path, QStringLiteral("clips")));
+    if (object.contains(QStringLiteral("exitFollowsContent")))
+        validateNode3084(object.value(QStringLiteral("exitFollowsContent")), context, context.childPath(path, QStringLiteral("exitFollowsContent")));
+    if (object.contains(QStringLiteral("markers")))
+        validateNode3085(object.value(QStringLiteral("markers")), context, context.childPath(path, QStringLiteral("markers")));
+    if (object.contains(QStringLiteral("occurrenceOrdinalHighWater")))
+        validateNode3087(object.value(QStringLiteral("occurrenceOrdinalHighWater")), context, context.childPath(path, QStringLiteral("occurrenceOrdinalHighWater")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("clips"), QStringLiteral("exitFollowsContent"), QStringLiteral("markers"), QStringLiteral("occurrenceOrdinalHighWater")}, path);
+}
+
+void validateNode3082(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Array}, path)) return;
+    if (value.isArray()) {
+        const QJsonArray array = value.toArray();
+        for (qsizetype index = 0; index < array.size(); ++index)
+            validateNode3083(array.at(index), context, path + QStringLiteral("[%1]").arg(index));
+    }
+}
+
+void validateNode3083(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node3074(value, context, path);
+}
+
+void validateNode3084(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Boolean}, path)) return;
+}
+
+void validateNode3085(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Array}, path)) return;
+    if (value.isArray()) {
+        const QJsonArray array = value.toArray();
+        for (qsizetype index = 0; index < array.size(); ++index)
+            validateNode3086(array.at(index), context, path + QStringLiteral("[%1]").arg(index));
+    }
+}
+
+void validateNode3086(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node2830(value, context, path);
+}
+
+void validateNode3087(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
+    context.requireMinimum(value, 0, path);
+    context.requireMaximum(value, 4294967296, path);
+}
+
+void validateProjectV11Node3088(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    context.requireFields(object, QStringList{QStringLiteral("durationSeconds"), QStringLiteral("offsetSeconds"), QStringLiteral("curve"), QStringLiteral("handles")}, path);
+    if (object.contains(QStringLiteral("curve")))
+        validateNode3089(object.value(QStringLiteral("curve")), context, context.childPath(path, QStringLiteral("curve")));
+    if (object.contains(QStringLiteral("durationSeconds")))
+        validateNode3093(object.value(QStringLiteral("durationSeconds")), context, context.childPath(path, QStringLiteral("durationSeconds")));
+    if (object.contains(QStringLiteral("handles")))
+        validateNode3094(object.value(QStringLiteral("handles")), context, context.childPath(path, QStringLiteral("handles")));
+    if (object.contains(QStringLiteral("offsetSeconds")))
+        validateNode3100(object.value(QStringLiteral("offsetSeconds")), context, context.childPath(path, QStringLiteral("offsetSeconds")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("curve"), QStringLiteral("durationSeconds"), QStringLiteral("handles"), QStringLiteral("offsetSeconds")}, path);
+}
+
+void validateNode3089(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Array}, path)) return;
+    if (value.isArray()) {
+        const QJsonArray array = value.toArray();
+        for (qsizetype index = 0; index < array.size(); ++index)
+            validateNode3090(array.at(index), context, path + QStringLiteral("[%1]").arg(index));
+    }
+}
+
+void validateNode3090(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    context.requireFields(object, QStringList{QStringLiteral("x"), QStringLiteral("value")}, path);
+    if (object.contains(QStringLiteral("value")))
+        validateNode3091(object.value(QStringLiteral("value")), context, context.childPath(path, QStringLiteral("value")));
+    if (object.contains(QStringLiteral("x")))
+        validateNode3092(object.value(QStringLiteral("x")), context, context.childPath(path, QStringLiteral("x")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("value"), QStringLiteral("x")}, path);
+}
+
+void validateNode3091(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Number}, path)) return;
+}
+
+void validateNode3092(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Number}, path)) return;
+}
+
+void validateNode3093(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Number}, path)) return;
+    context.requireMinimum(value, 0, path);
+}
+
+void validateNode3094(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Array}, path)) return;
+    if (value.isArray()) {
+        const QJsonArray array = value.toArray();
+        for (qsizetype index = 0; index < array.size(); ++index)
+            validateNode3095(array.at(index), context, path + QStringLiteral("[%1]").arg(index));
+    }
+}
+
+void validateNode3095(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    context.requireFields(object, QStringList{QStringLiteral("h1x"), QStringLiteral("h1y"), QStringLiteral("h2x"), QStringLiteral("h2y")}, path);
+    if (object.contains(QStringLiteral("h1x")))
+        validateNode3096(object.value(QStringLiteral("h1x")), context, context.childPath(path, QStringLiteral("h1x")));
+    if (object.contains(QStringLiteral("h1y")))
+        validateNode3097(object.value(QStringLiteral("h1y")), context, context.childPath(path, QStringLiteral("h1y")));
+    if (object.contains(QStringLiteral("h2x")))
+        validateNode3098(object.value(QStringLiteral("h2x")), context, context.childPath(path, QStringLiteral("h2x")));
+    if (object.contains(QStringLiteral("h2y")))
+        validateNode3099(object.value(QStringLiteral("h2y")), context, context.childPath(path, QStringLiteral("h2y")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("h1x"), QStringLiteral("h1y"), QStringLiteral("h2x"), QStringLiteral("h2y")}, path);
+}
+
+void validateNode3096(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Number}, path)) return;
+}
+
+void validateNode3097(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Number}, path)) return;
+}
+
+void validateNode3098(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Number}, path)) return;
+}
+
+void validateNode3099(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Number}, path)) return;
+}
+
+void validateNode3100(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Number}, path)) return;
+}
+
+void validateProjectV11Node3101(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    context.requireFields(object, QStringList{QStringLiteral("rules")}, path);
+    if (object.contains(QStringLiteral("rules")))
+        validateNode3102(object.value(QStringLiteral("rules")), context, context.childPath(path, QStringLiteral("rules")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("rules")}, path);
+}
+
+void validateNode3102(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Array}, path)) return;
+    if (value.isArray()) {
+        const QJsonArray array = value.toArray();
+        for (qsizetype index = 0; index < array.size(); ++index)
+            validateNode3103(array.at(index), context, path + QStringLiteral("[%1]").arg(index));
+    }
+}
+
+void validateNode3103(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    context.requireFields(object, QStringList{QStringLiteral("source"), QStringLiteral("target"), QStringLiteral("enterAt"), QStringLiteral("fadeOut"), QStringLiteral("fadeIn"), QStringLiteral("postExit"), QStringLiteral("preEntry"), QStringLiteral("whenLate")}, path);
+    if (object.contains(QStringLiteral("enterAt")))
+        validateNode3104(object.value(QStringLiteral("enterAt")), context, context.childPath(path, QStringLiteral("enterAt")));
+    if (object.contains(QStringLiteral("exitAt")))
+        validateNode3105(object.value(QStringLiteral("exitAt")), context, context.childPath(path, QStringLiteral("exitAt")));
+    if (object.contains(QStringLiteral("fadeIn")))
+        validateNode3106(object.value(QStringLiteral("fadeIn")), context, context.childPath(path, QStringLiteral("fadeIn")));
+    if (object.contains(QStringLiteral("fadeOut")))
+        validateNode3107(object.value(QStringLiteral("fadeOut")), context, context.childPath(path, QStringLiteral("fadeOut")));
+    if (object.contains(QStringLiteral("postExit")))
+        validateNode3108(object.value(QStringLiteral("postExit")), context, context.childPath(path, QStringLiteral("postExit")));
+    if (object.contains(QStringLiteral("preEntry")))
+        validateNode3109(object.value(QStringLiteral("preEntry")), context, context.childPath(path, QStringLiteral("preEntry")));
+    if (object.contains(QStringLiteral("source")))
+        validateNode3110(object.value(QStringLiteral("source")), context, context.childPath(path, QStringLiteral("source")));
+    if (object.contains(QStringLiteral("target")))
+        validateNode3113(object.value(QStringLiteral("target")), context, context.childPath(path, QStringLiteral("target")));
+    if (object.contains(QStringLiteral("whenLate")))
+        validateNode3116(object.value(QStringLiteral("whenLate")), context, context.childPath(path, QStringLiteral("whenLate")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("enterAt"), QStringLiteral("exitAt"), QStringLiteral("fadeIn"), QStringLiteral("fadeOut"), QStringLiteral("postExit"), QStringLiteral("preEntry"), QStringLiteral("source"), QStringLiteral("target"), QStringLiteral("whenLate")}, path);
+}
+
+void validateNode3104(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::String}, path)) return;
+    context.requireEnum(value, QJsonArray{QJsonValue(QStringLiteral("EntryPoint")), QJsonValue(QStringLiteral("SamePosition"))}, path);
+}
+
+void validateNode3105(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::String}, path)) return;
+    context.requireEnum(value, QJsonArray{QJsonValue(QStringLiteral("Immediate")), QJsonValue(QStringLiteral("NextBeat")), QJsonValue(QStringLiteral("NextBar")), QJsonValue(QStringLiteral("ExitPoint"))}, path);
+}
+
+void validateNode3106(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node3088(value, context, path);
+}
+
+void validateNode3107(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node3088(value, context, path);
+}
+
+void validateNode3108(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Boolean}, path)) return;
+}
+
+void validateNode3109(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Boolean}, path)) return;
+}
+
+void validateNode3110(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    context.requireOneOf(value, {validateNode3111, validateNode3112}, path);
+}
+
+void validateNode3111(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::String}, path)) return;
+    context.requireEnum(value, QJsonArray{QJsonValue(QStringLiteral("Any")), QJsonValue(QStringLiteral("None"))}, path);
+}
+
+void validateNode3112(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::String}, path)) return;
+    context.requireUuid(value, path);
+}
+
+void validateNode3113(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    context.requireOneOf(value, {validateNode3114, validateNode3115}, path);
+}
+
+void validateNode3114(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::String}, path)) return;
+    context.requireEnum(value, QJsonArray{QJsonValue(QStringLiteral("Any")), QJsonValue(QStringLiteral("None"))}, path);
+}
+
+void validateNode3115(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::String}, path)) return;
+    context.requireUuid(value, path);
+}
+
+void validateNode3116(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::String}, path)) return;
+    context.requireEnum(value, QJsonArray{QJsonValue(QStringLiteral("Postpone")), QJsonValue(QStringLiteral("StayOnTime"))}, path);
+}
+
+void validateProjectV11Node3117(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::String}, path)) return;
+    context.requireUuid(value, path);
+}
+
+void validateProjectV11Node3118(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    if (object.contains(QStringLiteral("defaultValue")))
+        validateNode3119(object.value(QStringLiteral("defaultValue")), context, context.childPath(path, QStringLiteral("defaultValue")));
+    if (object.contains(QStringLiteral("description")))
+        validateNode3120(object.value(QStringLiteral("description")), context, context.childPath(path, QStringLiteral("description")));
+    if (object.contains(QStringLiteral("displayScale")))
+        validateNode3121(object.value(QStringLiteral("displayScale")), context, context.childPath(path, QStringLiteral("displayScale")));
+    if (object.contains(QStringLiteral("kind")))
+        validateNode3122(object.value(QStringLiteral("kind")), context, context.childPath(path, QStringLiteral("kind")));
+    if (object.contains(QStringLiteral("labels")))
+        validateNode3123(object.value(QStringLiteral("labels")), context, context.childPath(path, QStringLiteral("labels")));
+    if (object.contains(QStringLiteral("precision")))
+        validateNode3128(object.value(QStringLiteral("precision")), context, context.childPath(path, QStringLiteral("precision")));
+    if (object.contains(QStringLiteral("rangeMax")))
+        validateNode3129(object.value(QStringLiteral("rangeMax")), context, context.childPath(path, QStringLiteral("rangeMax")));
+    if (object.contains(QStringLiteral("rangeMin")))
+        validateNode3130(object.value(QStringLiteral("rangeMin")), context, context.childPath(path, QStringLiteral("rangeMin")));
+    if (object.contains(QStringLiteral("unit")))
+        validateNode3131(object.value(QStringLiteral("unit")), context, context.childPath(path, QStringLiteral("unit")));
+    if (object.contains(QStringLiteral("writers")))
+        validateNode3132(object.value(QStringLiteral("writers")), context, context.childPath(path, QStringLiteral("writers")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("defaultValue"), QStringLiteral("description"), QStringLiteral("displayScale"), QStringLiteral("kind"), QStringLiteral("labels"), QStringLiteral("precision"), QStringLiteral("rangeMax"), QStringLiteral("rangeMin"), QStringLiteral("unit"), QStringLiteral("writers")}, path);
+}
+
+void validateNode3119(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Number}, path)) return;
+}
+
+void validateNode3120(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::String}, path)) return;
+}
+
+void validateNode3121(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
+    context.requireMinimum(value, 0, path);
+    context.requireMaximum(value, 255, path);
+}
+
+void validateNode3122(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    context.requireEnum(value, QJsonArray{QJsonValue(0), QJsonValue(1)}, path);
+}
+
+void validateNode3123(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Array}, path)) return;
+    if (value.isArray()) {
+        const QJsonArray array = value.toArray();
+        for (qsizetype index = 0; index < array.size(); ++index)
+            validateNode3124(array.at(index), context, path + QStringLiteral("[%1]").arg(index));
+    }
+}
+
+void validateNode3124(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    context.requireFields(object, QStringList{QStringLiteral("anchor"), QStringLiteral("name")}, path);
+    if (object.contains(QStringLiteral("anchor")))
+        validateNode3125(object.value(QStringLiteral("anchor")), context, context.childPath(path, QStringLiteral("anchor")));
+    if (object.contains(QStringLiteral("id")))
+        validateNode3126(object.value(QStringLiteral("id")), context, context.childPath(path, QStringLiteral("id")));
+    if (object.contains(QStringLiteral("name")))
+        validateNode3127(object.value(QStringLiteral("name")), context, context.childPath(path, QStringLiteral("name")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("anchor"), QStringLiteral("id"), QStringLiteral("name")}, path);
+}
+
+void validateNode3125(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
+}
+
+void validateNode3126(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node3117(value, context, path);
+}
+
+void validateNode3127(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::String}, path)) return;
+}
+
+void validateNode3128(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
+}
+
+void validateNode3129(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Number}, path)) return;
+}
+
+void validateNode3130(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Number}, path)) return;
+}
+
+void validateNode3131(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::String}, path)) return;
+}
+
+void validateNode3132(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
+    context.requireEnum(value, QJsonArray{QJsonValue(1), QJsonValue(2), QJsonValue(3)}, path);
+    context.requireMinimum(value, 1, path);
+    context.requireMaximum(value, 3, path);
+}
+
+void validateProjectV11Node3133(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    context.requireFields(object, QStringList{QStringLiteral("enabled"), QStringLiteral("maxInstances"), QStringLiteral("scope"), QStringLiteral("behavior")}, path);
+    if (object.contains(QStringLiteral("behavior")))
+        validateNode3134(object.value(QStringLiteral("behavior")), context, context.childPath(path, QStringLiteral("behavior")));
+    if (object.contains(QStringLiteral("enabled")))
+        validateNode3135(object.value(QStringLiteral("enabled")), context, context.childPath(path, QStringLiteral("enabled")));
+    if (object.contains(QStringLiteral("maxInstances")))
+        validateNode3136(object.value(QStringLiteral("maxInstances")), context, context.childPath(path, QStringLiteral("maxInstances")));
+    if (object.contains(QStringLiteral("scope")))
+        validateNode3137(object.value(QStringLiteral("scope")), context, context.childPath(path, QStringLiteral("scope")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("behavior"), QStringLiteral("enabled"), QStringLiteral("maxInstances"), QStringLiteral("scope")}, path);
+}
+
+void validateNode3134(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    context.requireEnum(value, QJsonArray{QJsonValue(QStringLiteral("rejectNew")), QJsonValue(QStringLiteral("stopOldest"))}, path);
+}
+
+void validateNode3135(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Boolean}, path)) return;
+}
+
+void validateNode3136(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
+    context.requireMinimum(value, 1, path);
+    context.requireMaximum(value, 1000, path);
+}
+
+void validateNode3137(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    context.requireEnum(value, QJsonArray{QJsonValue(QStringLiteral("global")), QJsonValue(QStringLiteral("perEmitter"))}, path);
+}
+
+void validateProjectV11Node3138(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    context.requireFields(object, QStringList{QStringLiteral("harkenDocument"), QStringLiteral("content")}, path);
+    if (object.contains(QStringLiteral("content")))
+        validateNode3139(object.value(QStringLiteral("content")), context, context.childPath(path, QStringLiteral("content")));
+    if (object.contains(QStringLiteral("harkenDocument")))
+        validateNode3147(object.value(QStringLiteral("harkenDocument")), context, context.childPath(path, QStringLiteral("harkenDocument")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("content"), QStringLiteral("harkenDocument")}, path);
+}
+
+void validateNode3139(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    context.requireFields(object, QStringList{QStringLiteral("guid"), QStringLiteral("type"), QStringLiteral("name"), QStringLiteral("parentRef"), QStringLiteral("actions")}, path);
+    if (object.contains(QStringLiteral("actions")))
+        validateNode3140(object.value(QStringLiteral("actions")), context, context.childPath(path, QStringLiteral("actions")));
+    if (object.contains(QStringLiteral("guid")))
+        validateNode3142(object.value(QStringLiteral("guid")), context, context.childPath(path, QStringLiteral("guid")));
+    if (object.contains(QStringLiteral("name")))
+        validateNode3143(object.value(QStringLiteral("name")), context, context.childPath(path, QStringLiteral("name")));
+    if (object.contains(QStringLiteral("notes")))
+        validateNode3144(object.value(QStringLiteral("notes")), context, context.childPath(path, QStringLiteral("notes")));
+    if (object.contains(QStringLiteral("parentRef")))
+        validateNode3145(object.value(QStringLiteral("parentRef")), context, context.childPath(path, QStringLiteral("parentRef")));
+    if (object.contains(QStringLiteral("type")))
+        validateNode3146(object.value(QStringLiteral("type")), context, context.childPath(path, QStringLiteral("type")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("actions"), QStringLiteral("guid"), QStringLiteral("name"), QStringLiteral("notes"), QStringLiteral("parentRef"), QStringLiteral("type")}, path);
+}
+
+void validateNode3140(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Array}, path)) return;
+    if (value.isArray()) {
+        const QJsonArray array = value.toArray();
+        for (qsizetype index = 0; index < array.size(); ++index)
+            validateNode3141(array.at(index), context, path + QStringLiteral("[%1]").arg(index));
+    }
+}
+
+void validateNode3141(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node2564(value, context, path);
+}
+
+void validateNode3142(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node3117(value, context, path);
+}
+
+void validateNode3143(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::String}, path)) return;
+    context.requireMinLength(value, 1, path);
+}
+
+void validateNode3144(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::String}, path)) return;
+}
+
+void validateNode3145(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node2858(value, context, path);
+}
+
+void validateNode3146(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::String}, path)) return;
+    context.requireConst(value, QJsonValue(QStringLiteral("Action")), path);
+}
+
+void validateNode3147(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    for (auto it = object.constBegin(); it != object.constEnd(); ++it)
+        validateNode3152(it.key(), context, context.childPath(path, it.key()));
+    context.requireFields(object, QStringList{QStringLiteral("type"), QStringLiteral("id"), QStringLiteral("projectId"), QStringLiteral("schemaVersion")}, path);
+    if (object.contains(QStringLiteral("id")))
+        validateNode3148(object.value(QStringLiteral("id")), context, context.childPath(path, QStringLiteral("id")));
+    if (object.contains(QStringLiteral("projectId")))
+        validateNode3149(object.value(QStringLiteral("projectId")), context, context.childPath(path, QStringLiteral("projectId")));
+    if (object.contains(QStringLiteral("schemaVersion")))
+        validateNode3150(object.value(QStringLiteral("schemaVersion")), context, context.childPath(path, QStringLiteral("schemaVersion")));
+    if (object.contains(QStringLiteral("type")))
+        validateNode3151(object.value(QStringLiteral("type")), context, context.childPath(path, QStringLiteral("type")));
+}
+
+void validateNode3148(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::String}, path)) return;
+    context.requireUuid(value, path);
+}
+
+void validateNode3149(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::String}, path)) return;
+    context.requireUuid(value, path);
+}
+
+void validateNode3150(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
+    context.requireConst(value, QJsonValue(11), path);
+}
+
+void validateNode3151(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::String}, path)) return;
+    context.requireConst(value, QJsonValue(QStringLiteral("project.action")), path);
+}
+
+void validateNode3152(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    context.requirePattern(value, QStringLiteral("^(?!(studioVersion|savedStudioVersion|propertyModel)$)"), path);
+}
+
+void validateProjectV11Node3153(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    context.requireFields(object, QStringList{QStringLiteral("harkenDocument"), QStringLiteral("content")}, path);
+    if (object.contains(QStringLiteral("content")))
+        validateNode3154(object.value(QStringLiteral("content")), context, context.childPath(path, QStringLiteral("content")));
+    if (object.contains(QStringLiteral("harkenDocument")))
+        validateNode3155(object.value(QStringLiteral("harkenDocument")), context, context.childPath(path, QStringLiteral("harkenDocument")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("content"), QStringLiteral("harkenDocument")}, path);
+}
+
+void validateNode3154(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node2892(value, context, path);
+}
+
+void validateNode3155(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    for (auto it = object.constBegin(); it != object.constEnd(); ++it)
+        validateNode3160(it.key(), context, context.childPath(path, it.key()));
+    context.requireFields(object, QStringList{QStringLiteral("type"), QStringLiteral("id"), QStringLiteral("projectId"), QStringLiteral("schemaVersion")}, path);
+    if (object.contains(QStringLiteral("id")))
+        validateNode3156(object.value(QStringLiteral("id")), context, context.childPath(path, QStringLiteral("id")));
+    if (object.contains(QStringLiteral("projectId")))
+        validateNode3157(object.value(QStringLiteral("projectId")), context, context.childPath(path, QStringLiteral("projectId")));
+    if (object.contains(QStringLiteral("schemaVersion")))
+        validateNode3158(object.value(QStringLiteral("schemaVersion")), context, context.childPath(path, QStringLiteral("schemaVersion")));
+    if (object.contains(QStringLiteral("type")))
+        validateNode3159(object.value(QStringLiteral("type")), context, context.childPath(path, QStringLiteral("type")));
+}
+
+void validateNode3156(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::String}, path)) return;
+    context.requireUuid(value, path);
+}
+
+void validateNode3157(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::String}, path)) return;
+    context.requireUuid(value, path);
+}
+
+void validateNode3158(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
+    context.requireConst(value, QJsonValue(11), path);
+}
+
+void validateNode3159(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::String}, path)) return;
+    context.requireConst(value, QJsonValue(QStringLiteral("project.attenuation")), path);
+}
+
+void validateNode3160(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    context.requirePattern(value, QStringLiteral("^(?!(studioVersion|savedStudioVersion|propertyModel)$)"), path);
+}
+
+void validateProjectV11Node3161(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    context.requireFields(object, QStringList{QStringLiteral("harkenDocument"), QStringLiteral("content")}, path);
+    if (object.contains(QStringLiteral("content")))
+        validateNode3162(object.value(QStringLiteral("content")), context, context.childPath(path, QStringLiteral("content")));
+    if (object.contains(QStringLiteral("harkenDocument")))
+        validateNode3163(object.value(QStringLiteral("harkenDocument")), context, context.childPath(path, QStringLiteral("harkenDocument")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("content"), QStringLiteral("harkenDocument")}, path);
+}
+
+void validateNode3162(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node2892(value, context, path);
+}
+
+void validateNode3163(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    for (auto it = object.constBegin(); it != object.constEnd(); ++it)
+        validateNode3168(it.key(), context, context.childPath(path, it.key()));
+    context.requireFields(object, QStringList{QStringLiteral("type"), QStringLiteral("id"), QStringLiteral("projectId"), QStringLiteral("schemaVersion")}, path);
+    if (object.contains(QStringLiteral("id")))
+        validateNode3164(object.value(QStringLiteral("id")), context, context.childPath(path, QStringLiteral("id")));
+    if (object.contains(QStringLiteral("projectId")))
+        validateNode3165(object.value(QStringLiteral("projectId")), context, context.childPath(path, QStringLiteral("projectId")));
+    if (object.contains(QStringLiteral("schemaVersion")))
+        validateNode3166(object.value(QStringLiteral("schemaVersion")), context, context.childPath(path, QStringLiteral("schemaVersion")));
+    if (object.contains(QStringLiteral("type")))
+        validateNode3167(object.value(QStringLiteral("type")), context, context.childPath(path, QStringLiteral("type")));
+}
+
+void validateNode3164(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::String}, path)) return;
+    context.requireUuid(value, path);
+}
+
+void validateNode3165(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::String}, path)) return;
+    context.requireUuid(value, path);
+}
+
+void validateNode3166(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
+    context.requireConst(value, QJsonValue(11), path);
+}
+
+void validateNode3167(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::String}, path)) return;
+    context.requireConst(value, QJsonValue(QStringLiteral("project.effect")), path);
+}
+
+void validateNode3168(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    context.requirePattern(value, QStringLiteral("^(?!(studioVersion|savedStudioVersion|propertyModel)$)"), path);
+}
+
+void validateProjectV11Node3169(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    context.requireFields(object, QStringList{QStringLiteral("harkenDocument"), QStringLiteral("content")}, path);
+    if (object.contains(QStringLiteral("content")))
+        validateNode3170(object.value(QStringLiteral("content")), context, context.childPath(path, QStringLiteral("content")));
+    if (object.contains(QStringLiteral("harkenDocument")))
+        validateNode3171(object.value(QStringLiteral("harkenDocument")), context, context.childPath(path, QStringLiteral("harkenDocument")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("content"), QStringLiteral("harkenDocument")}, path);
+}
+
+void validateNode3170(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node2892(value, context, path);
+}
+
+void validateNode3171(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    for (auto it = object.constBegin(); it != object.constEnd(); ++it)
+        validateNode3176(it.key(), context, context.childPath(path, it.key()));
+    context.requireFields(object, QStringList{QStringLiteral("type"), QStringLiteral("id"), QStringLiteral("projectId"), QStringLiteral("schemaVersion")}, path);
+    if (object.contains(QStringLiteral("id")))
+        validateNode3172(object.value(QStringLiteral("id")), context, context.childPath(path, QStringLiteral("id")));
+    if (object.contains(QStringLiteral("projectId")))
+        validateNode3173(object.value(QStringLiteral("projectId")), context, context.childPath(path, QStringLiteral("projectId")));
+    if (object.contains(QStringLiteral("schemaVersion")))
+        validateNode3174(object.value(QStringLiteral("schemaVersion")), context, context.childPath(path, QStringLiteral("schemaVersion")));
+    if (object.contains(QStringLiteral("type")))
+        validateNode3175(object.value(QStringLiteral("type")), context, context.childPath(path, QStringLiteral("type")));
+}
+
+void validateNode3172(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::String}, path)) return;
+    context.requireUuid(value, path);
+}
+
+void validateNode3173(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::String}, path)) return;
+    context.requireUuid(value, path);
+}
+
+void validateNode3174(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
+    context.requireConst(value, QJsonValue(11), path);
+}
+
+void validateNode3175(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::String}, path)) return;
+    context.requireConst(value, QJsonValue(QStringLiteral("project.conversion")), path);
+}
+
+void validateNode3176(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    context.requirePattern(value, QStringLiteral("^(?!(studioVersion|savedStudioVersion|packSchemaVersion|propertyModel)$)"), path);
+}
+
+void validateProjectV11Node3177(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    context.requireFields(object, QStringList{QStringLiteral("harkenDocument"), QStringLiteral("content")}, path);
+    if (object.contains(QStringLiteral("content")))
+        validateNode3178(object.value(QStringLiteral("content")), context, context.childPath(path, QStringLiteral("content")));
+    if (object.contains(QStringLiteral("harkenDocument")))
+        validateNode3186(object.value(QStringLiteral("harkenDocument")), context, context.childPath(path, QStringLiteral("harkenDocument")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("content"), QStringLiteral("harkenDocument")}, path);
+}
+
+void validateNode3178(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    context.requireFields(object, QStringList{QStringLiteral("type"), QStringLiteral("guid"), QStringLiteral("name"), QStringLiteral("parentRef"), QStringLiteral("components")}, path);
+    if (object.contains(QStringLiteral("components")))
+        validateNode3179(object.value(QStringLiteral("components")), context, context.childPath(path, QStringLiteral("components")));
+    if (object.contains(QStringLiteral("guid")))
+        validateNode3180(object.value(QStringLiteral("guid")), context, context.childPath(path, QStringLiteral("guid")));
+    if (object.contains(QStringLiteral("name")))
+        validateNode3181(object.value(QStringLiteral("name")), context, context.childPath(path, QStringLiteral("name")));
+    if (object.contains(QStringLiteral("notes")))
+        validateNode3182(object.value(QStringLiteral("notes")), context, context.childPath(path, QStringLiteral("notes")));
+    if (object.contains(QStringLiteral("parentRef")))
+        validateNode3183(object.value(QStringLiteral("parentRef")), context, context.childPath(path, QStringLiteral("parentRef")));
+    if (object.contains(QStringLiteral("playableProperties")))
+        validateNode3184(object.value(QStringLiteral("playableProperties")), context, context.childPath(path, QStringLiteral("playableProperties")));
+    if (object.contains(QStringLiteral("type")))
+        validateNode3185(object.value(QStringLiteral("type")), context, context.childPath(path, QStringLiteral("type")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("components"), QStringLiteral("guid"), QStringLiteral("name"), QStringLiteral("notes"), QStringLiteral("parentRef"), QStringLiteral("playableProperties"), QStringLiteral("type")}, path);
+}
+
+void validateNode3179(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node2623(value, context, path);
+}
+
+void validateNode3180(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node3117(value, context, path);
+}
+
+void validateNode3181(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::String}, path)) return;
+    context.requireMinLength(value, 1, path);
+}
+
+void validateNode3182(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::String}, path)) return;
+}
+
+void validateNode3183(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node2858(value, context, path);
+}
+
+void validateNode3184(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node2608(value, context, path);
+}
+
+void validateNode3185(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::String}, path)) return;
+    context.requireConst(value, QJsonValue(QStringLiteral("Bus")), path);
+}
+
+void validateNode3186(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    for (auto it = object.constBegin(); it != object.constEnd(); ++it)
+        validateNode3191(it.key(), context, context.childPath(path, it.key()));
+    context.requireFields(object, QStringList{QStringLiteral("type"), QStringLiteral("id"), QStringLiteral("projectId"), QStringLiteral("schemaVersion")}, path);
+    if (object.contains(QStringLiteral("id")))
+        validateNode3187(object.value(QStringLiteral("id")), context, context.childPath(path, QStringLiteral("id")));
+    if (object.contains(QStringLiteral("projectId")))
+        validateNode3188(object.value(QStringLiteral("projectId")), context, context.childPath(path, QStringLiteral("projectId")));
+    if (object.contains(QStringLiteral("schemaVersion")))
+        validateNode3189(object.value(QStringLiteral("schemaVersion")), context, context.childPath(path, QStringLiteral("schemaVersion")));
+    if (object.contains(QStringLiteral("type")))
+        validateNode3190(object.value(QStringLiteral("type")), context, context.childPath(path, QStringLiteral("type")));
+}
+
+void validateNode3187(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::String}, path)) return;
+    context.requireUuid(value, path);
+}
+
+void validateNode3188(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::String}, path)) return;
+    context.requireUuid(value, path);
+}
+
+void validateNode3189(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
+    context.requireConst(value, QJsonValue(11), path);
+}
+
+void validateNode3190(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::String}, path)) return;
+    context.requireConst(value, QJsonValue(QStringLiteral("project.bus")), path);
+}
+
+void validateNode3191(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    context.requirePattern(value, QStringLiteral("^(?!(studioVersion|savedStudioVersion|propertyModel)$)"), path);
+}
+
+void validateProjectV11Node3192(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    context.requireFields(object, QStringList{QStringLiteral("harkenDocument"), QStringLiteral("content")}, path);
+    if (object.contains(QStringLiteral("content")))
+        validateNode3193(object.value(QStringLiteral("content")), context, context.childPath(path, QStringLiteral("content")));
+    if (object.contains(QStringLiteral("harkenDocument")))
+        validateNode3194(object.value(QStringLiteral("harkenDocument")), context, context.childPath(path, QStringLiteral("harkenDocument")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("content"), QStringLiteral("harkenDocument")}, path);
+}
+
+void validateNode3193(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node2818(value, context, path);
+}
+
+void validateNode3194(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    for (auto it = object.constBegin(); it != object.constEnd(); ++it)
+        validateNode3199(it.key(), context, context.childPath(path, it.key()));
+    context.requireFields(object, QStringList{QStringLiteral("type"), QStringLiteral("id"), QStringLiteral("projectId"), QStringLiteral("schemaVersion")}, path);
+    if (object.contains(QStringLiteral("id")))
+        validateNode3195(object.value(QStringLiteral("id")), context, context.childPath(path, QStringLiteral("id")));
+    if (object.contains(QStringLiteral("projectId")))
+        validateNode3196(object.value(QStringLiteral("projectId")), context, context.childPath(path, QStringLiteral("projectId")));
+    if (object.contains(QStringLiteral("schemaVersion")))
+        validateNode3197(object.value(QStringLiteral("schemaVersion")), context, context.childPath(path, QStringLiteral("schemaVersion")));
+    if (object.contains(QStringLiteral("type")))
+        validateNode3198(object.value(QStringLiteral("type")), context, context.childPath(path, QStringLiteral("type")));
+}
+
+void validateNode3195(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::String}, path)) return;
+    context.requireUuid(value, path);
+}
+
+void validateNode3196(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::String}, path)) return;
+    context.requireUuid(value, path);
+}
+
+void validateNode3197(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
+    context.requireConst(value, QJsonValue(11), path);
+}
+
+void validateNode3198(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::String}, path)) return;
+    context.requireConst(value, QJsonValue(QStringLiteral("project.layer")), path);
+}
+
+void validateNode3199(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    context.requirePattern(value, QStringLiteral("^(?!(studioVersion|savedStudioVersion|propertyModel)$)"), path);
+}
+
+void validateProjectV11Node3200(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    context.requireFields(object, QStringList{QStringLiteral("harkenDocument"), QStringLiteral("content")}, path);
+    if (object.contains(QStringLiteral("content")))
+        validateNode3201(object.value(QStringLiteral("content")), context, context.childPath(path, QStringLiteral("content")));
+    if (object.contains(QStringLiteral("harkenDocument")))
+        validateNode3217(object.value(QStringLiteral("harkenDocument")), context, context.childPath(path, QStringLiteral("harkenDocument")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("content"), QStringLiteral("harkenDocument")}, path);
+}
+
+void validateNode3201(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    context.requireFields(object, QStringList{QStringLiteral("metadata"), QStringLiteral("deployPlatforms")}, path);
+    if (object.contains(QStringLiteral("audio")))
+        validateNode3202(object.value(QStringLiteral("audio")), context, context.childPath(path, QStringLiteral("audio")));
+    if (object.contains(QStringLiteral("buildAutoCleanRedundantExports")))
+        validateNode3203(object.value(QStringLiteral("buildAutoCleanRedundantExports")), context, context.childPath(path, QStringLiteral("buildAutoCleanRedundantExports")));
+    if (object.contains(QStringLiteral("buildExportPackMetadata")))
+        validateNode3204(object.value(QStringLiteral("buildExportPackMetadata")), context, context.childPath(path, QStringLiteral("buildExportPackMetadata")));
+    if (object.contains(QStringLiteral("buildExportProjectData")))
+        validateNode3205(object.value(QStringLiteral("buildExportProjectData")), context, context.childPath(path, QStringLiteral("buildExportProjectData")));
+    if (object.contains(QStringLiteral("buildExportWaveforms")))
+        validateNode3206(object.value(QStringLiteral("buildExportWaveforms")), context, context.childPath(path, QStringLiteral("buildExportWaveforms")));
+    if (object.contains(QStringLiteral("buildWaveformOutputDir")))
+        validateNode3207(object.value(QStringLiteral("buildWaveformOutputDir")), context, context.childPath(path, QStringLiteral("buildWaveformOutputDir")));
+    if (object.contains(QStringLiteral("defaultLanguage")))
+        validateNode3208(object.value(QStringLiteral("defaultLanguage")), context, context.childPath(path, QStringLiteral("defaultLanguage")));
+    if (object.contains(QStringLiteral("deployLanguages")))
+        validateNode3209(object.value(QStringLiteral("deployLanguages")), context, context.childPath(path, QStringLiteral("deployLanguages")));
+    if (object.contains(QStringLiteral("deployPlatforms")))
+        validateNode3210(object.value(QStringLiteral("deployPlatforms")), context, context.childPath(path, QStringLiteral("deployPlatforms")));
+    if (object.contains(QStringLiteral("metadata")))
+        validateNode3212(object.value(QStringLiteral("metadata")), context, context.childPath(path, QStringLiteral("metadata")));
+    if (object.contains(QStringLiteral("packBuildOutputDir")))
+        validateNode3213(object.value(QStringLiteral("packBuildOutputDir")), context, context.childPath(path, QStringLiteral("packBuildOutputDir")));
+    if (object.contains(QStringLiteral("sourceAssets")))
+        validateNode3214(object.value(QStringLiteral("sourceAssets")), context, context.childPath(path, QStringLiteral("sourceAssets")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("audio"), QStringLiteral("buildAutoCleanRedundantExports"), QStringLiteral("buildExportPackMetadata"), QStringLiteral("buildExportProjectData"), QStringLiteral("buildExportWaveforms"), QStringLiteral("buildWaveformOutputDir"), QStringLiteral("defaultLanguage"), QStringLiteral("deployLanguages"), QStringLiteral("deployPlatforms"), QStringLiteral("metadata"), QStringLiteral("packBuildOutputDir"), QStringLiteral("sourceAssets")}, path);
+}
+
+void validateNode3202(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node2877(value, context, path);
+}
+
+void validateNode3203(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Boolean}, path)) return;
+}
+
+void validateNode3204(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Boolean}, path)) return;
+}
+
+void validateNode3205(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Boolean}, path)) return;
+}
+
+void validateNode3206(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Boolean}, path)) return;
+}
+
+void validateNode3207(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::String}, path)) return;
+}
+
+void validateNode3208(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::String}, path)) return;
+}
+
+void validateNode3209(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node3067(value, context, path);
+}
+
+void validateNode3210(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Array}, path)) return;
+    context.requireMinItems(value, 1, path);
+    if (value.isArray()) {
+        const QJsonArray array = value.toArray();
+        for (qsizetype index = 0; index < array.size(); ++index)
+            validateNode3211(array.at(index), context, path + QStringLiteral("[%1]").arg(index));
+    }
+}
+
+void validateNode3211(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node2887(value, context, path);
+}
+
+void validateNode3212(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node2885(value, context, path);
+}
+
+void validateNode3213(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::String}, path)) return;
+}
+
+void validateNode3214(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    for (auto it = object.constBegin(); it != object.constEnd(); ++it)
+        validateNode3216(it.key(), context, context.childPath(path, it.key()));
+    const QStringList knownFields = QStringList{};
+    for (auto it = object.constBegin(); it != object.constEnd(); ++it)
+        if (!knownFields.contains(it.key()))
+            validateNode3215(it.value(), context, context.childPath(path, it.key()));
+}
+
+void validateNode3215(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::String}, path)) return;
+    context.requireMinLength(value, 1, path);
+}
+
+void validateNode3216(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    context.requirePattern(value, QStringLiteral("^[1-9][0-9]{0,9}$"), path);
+}
+
+void validateNode3217(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    for (auto it = object.constBegin(); it != object.constEnd(); ++it)
+        validateNode3223(it.key(), context, context.childPath(path, it.key()));
+    context.requireFields(object, QStringList{QStringLiteral("type"), QStringLiteral("id"), QStringLiteral("projectId"), QStringLiteral("schemaVersion"), QStringLiteral("studioVersion")}, path);
+    if (object.contains(QStringLiteral("id")))
+        validateNode3218(object.value(QStringLiteral("id")), context, context.childPath(path, QStringLiteral("id")));
+    if (object.contains(QStringLiteral("projectId")))
+        validateNode3219(object.value(QStringLiteral("projectId")), context, context.childPath(path, QStringLiteral("projectId")));
+    if (object.contains(QStringLiteral("schemaVersion")))
+        validateNode3220(object.value(QStringLiteral("schemaVersion")), context, context.childPath(path, QStringLiteral("schemaVersion")));
+    if (object.contains(QStringLiteral("studioVersion")))
+        validateNode3221(object.value(QStringLiteral("studioVersion")), context, context.childPath(path, QStringLiteral("studioVersion")));
+    if (object.contains(QStringLiteral("type")))
+        validateNode3222(object.value(QStringLiteral("type")), context, context.childPath(path, QStringLiteral("type")));
+}
+
+void validateNode3218(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::String}, path)) return;
+    context.requireUuid(value, path);
+}
+
+void validateNode3219(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::String}, path)) return;
+    context.requireUuid(value, path);
+}
+
+void validateNode3220(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
+    context.requireConst(value, QJsonValue(11), path);
+}
+
+void validateNode3221(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::String}, path)) return;
+    context.requireMinLength(value, 1, path);
+}
+
+void validateNode3222(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::String}, path)) return;
+    context.requireConst(value, QJsonValue(QStringLiteral("project.root")), path);
+}
+
+void validateNode3223(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    context.requirePattern(value, QStringLiteral("^(?!(savedStudioVersion|propertyModel)$)"), path);
+}
+
+void validateProjectV11Node3224(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    context.requireFields(object, QStringList{QStringLiteral("harkenDocument"), QStringLiteral("content")}, path);
+    if (object.contains(QStringLiteral("content")))
+        validateNode3225(object.value(QStringLiteral("content")), context, context.childPath(path, QStringLiteral("content")));
+    if (object.contains(QStringLiteral("harkenDocument")))
+        validateNode3226(object.value(QStringLiteral("harkenDocument")), context, context.childPath(path, QStringLiteral("harkenDocument")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("content"), QStringLiteral("harkenDocument")}, path);
+}
+
+void validateNode3225(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validateProjectV11Node2892(value, context, path);
+}
+
+void validateNode3226(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    for (auto it = object.constBegin(); it != object.constEnd(); ++it)
+        validateNode3231(it.key(), context, context.childPath(path, it.key()));
+    context.requireFields(object, QStringList{QStringLiteral("type"), QStringLiteral("id"), QStringLiteral("projectId"), QStringLiteral("schemaVersion")}, path);
+    if (object.contains(QStringLiteral("id")))
+        validateNode3227(object.value(QStringLiteral("id")), context, context.childPath(path, QStringLiteral("id")));
+    if (object.contains(QStringLiteral("projectId")))
+        validateNode3228(object.value(QStringLiteral("projectId")), context, context.childPath(path, QStringLiteral("projectId")));
+    if (object.contains(QStringLiteral("schemaVersion")))
+        validateNode3229(object.value(QStringLiteral("schemaVersion")), context, context.childPath(path, QStringLiteral("schemaVersion")));
+    if (object.contains(QStringLiteral("type")))
+        validateNode3230(object.value(QStringLiteral("type")), context, context.childPath(path, QStringLiteral("type")));
+}
+
+void validateNode3227(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::String}, path)) return;
+    context.requireUuid(value, path);
+}
+
+void validateNode3228(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::String}, path)) return;
+    context.requireUuid(value, path);
+}
+
+void validateNode3229(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
+    context.requireConst(value, QJsonValue(11), path);
+}
+
+void validateNode3230(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::String}, path)) return;
+    context.requireConst(value, QJsonValue(QStringLiteral("project.variable")), path);
+}
+
+void validateNode3231(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    context.requirePattern(value, QStringLiteral("^(?!(studioVersion|savedStudioVersion|propertyModel)$)"), path);
+}
+
+void validatePackV6Node3232(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::String}, path)) return;
+    context.requirePattern(value, QStringLiteral("^(?!00000000-0000-0000-0000-000000000000$)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"), path);
+}
+
+void validatePackV6Node3233(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    context.requireFields(object, QStringList{QStringLiteral("name"), QStringLiteral("guid")}, path);
+    if (object.contains(QStringLiteral("guid")))
+        validateNode3234(object.value(QStringLiteral("guid")), context, context.childPath(path, QStringLiteral("guid")));
+    if (object.contains(QStringLiteral("name")))
+        validateNode3235(object.value(QStringLiteral("name")), context, context.childPath(path, QStringLiteral("name")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("guid"), QStringLiteral("name")}, path);
+}
+
+void validateNode3234(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validatePackV6Node3232(value, context, path);
+}
+
+void validateNode3235(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::String}, path)) return;
+    context.requireMinLength(value, 1, path);
+}
+
+void validatePackV6Node3236(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Array}, path)) return;
+    if (value.isArray()) {
+        const QJsonArray array = value.toArray();
+        for (qsizetype index = 0; index < array.size(); ++index)
+            validateNode3237(array.at(index), context, path + QStringLiteral("[%1]").arg(index));
+    }
+}
+
+void validateNode3237(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::String}, path)) return;
+    context.requirePattern(value, QStringLiteral("^Media/(?:[A-Za-z0-9_]{1,32}/)?(?!00000000-0000-0000-0000-000000000000(?:\\.|$))[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?:\\.[A-Za-z0-9_-]+)?$"), path);
+}
+
+void validatePackV6Node3238(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    context.requireFields(object, QStringList{QStringLiteral("packStableId"), QStringLiteral("platform"), QStringLiteral("language"), QStringLiteral("objects")}, path);
+    if (object.contains(QStringLiteral("language")))
+        validateNode3239(object.value(QStringLiteral("language")), context, context.childPath(path, QStringLiteral("language")));
+    if (object.contains(QStringLiteral("objects")))
+        validateNode3240(object.value(QStringLiteral("objects")), context, context.childPath(path, QStringLiteral("objects")));
+    if (object.contains(QStringLiteral("packStableId")))
+        validateNode3246(object.value(QStringLiteral("packStableId")), context, context.childPath(path, QStringLiteral("packStableId")));
+    if (object.contains(QStringLiteral("platform")))
+        validateNode3247(object.value(QStringLiteral("platform")), context, context.childPath(path, QStringLiteral("platform")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("language"), QStringLiteral("objects"), QStringLiteral("packStableId"), QStringLiteral("platform")}, path);
+}
+
+void validateNode3239(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::String}, path)) return;
+}
+
+void validateNode3240(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Array}, path)) return;
+    if (value.isArray()) {
+        const QJsonArray array = value.toArray();
+        for (qsizetype index = 0; index < array.size(); ++index)
+            validateNode3241(array.at(index), context, path + QStringLiteral("[%1]").arg(index));
+    }
+}
+
+void validateNode3241(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    context.requireFields(object, QStringList{QStringLiteral("guid"), QStringLiteral("name"), QStringLiteral("type"), QStringLiteral("path")}, path);
+    if (object.contains(QStringLiteral("guid")))
+        validateNode3242(object.value(QStringLiteral("guid")), context, context.childPath(path, QStringLiteral("guid")));
+    if (object.contains(QStringLiteral("name")))
+        validateNode3243(object.value(QStringLiteral("name")), context, context.childPath(path, QStringLiteral("name")));
+    if (object.contains(QStringLiteral("path")))
+        validateNode3244(object.value(QStringLiteral("path")), context, context.childPath(path, QStringLiteral("path")));
+    if (object.contains(QStringLiteral("type")))
+        validateNode3245(object.value(QStringLiteral("type")), context, context.childPath(path, QStringLiteral("type")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("guid"), QStringLiteral("name"), QStringLiteral("path"), QStringLiteral("type")}, path);
+}
+
+void validateNode3242(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validatePackV6Node3232(value, context, path);
+}
+
+void validateNode3243(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::String}, path)) return;
+    context.requireMinLength(value, 1, path);
+}
+
+void validateNode3244(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::String}, path)) return;
+}
+
+void validateNode3245(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::String}, path)) return;
+    context.requireEnum(value, QJsonArray{QJsonValue(QStringLiteral("Action")), QJsonValue(QStringLiteral("Sound")), QJsonValue(QStringLiteral("Container")), QJsonValue(QStringLiteral("Track")), QJsonValue(QStringLiteral("Segment")), QJsonValue(QStringLiteral("Layer")), QJsonValue(QStringLiteral("Variable")), QJsonValue(QStringLiteral("Attenuation")), QJsonValue(QStringLiteral("Bus"))}, path);
+}
+
+void validateNode3246(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::String}, path)) return;
+    context.requirePattern(value, QStringLiteral("^[1-9][0-9]{0,19}$"), path);
+}
+
+void validateNode3247(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::String}, path)) return;
+    context.requireMinLength(value, 1, path);
+}
+
+void validatePackV6Node3248(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
+    context.requireConst(value, QJsonValue(6), path);
+}
+
+void validatePackV6Node3249(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    context.requireFields(object, QStringList{QStringLiteral("packMetadataVersion"), QStringLiteral("projectGuid"), QStringLiteral("projectName"), QStringLiteral("studioVersion"), QStringLiteral("studioSchemaVersion"), QStringLiteral("platforms"), QStringLiteral("languages")}, path);
+    if (object.contains(QStringLiteral("languages")))
+        validateNode3250(object.value(QStringLiteral("languages")), context, context.childPath(path, QStringLiteral("languages")));
+    if (object.contains(QStringLiteral("packMetadataVersion")))
+        validateNode3252(object.value(QStringLiteral("packMetadataVersion")), context, context.childPath(path, QStringLiteral("packMetadataVersion")));
+    if (object.contains(QStringLiteral("platforms")))
+        validateNode3253(object.value(QStringLiteral("platforms")), context, context.childPath(path, QStringLiteral("platforms")));
+    if (object.contains(QStringLiteral("projectGuid")))
+        validateNode3258(object.value(QStringLiteral("projectGuid")), context, context.childPath(path, QStringLiteral("projectGuid")));
+    if (object.contains(QStringLiteral("projectName")))
+        validateNode3259(object.value(QStringLiteral("projectName")), context, context.childPath(path, QStringLiteral("projectName")));
+    if (object.contains(QStringLiteral("studioSchemaVersion")))
+        validateNode3260(object.value(QStringLiteral("studioSchemaVersion")), context, context.childPath(path, QStringLiteral("studioSchemaVersion")));
+    if (object.contains(QStringLiteral("studioVersion")))
+        validateNode3261(object.value(QStringLiteral("studioVersion")), context, context.childPath(path, QStringLiteral("studioVersion")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("languages"), QStringLiteral("packMetadataVersion"), QStringLiteral("platforms"), QStringLiteral("projectGuid"), QStringLiteral("projectName"), QStringLiteral("studioSchemaVersion"), QStringLiteral("studioVersion")}, path);
+}
+
+void validateNode3250(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Array}, path)) return;
+    if (value.isArray()) {
+        const QJsonArray array = value.toArray();
+        for (qsizetype index = 0; index < array.size(); ++index)
+            validateNode3251(array.at(index), context, path + QStringLiteral("[%1]").arg(index));
+    }
+}
+
+void validateNode3251(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::String}, path)) return;
+    context.requireMinLength(value, 1, path);
+    context.requirePattern(value, QStringLiteral("^(?![Ss][Ff][Xx]$).+$"), path);
+}
+
+void validateNode3252(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validatePackV6Node3248(value, context, path);
+}
+
+void validateNode3253(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Array}, path)) return;
+    if (value.isArray()) {
+        const QJsonArray array = value.toArray();
+        for (qsizetype index = 0; index < array.size(); ++index)
+            validateNode3254(array.at(index), context, path + QStringLiteral("[%1]").arg(index));
+    }
+}
+
+void validateNode3254(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    context.requireFields(object, QStringList{QStringLiteral("guid"), QStringLiteral("name"), QStringLiteral("basePlatform")}, path);
+    if (object.contains(QStringLiteral("basePlatform")))
+        validateNode3255(object.value(QStringLiteral("basePlatform")), context, context.childPath(path, QStringLiteral("basePlatform")));
+    if (object.contains(QStringLiteral("guid")))
+        validateNode3256(object.value(QStringLiteral("guid")), context, context.childPath(path, QStringLiteral("guid")));
+    if (object.contains(QStringLiteral("name")))
+        validateNode3257(object.value(QStringLiteral("name")), context, context.childPath(path, QStringLiteral("name")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("basePlatform"), QStringLiteral("guid"), QStringLiteral("name")}, path);
+}
+
+void validateNode3255(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::String}, path)) return;
+    context.requireEnum(value, QJsonArray{QJsonValue(QStringLiteral("Windows")), QJsonValue(QStringLiteral("macOS")), QJsonValue(QStringLiteral("Linux")), QJsonValue(QStringLiteral("Android")), QJsonValue(QStringLiteral("iOS"))}, path);
+}
+
+void validateNode3256(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validatePackV6Node3232(value, context, path);
+}
+
+void validateNode3257(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::String}, path)) return;
+    context.requireMinLength(value, 1, path);
+}
+
+void validateNode3258(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validatePackV6Node3232(value, context, path);
+}
+
+void validateNode3259(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::String}, path)) return;
+    context.requireMinLength(value, 1, path);
+}
+
+void validateNode3260(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
+    context.requireMinimum(value, 1, path);
+}
+
+void validateNode3261(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::String}, path)) return;
+    context.requireMinLength(value, 1, path);
+}
+
+void validatePackV6Node3262(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    context.requireFields(object, QStringList{QStringLiteral("name"), QStringLiteral("guid"), QStringLiteral("labels")}, path);
+    if (object.contains(QStringLiteral("guid")))
+        validateNode3263(object.value(QStringLiteral("guid")), context, context.childPath(path, QStringLiteral("guid")));
+    if (object.contains(QStringLiteral("labels")))
+        validateNode3264(object.value(QStringLiteral("labels")), context, context.childPath(path, QStringLiteral("labels")));
+    if (object.contains(QStringLiteral("name")))
+        validateNode3266(object.value(QStringLiteral("name")), context, context.childPath(path, QStringLiteral("name")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("guid"), QStringLiteral("labels"), QStringLiteral("name")}, path);
+}
+
+void validateNode3263(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validatePackV6Node3232(value, context, path);
+}
+
+void validateNode3264(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Array}, path)) return;
+    if (value.isArray()) {
+        const QJsonArray array = value.toArray();
+        for (qsizetype index = 0; index < array.size(); ++index)
+            validateNode3265(array.at(index), context, path + QStringLiteral("[%1]").arg(index));
+    }
+}
+
+void validateNode3265(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validatePackV6Node3233(value, context, path);
+}
+
+void validateNode3266(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::String}, path)) return;
+    context.requireMinLength(value, 1, path);
+}
+
+void validatePackV6Node3267(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    context.requireFields(object, QStringList{QStringLiteral("soundGuid"), QStringLiteral("file"), QStringLiteral("trimStartFrame"), QStringLiteral("trimEndFrame")}, path);
+    if (object.contains(QStringLiteral("file")))
+        validateNode3268(object.value(QStringLiteral("file")), context, context.childPath(path, QStringLiteral("file")));
+    if (object.contains(QStringLiteral("soundGuid")))
+        validateNode3269(object.value(QStringLiteral("soundGuid")), context, context.childPath(path, QStringLiteral("soundGuid")));
+    if (object.contains(QStringLiteral("trimEndFrame")))
+        validateNode3270(object.value(QStringLiteral("trimEndFrame")), context, context.childPath(path, QStringLiteral("trimEndFrame")));
+    if (object.contains(QStringLiteral("trimStartFrame")))
+        validateNode3271(object.value(QStringLiteral("trimStartFrame")), context, context.childPath(path, QStringLiteral("trimStartFrame")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("file"), QStringLiteral("soundGuid"), QStringLiteral("trimEndFrame"), QStringLiteral("trimStartFrame")}, path);
+}
+
+void validateNode3268(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::String}, path)) return;
+    context.requireMinLength(value, 1, path);
+    context.requirePattern(value, QStringLiteral("^.+\\.vkd$"), path);
+}
+
+void validateNode3269(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validatePackV6Node3232(value, context, path);
+}
+
+void validateNode3270(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
+    context.requireMinimum(value, 1, path);
+    context.requireMaximum(value, 9007199254740992, path);
+}
+
+void validateNode3271(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
+    context.requireMinimum(value, 0, path);
+    context.requireMaximum(value, 9007199254740992, path);
+}
+
+void validatePackV6Node3272(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    context.requireOneOf(value, {validateNode3273, validateNode3274, validateNode3282}, path);
+}
+
+void validateNode3273(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validatePackV6Node3249(value, context, path);
+}
+
+void validateNode3274(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Object}, path)) return;
+    if (!value.isObject()) return;
+    const QJsonObject object = value.toObject();
+    context.requireFields(object, QStringList{QStringLiteral("packMetadataVersion"), QStringLiteral("name"), QStringLiteral("guid")}, path);
+    if (object.contains(QStringLiteral("guid")))
+        validateNode3275(object.value(QStringLiteral("guid")), context, context.childPath(path, QStringLiteral("guid")));
+    if (object.contains(QStringLiteral("media")))
+        validateNode3276(object.value(QStringLiteral("media")), context, context.childPath(path, QStringLiteral("media")));
+    if (object.contains(QStringLiteral("metadata")))
+        validateNode3277(object.value(QStringLiteral("metadata")), context, context.childPath(path, QStringLiteral("metadata")));
+    if (object.contains(QStringLiteral("name")))
+        validateNode3278(object.value(QStringLiteral("name")), context, context.childPath(path, QStringLiteral("name")));
+    if (object.contains(QStringLiteral("packMetadataVersion")))
+        validateNode3279(object.value(QStringLiteral("packMetadataVersion")), context, context.childPath(path, QStringLiteral("packMetadataVersion")));
+    if (object.contains(QStringLiteral("waveforms")))
+        validateNode3280(object.value(QStringLiteral("waveforms")), context, context.childPath(path, QStringLiteral("waveforms")));
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("guid"), QStringLiteral("media"), QStringLiteral("metadata"), QStringLiteral("name"), QStringLiteral("packMetadataVersion"), QStringLiteral("waveforms")}, path);
+}
+
+void validateNode3275(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validatePackV6Node3232(value, context, path);
+}
+
+void validateNode3276(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validatePackV6Node3236(value, context, path);
+}
+
+void validateNode3277(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validatePackV6Node3238(value, context, path);
+}
+
+void validateNode3278(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::String}, path)) return;
+    context.requireMinLength(value, 1, path);
+}
+
+void validateNode3279(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validatePackV6Node3248(value, context, path);
+}
+
+void validateNode3280(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    if (!context.requireTypes(value, {JsonType::Array}, path)) return;
+    if (value.isArray()) {
+        const QJsonArray array = value.toArray();
+        for (qsizetype index = 0; index < array.size(); ++index)
+            validateNode3281(array.at(index), context, path + QStringLiteral("[%1]").arg(index));
+    }
+}
+
+void validateNode3281(const QJsonValue& value, ValidationContext& context, const QString& path)
+{
+    validatePackV6Node3267(value, context, path);
+}
+
+void validateNode3282(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     if (!context.requireTypes(value, {JsonType::Object}, path)) return;
     if (!value.isObject()) return;
     const QJsonObject object = value.toObject();
     context.requireFields(object, QStringList{QStringLiteral("packMetadataVersion"), QStringLiteral("variables")}, path);
     if (object.contains(QStringLiteral("media")))
-        validateNode2705(object.value(QStringLiteral("media")), context, context.childPath(path, QStringLiteral("media")));
+        validateNode3283(object.value(QStringLiteral("media")), context, context.childPath(path, QStringLiteral("media")));
     if (object.contains(QStringLiteral("metadata")))
-        validateNode2706(object.value(QStringLiteral("metadata")), context, context.childPath(path, QStringLiteral("metadata")));
+        validateNode3284(object.value(QStringLiteral("metadata")), context, context.childPath(path, QStringLiteral("metadata")));
     if (object.contains(QStringLiteral("packMetadataVersion")))
-        validateNode2707(object.value(QStringLiteral("packMetadataVersion")), context, context.childPath(path, QStringLiteral("packMetadataVersion")));
+        validateNode3285(object.value(QStringLiteral("packMetadataVersion")), context, context.childPath(path, QStringLiteral("packMetadataVersion")));
     if (object.contains(QStringLiteral("variables")))
-        validateNode2708(object.value(QStringLiteral("variables")), context, context.childPath(path, QStringLiteral("variables")));
+        validateNode3286(object.value(QStringLiteral("variables")), context, context.childPath(path, QStringLiteral("variables")));
     if (object.contains(QStringLiteral("waveforms")))
-        validateNode2710(object.value(QStringLiteral("waveforms")), context, context.childPath(path, QStringLiteral("waveforms")));
+        validateNode3288(object.value(QStringLiteral("waveforms")), context, context.childPath(path, QStringLiteral("waveforms")));
     context.rejectUnknownFields(object, QStringList{QStringLiteral("media"), QStringLiteral("metadata"), QStringLiteral("packMetadataVersion"), QStringLiteral("variables"), QStringLiteral("waveforms")}, path);
 }
 
-void validateNode2705(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode3283(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    validatePackV5Node2658(value, context, path);
+    validatePackV6Node3236(value, context, path);
 }
 
-void validateNode2706(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode3284(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    validatePackV5Node2660(value, context, path);
+    validatePackV6Node3238(value, context, path);
 }
 
-void validateNode2707(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode3285(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    validatePackV5Node2670(value, context, path);
+    validatePackV6Node3248(value, context, path);
 }
 
-void validateNode2708(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode3286(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     if (!context.requireTypes(value, {JsonType::Array}, path)) return;
     if (value.isArray()) {
         const QJsonArray array = value.toArray();
         for (qsizetype index = 0; index < array.size(); ++index)
-            validateNode2709(array.at(index), context, path + QStringLiteral("[%1]").arg(index));
+            validateNode3287(array.at(index), context, path + QStringLiteral("[%1]").arg(index));
     }
 }
 
-void validateNode2709(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode3287(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    validatePackV5Node2684(value, context, path);
+    validatePackV6Node3262(value, context, path);
 }
 
-void validateNode2710(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode3288(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     if (!context.requireTypes(value, {JsonType::Array}, path)) return;
     if (value.isArray()) {
         const QJsonArray array = value.toArray();
         for (qsizetype index = 0; index < array.size(); ++index)
-            validateNode2711(array.at(index), context, path + QStringLiteral("[%1]").arg(index));
+            validateNode3289(array.at(index), context, path + QStringLiteral("[%1]").arg(index));
     }
 }
 
-void validateNode2711(const QJsonValue& value, ValidationContext& context, const QString& path)
+void validateNode3289(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    validatePackV5Node2689(value, context, path);
+    validatePackV6Node3267(value, context, path);
 }
 
 }
@@ -24399,13 +29562,14 @@ bool supportsProjectVersion(int version)
     case 8: return true;
     case 9: return true;
     case 10: return true;
+    case 11: return true;
     default: return false;
     }
 }
 
 bool supportsPackVersion(int version)
 {
-    return version == 5;
+    return version == 6;
 }
 
 bool validateProjectDocument(int version, QStringView documentType,
@@ -24498,35 +29662,70 @@ bool validateProjectDocument(int version, QStringView documentType,
         return false;
     case 10:
         if (documentType == QLatin1String("project.action")) {
-            validateProjectV10Node2560(document, context, QStringLiteral("$"));
+            validateProjectV10Node2464(document, context, QStringLiteral("$"));
             return true;
         }
         if (documentType == QLatin1String("project.attenuation")) {
-            validateProjectV10Node2575(document, context, QStringLiteral("$"));
+            validateProjectV10Node2479(document, context, QStringLiteral("$"));
             return true;
         }
         if (documentType == QLatin1String("project.bus")) {
-            validateProjectV10Node2599(document, context, QStringLiteral("$"));
+            validateProjectV10Node2503(document, context, QStringLiteral("$"));
             return true;
         }
         if (documentType == QLatin1String("project.conversion")) {
-            validateProjectV10Node2591(document, context, QStringLiteral("$"));
+            validateProjectV10Node2495(document, context, QStringLiteral("$"));
             return true;
         }
         if (documentType == QLatin1String("project.effect")) {
-            validateProjectV10Node2583(document, context, QStringLiteral("$"));
+            validateProjectV10Node2487(document, context, QStringLiteral("$"));
             return true;
         }
         if (documentType == QLatin1String("project.layer")) {
-            validateProjectV10Node2614(document, context, QStringLiteral("$"));
+            validateProjectV10Node2518(document, context, QStringLiteral("$"));
             return true;
         }
         if (documentType == QLatin1String("project.root")) {
-            validateProjectV10Node2622(document, context, QStringLiteral("$"));
+            validateProjectV10Node2526(document, context, QStringLiteral("$"));
             return true;
         }
         if (documentType == QLatin1String("project.variable")) {
-            validateProjectV10Node2646(document, context, QStringLiteral("$"));
+            validateProjectV10Node2549(document, context, QStringLiteral("$"));
+            return true;
+        }
+        errors.append(QStringLiteral("%1 $: expected an available verified Schema, got unknown document type %2").arg(relativePath, documentType));
+        return false;
+    case 11:
+        if (documentType == QLatin1String("project.action")) {
+            validateProjectV11Node3138(document, context, QStringLiteral("$"));
+            return true;
+        }
+        if (documentType == QLatin1String("project.attenuation")) {
+            validateProjectV11Node3153(document, context, QStringLiteral("$"));
+            return true;
+        }
+        if (documentType == QLatin1String("project.bus")) {
+            validateProjectV11Node3177(document, context, QStringLiteral("$"));
+            return true;
+        }
+        if (documentType == QLatin1String("project.conversion")) {
+            validateProjectV11Node3169(document, context, QStringLiteral("$"));
+            return true;
+        }
+        if (documentType == QLatin1String("project.effect")) {
+            validateProjectV11Node3161(document, context, QStringLiteral("$"));
+            return true;
+        }
+        if (documentType == QLatin1String("project.layer")) {
+            validateProjectV11Node3192(document, context, QStringLiteral("$"));
+            return true;
+        }
+        if (documentType == QLatin1String("project.root")) {
+            validateProjectV11Node3200(document, context, QStringLiteral("$"));
+            return true;
+        }
+        if (documentType == QLatin1String("project.variable")) {
+            validateProjectV11Node3224(document, context, QStringLiteral("$"));
             return true;
         }
         errors.append(QStringLiteral("%1 $: expected an available verified Schema, got unknown document type %2").arg(relativePath, documentType));
@@ -24544,8 +29743,8 @@ bool validatePackMetadata(int version,
 {
     ValidationContext context(relativePath, errors);
     switch (version) {
-    case 5:
-        validatePackV5Node2694(document, context, QStringLiteral("$"));
+    case 6:
+        validatePackV6Node3272(document, context, QStringLiteral("$"));
         return true;
     default:
         errors.append(QStringLiteral("%1 $: expected an available verified Schema, got unsupported Pack version").arg(relativePath));
@@ -24586,6 +29785,15 @@ bool validateProjectRules(int version,
         executor.uniqueAcrossProject(QStringList{QStringLiteral("guid"), QStringLiteral("documentId")});
         return true;
     case 10:
+        executor.acyclic(QStringList{QStringLiteral("parentRef")});
+        executor.documentIdMirrorsRoot(QStringList{QStringLiteral("project.layer"), QStringLiteral("project.bus"), QStringLiteral("project.action"), QStringLiteral("project.variable"), QStringLiteral("project.attenuation"), QStringLiteral("project.effect"), QStringLiteral("project.conversion")});
+        executor.projectIdUniform();
+        executor.referencesResolve(QList<harken::studio::ProjectSchemaReferenceRule>{harken::studio::ProjectSchemaReferenceRule{harken::studio::ProjectSchemaReferenceKind::Parent, QStringList{QStringLiteral("parentRef")}, QStringList{}, false, QStringLiteral(""), QHash<QString, QStringList>{}}, harken::studio::ProjectSchemaReferenceRule{harken::studio::ProjectSchemaReferenceKind::Object, QStringList{QStringLiteral("components"), QStringLiteral("mixnode"), QStringLiteral("outputBusRef")}, QStringList{QStringLiteral("Bus")}, false, QStringLiteral(""), QHash<QString, QStringList>{}}, harken::studio::ProjectSchemaReferenceRule{harken::studio::ProjectSchemaReferenceKind::Object, QStringList{QStringLiteral("components"), QStringLiteral("mixnode"), QStringLiteral("sends"), QStringLiteral("*"), QStringLiteral("targetBusRef")}, QStringList{QStringLiteral("Bus")}, false, QStringLiteral(""), QHash<QString, QStringList>{}}, harken::studio::ProjectSchemaReferenceRule{harken::studio::ProjectSchemaReferenceKind::Object, QStringList{QStringLiteral("components"), QStringLiteral("mixnode"), QStringLiteral("effects"), QStringLiteral("*"), QStringLiteral("effectRef")}, QStringList{QStringLiteral("Effect")}, false, QStringLiteral(""), QHash<QString, QStringList>{}}, harken::studio::ProjectSchemaReferenceRule{harken::studio::ProjectSchemaReferenceKind::Object, QStringList{QStringLiteral("components"), QStringLiteral("mixnode"), QStringLiteral("effectsPlatforms"), QStringLiteral("*"), QStringLiteral("*"), QStringLiteral("effectRef")}, QStringList{QStringLiteral("Effect")}, false, QStringLiteral(""), QHash<QString, QStringList>{}}, harken::studio::ProjectSchemaReferenceRule{harken::studio::ProjectSchemaReferenceKind::Object, QStringList{QStringLiteral("fieldGroups"), QStringLiteral("shared"), QStringLiteral("effect"), QStringLiteral("values"), QStringLiteral("effects"), QStringLiteral("*"), QStringLiteral("effectRef")}, QStringList{QStringLiteral("Effect")}, false, QStringLiteral(""), QHash<QString, QStringList>{}}, harken::studio::ProjectSchemaReferenceRule{harken::studio::ProjectSchemaReferenceKind::Object, QStringList{QStringLiteral("fieldGroups"), QStringLiteral("platforms"), QStringLiteral("*"), QStringLiteral("effect"), QStringLiteral("values"), QStringLiteral("effects"), QStringLiteral("*"), QStringLiteral("effectRef")}, QStringList{QStringLiteral("Effect")}, false, QStringLiteral(""), QHash<QString, QStringList>{}}, harken::studio::ProjectSchemaReferenceRule{harken::studio::ProjectSchemaReferenceKind::Object, QStringList{QStringLiteral("playableProperties"), QStringLiteral("outputBusRef")}, QStringList{QStringLiteral("Bus")}, true, QStringLiteral(""), QHash<QString, QStringList>{}}, harken::studio::ProjectSchemaReferenceRule{harken::studio::ProjectSchemaReferenceKind::Object, QStringList{QStringLiteral("playableProperties"), QStringLiteral("spatial.attenuationRef")}, QStringList{QStringLiteral("Attenuation")}, true, QStringLiteral(""), QHash<QString, QStringList>{}}, harken::studio::ProjectSchemaReferenceRule{harken::studio::ProjectSchemaReferenceKind::Object, QStringList{QStringLiteral("playableProperties"), QStringLiteral("sends"), QStringLiteral("*"), QStringLiteral("targetBusRef")}, QStringList{QStringLiteral("Bus")}, false, QStringLiteral(""), QHash<QString, QStringList>{}}, harken::studio::ProjectSchemaReferenceRule{harken::studio::ProjectSchemaReferenceKind::Guid, QStringList{QStringLiteral("components"), QStringLiteral("selection"), QStringLiteral("selections"), QStringLiteral("shared"), QStringLiteral("entries"), QStringLiteral("*"), QStringLiteral("childGuid")}, QStringList{QStringLiteral("Sound"), QStringLiteral("Container"), QStringLiteral("Track"), QStringLiteral("Segment")}, false, QStringLiteral(""), QHash<QString, QStringList>{}}, harken::studio::ProjectSchemaReferenceRule{harken::studio::ProjectSchemaReferenceKind::Guid, QStringList{QStringLiteral("components"), QStringLiteral("selection"), QStringLiteral("selections"), QStringLiteral("platforms"), QStringLiteral("*"), QStringLiteral("entries"), QStringLiteral("*"), QStringLiteral("childGuid")}, QStringList{QStringLiteral("Sound"), QStringLiteral("Container"), QStringLiteral("Track"), QStringLiteral("Segment")}, false, QStringLiteral(""), QHash<QString, QStringList>{}}, harken::studio::ProjectSchemaReferenceRule{harken::studio::ProjectSchemaReferenceKind::Guid, QStringList{QStringLiteral("components"), QStringLiteral("tracktimeline"), QStringLiteral("clips"), QStringLiteral("*"), QStringLiteral("targetGuid")}, QStringList{QStringLiteral("Sound"), QStringLiteral("Container"), QStringLiteral("Segment")}, false, QStringLiteral(""), QHash<QString, QStringList>{}}, harken::studio::ProjectSchemaReferenceRule{harken::studio::ProjectSchemaReferenceKind::Object, QStringList{QStringLiteral("components"), QStringLiteral("tracktimeline"), QStringLiteral("clips"), QStringLiteral("*"), QStringLiteral("playableProperties"), QStringLiteral("outputBusRef")}, QStringList{QStringLiteral("Bus")}, true, QStringLiteral(""), QHash<QString, QStringList>{}}, harken::studio::ProjectSchemaReferenceRule{harken::studio::ProjectSchemaReferenceKind::Object, QStringList{QStringLiteral("components"), QStringLiteral("tracktimeline"), QStringLiteral("clips"), QStringLiteral("*"), QStringLiteral("playableProperties"), QStringLiteral("spatial.attenuationRef")}, QStringList{QStringLiteral("Attenuation")}, true, QStringLiteral(""), QHash<QString, QStringList>{}}, harken::studio::ProjectSchemaReferenceRule{harken::studio::ProjectSchemaReferenceKind::Object, QStringList{QStringLiteral("components"), QStringLiteral("tracktimeline"), QStringLiteral("clips"), QStringLiteral("*"), QStringLiteral("playableProperties"), QStringLiteral("sends"), QStringLiteral("*"), QStringLiteral("targetBusRef")}, QStringList{QStringLiteral("Bus")}, false, QStringLiteral(""), QHash<QString, QStringList>{}}, harken::studio::ProjectSchemaReferenceRule{harken::studio::ProjectSchemaReferenceKind::Object, QStringList{QStringLiteral("actions"), QStringLiteral("*"), QStringLiteral("targetRef")}, QStringList{}, false, QStringLiteral("type"), QHash<QString, QStringList>{{QStringLiteral("Play"), QStringList{QStringLiteral("Sound"), QStringLiteral("Container"), QStringLiteral("Track"), QStringLiteral("Segment")}}, {QStringLiteral("Post Action"), QStringList{QStringLiteral("Action")}}, {QStringLiteral("Reset"), QStringList{QStringLiteral("Container")}}, {QStringLiteral("SetVariable"), QStringList{QStringLiteral("Variable")}}, {QStringLiteral("Stop"), QStringList{QStringLiteral("Sound"), QStringLiteral("Container"), QStringLiteral("Track"), QStringLiteral("Segment")}}}}, harken::studio::ProjectSchemaReferenceRule{harken::studio::ProjectSchemaReferenceKind::Guid, QStringList{QStringLiteral("fieldGroups"), QStringLiteral("shared"), QStringLiteral("conversion"), QStringLiteral("values"), QStringLiteral("settingsRef")}, QStringList{QStringLiteral("Conversion")}, true, QStringLiteral(""), QHash<QString, QStringList>{}}, harken::studio::ProjectSchemaReferenceRule{harken::studio::ProjectSchemaReferenceKind::Guid, QStringList{QStringLiteral("fieldGroups"), QStringLiteral("platforms"), QStringLiteral("*"), QStringLiteral("conversion"), QStringLiteral("values"), QStringLiteral("settingsRef")}, QStringList{QStringLiteral("Conversion")}, true, QStringLiteral(""), QHash<QString, QStringList>{}}, harken::studio::ProjectSchemaReferenceRule{harken::studio::ProjectSchemaReferenceKind::Object, QStringList{QStringLiteral("audio"), QStringLiteral("defaultConversions"), QStringLiteral("*")}, QStringList{QStringLiteral("Conversion")}, false, QStringLiteral(""), QHash<QString, QStringList>{}}});
+        executor.schemaVersionUniform();
+        executor.singleton(QStringLiteral("project.bus"), QStringList{QStringLiteral("parentRef"), QStringLiteral("kind")}, QStringLiteral("root"), QStringLiteral("Project must contain exactly one root Bus"));
+        executor.uniqueAcrossProject(QStringList{QStringLiteral("guid"), QStringLiteral("documentId")});
+        return true;
+    case 11:
         executor.acyclic(QStringList{QStringLiteral("parentRef")});
         executor.documentIdMirrorsRoot(QStringList{QStringLiteral("project.layer"), QStringLiteral("project.bus"), QStringLiteral("project.action"), QStringLiteral("project.variable"), QStringLiteral("project.attenuation"), QStringLiteral("project.effect"), QStringLiteral("project.conversion")});
         executor.projectIdUniform();
