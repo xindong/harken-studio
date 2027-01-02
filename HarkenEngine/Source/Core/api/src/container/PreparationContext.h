@@ -164,6 +164,7 @@ struct ContainerPreparationContext {
     bool hasRelativeSoundMember = false;
     bool containerBatchCompatible = true, soundBatchCompatible = true;
     bool mixedSoundBatchCompatible = true;
+    bool* deferSelectedControl = nullptr;
 };
 
 QueueRootPlanStatus PrepareContainerMusicQueueRootPlan(harken::Engine& engine,

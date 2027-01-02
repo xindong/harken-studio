@@ -222,8 +222,8 @@ struct EngineFrontierQueueOwnerContext : EngineQueueInstanceOwnerContext {
     EngineFrontierQueueEntryDecisionOwnerContext entryDecision{};
 };
 
-// Audible retarget leaves belong to PreparedTimelineStarts. Only a zero-work
-// current needs its own decision and occurrence in the subtree preparation.
+// The subtree owns the first queue decision and occurrence for logical
+// markers and finite sounds. PreparedTimelineStarts owns the audible start.
 struct EngineRetargetQueueOwnerContext : EngineQueueInstanceOwnerContext {
     struct Current {
         PreparedDecisionReservation decision{};

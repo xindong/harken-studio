@@ -192,7 +192,6 @@ add_executable(harken_runtime_tests
     UnitTest/RenameAbiPinTest.cpp
     UnitTest/MonitorAbiPinTest.cpp
     UnitTest/MonitorAbiPinC.c
-    UnitTest/MonitorModelOnlyTest.cpp
     UnitTest/MonitorFixtureDecode.cpp
     UnitTest/MonitorRemoteCodec.cpp
     UnitTest/MonitorFixtureRecordTest.cpp
@@ -312,6 +311,7 @@ add_executable(harken_runtime_tests
     UnitTest/QueueRuntimeTest.cpp
     UnitTest/VariableControlGridTest.cpp
     UnitTest/VariableControlRuntimeTest.cpp
+    UnitTest/NestedContainerPlaybackTest.cpp
     UnitTest/ProgramGenerationRegistryTest.cpp
     UnitTest/CurrentSelectionTest.cpp
     UnitTest/CurrentWorldInstallTest.cpp
@@ -558,7 +558,6 @@ add_executable(harken_release_runtime_tests
     UnitTest/MixRateConfigTest.cpp
     UnitTest/MonitorFixturePlanTest.cpp
     UnitTest/MonitorFixtureRecordTest.cpp
-    UnitTest/MonitorModelOnlyTest.cpp
     UnitTest/MultichannelPanGoldenTest.cpp
     UnitTest/MusicPlaybackTimelineTest.cpp
     UnitTest/MusicProgramTest.cpp
@@ -648,6 +647,7 @@ add_executable(harken_release_runtime_tests
     UnitTest/VariableCatalogTest.cpp
     UnitTest/VariableControlGridTest.cpp
     UnitTest/VariableControlRuntimeTest.cpp
+    UnitTest/NestedContainerPlaybackTest.cpp
     UnitTest/VariableCurrentSliceTest.cpp
     UnitTest/VariableExecutionFingerprintTest.cpp
     UnitTest/VariableQueryTest.cpp

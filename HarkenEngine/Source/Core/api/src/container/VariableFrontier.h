@@ -117,7 +117,10 @@ bool PopulateNestedVariableControlInitialChildren(harken::Engine& engine,
             const auto* program = resolveProgram(parentNode.authored);
             if (program == nullptr || !AddVariableControlChildWeight(*controller,
                     node.occurrenceOrdinal, node.controlWeight, *program, startFrame, parentNode.controlBank)) return false;
-        } else controller->variableControlDiscreteCurrentChildOrdinal = node.occurrenceOrdinal;
+        } else {
+            controller->variableControlDiscreteCurrentChildOrdinal = node.occurrenceOrdinal;
+            controller->variableControlDiscreteSilent = false;
+        }
     }
     return true;
 }

@@ -1,4 +1,4 @@
-#include "harken/core/CompletionProgress.h"
+#include "Common/CompletionProgressTestAccess.h"
 #include "harken/core/OccurrenceStatePool.h"
 #include "harken/core/CompositeCompletionOwnerPool.h"
 
@@ -9,21 +9,6 @@
 #include <cstdint>
 #include <limits>
 #include <thread>
-
-namespace harken::detail {
-
-struct CompletionProgressTestAccess {
-    static void SeedSeqlock(CompletionProgressRow& row,
-                            std::uint64_t sequence) {
-        row.seqlock_.store(sequence, std::memory_order_relaxed);
-    }
-
-    static std::uint64_t Seqlock(const CompletionProgressRow& row) {
-        return row.seqlock_.load(std::memory_order_relaxed);
-    }
-};
-
-} // namespace harken::detail
 
 TEST(CompletionProgress, CounterExhaustionPublishesTerminalSnapshotWithoutWrap) {
     harken::CompletionProgressRow row{};

@@ -30,7 +30,7 @@ MODEL_ONLY = (
 )
 UNITTEST = REPO / "HarkenEngine" / "Test" / "UnitTest"
 CATEGORIES = {"RuntimeVerified", "ContractVerified", "ModelOnly", "deferred"}
-TEST_ID = re.compile(r"^Monitor(?:Fixture|AbiPin|ModelOnly)\.[A-Za-z0-9_]+$")
+TEST_ID = re.compile(r"^Monitor(?:Fixture|AbiPin|ModelOnly|HubSession|HubPlan)\.[A-Za-z0-9_]+$")
 STRIP_TICKS = re.compile(r"^`+|`+$")
 
 
@@ -134,7 +134,7 @@ def check(rows: list[dict[str, str]]) -> int:
         if test_id not in gtests:
             errors.append("%s: testId %s not found in UnitTest sources" % (fact, test_id))
         if category in ("RuntimeVerified", "ContractVerified"):
-            if test_id in model_only:
+            if test_id in model_only or test_id.startswith("MonitorModelOnly."):
                 errors.append("%s: %s is ModelOnly and cannot count as %s" % (fact, test_id, category))
             if not row["producingPackage"]:
                 errors.append("%s: producingPackage required" % fact)

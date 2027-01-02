@@ -482,9 +482,14 @@ std::uint32_t AvailableUnclaimedRenders(const harken::Engine& engine) noexcept {
 bool HasUnclaimedRender(const harken::Engine& engine) noexcept {
     if (!engine.voices.HasFreeRender()) return false;
     if (!engine.voices.Managed()) return true;
-    const auto promised = engine.voiceManager.ReleasedClaims(
-        [&](auto source) { return engine.voices.IsAlive(source); });
-    return !promised || engine.voices.OccupiedRenderCount() + promised < engine.voices.RenderCapacity();
+    const auto released = [&] {
+        return engine.voiceManager.ReleasedClaims([&](auto source) { return engine.voices.IsAlive(source); });
+    };
+    if (!released()) return true;
+    // Count promises after occupancy. A claimed owner retiring between
+    // the scans must not disappear from both sides of the capacity check.
+    const auto occupied = engine.voices.OccupiedRenderCount();
+    return occupied < engine.voices.RenderCapacity() && released() < engine.voices.RenderCapacity() - occupied;
 }
 
 bool FindUnclaimedSource(harken::Engine& engine, harken::VoiceManager::FreeRender* out) {
@@ -691,25 +696,35 @@ bool ReserveTimelineRender(harken::Engine& engine, VnVoiceHandle source,
     if (compete && !GatherStealCandidates(engine)) return false;
     const auto candidates = compete ? engine.voiceManager.Candidates()
                                     : std::span<const Manager::LiveCandidate>{};
-    const auto decision = engine.voiceManager.Decide(request, parking, available, threshold,
-        engine.config.voiceStealPolicy, free, candidates.data(), static_cast<std::uint32_t>(candidates.size()));
-    if (decision.kind == Manager::DecisionKind::Refuse) {
-        // A rule may reject this leaf or a sibling before either needs DSP.
-        // Keep the preparation private until the coordinator knows the winners.
-        return engine.voices.Limits().Enabled() &&
-            engine.voices.GrantPreparedRender(source, {0, false, false, true, compete && parking});
+    // Audio can retire multiple owners from the same publication snapshot.
+    // Each lost claim removes one candidate, leaving a final free/refuse pass.
+    for (std::size_t attempt = 0; attempt <= candidates.size(); ++attempt) {
+        const auto decision = engine.voiceManager.Decide(request, parking, available, threshold,
+            engine.config.voiceStealPolicy, free, candidates.data(), static_cast<std::uint32_t>(candidates.size()));
+        if (decision.kind == Manager::DecisionKind::Refuse) {
+            // A rule may reject this leaf or a sibling before either needs DSP.
+            // Keep the preparation private until the coordinator knows the winners.
+            return engine.voices.Limits().Enabled() &&
+                engine.voices.GrantPreparedRender(source, {0, false, false, true, compete && parking});
+        }
+        const harken::VoiceRenderGrant grant{decision.victimRenderHandle,
+            decision.kind == Manager::DecisionKind::DirectVirtual,
+            decision.kind == Manager::DecisionKind::ReplaceRender};
+        if (!engine.voices.GrantPreparedRender(source, grant)) {
+            if (!grant.incumbent || engine.voices.CanYieldRender(grant.incumbent)) return false;
+            engine.voiceManager.ProtectCandidate(grant.incumbent);
+            free.available = HasUnclaimedRender(engine);
+            continue;
+        }
+        const bool elapsed = facts.AllowsElapsedPark() && !grant.incumbent && available && volumeDb < threshold &&
+            engine.voices.ParkElapsed(source, true);
+        if (elapsed || grant.startVirtual || decision.kind == Manager::DecisionKind::YieldRender)
+            engine.voiceManager.ChargeVirtualBudget();
+        if (grant.incumbent) engine.voiceManager.ProtectCandidate(grant.incumbent);
+        facts.belowThreshold = elapsed || grant.startVirtual;
+        return true;
     }
-    const harken::VoiceRenderGrant grant{decision.victimRenderHandle,
-        decision.kind == Manager::DecisionKind::DirectVirtual,
-        decision.kind == Manager::DecisionKind::ReplaceRender};
-    if (!engine.voices.GrantPreparedRender(source, grant)) return false;
-    const bool elapsed = facts.AllowsElapsedPark() && !grant.incumbent && available && volumeDb < threshold &&
-        engine.voices.ParkElapsed(source, true);
-    if (elapsed || grant.startVirtual || decision.kind == Manager::DecisionKind::YieldRender)
-        engine.voiceManager.ChargeVirtualBudget();
-    if (grant.incumbent) engine.voiceManager.ProtectCandidate(grant.incumbent);
-    facts.belowThreshold = elapsed || grant.startVirtual;
-    return true;
+    return false;
 }
 
 bool DecideRenderAdmission(
@@ -1371,42 +1386,46 @@ bool TryReturnParked(harken::Engine& engine, std::uint32_t ledgerSlot,
             static_cast<std::uint32_t>(std::min<std::uint64_t>(
                 prebufferFrames64,
                 engine.streams.RingFrames()));
-        r = engine.voices.PlayStream(
-            engine.streams.RingOf(resumeStreamSlot),
-            resumeStreamFacts.channelCount,
-            resumeStreamFacts.sampleRate, prebufferFrames,
-            static_cast<float>(rec.facts.baseVolumeDb),
-            rec.streamParkToken.IsValid()
-                ? rec.resolvedPitchRatio
-                : rec.facts.basePitchRatio,
-            rec.facts.busIndex,
-            rec.spatial.spatialized, rec.spatial.posX,
-            rec.spatial.posY, rec.spatial.posZ,
-            harken::ResolvePanGains(engine.config.mixChannelLayout,
-                                   0.0f),
-            rec.streamResumeFrame,
-            resumeStreamFacts.frameCount,
-            rec.facts.loopStartFrame, rec.facts.loopEndFrame,
-            activeLoopCount, rec.facts.resampleProfile, &newRender,
-            rec.facts.busGeneration,
-            target.slot, target.generation,
-            rec.streamParkToken.IsValid()
-                ? &rec.streamParkToken
-                : nullptr, rec.facts.outputBusVolumeDb, true, 1.0f, {}, true, true,
-            {target.incumbent, false, target.terminal});
+        r = PrepareWithRenderGrant(engine, target, [&](harken::VoiceRenderGrant grant) {
+            return engine.voices.PlayStream(
+                engine.streams.RingOf(resumeStreamSlot),
+                resumeStreamFacts.channelCount,
+                resumeStreamFacts.sampleRate, prebufferFrames,
+                static_cast<float>(rec.facts.baseVolumeDb),
+                rec.streamParkToken.IsValid()
+                    ? rec.resolvedPitchRatio
+                    : rec.facts.basePitchRatio,
+                rec.facts.busIndex,
+                rec.spatial.spatialized, rec.spatial.posX,
+                rec.spatial.posY, rec.spatial.posZ,
+                harken::ResolvePanGains(engine.config.mixChannelLayout,
+                                       0.0f),
+                rec.streamResumeFrame,
+                resumeStreamFacts.frameCount,
+                rec.facts.loopStartFrame, rec.facts.loopEndFrame,
+                activeLoopCount, rec.facts.resampleProfile, &newRender,
+                rec.facts.busGeneration,
+                target.slot, target.generation,
+                rec.streamParkToken.IsValid()
+                    ? &rec.streamParkToken
+                    : nullptr, rec.facts.outputBusVolumeDb, true, 1.0f, {}, true, true,
+                grant);
+        });
     } else {
-        r = engine.voices.Play(
-            rec.facts.view, static_cast<float>(rec.facts.baseVolumeDb),
-            rec.facts.basePitchRatio, rec.facts.busIndex,
-            rec.spatial.spatialized, rec.spatial.posX,
-            rec.spatial.posY, rec.spatial.posZ,
-            harken::ResolvePanGains(engine.config.mixChannelLayout,
-                                   0.0f),
-            rec.facts.loopStartFrame, rec.facts.loopEndFrame,
-            activeLoopCount, rec.facts.resampleProfile, &newRender,
-            rec.facts.busGeneration,
-            target.slot, target.generation, true, rec.facts.outputBusVolumeDb,
-            1.0f, true, true, {}, {target.incumbent, false, target.terminal});
+        r = PrepareWithRenderGrant(engine, target, [&](harken::VoiceRenderGrant grant) {
+            return engine.voices.Play(
+                rec.facts.view, static_cast<float>(rec.facts.baseVolumeDb),
+                rec.facts.basePitchRatio, rec.facts.busIndex,
+                rec.spatial.spatialized, rec.spatial.posX,
+                rec.spatial.posY, rec.spatial.posZ,
+                harken::ResolvePanGains(engine.config.mixChannelLayout,
+                                       0.0f),
+                rec.facts.loopStartFrame, rec.facts.loopEndFrame,
+                activeLoopCount, rec.facts.resampleProfile, &newRender,
+                rec.facts.busGeneration,
+                target.slot, target.generation, true, rec.facts.outputBusVolumeDb,
+                1.0f, true, true, {}, grant);
+        });
     }
     if (r != VN_OK) {
         recyclePreparedEffects();

@@ -900,12 +900,14 @@ engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
         if (lease.state != harken::AudioSliceState::SliceInvalidated ||
             (lease.pendingReasonBits & ~harken::AudioSliceReasonSupersede) == 0) continue;
         if (engine.decisions.Invalidate(decision) == harken::DecisionInvalidationDisposition::DeferredByFrontier) return;
-        // A rejected replacement never acquired the committed side. Retire
-        // its arms and restore that side through the existing supersede path.
+        // A newer write can invalidate an entrance, an exit or a weight
+        // change after the previous decision retired. The applied bank
+        // still identifies the side that must be restored.
+        harken::VariableControlInstanceSnapshot controller{};
         if (lease.pendingReasonBits == harken::AudioSliceReasonCancel &&
-            (discrete ? row.variableControlDiscreteRetargetReplacement &&
-                !row.variableControlDiscreteRetargetApplied : row.variableControlContinuousDecision.Valid() &&
-                !row.variableControlRetargetApplied)) {
+            !(discrete ? row.variableControlDiscreteRetargetApplied : row.variableControlRetargetApplied) &&
+            engine.variableControlInstances.Capture(row.variableControlInstance, &controller) &&
+            (discrete ? controller.discrete : controller.continuous).lastApplied.Valid()) {
             if (discrete) row.variableControlDiscreteRetargetSuperseded = true;
             else row.variableControlRetargetSuperseded = true;
             WakePlayableServiceTree(engine, row);

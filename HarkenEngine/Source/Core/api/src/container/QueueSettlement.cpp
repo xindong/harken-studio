@@ -297,6 +297,12 @@ RowStep ServiceQueueContinuation(PlaybackVisit& visit) noexcept {
     auto& blockFrames = visit.blockFrames;
     auto& startedRootSound = visit.startedRootSound;
 
+    const auto prepareFollowers = [&]() noexcept {
+        harken::PlayableWorldViewV1 lookaheadWorld{};
+        const harken::ContainerProgramViewV3* lookaheadProgram = nullptr;
+        if (ResolveQueueProgram(engine, row, &lookaheadWorld, &lookaheadProgram) == QueueProgramResolveStatus::Ok)
+            PrepareQueueLookahead(engine, row, lookaheadWorld, *lookaheadProgram);
+    };
     if (!startedRootSound && row.queueContinuationPrepared && !row.queueAbortRequested &&
         row.phase != harken::EnginePlayableStartPhase::Cancelling) {
         harken::DecisionCommittedSnapshot committedHandoff{};
@@ -402,6 +408,8 @@ RowStep ServiceQueueContinuation(PlaybackVisit& visit) noexcept {
                 (void)engine.armGroups.Capture(row.QueueFiling().queueArmGroup, &group);
             }
             if (group.state == harken::ArmGroupState::Ready) {
+                // A follower needs a reader on its predecessor before publication.
+                if (row.parentService.Valid()) prepareFollowers();
                 bool allPublished = true;
                 for (std::uint32_t index = 0;
                      index < handoffCount; ++index) {
@@ -458,10 +466,7 @@ RowStep ServiceQueueContinuation(PlaybackVisit& visit) noexcept {
     }
     if (!startedRootSound && row.queueContinuationPrepared && !row.queueAbortRequested &&
         row.phase != harken::EnginePlayableStartPhase::Cancelling) {
-        harken::PlayableWorldViewV1 lookaheadWorld{};
-        const harken::ContainerProgramViewV3* lookaheadProgram = nullptr;
-        if (ResolveQueueProgram(engine, row, &lookaheadWorld, &lookaheadProgram) == QueueProgramResolveStatus::Ok)
-            PrepareQueueLookahead(engine, row, lookaheadWorld, *lookaheadProgram);
+        prepareFollowers();
     }
     return RowStep::Proceed;
 }

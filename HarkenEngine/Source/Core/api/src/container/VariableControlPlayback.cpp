@@ -19,6 +19,7 @@
 #include "../playback/FrontierOwnership.h"
 #include "../playback/InitialAttempts.h"
 #include "../playback/InitialFrontier.h"
+#include "../playback/PlaybackCancellation.h"
 #include "../playback/PlaybackPreparation.h"
 #include "../playback/PlaybackRetirement.h"
 #include "../playback/PreparationContracts.h"
@@ -293,6 +294,12 @@ void BindVariableControlWorldAuthority(
         row.variableControlWorldUsesCurrentAuthority
             ? harken::PlayableWorldViewV1{}
             : world;
+    // A nested queue may first resolve its successor after the initial
+    // scheduling window. Its parent must carry the same world as the control.
+    row.containerLoopAuthorityKind = row.variableControlWorldUsesCurrentAuthority
+        ? harken::PlayableExecutionAuthorityKind::CurrentWorld
+        : harken::PlayableExecutionAuthorityKind::FrozenWorld;
+    row.ContainerLoopWorld() = world;
 }
 
 void BindVariableControlWorldAuthority(
@@ -301,6 +308,8 @@ void BindVariableControlWorldAuthority(
     const harken::PackPlaybackView&) noexcept {
     row.variableControlWorldUsesCurrentAuthority = false;
     row.VariableControlWorld() = {};
+    row.containerLoopAuthorityKind = harken::PlayableExecutionAuthorityKind::Pack;
+    row.ContainerLoopWorld() = {};
 }
 
 ScheduleMaterializeStatus MaterializeVariableControlDiscreteSchedule(
@@ -395,11 +404,23 @@ bool SetNestedVariableControlPropertyPath(harken::EnginePlayableServiceRow& serv
     return true;
 }
 
+// A prepared outer controller may alias a leaf through another controller.
+// Drop those unpublished references before resetting services in reverse order.
+static void DetachRetargetControllerMembers(harken::Engine& engine,
+    const VariableControlRetargetTreeScratch& tree) noexcept {
+    for (std::uint32_t i = 0; i < tree.nestedVariableControlCount; ++i) {
+        if (auto* controller = engine.ResolvePlayableService(tree.nestedServices[i]))
+            engine.ClearPlayableMemberReferences(StorageBasesForRow(engine, *controller).member,
+                                                 engine.playableStorage.memberStride);
+    }
+}
+
 bool CancelVariableControlRetargetSubtree(
     harken::Engine& engine, VariableControlRetargetTreeScratch* tree,
     std::array<harken::PreparedPlayableInstance,
                harken::kMaxKnownScheduleLeaves>& leafPrepared) noexcept {
     if (tree == nullptr) return false;
+    DetachRetargetControllerMembers(engine, *tree);
     for (std::uint32_t index = tree->containerCount; index-- > 0;) {
         auto& queue = tree->containerQueues[index];
         if (queue.current.active && !CancelRetargetQueueCurrent(queue)) {
@@ -493,6 +514,7 @@ bool CommitVariableControlRetargetSubtree(
     if (tree == nullptr || sequence == 0) return false;
     const auto rollbackCommitted = [&]() noexcept {
         starts.Cancel();
+        DetachRetargetControllerMembers(engine, *tree);
         for (std::uint32_t index = tree->containerCount; index-- > 0;) {
             auto& queue = tree->containerQueues[index];
             if (!queue.current.active) continue;
@@ -752,22 +774,11 @@ InitialFrontierPrepareStatus PrepareInitialVariableControlFrontier(harken::Engin
     if (row.frontierEntry.Valid() || (reusePrivateBatch
             ? !ValidatePrivateInitialVcPageBatch(engine, scratch)
             : scratch.queueTransactions.Valid())) return InitialFrontierPrepareStatus::Failed;
-    const auto ownerIdentity = [&](const harken::EnginePlayableServiceRow& service) {
-        const auto view = engine.playableInstances.Classify(service.ownerInstance);
-        const auto parent = engine.playableInstances.Classify(view.parent);
-        harken::PlayableInstanceHandle invocation = 0;
-        std::uint64_t invocationEpoch = 0;
-        if (!ResolveNativeEntryPublicIdentity(engine, service, &invocation, &invocationEpoch))
-            return harken::FrontierOwnerIdentity{};
-        return harken::FrontierOwnerIdentity{service.ownerInstance, service.ownerEpoch,
-            view.parent, view.parent == 0 ? 0 : parent.scheduleEpoch,
-            invocation, invocationEpoch, service.identity.slot, service.identity.generation};
-    };
     scratch.continuationTransportEpoch = engine.timelinePool.Epoch();
     scratch.continuationOrder.logicCommitSequence = sequence;
     VnRuntimeFaultCategory coordinatorFailure = VN_RUNTIME_FAULT_INTERNAL_STATE;
     if (row.pendingImmediateEntry) {
-        return PrepareFrontierCoordinator(engine, scratch, ownerIdentity(row),
+        return PrepareFrontierCoordinator(engine, scratch, NativeEntryOwnerIdentity(engine, row),
             row.Invocation().worldGeneration,
             row.root.expectedProgramSemanticFingerprint, entryFrame,
             sequence, true, &coordinatorFailure)
@@ -783,13 +794,13 @@ InitialFrontierPrepareStatus PrepareInitialVariableControlFrontier(harken::Engin
         reserved.transport = scratch.continuationTransportEpoch;
         reserved.expectedContinuationGeneration = storage.generation;
         reserved.sliceCount = 1;
-        if ((signal == nullptr && sourceRoot != &scratch) || !(descriptor.entry.owner == ownerIdentity(row)) ||
+        if ((signal == nullptr && sourceRoot != &scratch) || !(descriptor.entry.owner == NativeEntryOwnerIdentity(engine, row)) ||
             descriptor.entry.attempt != storage.generation || !descriptor.primary.Exact() ||
             descriptor.worldGeneration != reserved.world ||
             !MatchesNativeEntryCoordinatorReservation(engine, scratch, reserved) ||
             !engine.timelinePool.MatchesCommittedScheduleGroupSlice(scratch.frontierPrimary, descriptor.primary))
             return InitialFrontierPrepareStatus::Failed;
-    } else if (!PrepareFrontierCoordinator(engine, scratch, ownerIdentity(row), row.Invocation().worldGeneration,
+    } else if (!PrepareFrontierCoordinator(engine, scratch, NativeEntryOwnerIdentity(engine, row), row.Invocation().worldGeneration,
             row.root.expectedProgramSemanticFingerprint, entryFrame, sequence, false, &coordinatorFailure))
         return FrontierFailure(coordinatorFailure);
     auto& captures = engine.timelineGroupCaptureScratch;
@@ -873,7 +884,7 @@ InitialFrontierPrepareStatus PrepareInitialVariableControlFrontier(harken::Engin
         if (frame < entryFrame) return false;
         event.frontier.kind = delayed ? harken::FrontierOperationKind::Dependent : harken::FrontierOperationKind::Entry;
         event.frontier.entry = scratch.frontierDescriptor.entry;
-        event.frontier.owner = ownerIdentity(service);
+        event.frontier.owner = NativeEntryOwnerIdentity(engine, service);
         for (const auto& admission : scratch.initialSourceAdmissions)
             if (admission->kind == InitialSourceAdmission::Kind::ScheduleSource &&
                 SameCanonicalDecision(admission->decision, group.decision))
@@ -1148,7 +1159,7 @@ InitialFrontierPrepareStatus PrepareInitialVariableControlFrontier(harken::Engin
         binding.primary = scratch.frontierDescriptor.primary;
         binding.operation.kind = harken::FrontierOperationKind::Entry;
         binding.sourceOnly = sourceOnly;
-        binding.operation.owner = sourceOnly ? scratch.frontierDescriptor.entry.owner : ownerIdentity(*service);
+        binding.operation.owner = sourceOnly ? scratch.frontierDescriptor.entry.owner : NativeEntryOwnerIdentity(engine, *service);
         binding.operation.order = {event.executeFrame, event.logicCommitSequence, event.executionOrdinal,
             event.eventIndex, event.transactionOrdinal, event.subeventPhase, event.rowSequence};
         binding.operation.group = side.group;
@@ -1313,7 +1324,8 @@ bool CanPublishInitialVariableControlFrontier(harken::Engine& engine,
     const auto* activation = engine.decisions.ResolveFrontierActivation(scratch.frontierCoordinator);
     const auto* receiptOwner = scratch.initialQueueSignalAdmission != nullptr
         ? engine.ResolvePlayableService(scratch.initialQueueSignalAdmission->service) : scratch.row;
-    return scratch.row != nullptr && receiptOwner != nullptr && !receiptOwner->frontierEntry.Valid() &&
+    return scratch.row != nullptr && receiptOwner != nullptr &&
+        (!receiptOwner->frontierEntry.Valid() || (scratch.initialQueueSignalAdmission && scratch.initialQueueSignalAdmission->staged)) &&
         activation != nullptr && activation->Descriptor().entry == scratch.frontierDescriptor.entry &&
         ValidateNativeEntryPrerequisite(engine, scratch) &&
         engine.decisions.CanPublishFrontierActivation(scratch.frontierCoordinator) &&
@@ -1334,7 +1346,15 @@ bool PublishInitialVariableControlFrontier(harken::Engine& engine,
     if (!engine.timelinePool.ReleasePreparedTransactionPublication(&scratch.queueTransactions)) return false;
     auto* receiptOwner = scratch.initialQueueSignalAdmission != nullptr
         ? engine.ResolvePlayableService(scratch.initialQueueSignalAdmission->service) : scratch.row;
-    if (receiptOwner == nullptr || receiptOwner->frontierEntry.Valid()) return false;
+    if (!receiptOwner) return false;
+    if (scratch.initialQueueSignalAdmission && scratch.initialQueueSignalAdmission->staged) {
+        auto& entries = receiptOwner->QueuePayload().stagedSignals;
+        if (entries.empty() || entries.back().entry.Valid() || !entries.back().accepted.Valid()) return false;
+        entries.back().entry = scratch.frontierDescriptor.entry;
+        entries.back().coordinatorGroup = scratch.frontierCoordinatorGroup;
+        return true;
+    }
+    if (receiptOwner->frontierEntry.Valid()) return false;
     receiptOwner->frontierEntry = scratch.frontierDescriptor.entry;
     receiptOwner->frontierCoordinatorGroup = scratch.frontierCoordinatorGroup;
     return true;
@@ -1466,9 +1486,9 @@ bool CompletePrivateInitialNativePages(harken::Engine& engine,
     });
 }
 
-bool ServiceScheduleVariableChildren(
-    harken::Engine& engine, harken::EnginePlayableServiceRow& row) noexcept {
-    if (row.scheduleVariableChildren == nullptr) return false;
+static bool ReleaseRetiredVariableMembers(
+    harken::Engine& engine, harken::EnginePlayableServiceRow& row,
+    const harken::EnginePlayableServiceRow* retiredChild) noexcept {
     const auto owner = engine.playableInstances.Classify(row.ownerInstance);
     const bool naturalDrain = row.controlReason == harken::PlayableControlReason::Natural &&
         (row.controlLifecycle == harken::PlayableControlLifecycle::LogicalComplete ||
@@ -1477,9 +1497,14 @@ bool ServiceScheduleVariableChildren(
         owner.lifecycle >= harken::PlayableLifecycle::LogicalComplete &&
         owner.terminalOutcome.kind == harken::PlayableTerminalKind::NaturalCompletion &&
         owner.terminalOutcome.naturalCompletionOrdinal != 0;
+    const bool stoppedChild = retiredChild != nullptr &&
+        retiredChild->controlReason == harken::PlayableControlReason::StopRequested;
+    const bool replacingSource = stoppedChild && row.variableControlDiscreteRetargetApplied &&
+        !row.variableControlDiscreteRetargetSourceExited &&
+        (row.variableControlDiscreteRetargetReplacement || !row.variableControlDiscreteRetargetEntering);
     if (row.variableControlInstance.Valid() &&
-        (row.phase == harken::EnginePlayableStartPhase::Cancelling || naturalDrain) &&
-        !row.variableControlDiscreteRetargetPrepared && !row.variableControlRetargetPrepared) {
+        (retiredChild != nullptr || row.phase == harken::EnginePlayableStartPhase::Cancelling || naturalDrain) &&
+        (replacingSource || (!row.variableControlDiscreteRetargetPrepared && !row.variableControlRetargetPrepared))) {
         const auto base = StorageBasesForRow(engine, row).member;
         const auto discrete = row.variableControlDiscreteMemberCount;
         const auto continuous = row.variableControlContinuousMemberCount;
@@ -1491,15 +1516,25 @@ bool ServiceScheduleVariableChildren(
                 count > engine.playableStorage.memberStride - offset) return false;
             for (std::uint32_t index = 0; index < count; ++index) {
                 const auto reference = engine.ReadPlayableMemberReference(base + offset + index);
-                bool native = false;
-                if (!ResolveVariableScheduleMember(engine, row, reference, &native)) return false;
-                if (!native) continue;
+                if (retiredChild != nullptr) {
+                    const auto* owner = engine.ResolvePlayableService(reference.service);
+                    if (owner == nullptr || !IsPlayableServiceDescendant(engine, *owner, *retiredChild)) continue;
+                } else if (row.phase == harken::EnginePlayableStartPhase::Cancelling) {
+                    // A controller can retain an older descendant after a nested replacement.
+                    // Its alias must not keep the cancelled subtree's storage pinned.
+                    const auto* owner = engine.ResolvePlayableService(reference.service);
+                    if (owner == nullptr || owner == &row || !IsPlayableServiceDescendant(engine, *owner, row)) continue;
+                } else {
+                    bool native = false;
+                    if (!ResolveVariableScheduleMember(engine, row, reference, &native)) return false;
+                    if (!native) continue;
+                }
                 harken::EnginePlayableServiceRow* resource = nullptr;
                 std::size_t slot = 0;
                 if (!engine.ResolvePlayableMember(reference, &resource, &slot) || resource == &row) return false;
                 const auto& record = engine.ReadPlayableMember(slot);
                 const auto& completion = record.completion;
-                if (naturalDrain &&
+                if ((naturalDrain || (retiredChild != nullptr && !stoppedChild)) &&
                     (completion.completedSource.kind != harken::SourceTerminalKind::Natural ||
                      completion.sourceCompletionSequence == 0 || observed < completion.sourceCompletionSequence)) continue;
                 if (!completion.resourcesRetired || completion.source.Valid() ||
@@ -1521,9 +1556,9 @@ bool ServiceScheduleVariableChildren(
             continuous > row.VariablePayload().variableControlMemberWeights.size() ||
             row.scheduleLeafCount != discrete + continuous ||
             !inspect(0, discrete, 0) ||
-            !inspect(row.variableControlContinuousMemberOffset, continuous, discrete)) {
-            engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
-            return true;
+            (!row.variableControlRetargetPrepared &&
+             !inspect(row.variableControlContinuousMemberOffset, continuous, discrete))) {
+            return false;
         }
         // Retarget may place a static member after a native alias. Compact all
         // eligible observations in stable order, retaining every resource fence.
@@ -1554,6 +1589,28 @@ bool ServiceScheduleVariableChildren(
         row.variableControlContinuousMemberCount = nextContinuous;
         row.scheduleLeafCount = nextDiscrete + nextContinuous;
     }
+    return true;
+}
+
+bool ReleaseAncestorVariableMembers(
+    harken::Engine& engine, const harken::EnginePlayableServiceRow& retiredChild) noexcept {
+    auto* parent = engine.ResolvePlayableService(retiredChild.parentService);
+    for (std::size_t depth = 0; parent != nullptr && depth < engine.playableServices.size(); ++depth) {
+        if (parent->variableControlInstance.Valid() && !ReleaseRetiredVariableMembers(engine, *parent, &retiredChild))
+            return false;
+        parent = engine.ResolvePlayableService(parent->parentService);
+    }
+    return true;
+}
+
+bool ServiceScheduleVariableChildren(
+    harken::Engine& engine, harken::EnginePlayableServiceRow& row) noexcept {
+    if (!ReleaseRetiredVariableMembers(engine, row, nullptr)) {
+        engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
+        return true;
+    }
+    if (row.scheduleVariableChildren == nullptr) return false;
+    const auto owner = engine.playableInstances.Classify(row.ownerInstance);
     for (auto& child : *row.scheduleVariableChildren) {
         if (!child.lifecycleOwned) continue;
         if ((owner.live && owner.kind != harken::PlayableKind::Container) ||
@@ -1583,6 +1640,25 @@ std::uint64_t RollingPlayablePublicationFrame(const harken::Engine& engine,
     return std::min(requestedFrame, rollingFrame);
 }
 
+// Member storage has separate ranges for each side. Leaf identities are packed,
+// so a change to the discrete range moves the entire continuous suffix.
+void UpdateDiscreteMemberCount(harken::Engine& engine, harken::EnginePlayableServiceRow& row,
+    std::uint32_t count) noexcept {
+    const auto previous = row.scheduleLeafCount;
+    row.variableControlDiscreteMemberCount = count;
+    row.scheduleLeafCount = count + row.variableControlContinuousMemberCount;
+    for (std::uint32_t index = 0; index < row.variableControlContinuousMemberCount; ++index) {
+        const auto reference = engine.ReadPlayableMemberReference(
+            row.scheduleStorageBase + row.variableControlContinuousMemberOffset + index);
+        row.variableControlLeafInstances[count + index] = reference.leaf;
+        row.variableControlLeafEpochs[count + index] = reference.leafEpoch;
+    }
+    for (auto index = row.scheduleLeafCount; index < previous; ++index) {
+        row.variableControlLeafInstances[index] = 0;
+        row.variableControlLeafEpochs[index] = 0;
+    }
+}
+
 // Accepted membership can outlive every incoming Sound and its source record.
 // Transfer only live tree ownership; the member descriptor keeps the outcome.
 bool PromoteVariableControlDiscreteRetargetSubtree(
@@ -1595,7 +1671,7 @@ bool PromoteVariableControlDiscreteRetargetSubtree(
         row.VariablePayload().variableControlDiscreteRetargetIncomingNestedCount;
     const auto incomingContainerCount =
         row.VariablePayload().variableControlDiscreteRetargetIncomingContainerCount;
-    const auto& incoming = row.VariableControlRetargetIncoming();
+    auto& incoming = row.VariableControlRetargetIncoming();
     if (incomingRoot == 0 ||
         incomingLeafCount > incoming.leaves.size() ||
         incomingNestedCount > incoming.nestedInstances.size() ||
@@ -1630,7 +1706,13 @@ bool PromoteVariableControlDiscreteRetargetSubtree(
                     row.VariableControlRetargetIncoming().nestedInstances[index]).live) return false;
         }
     }
-    const auto outgoingRoot = row.variableControlChildCount == 0
+    // A silent initial match has no discrete slot. Preserve every continuous
+    // child and its exact epoch when the first match arrives.
+    const bool insert = row.variableControlChildCount == row.variableControlChildWeightCount;
+    if ((insert && row.variableControlChildCount == row.variableControlChildInstances.size()) ||
+        row.variableControlContinuousMemberCount > row.variableControlLeafInstances.size() - incomingLeafCount)
+        return false;
+    const auto outgoingRoot = insert
         ? harken::PlayableInstanceHandle{}
         : row.variableControlChildInstances[0];
     if (outgoingRoot != 0 && outgoingRoot != incomingRoot) {
@@ -1645,11 +1727,25 @@ bool PromoteVariableControlDiscreteRetargetSubtree(
                 harken::PlayableTerminalKind::ReplacementReset);
         }
     }
+    auto controllerCount = row.VariablePayload().variableControlDiscreteRetargetIncomingNestedVariableControlCount;
+    auto containerCount = incomingView.live ? incomingContainerCount : 0u;
+    for (std::uint32_t index = 0; index < row.variableControlNestedContainerCount; ++index) {
+        const auto& container = row.variableControlContainers[index];
+        if (!IsContinuousVariableDescendant(engine, row, container.handle, container.epoch)) continue;
+        if (containerCount >= incoming.containers.size()) return false;
+        incoming.containers[containerCount++] = container;
+    }
     const auto outgoingNestedVariableControlCount =
         row.variableControlNestedVariableControlCount;
     for (std::uint32_t index = 0;
          index < outgoingNestedVariableControlCount; ++index) {
-        if (row.variableControlControllers[index].service.Valid()) {
+        const auto& reference = row.variableControlControllers[index].service;
+        if (reference.Valid() && IsContinuousVariableDescendant(engine, row, reference.owner, reference.epoch)) {
+            if (controllerCount >= incoming.controllers.size()) return false;
+            incoming.controllers[controllerCount++] = row.variableControlControllers[index];
+            continue;
+        }
+        if (reference.Valid()) {
             if (!RetireNestedVariableControlService(engine, row.variableControlControllers[index].service)) return false;
             row.variableControlControllers[index].instance = {};
             row.variableControlControllers[index].decision = {};
@@ -1669,19 +1765,21 @@ engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
             row.variableControlControllers[index].decision = {};
         }
     }
-    if (row.variableControlChildCount == 0) {
-        row.variableControlChildCount = 1;
+    if (insert) {
+        for (auto index = row.variableControlChildCount; index > 0; --index) {
+            row.variableControlChildInstances[index] = row.variableControlChildInstances[index - 1u];
+            row.variableControlChildKinds[index] = row.variableControlChildKinds[index - 1u];
+            row.variableControlChildEpochs[index] = row.variableControlChildEpochs[index - 1u];
+        }
+        ++row.variableControlChildCount;
     }
     row.variableControlChildInstances[0] = incomingView.live ? incomingRoot : 0;
     row.variableControlChildKinds[0] = incomingView.kind;
     row.variableControlChildEpochs[0] = incomingView.scheduleEpoch;
     row.variableControlNestedChildCount = incomingView.live
         ? 1u + incomingNestedCount + incomingLeafCount : 0u;
-    row.variableControlNestedContainerCount = incomingView.live ? incomingContainerCount : 0u;
-    const auto incomingNestedVariableControlCount =
-        row.VariablePayload().variableControlDiscreteRetargetIncomingNestedVariableControlCount;
-    row.variableControlNestedVariableControlCount =
-        incomingNestedVariableControlCount;
+    row.variableControlNestedContainerCount = containerCount;
+    row.variableControlNestedVariableControlCount = controllerCount;
     row.variableControlControllers.swap(row.VariableControlRetargetIncoming().controllers);
     row.variableControlContainers.swap(row.VariableControlRetargetIncoming().containers);
     row.VariablePayload().variableControlDiscreteRetargetIncomingNestedVariableControlCount = 0;
@@ -1694,11 +1792,6 @@ engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
         row.variableControlLeafEpochs[index] =
             row.variableControlLeafInstances[index] != 0
                 ? row.VariableControlRetargetIncoming().leaves[index].epoch : 0;
-    }
-    for (std::uint32_t index = incomingLeafCount;
-         index < row.variableControlLeafInstances.size(); ++index) {
-        row.variableControlLeafInstances[index] = 0;
-        row.variableControlLeafEpochs[index] = 0;
     }
     row.variableControlNestedQueueSuccessorInstance =
         row.VariablePayload().variableControlDiscreteRetargetIncomingQueueSuccessorInstance;
@@ -1808,7 +1901,9 @@ VariableRetargetPrepareStatus PrepareVariableControlRetarget(
         bases.member +
         row.variableControlContinuousMemberOffset;
     if (weightCount > program.maxActiveRows ||
-        weightCount > engine.config.maxVariableControlActiveRows) {
+        weightCount > engine.config.maxVariableControlActiveRows ||
+        priorMemberCount > row.variableControlLeafInstances.size() ||
+        row.variableControlDiscreteMemberCount > row.variableControlLeafInstances.size() - priorMemberCount) {
         return VariableRetargetPrepareStatus::Capacity;
     }
     if (!row.VariablePayload().variableControlRetargetMembers.empty() ||
@@ -1894,15 +1989,14 @@ VariableRetargetPrepareStatus PrepareVariableControlRetarget(
         childTargetWeights[index] = desired->weight;
         desiredEquivalent = desiredEquivalent && desired->weight == child.current.endWeight;
     }
-    std::uint32_t livePriorMemberCount = 0;
-    for (std::uint32_t index = 0; index < priorMemberCount; ++index) {
-        livePriorMemberCount += !engine.ReadPlayableMember(currentMemberSlots[index]).completion.resourcesRetired;
+    for (std::uint32_t index = 0; index < priorMemberCount; ++index)
         desiredEquivalent = desiredEquivalent && targetWeights[index] == currentWeights[index].endWeight;
-    }
     if (desiredEquivalent) return advanceUnchangedBank();
+    // The same pending write would supersede this unclaimed cut on the next
+    // visit. Leave the members available for the incoming bank instead.
+    if (engine.variables.HasPendingBankWrite(row.variableControlEmitter, variableIds.data(), program.continuousAxisCount))
+        return VariableRetargetPrepareStatus::Retry;
     if (row.variableControlChildWeightCount > program.maxLiveRows) return VariableRetargetPrepareStatus::Capacity;
-    const std::uint32_t audioMemberCount = livePriorMemberCount;
-    const std::uint32_t totalCommandCount = livePriorMemberCount;
 
     const std::uint64_t blockFrames = engine.config.blockFrames;
     const std::uint64_t observedFrame =
@@ -1957,15 +2051,32 @@ VariableRetargetPrepareStatus PrepareVariableControlRetarget(
             retargetZeroWorkCompletionFrame,
             pendingLogicalCompletionFrames[index]);
     }
+    // A queue can promote another member before this control cut. Preserve
+    // the new weight for it without publishing an arm on the expired voice.
+    std::array<bool, 64> active{};
+    std::uint32_t audioMemberCount = 0;
+    for (std::uint32_t i = 0; i < priorMemberCount; ++i) {
+        const auto& member = engine.ReadPlayableMember(currentMemberSlots[i]);
+        if (member.completion.resourcesRetired) continue;
+        const auto* queue = engine.ResolvePlayableService(currentReferences[i].service);
+        if (queue && queue->queueMode && queue->parentService.Valid()) {
+            const auto& completion = member.render == queue->renderHandle ?
+                queue->QueuePayload().queueCurrentCompletion : member.nativeCompletion;
+            if (harken::IsBoundKnownCompletionPredicate(completion) &&
+                completion.absoluteLogicalCompleteFrame <= decisionFrame) continue;
+        }
+        active[i] = true;
+        ++audioMemberCount;
+    }
     const harken::ScheduleGroupReserveStatus groupPreflight =
         engine.timelinePool.PreflightScheduleGroupSlices(decisionFrame, 1);
     if (decisionFrame >= engine.timelinePool.WindowEndFrame() ||
         groupPreflight != harken::ScheduleGroupReserveStatus::Committed ||
         !engine.timelineArms.PrepareAvailable(audioMemberCount) ||
         !engine.armGroups.PrepareAvailable(1u) ||
-        livePriorMemberCount > engine.playLedBatchScratch.size() ||
-        !AtomicBatchFitsCapacities(engine, livePriorMemberCount) ||
-        !AdmitCommandBatch(engine, totalCommandCount)) {
+        audioMemberCount > engine.playLedBatchScratch.size() ||
+        !AtomicBatchFitsCapacities(engine, audioMemberCount) ||
+        !AdmitCommandBatch(engine, audioMemberCount)) {
         return VariableRetargetPrepareStatus::Retry;
     }
     if (audioMemberCount != 0 &&
@@ -2004,7 +2115,7 @@ VariableRetargetPrepareStatus PrepareVariableControlRetarget(
         }
     } programs;
     for (std::uint32_t index = 0; index < priorMemberCount; ++index) {
-        if (engine.ReadPlayableMember(currentMemberSlots[index]).completion.resourcesRetired) continue;
+        if (!active[index]) continue;
         programs.records[index] = engine.AcquireVariableControlRetargetProgram(row.identity);
         if (programs.records[index] == nullptr) return VariableRetargetPrepareStatus::Retry;
     }
@@ -2061,7 +2172,7 @@ VariableRetargetPrepareStatus PrepareVariableControlRetarget(
             currentMemberSlots[reservedArmCount];
         member.reference = currentReferences[reservedArmCount];
         memberSlot = currentSlot;
-        if (engine.ReadPlayableMember(currentSlot).completion.resourcesRetired) {
+        if (!active[reservedArmCount]) {
             if (harken::RetargetWeightSegment(&currentWeights[reservedArmCount],
                     decisionFrame, envelopeFrames, targetWeights[reservedArmCount], decision, bank,
                     &pending) != harken::WeightSegmentStatus::Ok) {
@@ -2232,7 +2343,7 @@ engine.RequireRecreation(header != nullptr && header->pageGeneration > UINT32_MA
     if (!currentMembersValid || !starts.PrepareServiceFrontier(row, decision, ticket) || !starts.Commit(ticket)) {
         rollback();
         if (!currentMembersValid) return VariableRetargetPrepareStatus::Retry;
-engine.RequireRecreation(starts.FailureCategory());
+        engine.RequireRecreation(starts.FailureCategory());
         return VariableRetargetPrepareStatus::Fatal;
     }
     for (std::uint32_t index = 0; index < priorMemberCount; ++index) {

@@ -21,6 +21,31 @@
 
 namespace harken_api {
 
+// Both a logical marker and a finite sound need the first queue decision
+// in the incoming subtree. Their voice and completion bindings differ.
+inline bool PrepareRetargetQueueCurrent(harken::Engine& engine,
+    harken::EngineRetargetQueueOwnerContext& queue, harken::EnginePlayableServiceRow& owner,
+    VnObjectId clip, std::uint32_t ordinal) noexcept {
+    auto& current = queue.current;
+    if (current.active) return false;
+    current.active = true;
+    harken::DecisionReserveRequest request{};
+    request.world = owner.Invocation().worldGeneration;
+    request.transport = engine.timelinePool.Epoch();
+    request.expectedContinuationGeneration = owner.ownerEpoch;
+    request.sliceCount = 1;
+    if (!engine.decisions.PrepareReservation(request, &current.decision)) return false;
+    owner.QueueFiling().queueDecision = current.decision.Token();
+    harken::OccurrenceKey key{};
+    key.arrangingInstance = owner.ownerInstance;
+    key.clipId = clip;
+    key.occurrenceOrdinal = ordinal;
+    if (!engine.timelineOccurrences.PrepareAcquire(key, &current.occurrence)) return false;
+    current.occurrencePrepared = true;
+    owner.QueuePayload().queueCurrentOccurrence = current.occurrence;
+    return true;
+}
+
 template <typename WorldView>
 bool PrepareVariableControlRetargetSelection(
     harken::Engine& engine, const WorldView& world,
@@ -459,10 +484,8 @@ bool PrepareVariableControlRetargetSubtree(
             service->root = node.authored;
             if (!SetNestedVariableControlPropertyPath(*service, parentService,
                     out->storage.frontierPolicies, out->frontierPolicyCount, policyIndex)) return false;
-            bool hasSelectedMember = false;
-            for (std::uint32_t child = policyIndex + 1u; child < out->frontierPolicyCount; ++child)
-                hasSelectedMember = hasSelectedMember || out->storage.frontierPolicies[child].parentIndex == policyIndex;
-            service->variableControlDiscreteSilent = !hasSelectedMember;
+            const auto* program = out->containerPrograms[containerIndex];
+            if (program == nullptr || !InitializeNestedVariableControl(*service, *program, onset)) return false;
             {
                 service->schedule.ownerInstance = node.instance;
                 service->schedule.ownerInstanceScheduleEpoch = node.instanceEpoch;
@@ -666,23 +689,8 @@ bool PrepareVariableControlRetargetSubtree(
             if (service->queueMode) {
                 service->QueuePayload().queueCompletionFrame = completionFrame;
                 service->queueDeferredNeedsFullPreparation = !service->queueNaturalEnd;
-                auto& queue = out->containerQueues[containerIndex];
-                auto& current = queue.current;
-                current.active = true;
-                harken::DecisionReserveRequest request{};
-                request.world = service->Invocation().worldGeneration;
-                request.transport = engine.timelinePool.Epoch();
-                request.expectedContinuationGeneration = service->ownerEpoch;
-                request.sliceCount = 1;
-                if (!engine.decisions.PrepareReservation(request, &current.decision)) return false;
-                service->QueueFiling().queueDecision = current.decision.Token();
-                harken::OccurrenceKey key{};
-                key.arrangingInstance = service->ownerInstance;
-                key.clipId = node.authored.stableId;
-                key.occurrenceOrdinal = node.occurrenceOrdinal;
-                if (!engine.timelineOccurrences.PrepareAcquire(key, &current.occurrence)) return false;
-                current.occurrencePrepared = true;
-                service->QueuePayload().queueCurrentOccurrence = current.occurrence;
+                if (!PrepareRetargetQueueCurrent(engine, out->containerQueues[containerIndex], *service,
+                        node.authored.stableId, node.occurrenceOrdinal)) return false;
             } else if (markerOnly) {
                 service->zeroWorkMarker = true;
                 service->startFrame = completionFrame;
@@ -712,6 +720,7 @@ bool PrepareVariableControlRetargetSubtree(
                 return false;
         } else {
             controller->variableControlDiscreteCurrentChildOrdinal = node.occurrenceOrdinal;
+            controller->variableControlDiscreteSilent = false;
         }
     }
     if (out->queueProgram != nullptr && out->queueSuccessorOrdinal != 0) {

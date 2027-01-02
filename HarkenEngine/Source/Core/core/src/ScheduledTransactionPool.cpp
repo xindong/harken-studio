@@ -10766,7 +10766,7 @@ bool ScheduledTransactionPool::ReleaseImmediateLaneFrontier(
     return true;
 }
 
-std::uint32_t ScheduledTransactionPool::Advance() {
+std::uint32_t ScheduledTransactionPool::Advance(std::uint64_t completedAudioSequence) {
     if ( preparedPageFrontierBindingHolds_ != 0 || privateUnboundPageArmRetirements_ != nullptr ||
         unpublishedGroupArmCancellations_ != nullptr) return 0;
     if (!Valid()) {
@@ -10821,7 +10821,8 @@ std::uint32_t ScheduledTransactionPool::Advance() {
             ScheduleGroupRowState::Live) {
             continue;
         }
-        const auto ownLeaseState = PageGroupData(rowIndex).lease.Capture().state;
+        const auto lease = PageGroupData(rowIndex).lease.Capture();
+        const auto ownLeaseState = lease.state;
         if (ownLeaseState != AudioSliceState::Ready && ownLeaseState != AudioSliceState::SliceApplied &&
             ownLeaseState != AudioSliceState::SliceInvalidated) {
             ++advanceBlockedByConsumer_;
@@ -10833,34 +10834,29 @@ std::uint32_t ScheduledTransactionPool::Advance() {
         }
         const ScheduleGroupSliceRow& row =
             PageGroupData(rowIndex).value;
-        bool memberLive = false;
+        // Consuming a plain Start does not tie the page to the length of
+        // its sound. The arm keeps the actual onset and playback lifetime.
+        // A pending claim, a control slice or a frontier binding still needs
+        // the original group storage.
+        const bool consumedStart = consumerFrontierEnabled_ && pageHeaders_[leaving].frozen &&
+            ownLeaseState == AudioSliceState::SliceApplied && !lease.invalidateAfterSlice &&
+            lease.pendingReasonBits == 0 &&
+            row.frontier.role == FrontierGroupRole::Legacy && !row.immediateEntry.Valid() &&
+            row.sourceControlCount == 0;
         for (std::uint16_t member = 0; member < row.memberCount; ++member) {
             TimelineArmObservation observation{};
-            if (scheduleArmTable_->Observe(
-                    PageGroupTokens(rowIndex)[member],
-                    &observation) &&
-                observation.state != ArmState::CancelRequested &&
-                observation.state != ArmState::Tombstoned) {
-                memberLive = true;
-                break;
-            }
-        }
-        if (!memberLive) {
-            continue;
-        }
-        const auto* effectiveLease = EffectiveScheduleGroupLease(rowIndex);
-        if (effectiveLease == nullptr) {
+            if (!scheduleArmTable_->Observe(PageGroupTokens(rowIndex)[member], &observation) ||
+                observation.state == ArmState::CancelRequested ||
+                observation.state == ArmState::Tombstoned) continue;
+            if (consumedStart && observation.state == ArmState::Started &&
+                observation.startedBlockSequence != 0 && observation.startedBlockSequence <= completedAudioSequence &&
+                observation.actualStartFrame >= baseFrame_ &&
+                observation.actualStartFrame - baseFrame_ < quantumFrames_ &&
+                observation.parentGroup.decision.slot == row.decision.slot &&
+                observation.parentGroup.decision.generation == row.decision.generation) continue;
             ++advanceBlockedByConsumer_;
             return 0;
         }
-        const AudioSliceState state = effectiveLease->Capture().state;
-        if (state != AudioSliceState::SliceApplied &&
-            state != AudioSliceState::SliceInvalidated) {
-            ++advanceBlockedByConsumer_;
-            return 0;
-        }
-        ++advanceBlockedByConsumer_;
-        return 0;
     }
     if (pageHeaders_[leaving].pageGeneration == UINT64_MAX) {
         if (heldIngress != 0) {

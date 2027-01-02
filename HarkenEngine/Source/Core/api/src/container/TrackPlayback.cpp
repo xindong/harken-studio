@@ -35,6 +35,7 @@
 #include "MusicRuntime.h"
 #include "OrdinarySuccessor.h"
 #include "QueueContinuation.h"
+#include "QueuePlayback.h"
 
 #include "harken/core/LogicAllocCheckpoint.h"
 #include "harken/core/PlayablePropertyCut.h"
@@ -1073,8 +1074,8 @@ bool ResolvePreparedMemberEnd(harken::Engine& engine, const harken::EnginePlayab
     return true;
 }
 
-bool ResolvePreparedChildEnd(harken::Engine& engine, harken::EnginePlayableServiceRow& row,
-    std::uint64_t& end, std::size_t depth, bool projected) noexcept {
+static bool ResolveChildEnd(harken::Engine& engine, harken::EnginePlayableServiceRow& row,
+    std::uint64_t& end, std::size_t depth, bool projected, std::uint64_t signalLimit) noexcept {
     if (depth >= harken::kSelectionPathNodeCapacity || !row.InvocationValid() ||
         row.controlReason != harken::PlayableControlReason::None || row.pendingCancellationIntent ||
         // Immediate entry may still rebase the child and all of its members.
@@ -1082,7 +1083,7 @@ bool ResolvePreparedChildEnd(harken::Engine& engine, harken::EnginePlayableServi
     const auto childEnd = [&](const harken::EnginePlayableServiceReference& reference, std::uint64_t& frame, bool future = false) noexcept {
         auto* child = engine.ResolvePlayableService(reference);
         return child && engine.ResolvePlayableService(child->parentService) == &row &&
-            ResolvePreparedChildEnd(engine, *child, frame, depth + 1u, projected || future);
+            ResolveChildEnd(engine, *child, frame, depth + 1u, projected || future, signalLimit);
     };
     if (row.scheduleAggregate) {
         const auto& schedule = *row.scheduleAggregate;
@@ -1103,13 +1104,73 @@ bool ResolvePreparedChildEnd(harken::Engine& engine, harken::EnginePlayableServi
     if (row.queueMode) {
         if (!row.HasFeatureArrays()) return false;
         const auto& payload = row.QueuePayload();
-        if (row.queueContinuationPrepared && payload.preparedTerminalRender &&
-            payload.preparedTerminalRender == payload.queueSuccessorRenderHandle) {
+        // A pending outer signal holds its selected exit against Reset.
+        // Other callers can only follow versions already past the cutoff.
+        if (payload.nativeTransitionPending && !payload.nativeTransitionApplied) {
+            const harken::EngineQueueFutureFilingLayout* filing = &row.QueueFiling();
+            const auto floor = QueueEarliestContinuationFrame(engine);
+            const auto block = engine.config.blockFrames;
+            harken::QueueInstanceSnapshot state{};
+            if (row.queueAbortRequested || !block || !row.scheduleVariableChildren ||
+                !engine.queueInstances.Capture(row.queueInstance, &state) ||
+                state.pendingVersion != filing->queueConditional.version ||
+                (state.pendingActivation != harken::ConditionalQueueActivation::Waiting &&
+                 state.pendingActivation != harken::ConditionalQueueActivation::Activated)) return false;
+            for (std::size_t i = 0; i < row.scheduleVariableChildren->size(); ++i) {
+                if ((!signalLimit && filing->queueTransitionEndFrame >= floor) ||
+                    !engine.queueInstances.ProvePendingConditionalIdentity(row.queueInstance,
+                        filing->queueConditional, filing->queueDecision)) return false;
+                const auto* target = PendingNativeQueueTarget(engine, row, filing->queueConditional.version);
+                if (!target || target->logicalComplete || target->resourcesReleased) return false;
+                if (!filing->queueSuccessorSignalOnlyNoOverlap) {
+                    return childEnd(target->service, end, true) && end > filing->queueTransitionEndFrame &&
+                        (end / block <= floor / block || end < signalLimit) &&
+                        (filing->queueDecisionCommitted ||
+                         ((projected || signalLimit || end / block == filing->queueTransitionEndFrame / block) &&
+                          engine.decisions.IsOpen(filing->queueDecision)));
+                }
+                const auto* next = PendingNativeQueueExit(engine, row, *target);
+                if (!next || next->queueChain.next.version <= filing->queueConditional.version) return false;
+                filing = next->queueFollowingFiling.get();
+            }
+            return false;
+        }
+        if (row.queueContinuationPrepared && payload.preparedTerminalRender) {
             const auto& filing = row.QueueFiling();
-            const auto* last = engine.FindQueueProgramMember(filing.queueSuccessorProgramBank, filing.queueSuccessorPrograms.first);
-            if (last && last->render == payload.preparedTerminalRender && filing.queueSuccessorArm.Valid() &&
-                harken::Engine::SameOriginalSingleArm(last->arm, filing.queueSuccessorArm))
+            auto* bank = filing.queueSuccessorProgramBank;
+            auto arm = filing.queueSuccessorArm;
+            auto render = payload.queueSuccessorRenderHandle;
+            auto index = filing.queueSuccessorPrograms.first;
+            auto version = filing.queueConditional.version;
+            if (render != payload.preparedTerminalRender) {
+                if (!bank || !bank->chain.recorded || bank->chain.render != render ||
+                    !engine.queueInstances.ProvePendingConditionalIdentity(row.queueInstance,
+                        filing.queueConditional, filing.queueDecision)) return false;
+                while (render != payload.preparedTerminalRender) {
+                    bank = bank->chain.following;
+                    if (!bank || !bank->chain.recorded || bank->chain.privateCleanupPending ||
+                        bank->chain.conditional.version <= version ||
+                        !engine.queueInstances.ProvePendingConditionalIdentity(row.queueInstance,
+                            bank->chain.conditional, bank->chain.decision)) return false;
+                    version = bank->chain.conditional.version;
+                    render = bank->chain.render;
+                    arm = bank->chain.arm;
+                    index = 0;
+                }
+            }
+            const auto* last = engine.FindQueueProgramMember(bank, index);
+            if (last && last->render == render && arm.Valid() && harken::Engine::SameOriginalSingleArm(last->arm, arm))
                 return ResolvePreparedMemberEnd(engine, row, last, end);
+        }
+        if (!payload.stagedSignals.empty() || row.frontierAcceptedSignal.Valid()) {
+            const bool last = payload.stagedSignals.empty() ? !row.QueueFiling().queueSuccessorSignalOnlyNoOverlap
+                : !payload.stagedSignals.back().hasSuccessor;
+            if (const auto* target = LastQueueSignalChild(row)) {
+                const auto start = payload.stagedSignals.empty() ? row.frontierAcceptedSignal.order.executeFrame
+                    : payload.stagedSignals.back().accepted.order.executeFrame;
+                return last && !row.queueAbortRequested && !target->logicalComplete && !target->resourcesReleased &&
+                    childEnd(target->service, end) && end > start;
+            }
         }
         if (!row.queueNaturalEnd || row.queueContinuationPrepared) return false;
         const auto frame = row.QueuePayload().queueCompletionFrame;
@@ -1129,7 +1190,7 @@ bool ResolvePreparedChildEnd(harken::Engine& engine, harken::EnginePlayableServi
         // A pending control can read a different value when it starts.
         if (projected || row.variableControlDiscreteRetargetPrepared || row.variableControlRetargetPrepared ||
             !row.scheduleLeafCount) return false;
-        end = row.startFrame;
+        end = row.hasZeroWorkCompletion ? row.zeroWorkCompletionFrame : row.startFrame;
         for (unsigned i = 0; i < row.scheduleLeafCount; ++i) {
             // A selection installed by the enclosing schedule may reference a
             // member in a different partition. Validate that binding and its epoch.
@@ -1203,6 +1264,34 @@ bool ResolvePreparedChildEnd(harken::Engine& engine, harken::EnginePlayableServi
         return ResolvePreparedMemberEnd(engine, row, member, end);
     }
     return ResolvePreparedMemberEnd(engine, row, engine.FindPlayableMember(row, 0), end);
+}
+
+bool ResolvePreparedChildEnd(harken::Engine& engine, harken::EnginePlayableServiceRow& row,
+    std::uint64_t& end, std::size_t depth, bool projected) noexcept {
+    return ResolveChildEnd(engine, row, end, depth, projected, 0);
+}
+
+bool HasAcceptedQueueAncestor(harken::Engine& engine, const harken::EnginePlayableServiceRow& row) noexcept {
+    for (auto* parent = engine.ResolvePlayableService(row.parentService); parent;
+            parent = engine.ResolvePlayableService(parent->parentService)) {
+        if (parent->queueMode && parent->HasFeatureArrays() &&
+            (parent->frontierAcceptedSignal.Valid() || !parent->QueuePayload().stagedSignals.empty())) return true;
+    }
+    return false;
+}
+
+bool ResolveQueueSignalSourceEnd(harken::Engine& engine, harken::EnginePlayableServiceRow& queue,
+    harken::EnginePlayableServiceRow& source, std::uint64_t& end) noexcept {
+    auto limit = ControlPreparationLimit(engine);
+    // A linked entry can apply and await its read fence for one more block.
+    // Reserve its successor before that settlement occupies the next turn.
+    if (queue.frontierAcceptedSignal.Valid() || !queue.QueuePayload().stagedSignals.empty() ||
+        HasAcceptedQueueAncestor(engine, queue)) {
+        const auto block = engine.config.blockFrames;
+        limit = std::min(engine.timelinePool.WindowEndFrame(), limit > UINT64_MAX - block ? UINT64_MAX : limit + block);
+    }
+    return ResolveChildEnd(engine, source, end, 0, false, limit) && end > source.startFrame &&
+        end >= QueueEarliestContinuationFrame(engine) && end < limit;
 }
 
 bool ServiceStartedScheduleSoundWithoutPendingWork(harken::Engine& engine,

@@ -2532,18 +2532,8 @@ bool PrepareInitialAttemptProducer(harken::Engine& engine,
         // Queue Current issuance uses the complete native tree. The dedicated
         // two-side VC Page producer proves its own service and Decision inputs.
         if (scratch->variableControl && scratch->variableControlTreeTokensAdopted) {
-            const auto& container = scratch->variableControlControllerRow;
-            const auto& preparedRoot = scratch->storage.schedulePreparedRoot != nullptr
-                ? *scratch->storage.schedulePreparedRoot : scratch->instance;
-            const auto* externalRoot = (scratch->variableControlParentInstance == 0 || scratch->variableControlExternalRootOwned)
-                ? &preparedRoot : nullptr;
-            if (!preparedRoot.Valid() || container.InstanceOwner() != &engine.playableInstances ||
-                container.Instance() != preparedRoot.Handle() ||
-                container.ExpectedScheduleEpoch() != preparedRoot.ScheduleEpoch() ||
-                !scratch->playableTreeExecutor.ProveContainerCommits(&engine.containerPlayback, &container) ||
-                !scratch->playableTreeExecutor.ProveInstanceCommits(
-                    externalRoot == nullptr ? nullptr : &engine.playableInstances, externalRoot) ||
-                !scratch->playableTreeExecutor.ProveParentLinks(engine.playableInstances, externalRoot)) return false;
+            if (!ProveInitialVariableControlContainerCommits(engine, *scratch) ||
+                !ProveInitialVariableControlPlayableInstanceCommits(engine, *scratch)) return false;
         } else {
             if (scratch->playableTreeExecutor.ContainerReservationCount() != 0) {
                 const auto* originalContainer = scratch->playableTreeExecutor.PreparedContainerToken(0);

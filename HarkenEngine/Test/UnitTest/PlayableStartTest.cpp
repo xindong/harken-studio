@@ -1,5 +1,6 @@
 #include <harken_pack/RuntimeMediaImage.h>
 #include <harken/HarkenDevelopment.h>
+#include "Common/HostPacing.h"
 #include "Common/ObjectIdTestSupport.h"
 #include "Common/TestUtil.h"
 #include "Common/StreamBuilder.h"
@@ -36219,6 +36220,7 @@ TEST(PlayableStart, FormalSignalFeedbackPreservesOpposingMembersWithDifferentOut
 }
 
 TEST(PlayableStart, MusicActionMixedPlayResetKeepsActualPlaybackAndReclaims) {
+    unsigned deferredCallbacks = 0;
     for (const unsigned actionOrder : {0u, 1u, 2u, 3u})
     for (const bool nested : {false, true})
     for (const unsigned wrapped : {0u, 1u, 2u})
@@ -36422,12 +36424,32 @@ TEST(PlayableStart, MusicActionMixedPlayResetKeepsActualPlaybackAndReclaims) {
         ASSERT_NE(nullptr, ordinaryRow);
         const auto start = musicRow->startFrame;
         const auto ordinaryStart = ordinaryRow->startFrame;
+        ASSERT_EQ(2u, engine->nullBackend.Channels());
         for (unsigned block = 0; block < 160; ++block) {
             if (block % cadence == 0) ASSERT_EQ(VN_OK, Vn_Update()) << OccupancyDump(*engine);
             ASSERT_FALSE(engine->runtimeRecreateRequired) << OccupancyDump(*engine);
             const auto before = engine->mixer.BlocksRendered();
             engine->nullBackend.Pump(1);
-            ASSERT_EQ(before + 1, engine->mixer.BlocksRendered());
+            if (engine->mixer.BlocksRendered() == before) {
+                SCOPED_TRACE(before);
+                ASSERT_NE(0u, workers);
+                ++deferredCallbacks;
+                const auto* output = engine->nullBackend.LastBlock();
+                for (unsigned i = 0; i < 2 * 64; ++i)
+                    ASSERT_EQ(0.0f, output[i]) << "interleaved sample=" << i;
+                harken::LogRecord record{};
+                std::uint64_t pending = 0;
+                while (engine->logRing.TryPop(record)) {
+                    if (record.code == harken::kLogCodeRenderBatchDeferred) pending = record.arg1;
+                }
+                ASSERT_GT(pending, 0u);
+                // Resume the retained quantum once, without another logic update.
+                ASSERT_TRUE(harkentest::WaitFor([&] { return engine->voices.DeferredRenderReady(); },
+                                                std::chrono::seconds(2)));
+                ASSERT_EQ(before, engine->mixer.BlocksRendered());
+                engine->nullBackend.Pump(1);
+            }
+            ASSERT_EQ(before + 1, engine->mixer.BlocksRendered()) << OccupancyDump(*engine);
             for (unsigned sample = 0; sample < 64; ++sample) {
                 const auto frame = before * 64 + sample;
                 const auto age = frame >= start ? frame - start : UINT64_MAX;
@@ -36437,8 +36459,9 @@ TEST(PlayableStart, MusicActionMixedPlayResetKeepsActualPlaybackAndReclaims) {
                 const auto ordinaryAge = frame >= ordinaryStart ? frame - ordinaryStart : UINT64_MAX;
                 const float expected = (wrapped == 2 ? 2.0f : 1.0f) * ((inContent ? samples[sourceAge % samples.size()] : 0.0f) +
                     (ordinaryAge < samples.size() ? samples[ordinaryAge % samples.size()] : 0.0f));
-                ASSERT_NEAR(expected, engine->nullBackend.LastBlock()[2 * sample], 0.0001f)
-                    << "frame=" << frame << " start=" << start << OccupancyDump(*engine);
+                for (unsigned channel = 0; channel < 2; ++channel)
+                    ASSERT_NEAR(expected, engine->nullBackend.LastBlock()[2 * sample + channel], 0.0001f)
+                        << "frame=" << frame << " channel=" << channel << " start=" << start << OccupancyDump(*engine);
             }
         }
         EXPECT_EQ(0u, engine->playableInstances.LiveCount()) << OccupancyDump(*engine);
@@ -36450,6 +36473,7 @@ TEST(PlayableStart, MusicActionMixedPlayResetKeepsActualPlaybackAndReclaims) {
         EXPECT_TRUE(PlayableRowsFree(*engine));
         EXPECT_FALSE(engine->runtimeRecreateRequired);
     }
+    RecordProperty("deferred_callbacks", deferredCallbacks);
 }
 
 

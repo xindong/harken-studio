@@ -133,7 +133,11 @@ bool PrepareInitialScheduleReadCuts(harken::Engine& engine,
         // A signal-driven Queue can enter a Track or Segment directly. Its
         // continuation owns the read frame even when no container selection was made.
         auto frame = storage.initialSelection.executeFrame;
-        if (!storage.initialSelection.BoundFor(storage.generation)) {
+        if (forest == &attempt && IsInitialQueueRootForest(engine, attempt)) {
+            // Immediate Action selection has no authored deadline. Its descendant
+            // bindings borrowed the Queue's admitted frame when capturing this cut.
+            frame = attempt.row->startFrame;
+        } else if (!storage.initialSelection.BoundFor(storage.generation)) {
             const auto* successor = attempt.continuationScheduleChild.get();
             if (forest != &attempt || attempt.initialQueueSignalAdmission == nullptr || attempt.row == nullptr ||
                 successor == nullptr || (successor->content.kind != harken::PlayableKindV1::Track &&

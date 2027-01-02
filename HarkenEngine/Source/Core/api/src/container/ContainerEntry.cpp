@@ -600,7 +600,8 @@ bool DelegatesInitialQueueChild(const ContainerPreparationContext& context,
             if (!selected) return false;
             if (scratch.initialExternalAdmission.Valid() || context.parentService.Valid()) return true;
             if (selected->mode == harken::ContainerModeV1::VariableControl)
-                return std::any_of(selected->children, selected->children + selected->childCount,
+                return frontier.queue.frontier.status == harken::QueueSequenceStepStatus::Successor ||
+                    std::any_of(selected->children, selected->children + selected->childCount,
                     [](const auto& item) { return item.playable.kind != harken::PlayableKindV1::Sound; }) ||
                     std::any_of(program->children, program->children + program->childCount,
                     [](const auto& item) { return item.playable.kind != harken::PlayableKindV1::Container; });

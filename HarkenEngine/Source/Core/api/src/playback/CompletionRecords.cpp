@@ -15,6 +15,7 @@
 #include "../action/ActionPublication.h"
 #include "../action/ActionReservation.h"
 #include "../action/EntryOwnership.h"
+#include "../container/ContainerSelection.h"
 #include "../container/MusicPlayback.h"
 #include "../container/QueueContinuation.h"
 #include "../container/QueuePlayback.h"
@@ -99,15 +100,9 @@ bool ConsumeNaturalContainerChild(
                         RecordScheduleAggregateOutcome(*record, childView.terminalOutcome, harken::PlayableControlReason::Natural);
                 }
             }
-            if (!service->queueMode) continue;
-            for (auto& retired : *service->scheduleVariableChildren)
-                if (retired.service.owner == child && retired.service.epoch == childView.scheduleEpoch &&
-                    (retired.queueRetiringOccurrence.generation != 0 ||
-                    (retired.lifecycleOwned && service->scheduleTerminalChild &&
-                     retired.queueSelectionVersion != 0 &&
-                     retired.queueSelectionVersion < service->scheduleTerminalChild->queueSelectionVersion)))
-                    return RecordScheduleAggregateOutcome(retired, childView.terminalOutcome,
-                        harken::PlayableControlReason::Natural);
+            if (auto* retired = FindRetiringQueueChild(*service, child, childView.scheduleEpoch))
+                return RecordScheduleAggregateOutcome(*retired, childView.terminalOutcome,
+                    harken::PlayableControlReason::Natural);
         }
     }
     if (playback.mode == static_cast<std::uint8_t>(harken::ContainerModeV1::VariableControl)) {
@@ -352,6 +347,19 @@ engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
         }
         if (!source.releaseSeen || observedAudioSequence <= source.releaseSeenAt) continue;
 
+        if (terminal == harken::PlayableTerminalKind::NaturalCompletion && row.queueMode &&
+            row.parentService.Valid() && !row.queueAbortRequested &&
+            row.phase != harken::EnginePlayableStartPhase::Cancelling) {
+            auto* const record = engine.FindSourcePlayableMember(token, source);
+            if (record && !record->primaryOwned && record->programOwners != 0) {
+                const auto* bank = row.QueueFiling().queueSuccessorProgramBank;
+                while (bank && bank->chain.recorded) {
+                    if (bank->programCount == 1 && engine.FindQueueProgramMember(bank, 0) == record) break;
+                    bank = bank->chain.following;
+                }
+                if (bank && bank->chain.recorded) continue;
+            }
+        }
         // A short successor can finish before the lane returns its last
         // timing receipt. Promotion still needs the original leaf and Source.
         if (terminal == harken::PlayableTerminalKind::NaturalCompletion &&
@@ -547,6 +555,30 @@ static void FinalizeAppliedQueueTiming(harken::Engine& engine,
     if (bank != nullptr && bank->chain.recorded && QueueChainMatchesFiling(*bank, filing) &&
         engine.IsOriginalQueueFilingSelected(*queue))
         queue->queueTimingFinalized = true;
+}
+
+// A public Stop advances the wrapper epoch while its original child lane
+// still owes a receipt. Only that exact cancelled wrapper may supply the
+// original epoch. All other parts of the entry must still match.
+static bool RestoreStoppedInvocationEpoch(harken::Engine& engine,
+    const harken::EnginePlayableServiceRow& root, harken::FrontierOwnerIdentity& owner) noexcept {
+    auto parent = root.parentService;
+    for (std::size_t depth = 0; parent.Valid() && depth < engine.playableServices.size(); ++depth) {
+        const auto* row = engine.ResolvePlayableService(parent);
+        if (row == nullptr || row->invocation != root.invocation ||
+            row->invocationGeneration != root.invocationGeneration) return false;
+        if (row->ownerInstance == owner.invocation) {
+            if (row->phase != harken::EnginePlayableStartPhase::Cancelling ||
+                row->controlLifecycle != harken::PlayableControlLifecycle::Cancelling ||
+                row->controlReason != harken::PlayableControlReason::StopRequested ||
+                row->ownerEpoch == 0 || row->ownerEpoch >= owner.invocationEpoch) return false;
+            if (owner.parent == owner.invocation) owner.parentEpoch = row->ownerEpoch;
+            owner.invocationEpoch = row->ownerEpoch;
+            return true;
+        }
+        parent = row->parentService;
+    }
+    return false;
 }
 
 void ServiceImmediateLaneReceipts(harken::Engine& engine,
@@ -1027,6 +1059,7 @@ void ServiceImmediateLaneReceipts(harken::Engine& engine,
             (observation.cancelled && !engine.HasSelectedOriginalQueueReplacement(attempt));
         const bool initialQueueContinuationFailed =
             attempt.QueueCoordinators().queueContinuationCoordinator.Valid() && laneInvalidated;
+        bool variableControlQueuePending = false;
         bool variableControlQueueFailed = false;
         if (attempt.queueContinuationCount != 0 && observation.complete) {
             auto recordIndex = attempt.queueContinuationHead;
@@ -1041,13 +1074,19 @@ void ServiceImmediateLaneReceipts(harken::Engine& engine,
                 auto* activation = engine.decisions.ResolveFrontierActivation(
                     record.coordinator);
                 harken::FrontierActivationReceipt receipt{};
-                if (!record.occupied || record.root != attempt.root ||
-                    activation == nullptr ||
-                    activation->Read(record.descriptor.entry,
-                        observedAudioSequence, &receipt) !=
-                        harken::FrontierReceiptRead::Ready ||
-                    receipt.outcome != harken::FrontierReceiptOutcome::Applied)
+                const auto read = activation == nullptr ? harken::FrontierReceiptRead::Stale :
+                    activation->Read(record.descriptor.entry, observedAudioSequence, &receipt);
+                // A completed lane may already include the next audio block.
+                // Keep its members until this pass can observe their receipts.
+                if (record.occupied && record.root == attempt.root &&
+                    read == harken::FrontierReceiptRead::InFlight &&
+                    activation->State() == harken::FrontierReceiptState::AudioFinal) {
+                    variableControlQueuePending = true;
+                } else if (!record.occupied || record.root != attempt.root ||
+                    read != harken::FrontierReceiptRead::Ready ||
+                    receipt.outcome != harken::FrontierReceiptOutcome::Applied) {
                     variableControlQueueFailed = true;
+                }
                 recordIndex = record.next;
             }
             if (recordIndex != UINT32_MAX) variableControlQueueFailed = true;
@@ -1062,7 +1101,6 @@ void ServiceImmediateLaneReceipts(harken::Engine& engine,
             stopOwner != engine.playableServices.end() &&
             (stopOwner->controlReason == harken::PlayableControlReason::StopRequested ||
                 stopOwner->pendingCancellationIntent == 1u);
-        bool variableControlQueuePending = false;
         if (attempt.queueFutureCount != 0u && observation.complete) {
             auto recordIndex = attempt.queueFutureHead;
             for (std::uint32_t child = 0; child < attempt.queueFutureCount; ++child) {
@@ -1314,6 +1352,7 @@ void ServiceImmediateLaneReceipts(harken::Engine& engine,
                     harken::FrontierReceiptRead::Stale;
                 harken::FrontierActivationReceipt receipt{};
                 bool plainApplied = false;
+                bool ancestorStopped = false;
                 if (root != engine.playableServices.end() &&
                     HasPlainInitialQueueCurrentLane(attempt, *root)) {
                     bool exact = engine.timelinePool.CaptureImmediateLaneCohortGroups(
@@ -1336,20 +1375,12 @@ void ServiceImmediateLaneReceipts(harken::Engine& engine,
                     }
                 } else if (root != engine.playableServices.end() &&
                     root->frontierEntry.Valid()) {
-                    const auto owner = engine.playableInstances.Classify(
-                        root->ownerInstance);
-                    const auto parent = engine.playableInstances.Classify(
-                        owner.parent);
-                    const auto invocation = engine.playableInstances.Classify(
-                        root->rootInstance);
-                    const harken::FrontierOwnerIdentity expectedOwner{
-                        root->ownerInstance, root->ownerEpoch, owner.parent,
-                        owner.parent == 0 ? 0 : parent.scheduleEpoch,
-                        root->rootInstance, invocation.scheduleEpoch,
-                        root->identity.slot, root->identity.generation};
+                    auto expectedOwner = NativeEntryOwnerIdentity(engine, *root);
+                    if (expectedOwner.Valid() && root->frontierEntry.owner != expectedOwner)
+                        ancestorStopped = RestoreStoppedInvocationEpoch(engine, *root, expectedOwner);
                     auto* activation = engine.decisions.ResolveFrontierActivation(
                         root->frontierEntry.coordinator);
-                    if (root->frontierEntry.owner == expectedOwner &&
+                    if (expectedOwner.Valid() && root->frontierEntry.owner == expectedOwner &&
                         activation != nullptr &&
                         activation->Descriptor().entry == root->frontierEntry)
                         read = activation->Read(root->frontierEntry,
@@ -1366,7 +1397,7 @@ void ServiceImmediateLaneReceipts(harken::Engine& engine,
                     for (auto& member : engine.playableServices) {
                         if (member.PendingImmediateCohortRoot() != attempt.root ||
                             !IsInitialQueueTimingOnlyCurrent(member)) continue;
-                        const bool stopIntent =
+                        const bool stopIntent = ancestorStopped ||
                             root == engine.playableServices.end() ||
                             root->pendingCancellationIntent != 0 ||
                             member.pendingCancellationIntent != 0 ||

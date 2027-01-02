@@ -513,9 +513,14 @@ void VariableControlInstanceTable::ResetEntry(Entry& entry) noexcept {
 
 bool VariableControlInstanceTable::MayMutateSide(SideRow& side) noexcept {
     if (side.initialReplacement.load(std::memory_order_acquire) != nullptr) return false;
-    return side.frontierPool == nullptr ||
-        side.frontierPool->InvalidateFrontierOwnerOperations(side.frontierOwner,
-            UnpackDecision(side.decision.load(std::memory_order_acquire)));
+    if (side.frontierPool == nullptr) return true;
+    const auto decision = UnpackDecision(side.decision.load(std::memory_order_acquire));
+    // Restoring an applied bank can leave no decision on this side. An
+    // empty filter would cancel the other side's operations on the same owner.
+    if (!decision.Valid())
+        return side.state.load(std::memory_order_acquire) == VariableControlSideState::Committed &&
+            UnpackBank(side.lastApplied.load(std::memory_order_acquire)).Valid();
+    return side.frontierPool->InvalidateFrontierOwnerOperations(side.frontierOwner, decision);
 }
 
 VariableControlInstanceTable::FrontierSideProof::~FrontierSideProof() { Release(); }

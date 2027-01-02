@@ -33,6 +33,7 @@
 #include <fstream>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <thread>
 #include <vector>
@@ -242,7 +243,9 @@ struct AtomicDropAccum {
 };
 
 struct PackedRecord {
-    std::vector<std::uint8_t> bytes;
+    // A queued payload has a fixed size. Transferring it must not allocate.
+    std::unique_ptr<std::uint8_t[]> bytes;
+    std::uint32_t size = 0;
     std::uint64_t sourceSequence = 0;
     std::uint32_t recordKind = 0;
     MonitorProducerOrigin origin{};
@@ -343,9 +346,15 @@ struct StateCut {
     bool settled = false;
 };
 
-struct IdentityStaging {
+struct IdentityBuffers {
     std::vector<MonitorExecutionFact> rows;
     std::vector<MonitorHostSymbolValue> symbols;
+};
+
+struct IdentityStaging {
+    // Construct vectors only at admission. Even empty vectors may allocate
+    // iterator bookkeeping when a debug runtime retires a session.
+    std::optional<IdentityBuffers> buffers;
     std::uint32_t identityCount = 0;
     VnMonitorIdentityCutBeginV1 begin{};
     std::uint64_t engine = 0;
@@ -712,8 +721,11 @@ struct ProcessOwner {
         std::uint64_t bytes = 0;
         for (const Session& session : sessions) {
             if (session.live.load(std::memory_order_acquire)) {
-                bytes += session.consumerQueueBytes + session.identity.rows.capacity() * sizeof(MonitorExecutionFact) +
-                    session.identity.symbols.capacity() * sizeof(MonitorHostSymbolValue);
+                bytes += session.consumerQueueBytes;
+                if (const auto& buffers = session.identity.buffers) {
+                    bytes += buffers->rows.capacity() * sizeof(MonitorExecutionFact) +
+                        buffers->symbols.capacity() * sizeof(MonitorHostSymbolValue);
+                }
             }
         }
         return bytes;
@@ -1856,15 +1868,13 @@ bool EnqueueRecord(ConsumerQueue& queue, const std::uint8_t* bytes,
         return false;
     }
     try {
-        PackedRecord record;
-        record.bytes.assign(bytes, bytes + size);
-        record.sourceSequence = sourceSequence;
-        record.recordKind = recordKind;
-        record.origin = origin;
-        StampDelivery(record.bytes.data(), size, deferSymbol ? 0 : queue.nextDelivery);
+        PackedRecord record{std::make_unique_for_overwrite<std::uint8_t[]>(size), size,
+                            sourceSequence, recordKind, origin};
+        std::memcpy(record.bytes.get(), bytes, size);
+        StampDelivery(record.bytes.get(), size, deferSymbol ? 0 : queue.nextDelivery);
         if (recordKind == VN_MONITOR_RECORD_EVENT_DETAIL ||
             (recordKind >= VN_MONITOR_RECORD_EXECUTION_FACT && recordKind <= VN_MONITOR_RECORD_HOST_OBJECT_SYMBOL)) {
-            WriteU64(record.bytes.data() + kPackedSessionEpochOffset, queue.epoch);
+            WriteU64(record.bytes.get() + kPackedSessionEpochOffset, queue.epoch);
         }
         if (deferSymbol) queue.deferredSymbols.push_back(std::move(record));
         else queue.records.push_back(std::move(record));
@@ -2406,7 +2416,7 @@ bool DrainIdentityBaseline(ProcessOwner& owner, std::uint8_t* scratch, std::uint
                     VN_MONITOR_RECORD_IDENTITY_CUT_BEGIN, kIdentityBeginBytes);
                 size = PackIdentityBegin(scratch, scratchBytes, header, stage.begin);
             } else if (stage.cursor <= stage.identityCount) {
-                auto fact = stage.rows[stage.cursor - 1];
+                auto fact = stage.buffers->rows[stage.cursor - 1];
                 fact.sourceSequence = sequence;
                 size = PackIdentityFact(scratch, scratchBytes, fact, cut, stage.begin.identityRevision);
                 if (size != 0) {
@@ -2428,7 +2438,7 @@ bool DrainIdentityBaseline(ProcessOwner& owner, std::uint8_t* scratch, std::uint
             } else if (stage.cursor <= stage.count) {
                 expectedBytes = kHostSymbolRecordBytes;
                 const auto fieldIndex = stage.cursor - stage.identityCount - 1;
-                auto source = HostSymbolField(stage.symbols[fieldIndex / 3], fieldIndex % 3 + 1,
+                auto source = HostSymbolField(stage.buffers->symbols[fieldIndex / 3], fieldIndex % 3 + 1,
                     VN_MONITOR_SYMBOL_UPSERT, stage.begin.identityRevision);
                 source.sourceSequence = sequence;
                 size = PackHostSymbol(scratch, scratchBytes, source, cut, VN_MONITOR_STREAM_STATE);
@@ -2610,15 +2620,15 @@ bool DrainDeferredSymbols(ProcessOwner& owner) {
         std::lock_guard<std::mutex> queueLock(queue.mutex);
         if (queue.deferredSymbols.empty()) continue;
         auto& record = queue.deferredSymbols.front();
-        StampDelivery(record.bytes.data(), static_cast<std::uint32_t>(record.bytes.size()), queue.nextDelivery);
+        StampDelivery(record.bytes.get(), record.size, queue.nextDelivery);
         try {
             queue.records.push_back(std::move(record));
             ++queue.nextDelivery;
         } catch (const std::bad_alloc&) {
-            NoteConsumerDropLocked(queue, record.bytes.data(),
-                static_cast<std::uint32_t>(record.bytes.size()), record.sourceSequence,
+            NoteConsumerDropLocked(queue, record.bytes.get(),
+                record.size, record.sourceSequence,
                 record.recordKind, VN_MONITOR_DROP_HUB_FANOUT);
-            queue.usedBytes -= record.bytes.size();
+            queue.usedBytes -= record.size;
             MarkSymbolIncomplete(session);
         }
         queue.deferredSymbols.pop_front();
@@ -3421,9 +3431,10 @@ VnResult FreezeIdentityCut(ProcessOwner& owner, Session& session, std::uint32_t 
     if (owner.nextIdentitySequence == 0) return VN_MONITOR_UNSUPPORTED;
     const auto identities = owner.identityMirror.Capacity();
     const auto symbols = WantsSymbols(session) ? owner.symbolMirror.Capacity() : 0u;
+    auto& buffers = *stage.buffers;
     const bool storageComplete = identities + UINT64_C(3) * symbols <= UINT32_MAX - 2 &&
-        GrowDiagnosticRows(owner, stage.rows, identities) && GrowDiagnosticRows(owner, stage.symbols, symbols);
-    const auto domain = stage.rows.size() + UINT64_C(3) * stage.symbols.size();
+        GrowDiagnosticRows(owner, buffers.rows, identities) && GrowDiagnosticRows(owner, buffers.symbols, symbols);
+    const auto domain = buffers.rows.size() + UINT64_C(3) * buffers.symbols.size();
     const auto capacity = hint == 0 ? domain : std::min<std::uint64_t>(hint, domain);
     stage.begin = {};
     stage.begin.structSize = sizeof(stage.begin);
@@ -3433,7 +3444,7 @@ VnResult FreezeIdentityCut(ProcessOwner& owner, Session& session, std::uint32_t 
     stage.begin.deltaSourceSequence = owner.identityProducer.Published();
     stage.begin.capacityLimit = domain;
     stage.sourceComplete = owner.identityMirror.Copy(
-        std::span<MonitorExecutionFact>(stage.rows.data(), std::min<std::uint64_t>(capacity, stage.rows.size())),
+        std::span<MonitorExecutionFact>(buffers.rows.data(), std::min<std::uint64_t>(capacity, buffers.rows.size())),
         stage.identityCount, stage.begin.namespaceTrueCount);
     stage.count = stage.identityCount;
     stage.sourceComplete &= storageComplete && owner.identityProducer.Unavailable() == 0;
@@ -3443,8 +3454,8 @@ VnResult FreezeIdentityCut(ProcessOwner& owner, Session& session, std::uint32_t 
         const auto remaining = capacity - stage.count;
         std::uint32_t hosts = 0;
         stage.sourceComplete &= owner.symbolMirror.Copy(
-            std::span<MonitorHostSymbolValue>(stage.symbols.data(),
-                std::min<std::uint64_t>(stage.symbols.size(), (remaining + 2) / 3)),
+            std::span<MonitorHostSymbolValue>(buffers.symbols.data(),
+                std::min<std::uint64_t>(buffers.symbols.size(), (remaining + 2) / 3)),
             hosts, stage.begin.namespaceTrueCount[VN_MONITOR_SUBJECT_HOST_SYMBOL]);
         const auto fields = std::min<std::uint64_t>(remaining, UINT64_C(3) * hosts);
         stage.count += static_cast<std::uint32_t>(fields);
@@ -3720,7 +3731,7 @@ VnResult OpenSessionWithPermissions(const VnMonitorSessionDesc* desc,
             newQueue = std::make_unique<ConsumerQueue>();
         }
         if (identityRequested) {
-            slot->identity.rows.assign(identityCapacity, {});
+            slot->identity.buffers.emplace().rows.assign(identityCapacity, {});
             if (!owner.identityResourcesReady.load(std::memory_order_acquire)) {
                 owner.identityMirror.Reset(IdentityDomainCounts(*owner.engine));
                 owner.identityRing.Init(identitySlots, sizeof(MonitorIdentityDelta));
@@ -3729,7 +3740,7 @@ VnResult OpenSessionWithPermissions(const VnMonitorSessionDesc* desc,
             }
         }
         if (symbolsRequested) {
-            if (identityRequested) slot->identity.symbols.assign(symbolStagingCapacity, {});
+            if (identityRequested) slot->identity.buffers->symbols.assign(symbolStagingCapacity, {});
             if (!owner.symbolResourcesReady.load(std::memory_order_acquire)) {
                 owner.symbolMirror.Reset(symbolCapacity);
                 owner.symbolRing.Init(symbolSlots, sizeof(MonitorHostSymbolSource));
@@ -4489,14 +4500,14 @@ VnResult Poll(VnMonitorSessionHandle handle, const VnMonitorPollDesc* desc,
         auto* out = static_cast<std::uint8_t*>(desc->buffer);
         while (!queue->records.empty()) {
             const auto& record = queue->records.front();
-            const auto recordBytes = record.bytes.size();
+            const auto recordBytes = record.size;
             if (out == nullptr || recordBytes > desc->bufferBytes - outResult->bytesWritten) {
                 outResult->nextRecordBytes = recordBytes;
                 if (outResult->recordsWritten == 0) pollStatus = VN_MONITOR_BUFFER_TOO_SMALL;
                 break;
             }
-            const auto sequence = ReadPackedU64(record.bytes.data(), kPackedDeliverySequenceOffset);
-            std::memcpy(out + outResult->bytesWritten, record.bytes.data(), recordBytes);
+            const auto sequence = ReadPackedU64(record.bytes.get(), kPackedDeliverySequenceOffset);
+            std::memcpy(out + outResult->bytesWritten, record.bytes.get(), recordBytes);
             if (outResult->recordsWritten == 0) outResult->firstDeliverySequence = sequence;
             outResult->lastDeliverySequence = sequence;
             ++outResult->recordsWritten;
@@ -5066,7 +5077,7 @@ std::uint64_t DeferredSymbolBytesForTests(VnMonitorSessionHandle handle) {
     if (!session || !session->queue) return 0;
     std::lock_guard<std::mutex> queueLock(session->queue->mutex);
     std::uint64_t bytes = 0;
-    for (const auto& record : session->queue->deferredSymbols) bytes += record.bytes.size();
+    for (const auto& record : session->queue->deferredSymbols) bytes += record.size;
     return bytes;
 }
 std::uint64_t ConsumerUsedBytesForTests(VnMonitorSessionHandle handle) {

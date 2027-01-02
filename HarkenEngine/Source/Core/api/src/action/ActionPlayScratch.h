@@ -465,6 +465,7 @@ struct EngineActionPlayScratch {
         bool decisionCommitted = false;
         bool decisionCancelled = false;
         bool signalBound = false;
+        bool staged = false;
         std::uint32_t memberCount = 0;
         std::vector<TimelineArmToken> members;
         std::array<UnpublishedGroupCancellationHold, 1> cancellationGroups;

@@ -213,15 +213,74 @@ void ClearQueueArrivalReferences(harken::EnginePlayableServiceRow& row) noexcept
     if (row.HasFeatureArrays()) row.QueuePayload().queueArrivalCurrentRelease = {};
 }
 
-harken::EngineScheduleAggregateChild* PendingQueueSignalChild(harken::EnginePlayableServiceRow& row) noexcept {
-    if (!row.frontierAcceptedSignal.Valid() || !row.scheduleVariableChildren || !row.frontierEntry.Valid()) return nullptr;
-    const auto& owner = row.frontierEntry.owner;
+harken::EngineScheduleAggregateChild* FindRetiringQueueChild(
+    harken::EnginePlayableServiceRow& parent, harken::PlayableInstanceHandle child, std::uint64_t epoch) noexcept {
+    if (!parent.queueMode || !parent.scheduleVariableChildren) return nullptr;
+    for (auto& retired : *parent.scheduleVariableChildren) {
+        if (retired.service.owner != child || retired.service.epoch != epoch) continue;
+        if (retired.queueRetiringOccurrence.generation != 0 ||
+            (retired.lifecycleOwned && parent.scheduleTerminalChild && retired.queueSelectionVersion != 0 &&
+             retired.queueSelectionVersion < parent.scheduleTerminalChild->queueSelectionVersion))
+            return &retired;
+    }
+    return nullptr;
+}
+
+harken::EngineScheduleAggregateChild* PendingNativeQueueTarget(
+    harken::Engine& engine, harken::EnginePlayableServiceRow& row, std::uint64_t version) noexcept {
+    harken::EngineScheduleAggregateChild* target = nullptr;
+    if (row.scheduleVariableChildren == nullptr) return nullptr;
+    for (auto& child : *row.scheduleVariableChildren) {
+        if (child.queueSelectionVersion != version || child.queueRetiringOccurrence.generation != 0) continue;
+        auto* service = engine.ResolvePlayableService(child.service);
+        if (target != nullptr || service == nullptr || !child.lifecycleOwned ||
+            !harken::Engine::SameSelectionServiceReference(service->parentService, PlayableServiceReference(row)) ||
+            service->invocation != row.invocation || service->invocationGeneration != row.invocationGeneration) return nullptr;
+        target = &child;
+    }
+    return target;
+}
+
+harken::EngineSourceExit* PendingNativeQueueExit(harken::Engine& engine, harken::EnginePlayableServiceRow& row,
+    const harken::EngineScheduleAggregateChild& child) noexcept {
+    harken::EngineSourceExit* following = nullptr;
+    for (const auto& exit : child.sourceExits) {
+        const auto* filing = exit->queueFollowingFiling.get();
+        if (!filing || !engine.queueInstances.ProvePendingConditionalIdentity(row.queueInstance,
+                filing->queueConditional, filing->queueDecision)) continue;
+        if (following || !exit->queueChain.recorded || !exit->queueChain.original.Valid() ||
+            exit->queueChain.next.version != filing->queueConditional.version) return nullptr;
+        following = exit.get();
+    }
+    return following;
+}
+
+static const harken::EngineQueueSignalEntry* StagedQueueSignal(const harken::EnginePlayableServiceRow& row,
+    const harken::FrontierEntryReceiptRef& receipt) noexcept {
+    if (row.queueMode && row.HasFeatureArrays() && receipt.Valid())
+        for (const auto& signal : row.QueuePayload().stagedSignals)
+            if (signal.entry == receipt) return &signal;
+    return nullptr;
+}
+
+harken::EngineScheduleAggregateChild* PendingQueueSignalChild(harken::EnginePlayableServiceRow& row,
+    const harken::FrontierEntryReceiptRef& receipt) noexcept {
+    if (!row.scheduleVariableChildren || !receipt.Valid()) return nullptr;
+    const auto* staged = StagedQueueSignal(row, receipt);
+    if (!staged && (!(row.frontierEntry == receipt) || !row.frontierAcceptedSignal.Valid())) return nullptr;
+    const auto& owner = receipt.owner;
+    const auto version = staged ? staged->next.version : row.QueueNextState().version;
     for (auto& child : *row.scheduleVariableChildren)
-        if (child.lifecycleOwned && child.queueSelectionVersion == row.QueueNextState().version &&
+        if (child.lifecycleOwned && child.queueSelectionVersion == version &&
             child.service.owner == owner.child && child.service.epoch == owner.childEpoch &&
             child.service.token.slot == owner.serviceSlot && child.service.token.generation == owner.serviceGeneration)
             return &child;
     return nullptr;
+}
+
+harken::EngineScheduleAggregateChild* LastQueueSignalChild(harken::EnginePlayableServiceRow& row) noexcept {
+    const auto& staged = row.QueuePayload().stagedSignals;
+    return PendingQueueSignalChild(row, staged.empty() ? row.frontierEntry : staged.back().entry);
 }
 
 harken::EnginePlayableServiceRow* ResolveQueueSignalReceiptOwner(harken::Engine& engine,
@@ -231,9 +290,9 @@ harken::EnginePlayableServiceRow* ResolveQueueSignalReceiptOwner(harken::Engine&
     const auto* entry = engine.ResolvePlayableService({owner.serviceSlot, owner.serviceGeneration},
         owner.child, owner.childEpoch);
     auto* parent = entry == nullptr ? nullptr : engine.ResolvePlayableService(entry->parentService);
-    auto* target = parent ? PendingQueueSignalChild(*parent) : nullptr;
+    auto* target = parent ? PendingQueueSignalChild(*parent, receipt) : nullptr;
     if (parent == nullptr || !parent->queueMode || !parent->InvocationValid() ||
-        !(parent->frontierEntry == receipt) || !parent->frontierAcceptedSignal.Valid() ||
+        (!target && (!(parent->frontierEntry == receipt) || !parent->frontierAcceptedSignal.Valid())) ||
         parent->scheduleTerminalChild == nullptr ||
         !harken::Engine::SameSelectionServiceReference(target ? target->service : parent->scheduleTerminalChild->service,
             PlayableServiceReference(*entry)) ||
@@ -306,15 +365,19 @@ bool ValidateSharedQueueEntrySide(harken::Engine& engine,
 }
 
 bool CaptureQueueSignalEntryPublication(harken::Engine& engine,
-    harken::EnginePlayableServiceRow& row, QueueSignalEntryPublication* out) noexcept {
+    harken::EnginePlayableServiceRow& row, const harken::FrontierEntryReceiptRef& receipt,
+    QueueSignalEntryPublication* out) noexcept {
     if (out == nullptr || !row.queueMode || !row.InvocationValid() ||
-        row.scheduleTerminalChild == nullptr || !row.frontierEntry.Valid() ||
-        !row.frontierAcceptedSignal.Valid() || row.phase == harken::EnginePlayableStartPhase::Cancelling)
+        row.scheduleTerminalChild == nullptr || !receipt.Valid() ||
+        row.phase == harken::EnginePlayableStartPhase::Cancelling)
         return false;
-    const auto& accepted = row.frontierAcceptedSignal;
-    auto* target = PendingQueueSignalChild(row);
+    const auto* staged = StagedQueueSignal(row, receipt);
+    if (!staged && !(row.frontierEntry == receipt)) return false;
+    const auto& accepted = staged ? staged->accepted : row.frontierAcceptedSignal;
+    auto* target = PendingQueueSignalChild(row, receipt);
+    if (!accepted.Valid() || (staged && !target)) return false;
     auto* entry = engine.ResolvePlayableService(target ? target->service : row.scheduleTerminalChild->service);
-    const auto* activation = engine.decisions.ResolveFrontierActivation(row.frontierEntry.coordinator);
+    const auto* activation = engine.decisions.ResolveFrontierActivation(receipt.coordinator);
     if (entry == nullptr || !harken::Engine::SameSelectionServiceReference(
             row.frontierChildService, row.scheduleTerminalChild->service) ||
         !IsPlayableServiceDescendant(engine, *entry, row) || activation == nullptr ||
@@ -325,7 +388,7 @@ bool CaptureQueueSignalEntryPublication(harken::Engine& engine,
     harken::DecisionCommittedSnapshot coordinator{};
     harken::SchedulePageGroupView primary{};
     harken::QueueInstanceSnapshot queue{};
-    if (!descriptor.Valid() || !(descriptor.entry == row.frontierEntry) ||
+    if (!descriptor.Valid() || !(descriptor.entry == receipt) ||
         descriptor.entry.owner.child != entry->ownerInstance || descriptor.entry.owner.childEpoch != entry->ownerEpoch ||
         descriptor.entry.owner.serviceSlot != entry->identity.slot ||
         descriptor.entry.owner.serviceGeneration != entry->identity.generation ||
@@ -339,7 +402,7 @@ bool CaptureQueueSignalEntryPublication(harken::Engine& engine,
             harken::VariableReadCutStatus::Failed) ||
         !engine.queueInstances.Capture(row.queueInstance, &queue) || queue.rootInstance != row.ownerInstance ||
         queue.world != descriptor.worldGeneration || queue.failurePhase != harken::QueueFailurePhase::Healthy ||
-        !engine.decisions.CaptureCommitted(row.frontierEntry.coordinator, &coordinator) ||
+        !engine.decisions.CaptureCommitted(receipt.coordinator, &coordinator) ||
         coordinator.commit != harken::DecisionCommitState::Committed ||
         coordinator.audioState != harken::AudioGroupState::Pending || coordinator.consumedSlices != 0 ||
         coordinator.participantCount != descriptor.expectedMemberCount ||
@@ -383,8 +446,8 @@ bool CaptureQueueSignalEntryPublication(harken::Engine& engine,
             binding.operation.order.executionOrdinal != accepted.order.executionOrdinal ||
             signal.slot != accepted.queue.slot || signal.generation != accepted.queue.generation ||
             signal.attempt != accepted.attempt || signal.resetIntent != accepted.resetIntent ||
-            signal.mirrorSequence != accepted.mirrorSequence || signal.currentVersion != queue.logicMirror.version ||
-            signal.nextVersion != row.QueueNextState().version ||
+            signal.mirrorSequence != accepted.mirrorSequence || (!staged && signal.currentVersion != queue.logicMirror.version) ||
+            signal.nextVersion != (staged ? staged->next.version : row.QueueNextState().version) ||
             signal.programSemanticFingerprint != queue.programSemanticFingerprint ||
             group.identity.sliceIndex != 0 || group.lease != primary.lease ||
             group.sourceControlCount != 0 || (group.memberCount != 0 && group.members == nullptr) ||
@@ -406,11 +469,11 @@ bool CaptureQueueSignalEntryPublication(harken::Engine& engine,
     std::uint32_t memberDeclarations = 0;
     for (std::uint32_t index = 0; index < coordinator.participantCount; ++index) {
         harken::DecisionParticipantRef participant{};
-        if (!engine.decisions.CaptureCommittedParticipant(row.frontierEntry.coordinator, index, &participant) ||
+        if (!engine.decisions.CaptureCommittedParticipant(receipt.coordinator, index, &participant) ||
             participant.kind != harken::DecisionParticipantKind::Subdecision) return false;
         for (std::uint32_t prior = 0; prior < index; ++prior) {
             harken::DecisionParticipantRef previous{};
-            if (!engine.decisions.CaptureCommittedParticipant(row.frontierEntry.coordinator, prior, &previous) ||
+            if (!engine.decisions.CaptureCommittedParticipant(receipt.coordinator, prior, &previous) ||
                 (previous.slot == participant.slot && previous.generation == participant.generation)) return false;
         }
         const harken::DecisionToken token{participant.slot, participant.generation};
@@ -575,7 +638,7 @@ bool CaptureNativeQueueInitialPublication(harken::Engine& engine,
         primary.lease->Capture().state != harken::AudioSliceState::Ready) return false;
     if (signalOwner != nullptr) {
         QueueSignalEntryPublication signal{};
-        if (!CaptureQueueSignalEntryPublication(engine, *signalOwner, &signal) || signal.activation != activation) return false;
+        if (!CaptureQueueSignalEntryPublication(engine, *signalOwner, descriptor.entry, &signal) || signal.activation != activation) return false;
     } else if (!independentInitial) {
         const auto& dependency = *native->nativeEntryDependency;
         const auto* original = engine.decisions.ResolveFrontierActivation(dependency.entry.coordinator);
@@ -782,17 +845,17 @@ void ServiceCapturedQueueEntryArms(harken::Engine& engine,
 }
 
 void ServiceQueueSignalEntryArms(harken::Engine& engine,
-    harken::EnginePlayableServiceRow& row, std::uint64_t observed) noexcept {
-    auto* activation = engine.decisions.ResolveFrontierActivation(row.frontierEntry.coordinator);
+    harken::EnginePlayableServiceRow& row, const harken::FrontierEntryReceiptRef& receipt, std::uint64_t observed) noexcept {
+    auto* activation = engine.decisions.ResolveFrontierActivation(receipt.coordinator);
     if (activation == nullptr || activation->State() != harken::FrontierReceiptState::Pending) return;
     const auto& original = activation->Descriptor();
-    if (original.Valid() && original.entry == row.frontierEntry && original.expectedMemberCount == 0u) return;
+    if (original.Valid() && original.entry == receipt && original.expectedMemberCount == 0u) return;
     QueueSignalEntryPublication entry{};
-    if (!CaptureQueueSignalEntryPublication(engine, row, &entry)) {
+    if (!CaptureQueueSignalEntryPublication(engine, row, receipt, &entry)) {
         // Capture requires Pending throughout. Audio may have taken ownership
         // during the scan, in which case invalidating its page would drop the entry.
         if (activation->State() == harken::FrontierReceiptState::Pending)
-            (void)activation->Cancel(row.frontierEntry, harken::AudioSliceInvalidateReason::Cancel);
+            (void)activation->Cancel(receipt, harken::AudioSliceInvalidateReason::Cancel);
         return;
     }
     ServiceCapturedQueueEntryArms(engine, entry, observed);
@@ -802,6 +865,9 @@ void ServiceNativeQueueInitialArms(harken::Engine& engine,
     harken::EnginePlayableServiceRow& row, std::uint64_t observed) noexcept {
     if (!row.queueMode || !row.frontierLifetimeEntry.Valid() || row.pendingCancellationIntent != 0 ||
         row.queueAbortRequested || row.phase == harken::EnginePlayableStartPhase::Cancelling) return;
+    // A conditional successor retains the original admission for its own
+    // future transitions. Only members of that admission may publish or cancel it.
+    if (row.QueuePayload().inheritedTransitionLifetime) return;
     auto* activation = engine.decisions.ResolveFrontierActivation(row.frontierLifetimeEntry.coordinator);
     if (activation == nullptr || activation->State() != harken::FrontierReceiptState::Pending ||
         activation->Descriptor().primary.backing != harken::ScheduleGroupBacking::Page) return;
@@ -827,7 +893,7 @@ bool QueueSignalArmMayPublishPending(harken::Engine& engine,
     bool ready = false, published = false, pendingPage = false;
     bool waitingOnSignal = false;
     return row != nullptr && (binding->queueSignal.Valid()
-            ? CaptureQueueSignalEntryPublication(engine, *row, &entry)
+            ? CaptureQueueSignalEntryPublication(engine, *row, binding->entry, &entry)
             : CaptureNativeQueueInitialPublication(engine, *row, &entry, &waitingOnSignal)) &&
         entry.group.frontier == binding && arm->memberIndex < entry.group.memberCount &&
         harken::Engine::SameOriginalSingleArm(entry.group.members[arm->memberIndex], token) &&
@@ -847,7 +913,7 @@ bool IsNativeInitialQueueMember(const harken::Engine& engine,
         SameCanonicalDecision(binding->operation.group.decision, observed.parentGroup.decision);
 }
 
-bool ReconcileQueueFrontier(harken::Engine& engine, harken::EnginePlayableServiceRow& row,
+static bool ReconcileCurrentFrontier(harken::Engine& engine, harken::EnginePlayableServiceRow& row,
     std::uint64_t completedAudioSequence, bool cancel) noexcept {
     const bool cancellationRequested = cancel ||
         row.phase == harken::EnginePlayableStartPhase::Cancelling;
@@ -878,7 +944,7 @@ engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
     }
     if (cancel) (void)activation->Cancel(row.frontierEntry, harken::AudioSliceInvalidateReason::Cancel);
     else if (row.queueMode && row.scheduleTerminalChild != nullptr && row.frontierAcceptedSignal.Valid())
-        ServiceQueueSignalEntryArms(engine, row, completedAudioSequence);
+        ServiceQueueSignalEntryArms(engine, row, row.frontierEntry, completedAudioSequence);
     harken::FrontierActivationReceipt receipt{};
     const auto read = activation->Read(row.frontierEntry, completedAudioSequence, &receipt);
     if (read == harken::FrontierReceiptRead::InFlight) return false;
@@ -919,7 +985,7 @@ engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
 engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
             return false;
         }
-        if (auto* target = PendingQueueSignalChild(row);
+        if (auto* target = PendingQueueSignalChild(row, row.frontierEntry);
             target && receipt.outcome == harken::FrontierReceiptOutcome::Applied && !cancellationRequested) {
             harken::ContainerPlaybackRow playback{};
             auto* service = engine.ResolvePlayableService(target->service);
@@ -1021,6 +1087,37 @@ engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
     row.frontierCoordinatorGroup = {};
     if (row.nativeEntryDependency != nullptr) row.nativeEntryDependency->entryBound = false;
     return ReleaseUnusedNativeEntrySeed(row, completedAudioSequence);
+}
+
+bool ReconcileQueueFrontier(harken::Engine& engine, harken::EnginePlayableServiceRow& row,
+    std::uint64_t completedAudioSequence, bool cancel) noexcept {
+    if (!row.queueMode || !row.HasFeatureArrays() || row.QueuePayload().stagedSignals.empty())
+        return ReconcileCurrentFrontier(engine, row, completedAudioSequence, cancel);
+
+    // Acknowledgements can overlap. Start arms are independent, but queue
+    // state and the active child must advance in the original entry order.
+    auto& signals = row.QueuePayload().stagedSignals;
+    for (const auto& signal : signals) {
+        if (cancel || row.phase == harken::EnginePlayableStartPhase::Cancelling) {
+            if (auto* activation = engine.decisions.ResolveFrontierActivation(signal.entry.coordinator))
+                (void)activation->Cancel(signal.entry, harken::AudioSliceInvalidateReason::Cancel);
+        } else ServiceQueueSignalEntryArms(engine, row, signal.entry, completedAudioSequence);
+    }
+    while (!signals.empty()) {
+        if (row.frontierEntry.Valid()) {
+            (void)ReconcileCurrentFrontier(engine, row, completedAudioSequence, cancel);
+            if (row.frontierEntry.Valid()) return false;
+        }
+        const auto& signal = signals.front();
+        row.frontierEntry = signal.entry;
+        row.frontierCoordinatorGroup = signal.coordinatorGroup;
+        row.frontierAcceptedSignal = signal.accepted;
+        row.QueueNextState() = signal.next;
+        row.QueueFiling().queueSuccessorSignalOnlyNoOverlap = signal.hasSuccessor;
+        signals.erase(signals.begin());
+        cancel = cancel || row.phase == harken::EnginePlayableStartPhase::Cancelling;
+    }
+    return ReconcileCurrentFrontier(engine, row, completedAudioSequence, cancel);
 }
 
 bool TransferActiveQueueArrival(
@@ -1415,7 +1512,18 @@ bool CompleteVariableControlNestedQueueChild(
             owner.lifecycle >= harken::PlayableLifecycle::LogicalComplete) return true;
         if (owner.parent != 0) {
             const auto parent = engine.playableInstances.Classify(owner.parent);
-            if (!parent.live || parent.lifecycle >= harken::PlayableLifecycle::LogicalComplete) return true;
+            if (!parent.live) return true;
+            if (parent.lifecycle >= harken::PlayableLifecycle::LogicalComplete) {
+                // A later Queue branch may have completed in the very same block.
+                // Only its still-owned predecessor can deliver a late natural receipt.
+                auto* service = engine.ResolvePlayableService(row.parentService);
+                auto* prior = service && service->ownerInstance == owner.parent
+                    ? FindRetiringQueueChild(*service, nested, nestedEpoch) : nullptr;
+                if (parent.terminalOutcome.kind != harken::PlayableTerminalKind::NaturalCompletion ||
+                    !prior || !prior->lifecycleOwned || prior->resourcesReleased ||
+                    !harken::Engine::SameSelectionServiceReference(prior->service, PlayableServiceReference(row)))
+                    return true;
+            }
             if (auto* aggregate = FindScheduleAggregateService(engine, owner.parent)) {
                 if (!aggregate->scheduleAggregate->committed) return false;
                 if (aggregate->ownerEpoch != parent.scheduleEpoch) return true;
@@ -1492,22 +1600,6 @@ bool CompleteVariableControlNestedQueueChild(
         return consumeDirectOutcome(current, epoch);
     }
     if (ownsQueue && row.scheduleLeafCount != 0) {
-        const auto ownerView = engine.playableInstances.Classify(nested);
-        if (!ownerView.live || ownerView.scheduleEpoch != nestedEpoch ||
-            ownerView.lifecycle >= harken::PlayableLifecycle::LogicalComplete) return true;
-        if (ownerView.parent != 0) {
-            const auto parentView = engine.playableInstances.Classify(ownerView.parent);
-            if (!parentView.live || parentView.lifecycle >= harken::PlayableLifecycle::LogicalComplete) return true;
-            if (auto* aggregate = FindScheduleAggregateService(engine, ownerView.parent)) {
-                if (!aggregate->scheduleAggregate->committed) return false;
-                if (aggregate->ownerEpoch != parentView.scheduleEpoch) return true;
-                if (FindDirectScheduleAggregateChild(*aggregate, nested, nestedEpoch) == nullptr) return false;
-            } else if (parentView.kind == harken::PlayableKind::Container) {
-                harken::ContainerPlaybackRow parentPlayback{};
-                if (!engine.containerPlayback.Capture(ownerView.parent, &parentPlayback)) return false;
-                if (parentPlayback.expectedScheduleEpoch != parentView.scheduleEpoch) return true;
-            } else return false;
-        }
         harken::ContainerPlaybackRow playback{};
         if (!engine.containerPlayback.Capture(nested, &playback)) return true;
         const auto child = engine.playableInstances.Classify(playback.activeChild);
@@ -1844,21 +1936,69 @@ bool VariableControlDiscreteTargetStarted(
         member.sourceStartArm.renderGeneration == arm.renderGeneration;
 }
 
+const harken::EnginePlayableServiceRow* FindVariableControlBranch(harken::Engine& engine,
+    const harken::EnginePlayableServiceRow& parent, const harken::EnginePlayableServiceRow& descendant) noexcept {
+    auto* branch = &descendant;
+    for (std::size_t depth = 0; depth < engine.playableServices.size() && branch->parentService.Valid(); ++depth) {
+        const auto* owner = engine.ResolvePlayableService(branch->parentService);
+        if (owner == &parent) return branch;
+        if (owner == nullptr) break;
+        branch = owner;
+    }
+    return nullptr;
+}
+
+bool IsContinuousVariableDescendant(const harken::Engine& engine,
+    const harken::EnginePlayableServiceRow& row, harken::PlayableInstanceHandle instance,
+    std::uint64_t epoch) noexcept {
+    if (row.variableControlChildWeightCount == 0 || row.variableControlChildWeightCount > row.variableControlChildCount ||
+        instance == 0) return false;
+    const auto view = engine.playableInstances.Classify(instance);
+    if (!view.live || view.scheduleEpoch != epoch) return false;
+    const auto first = row.variableControlChildCount - row.variableControlChildWeightCount;
+    for (auto index = first; index < row.variableControlChildCount; ++index) {
+        const auto child = row.variableControlChildInstances[index];
+        if (engine.playableInstances.Classify(child).scheduleEpoch == row.variableControlChildEpochs[index] &&
+            IsPlayableDescendant(engine, instance, child)) return true;
+    }
+    return false;
+}
+
 bool DrainReplacedNestedControllers(
     harken::Engine& engine, harken::EnginePlayableServiceRow& row) noexcept {
+    // The continuous side can replace a nested controller as the first
+    // discrete branch enters. Its detached service still owns its decisions.
     bool draining = false;
     for (std::uint32_t index = 0; index < row.variableControlNestedVariableControlCount; ++index) {
         const auto& reference = row.variableControlControllers[index].service;
-        auto* source = engine.ResolvePlayableService(reference);
-        if (source == nullptr || !source->variableControlIndependentFrontier || source->partitionRetiring)
-            continue;
+        const auto* source = engine.ResolvePlayableService(reference);
+        if (source != nullptr && !source->partitionRetiring && source->variableControlIndependentFrontier &&
+            source->phase == harken::EnginePlayableStartPhase::Cancelling &&
+            !IsContinuousVariableDescendant(engine, row, reference.owner, reference.epoch)) draining = true;
+    }
+    if (row.variableControlChildCount <= row.variableControlChildWeightCount) return !draining;
+    const auto outgoing = row.variableControlChildInstances[0];
+    if (outgoing == 0) return !draining;
+    // Initial publication can register a whole tree with its outer owner.
+    // Only controllers in the outgoing subtree belong to this replacement.
+    for (std::uint32_t cursor = 0; auto* source = engine.NextOccupiedPlayableService(&cursor);) {
+        if (source->partitionRetiring) continue;
+        // A stopped leaf must not advance its old queue or report a refused
+        // start to a wrapper when the parent has selected silence.
+        const bool exitingWrapper = OwnsRetargetSubtree(*source) &&
+            (!row.variableControlDiscreteRetargetEntering ||
+             (source->queueMode && row.VariablePayload().variableControlDiscreteRetargetSourceMemberCount != 0)) &&
+            source->ownerInstance == outgoing && source->ownerEpoch == row.variableControlChildEpochs[0];
+        if (!source->variableControlIndependentFrontier && !exitingWrapper) continue;
+        const auto* branch = FindVariableControlBranch(engine, row, *source);
+        if (branch == nullptr || branch->ownerInstance != outgoing ||
+            branch->ownerEpoch != row.variableControlChildEpochs[0]) continue;
 
-        // The parent has stopped its source voices. The nested controller still
-        // owns its decisions and may still have live members or pending work.
-        draining = true;
+        if (source->variableControlIndependentFrontier) draining = true;
         if (source->phase == harken::EnginePlayableStartPhase::Cancelling) continue;
         const auto status = harken::StopPlayable(engine, source->rootInstance, 0);
-        if (status != harken::PlayableControlStatus::Ok && status != harken::PlayableControlStatus::Backpressure) {
+        if (status == harken::PlayableControlStatus::Backpressure) draining = true;
+        else if (status != harken::PlayableControlStatus::Ok) {
             engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
             break;
         }

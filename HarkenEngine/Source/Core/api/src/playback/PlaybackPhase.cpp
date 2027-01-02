@@ -119,9 +119,9 @@ static void ServiceFixedSoundStart(PlaybackVisit& visit) noexcept {
     if (group->failure == PlayableControlReason::None) visit.requirePublication(frame);
 }
 
-// No timeline page has been filed yet. If control first runs after the
-// provisional start, move the entire unstarted interval together.
-static void PrepareDirectQueueAtPublication(PlaybackVisit& visit) noexcept {
+// A short first member may finish in the block that starts it. Prepare the
+// next member while the original arm is pending, once its end fits the window.
+static void PrepareKnownQueueBeforeStart(PlaybackVisit& visit, bool canRebase) noexcept {
     auto& row = visit.row;
     auto& engine = visit.engine;
     if (!row.queueDeferredNeedsFullPreparation || row.queueContinuationPrepared ||
@@ -135,6 +135,8 @@ static void PrepareDirectQueueAtPublication(PlaybackVisit& visit) noexcept {
         visit.observedAudioSequence > UINT64_MAX / visit.blockFrames) return;
     const auto now = visit.observedAudioSequence * visit.blockFrames;
     if (now > completion.absoluteLogicalStartFrame) {
+        // Only an unpublished direct start can move the whole interval.
+        if (!canRebase) return;
         const auto delay = now - completion.absoluteLogicalStartFrame;
         if (completion.absoluteLogicalCompleteFrame > UINT64_MAX - delay) return;
         completion.absoluteLogicalStartFrame = row.startFrame = now;
@@ -257,7 +259,7 @@ RowStep ServicePlaybackPhase(PlaybackVisit& visit) noexcept {
                 row.pendingFixedSoundPrebuffer = false;
             }
             if (directQueue && !arm.parentGroup.Valid() && !arm.startedBlockSequence)
-                PrepareDirectQueueAtPublication(visit);
+                PrepareKnownQueueBeforeStart(visit, true);
             const std::uint64_t startQuantum = row.startFrame / blockFrames;
             const bool action = row.InvocationValid() && row.Invocation().actionFiring != 0;
             // An installed ordinary arm can still be far in the future. Keep
@@ -534,6 +536,10 @@ RowStep ServicePlaybackPhase(PlaybackVisit& visit) noexcept {
                 observedAudioSequence > UINT64_MAX / blockFrames
                     ? UINT64_MAX
                     : observedAudioSequence * blockFrames;
+            if (row.queueMode && row.phase == harken::EnginePlayableStartPhase::Filed &&
+                !row.queueAbortRequested && !arm.startedBlockSequence && currentFrame <= row.startFrame &&
+                arm.state != harken::ArmState::CancelRequested && arm.state != harken::ArmState::Tombstoned)
+                PrepareKnownQueueBeforeStart(visit, false);
             if (SharedScheduleSourceCompletionPending(engine, row, arm.logicalCompletionSequence)) return RowStep::Next;
             const bool waitingForZeroWorkCompletion =
                 row.hasZeroWorkCompletion &&
@@ -1015,7 +1021,7 @@ RowStep ServicePlaybackPhase(PlaybackVisit& visit) noexcept {
                         }
                         if (resumed) {
                             if (!signalPath && !row.frontierChildService.Valid()) row.queueSignalOnlyNoOverlap = false;
-                            if (lateDirect) PrepareDirectQueueAtPublication(visit);
+                            if (lateDirect) PrepareKnownQueueBeforeStart(visit, true);
                             if (hasKnownSource && row.queueContinuationPrepared && IsStandaloneDirectQueue(row, *queueProgram))
                                 PrepareQueueLookahead(engine, row, queueWorld, *queueProgram);
                             if (signalPath || row.frontierChildService.Valid()) visit.requirePublication(row.startFrame);

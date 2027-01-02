@@ -326,7 +326,6 @@ bool OccurrenceStatePool::IsOriginalSingleCompletionOwnerCurrent(
     if (!MatchesOriginalSingleCompletionOwnerPin(original)) return false;
     const auto& entry = m_entries[original.token_.slot];
     CompletionOwnerRef actualOwner{};
-    CompletionProgressSnapshot progress{};
     return !entry.originalCompositeStorageRetired && !entry.preparedReservation &&
         entry.completionProgressBound && !entry.completionOwnerReleaseFenceArmed &&
         !entry.completionOwnerReleaseTerminal && scheduleEpoch != 0 &&
@@ -335,17 +334,21 @@ bool OccurrenceStatePool::IsOriginalSingleCompletionOwnerCurrent(
         renderGeneration == entry.originalSingleRenderGeneration &&
         SameCompletionOwner(owner, entry.originalSingleOwner) &&
         entry.completionOwner.Capture(&actualOwner) && SameCompletionOwner(actualOwner, owner) &&
-        CaptureCompletionProgressExact(entry.completionProgress, original.token_, renderGeneration, &progress) &&
-        progress.playbackFactsRevision == entry.originalSingleOwner.factsRevision;
+        entry.completionProgress.MatchesPinnedBinding(
+            original.token_, renderGeneration, entry.originalSingleOwner.factsRevision);
 }
 
 bool OccurrenceStatePool::CanWithdrawOriginalSingleCompletionForRebind(
     const OriginalSingleCompletionOwnerPin& original, const OccurrenceToken& token,
     const CompletionOwnerRef& owner, const CompletionProgressRow* originalProgress,
     std::uint32_t renderGeneration, std::uint64_t scheduleEpoch) const noexcept {
+    // Rebinding still needs an uncontended progress snapshot before withdrawal.
+    CompletionProgressSnapshot progress{};
     return OriginalSingleRetirementReady(token, &original) &&
         IsOriginalSingleCompletionOwnerCurrent(original, owner, originalProgress,
-            renderGeneration, scheduleEpoch);
+            renderGeneration, scheduleEpoch) &&
+        CaptureCompletionProgressExact(*originalProgress, token, renderGeneration, &progress) &&
+        progress.playbackFactsRevision == owner.factsRevision;
 }
 
 bool OccurrenceStatePool::ReturnWithdrawnOriginalSingleCompletionForRebind(

@@ -16,10 +16,18 @@ double UnpackF64(std::uint64_t bits) noexcept {
     return std::bit_cast<double>(bits);
 }
 
+constexpr std::size_t kOccurrenceWord = 0;
+constexpr std::size_t kRenderGenerationWord = 1;
+constexpr std::size_t kFactsRevisionWord = 7;
+
+std::uint64_t PackOccurrence(OccurrenceToken occurrence) noexcept {
+    return static_cast<std::uint64_t>(occurrence.slot) |
+        (static_cast<std::uint64_t>(occurrence.generation) << 32);
+}
+
 ProgressWords Pack(const CompletionProgressSnapshot& snapshot) noexcept {
     return {
-        static_cast<std::uint64_t>(snapshot.occurrence.slot) |
-            (static_cast<std::uint64_t>(snapshot.occurrence.generation) << 32),
+        PackOccurrence(snapshot.occurrence),
         snapshot.renderGeneration,
         snapshot.logicalOutputFramesProduced,
         snapshot.resamplerSourceFrame,
@@ -49,10 +57,10 @@ ProgressWords Pack(const CompletionProgressSnapshot& snapshot) noexcept {
 
 CompletionProgressSnapshot Unpack(const ProgressWords& words) noexcept {
     CompletionProgressSnapshot snapshot{};
-    snapshot.occurrence.slot = static_cast<std::uint32_t>(words[0]);
+    snapshot.occurrence.slot = static_cast<std::uint32_t>(words[kOccurrenceWord]);
     snapshot.occurrence.generation =
-        static_cast<std::uint32_t>(words[0] >> 32);
-    snapshot.renderGeneration = static_cast<std::uint32_t>(words[1]);
+        static_cast<std::uint32_t>(words[kOccurrenceWord] >> 32);
+    snapshot.renderGeneration = static_cast<std::uint32_t>(words[kRenderGenerationWord]);
     snapshot.logicalOutputFramesProduced = words[2];
     snapshot.resamplerSourceFrame = words[3];
     snapshot.sourceFeedCursor = words[4];
@@ -63,7 +71,7 @@ CompletionProgressSnapshot Unpack(const ProgressWords& words) noexcept {
     snapshot.loopInfinite = static_cast<std::uint8_t>(words[6] >> 16);
     snapshot.hasExitMarker = static_cast<std::uint8_t>(words[6] >> 24);
     snapshot.rampRemaining = static_cast<std::uint32_t>(words[6] >> 32);
-    snapshot.playbackFactsRevision = words[7];
+    snapshot.playbackFactsRevision = words[kFactsRevisionWord];
     snapshot.completedThroughBlockSequence = words[8];
     snapshot.progressRevision = words[9];
     snapshot.resamplerSourceFraction = UnpackF64(words[10]);
@@ -104,6 +112,16 @@ bool SameIdentity(const CompletionProgressSnapshot& snapshot,
 }
 
 } // namespace
+
+bool CompletionProgressRow::MatchesPinnedBinding(
+    OccurrenceToken occurrence, std::uint32_t renderGeneration,
+    std::uint64_t playbackFactsRevision) const noexcept {
+    // The occurrence pin prevents reinitialization. Block updates preserve
+    // both identity words, so only the revision can change during this check.
+    return payloadWords_[kOccurrenceWord].load() == PackOccurrence(occurrence) &&
+        payloadWords_[kRenderGenerationWord].load() == renderGeneration &&
+        payloadWords_[kFactsRevisionWord].load() == playbackFactsRevision;
+}
 
 bool InitializeCompletionProgress(
     CompletionProgressRow& row,

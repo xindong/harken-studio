@@ -889,12 +889,12 @@ std::uint64_t TimelinePlanner::DeferredBlockerBefore(
     return blocker;
 }
 
-bool TimelinePlanner::ReclaimConsumedQuantum() {
+bool TimelinePlanner::ReclaimConsumedQuantum(std::uint64_t completedAudioSequence) {
     if (!valid_) {
         return false;
     }
     const std::uint64_t before = pool_->WindowStartQuantum();
-    (void)pool_->Advance();
+    (void)pool_->Advance(completedAudioSequence);
     return pool_->WindowStartQuantum() != before;
 }
 

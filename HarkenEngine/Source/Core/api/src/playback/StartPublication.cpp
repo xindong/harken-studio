@@ -575,15 +575,29 @@ void ReplacePlayableMemberReferences(harken::Engine& engine,
             reference.service.epoch != old.service.epoch ||
             reference.service.invocationGeneration != old.service.invocationGeneration ||
             reference.partitionGeneration != old.partitionGeneration || reference.memberOffset != old.memberOffset ||
-            reference.leaf != old.leaf || reference.leafEpoch != old.leafEpoch) return;
+            reference.leaf != old.leaf || reference.leafEpoch != old.leafEpoch) return false;
         const auto ordinal = reference.authoredChildOrdinal;
         reference = next;
         reference.authoredChildOrdinal = ordinal;
+        return true;
     };
     const auto replaceInstalled = [&](harken::EnginePlayableServiceRow& service) noexcept {
         engine.VisitPlayableMemberReferences(service, [&](std::size_t slot,
                 harken::EnginePlayableMemberReference reference) noexcept {
-            replace(reference);
+            if (!replace(reference)) return;
+            // The incoming queue can advance while the previous controller
+            // drains. Keep the start check tied to the same promoted member.
+            if (service.variableControlDiscreteRetargetPrepared &&
+                service.variableControlDiscreteRetargetEntering &&
+                !service.variableControlDiscreteRetargetSourceExited) {
+                const auto first = service.scheduleStorageBase + (service.variableControlDiscreteRetargetReplacement
+                    ? service.variableControlDiscreteTransitionOffset : 0u);
+                if (slot >= first && slot - first < service.VariablePayload().variableControlDiscreteRetargetIncomingLeafCount) {
+                    auto& leaf = service.VariableControlRetargetIncoming().leaves[slot - first];
+                    if (leaf.handle == old.leaf && leaf.epoch == old.leafEpoch)
+                        leaf = {next.leaf, next.leafEpoch};
+                }
+            }
             const bool stored = engine.SetPlayableMemberReference(slot, reference);
             assert(stored);
             if (!stored) engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
@@ -1322,24 +1336,9 @@ bool ResolveVariableControlLeafBinding(harken::Engine& engine,
     return true;
 }
 
-bool BindVariableControlRetargetFrontierLeaf(harken::Engine& engine,
-    harken::EnginePlayableServiceRow& control, harken::EnginePlayableServiceRow& owner,
-    const MaterializedScheduleLeaf& source, const TimelineVoiceInstallResult& installed,
-    const harken::ProgramView& schedule, std::size_t logicalSlot) noexcept {
-    PreparedVariableControlLeafBinding binding{};
-    const auto& tree = engine.VariableControlRetargetScratch();
-    if (!ResolveVariableControlLeafBinding(engine, tree.storage.frontierPolicies, tree.frontierPolicyCount,
-            source.frontierPolicyIndex, schedule.entryAnchorFrame, &binding)) return false;
-    for (auto* branch = &control; branch->parentService.Valid();) {
-        auto* ancestor = engine.ResolvePlayableService(branch->parentService);
-        if (ancestor == nullptr) return false;
-        harken::WeightSegmentV1 weight{};
-        if (CaptureVariableBranchWeight(*ancestor, *branch, &weight)) {
-            if (binding.weightCount >= binding.weights.size()) return false;
-            binding.weights[binding.weightCount++] = {{ancestor->ownerInstance, ancestor->ownerEpoch, 1}, weight};
-        }
-        branch = ancestor;
-    }
+bool BindVariableControlLeafMembers(harken::Engine& engine, harken::EnginePlayableServiceRow& control,
+    const PreparedVariableControlLeafBinding& binding, const MaterializedScheduleLeaf& source,
+    const TimelineVoiceInstallResult& installed, std::size_t logicalSlot) noexcept {
     for (std::uint32_t index = 0; index < binding.memberCount; ++index) {
         const auto& member = binding.members[index];
         if (member.owner != &control && !member.discrete &&
@@ -1382,6 +1381,28 @@ bool BindVariableControlRetargetFrontierLeaf(harken::Engine& engine,
             controller.renderHandle = installed.renderHandle;
         }
     }
+    return true;
+}
+
+bool BindVariableControlRetargetFrontierLeaf(harken::Engine& engine,
+    harken::EnginePlayableServiceRow& control, harken::EnginePlayableServiceRow& owner,
+    const MaterializedScheduleLeaf& source, const TimelineVoiceInstallResult& installed,
+    const harken::ProgramView& schedule, std::size_t logicalSlot) noexcept {
+    PreparedVariableControlLeafBinding binding{};
+    const auto& tree = engine.VariableControlRetargetScratch();
+    if (!ResolveVariableControlLeafBinding(engine, tree.storage.frontierPolicies, tree.frontierPolicyCount,
+            source.frontierPolicyIndex, schedule.entryAnchorFrame, &binding)) return false;
+    for (auto* branch = &control; branch->parentService.Valid();) {
+        auto* ancestor = engine.ResolvePlayableService(branch->parentService);
+        if (ancestor == nullptr) return false;
+        harken::WeightSegmentV1 weight{};
+        if (CaptureVariableBranchWeight(*ancestor, *branch, &weight)) {
+            if (binding.weightCount >= binding.weights.size()) return false;
+            binding.weights[binding.weightCount++] = {{ancestor->ownerInstance, ancestor->ownerEpoch, 1}, weight};
+        }
+        branch = ancestor;
+    }
+    if (!BindVariableControlLeafMembers(engine, control, binding, source, installed, logicalSlot)) return false;
     if (&owner != &control && owner.ordinaryLifecycleOwned) {
         const auto memberIndex = owner.scheduleLeafCount;
         const auto bases = StorageBasesForRow(engine, owner);

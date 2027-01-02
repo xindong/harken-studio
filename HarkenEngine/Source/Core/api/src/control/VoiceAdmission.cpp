@@ -767,16 +767,18 @@ PendingStartOutcome StartDeferredVoice(
         const std::uint32_t prebufferFrames =
             static_cast<std::uint32_t>(std::min<std::uint64_t>(
                 prebufferFrames64, engine.streams.RingFrames()));
-        const VnResult played = engine.voices.PlayStream(
-            engine.streams.RingOf(streamSlot), facts.channelCount,
-            facts.sampleRate, prebufferFrames, rec.baseVolumeDb, rec.ratio,
-            rec.busIndex, rec.spatialized, rec.source.posX, rec.source.posY, rec.source.posZ,
-            harken::ResolvePanGains(engine.config.mixChannelLayout, 0.0f),
-            /*activationStartFrame=*/0, facts.frameCount,
-            rec.loopStartFrame, rec.loopEndFrame, rec.loopCount,
-            rec.resampleProfile, &render, rec.busGeneration, target.slot,
-            target.generation, nullptr, rec.outputBusVolumeDb, true, 1.0f, {}, true, true,
-            {target.incumbent, false, target.terminal});
+        const VnResult played = PrepareWithRenderGrant(engine, target, [&](harken::VoiceRenderGrant grant) {
+            return engine.voices.PlayStream(
+                engine.streams.RingOf(streamSlot), facts.channelCount,
+                facts.sampleRate, prebufferFrames, rec.baseVolumeDb, rec.ratio,
+                rec.busIndex, rec.spatialized, rec.source.posX, rec.source.posY, rec.source.posZ,
+                harken::ResolvePanGains(engine.config.mixChannelLayout, 0.0f),
+                /*activationStartFrame=*/0, facts.frameCount,
+                rec.loopStartFrame, rec.loopEndFrame, rec.loopCount,
+                rec.resampleProfile, &render, rec.busGeneration, target.slot,
+                target.generation, nullptr, rec.outputBusVolumeDb, true, 1.0f, {}, true, true,
+                grant);
+        });
         if (played != VN_OK) {
             CancelPendingEffectSeeds(engine, rec);
             return PendingStartOutcome::Unavailable; // slot taken between checks
@@ -797,14 +799,16 @@ PendingStartOutcome StartDeferredVoice(
             return PendingStartOutcome::DeviceError;
         }
     } else {
-        const VnResult played = engine.voices.Play(
-            rec.view, rec.baseVolumeDb, rec.ratio, rec.busIndex,
-            rec.spatialized, rec.source.posX, rec.source.posY, rec.source.posZ,
-            harken::ResolvePanGains(engine.config.mixChannelLayout, 0.0f),
-            rec.loopStartFrame, rec.loopEndFrame, rec.loopCount,
-            rec.resampleProfile, &render, rec.busGeneration, target.slot,
-            target.generation, true, rec.outputBusVolumeDb, 1.0f, true, true, {},
-            {target.incumbent, false, target.terminal});
+        const VnResult played = PrepareWithRenderGrant(engine, target, [&](harken::VoiceRenderGrant grant) {
+            return engine.voices.Play(
+                rec.view, rec.baseVolumeDb, rec.ratio, rec.busIndex,
+                rec.spatialized, rec.source.posX, rec.source.posY, rec.source.posZ,
+                harken::ResolvePanGains(engine.config.mixChannelLayout, 0.0f),
+                rec.loopStartFrame, rec.loopEndFrame, rec.loopCount,
+                rec.resampleProfile, &render, rec.busGeneration, target.slot,
+                target.generation, true, rec.outputBusVolumeDb, 1.0f, true, true, {},
+                grant);
+        });
         if (played != VN_OK) {
             CancelPendingEffectSeeds(engine, rec);
             return PendingStartOutcome::Unavailable; // slot taken between checks
@@ -2060,19 +2064,21 @@ VnResult PlayImpl(const VnPlayDesc* desc, VnVoiceHandle* outHandle,
             static_cast<std::uint32_t>(std::min<std::uint64_t>(
                 prebufferFrames64,
                 engine->streams.RingFrames()));
-        const VnResult played = engine->voices.PlayStream(
-            engine->streams.RingOf(streamSlot), streamFacts.channelCount,
-            streamFacts.sampleRate, prebufferFrames, desc->volumeDb, ratio,
-            busIndex, spatialized, desc->positionX, desc->positionY,
-            desc->positionZ,
-            harken::ResolvePanGains(engine->config.mixChannelLayout, 0.0f),
-            /*activationStartFrame=*/0, streamFacts.frameCount,
-            loopStart, loopEnd, loopCount,
-            resampleProfile, &renderHandle,
-            engine->buses.GenerationAt(busIndex),
-            freeRender.slot, freeRender.generation,
-            /*resumeToken=*/nullptr, /*outputBusVolumeDb=*/0.0f,
-            /*prepared=*/true, 1.0f, {}, true, true, {freeRender.incumbent, false, freeRender.terminal});
+        const VnResult played = PrepareWithRenderGrant(*engine, freeRender, [&](harken::VoiceRenderGrant grant) {
+            return engine->voices.PlayStream(
+                engine->streams.RingOf(streamSlot), streamFacts.channelCount,
+                streamFacts.sampleRate, prebufferFrames, desc->volumeDb, ratio,
+                busIndex, spatialized, desc->positionX, desc->positionY,
+                desc->positionZ,
+                harken::ResolvePanGains(engine->config.mixChannelLayout, 0.0f),
+                /*activationStartFrame=*/0, streamFacts.frameCount,
+                loopStart, loopEnd, loopCount,
+                resampleProfile, &renderHandle,
+                engine->buses.GenerationAt(busIndex),
+                freeRender.slot, freeRender.generation,
+                /*resumeToken=*/nullptr, /*outputBusVolumeDb=*/0.0f,
+                /*prepared=*/true, 1.0f, {}, true, true, grant);
+        });
         if (played != VN_OK) {
             return played; // unreachable after the probe; defensive
         }
@@ -2094,14 +2100,16 @@ VnResult PlayImpl(const VnPlayDesc* desc, VnVoiceHandle* outHandle,
             return activated != VN_OK ? activated : VN_DEVICE_ERROR;
         }
     } else {
-        const VnResult result = engine->voices.Play(
-            view, desc->volumeDb, ratio, busIndex, spatialized,
-            desc->positionX, desc->positionY, desc->positionZ,
-            harken::ResolvePanGains(engine->config.mixChannelLayout, 0.0f),
-            loopStart, loopEnd, loopCount, resampleProfile, &renderHandle,
-            engine->buses.GenerationAt(busIndex), freeRender.slot,
-            freeRender.generation, /*prepared=*/true, 0.0f, 1.0f, true, true, {},
-            {freeRender.incumbent, false, freeRender.terminal});
+        const VnResult result = PrepareWithRenderGrant(*engine, freeRender, [&](harken::VoiceRenderGrant grant) {
+            return engine->voices.Play(
+                view, desc->volumeDb, ratio, busIndex, spatialized,
+                desc->positionX, desc->positionY, desc->positionZ,
+                harken::ResolvePanGains(engine->config.mixChannelLayout, 0.0f),
+                loopStart, loopEnd, loopCount, resampleProfile, &renderHandle,
+                engine->buses.GenerationAt(busIndex), freeRender.slot,
+                freeRender.generation, /*prepared=*/true, 0.0f, 1.0f, true, true, {},
+                grant);
+        });
         if (result != VN_OK) {
             return result;
         }

@@ -392,6 +392,7 @@ VnResult VoicePool::Play(const PCMView& view, float volumeDb,
         ? (grant.incumbent ? ClaimIncumbent(grant.incumbent) : FindVacantSeat()) : UINT32_MAX;
     if ((grant.startVirtual && !m_renderSeats.Capacity()) ||
         (!grant.startVirtual && m_renderSeats.Capacity() && seat == UINT32_MAX)) {
+        if (grant.incumbent && !grant.startVirtual) return VN_STALE_HANDLE;
         ++m_noVoiceRefusals;
         return VN_NO_VOICE;
     }
@@ -594,6 +595,7 @@ VnResult VoicePool::PlayStream(StreamRing* ring, std::uint32_t channelCount,
         ? (grant.incumbent ? ClaimIncumbent(grant.incumbent) : FindVacantSeat()) : UINT32_MAX;
     if ((grant.startVirtual && !m_renderSeats.Capacity()) ||
         (!grant.startVirtual && m_renderSeats.Capacity() && seat == UINT32_MAX)) {
+        if (grant.incumbent && !grant.startVirtual) return VN_STALE_HANDLE;
         ++m_noVoiceRefusals;
         return VN_NO_VOICE;
     }
@@ -853,7 +855,16 @@ void VoicePool::RefreshHeldPressureOrder(VnVoiceHandle source, std::uint64_t ord
         slot.pressureOrder.store(order, std::memory_order_release);
 }
 
+#if defined(HARKEN_TEST_VOICE_RELEASE_HOOK)
+namespace detail {
+thread_local void (*beforeRenderClaimForTest)(VnVoiceHandle) = nullptr;
+}
+#endif
+
 std::uint32_t VoicePool::ClaimIncumbent(VnVoiceHandle source) noexcept {
+#if defined(HARKEN_TEST_VOICE_RELEASE_HOOK)
+    if (const auto hook = std::exchange(detail::beforeRenderClaimForTest, nullptr)) hook(source);
+#endif
     if (!CanYieldRender(source)) return UINT32_MAX;
     auto& slot = m_slots[static_cast<std::uint32_t>(source)];
     auto permit = slot.pressurePermit.load(std::memory_order_acquire);

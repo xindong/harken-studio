@@ -148,7 +148,7 @@ void TimelineServiceCoordinator::Service() {
     std::uint32_t reclaimed = 0;
     while (engine_.timelinePool.WindowStartQuantum() < consumerFrontier &&
            reclaimed < engine_.timelinePool.PageCount()) {
-        if (!engine_.timelinePlanner.ReclaimConsumedQuantum()) {
+        if (!engine_.timelinePlanner.ReclaimConsumedQuantum(observedAudioSequence)) {
             break;
         }
         ++reclaimed;

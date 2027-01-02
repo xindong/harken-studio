@@ -590,6 +590,11 @@ struct PreparedQueueContinuationTree {
     std::array<std::uint64_t, harken::kMaxKnownScheduleLeaves> epochs{};
     harken::StableStoragePreparation relationBacking;
 
+    // Further lookahead belongs to its program bank, not the immediate successor.
+    bool OwnsMemberSlots() const noexcept {
+        return row.parentService.Valid() && row.QueuePayload().queuePreparingFollowing == nullptr;
+    }
+
     ~PreparedQueueContinuationTree() {
         if (scratch == nullptr) return;
         bool released = true;
@@ -602,9 +607,11 @@ struct PreparedQueueContinuationTree {
                 scratch->queueFuturePriorMemberReferences.Snapshot());
             released = released && scratch->playableTreeExecutor.RollbackCommitted(engine.playableInstances);
             released = released && ReleaseCancelledFrontierServices(engine, *scratch);
-            row.variableControlNestedQueueSuccessorInstance = 0;
-            row.variableControlNestedQueueSuccessorEpoch = 0;
-            row.variableControlNestedQueueSuccessorOrdinal = 0;
+            if (OwnsMemberSlots()) {
+                row.variableControlNestedQueueSuccessorInstance = 0;
+                row.variableControlNestedQueueSuccessorEpoch = 0;
+                row.variableControlNestedQueueSuccessorOrdinal = 0;
+            }
         }
         if (!released || !ResetImmediateActionPlayScratch(engine, scratch)) engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
     }
@@ -612,7 +619,7 @@ struct PreparedQueueContinuationTree {
     template <typename WorldView>
     bool Prepare(const harken::ContainerChildProgramViewV2& child,
                  harken::PlayableInstanceHandle parent, const WorldView& world) noexcept {
-        if (row.parentService.Valid() && row.variableControlNestedQueueSuccessorInstance != 0) return true;
+        if (OwnsMemberSlots() && row.variableControlNestedQueueSuccessorInstance != 0) return true;
         auto trees = engine.UseDeferredTrees(row.InvocationValid() ? row.Invocation().actionFiring : 0,
             row.InvocationValid() ? row.Invocation().deferredTreeOwner : 0);
         scratch = AcquireFrontierAttempt(engine);
@@ -625,7 +632,7 @@ struct PreparedQueueContinuationTree {
         terminalEpoch = scratch->playableTreeExecutor.PreparedInstanceEpoch(0);
         ObservePreparedContent(engine, scratch->playableTreeExecutor,
             terminalInstance, MonitorContentFor(world, child.playable));
-        if (row.parentService.Valid()) {
+        if (OwnsMemberSlots()) {
             row.variableControlNestedQueueSuccessorInstance = terminalInstance;
             row.variableControlNestedQueueSuccessorEpoch = terminalEpoch;
             row.variableControlNestedQueueSuccessorOrdinal = child.stableChildOrdinal;
@@ -690,7 +697,7 @@ struct PreparedQueueContinuationTree {
     }
 
     bool PrepareMember() noexcept {
-        if (scratch == nullptr || !row.parentService.Valid()) return true;
+        if (scratch == nullptr || !OwnsMemberSlots()) return true;
         if (!relationBacking.Valid() && !engine.memberRelations.PreparedUseActive() &&
             !engine.PrepareMemberRelationBacking(1, &relationBacking)) return false;
         const auto index = scratch->queueFutureMemberCount;
@@ -714,7 +721,7 @@ struct PreparedQueueContinuationTree {
                     const harken::CapturedTimelineVoiceInstall& voice,
                     const harken::PlayableRefV1& leaf, std::uint64_t startFrame,
                     harken::OccurrenceToken occurrence) noexcept {
-        if (scratch == nullptr || !row.parentService.Valid()) {
+        if (scratch == nullptr || !OwnsMemberSlots()) {
             auto* member = engine.AcquireQueueProgramMember(bank, programIndex);
             if (member == nullptr) return false;
             CaptureQueueProgramMember(engine, *member, voice.Share(), leaf, installed, startFrame, occurrence);
@@ -851,6 +858,15 @@ struct PreparedQueueSuccessor {
         }
     }
 };
+
+static QueueContinuationPrepareStatus DeferQueueCommandBatch(
+    harken::EnginePlayableServiceRow& row, const harken::TransitionRuleViewV1* transitionRule) noexcept {
+    // A transition may owe a source exit at a fixed frame. Ordinary queues
+    // can retry the whole unpublished successor after the next command drain.
+    if (transitionRule != nullptr) return QueueContinuationPrepareStatus::Failed;
+    row.queueDeferredNeedsFullPreparation = true;
+    return QueueContinuationPrepareStatus::Deferred;
+}
 
 QueueContinuationPrepareStatus PrepareCompositeQueueContinuation(
     harken::Engine& engine, const harken::PlayableWorldViewV1& world,
@@ -1051,15 +1067,14 @@ QueueContinuationPrepareStatus PrepareCompositeQueueContinuation(
                   completionFrame, 0, true);
     const bool atomicBatchFits =
         AtomicBatchFitsCapacities(engine, combinedCommandCount);
-    const bool commandBatchAdmitted =
-        AdmitCommandBatch(engine, combinedCommandCount);
+    if (atomicBatchFits && !AdmitCommandBatch(engine, combinedCommandCount))
+        return DeferQueueCommandBatch(row, transitionRule);
     if (schedulePreflight != harken::PlayableStartStatus::Accepted ||
         !engine.armGroups.PrepareAvailable(1u) ||
         sourceControlCount + materialized.leafCount >
             engine.config.maxArmsPerGroup ||
         !engine.timelineArms.PrepareAvailable(sourceControlCount + materialized.leafCount) ||
         !atomicBatchFits ||
-        !commandBatchAdmitted ||
         (transitionRule != nullptr &&
           !engine.transitionInstances.PrepareAvailable(1))) {
         return QueueContinuationPrepareStatus::Failed;
@@ -1484,9 +1499,9 @@ QueueContinuationPrepareStatus PrepareCompositeQueueContinuation(
             }
         }
     }
-    if (!starts.ReserveCommands()) {
-        return QueueContinuationPrepareStatus::Failed;
-    }
+    bool backpressure = false;
+    if (!starts.ReserveCommands(&backpressure))
+        return backpressure ? DeferQueueCommandBatch(row, transitionRule) : QueueContinuationPrepareStatus::Failed;
     harken::ScheduleGroupSliceInput group{};
     group.executeFrame = naturalEndPrelude
         ? sourcePhaseFrame : completionFrame;
@@ -2545,12 +2560,8 @@ QueueContinuationPrepareStatus PrepareQueueContinuationReady(
          !engine.transitionInstances.PrepareAvailable(1))) {
         return QueueContinuationPrepareStatus::Failed;
     }
-    if (!AdmitCommandBatch(engine, combinedCommandCount)) {
-        if (transitionRule != nullptr || !row.QueuePayload().queueCurrentCompositeOwner.Valid())
-            return QueueContinuationPrepareStatus::Failed;
-        row.queueDeferredNeedsFullPreparation = true;
-        return QueueContinuationPrepareStatus::Deferred;
-    }
+    if (!AdmitCommandBatch(engine, combinedCommandCount))
+        return DeferQueueCommandBatch(row, transitionRule);
     if (PreflightTimelineVoiceStart(engine, voice) != VN_OK)
         return QueueContinuationPrepareStatus::Failed;
 
@@ -2903,9 +2914,9 @@ engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
         }
     }
 
-    if (!starts.ReserveCommands()) {
-        return QueueContinuationPrepareStatus::Failed;
-    }
+    bool backpressure = false;
+    if (!starts.ReserveCommands(&backpressure))
+        return backpressure ? DeferQueueCommandBatch(row, transitionRule) : QueueContinuationPrepareStatus::Failed;
     harken::ScheduleGroupSliceInput group{};
     group.executeFrame = naturalEndPrelude
         ? sourcePhaseFrame
@@ -2985,8 +2996,12 @@ engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
     row.QueueFiling().queueTransitionEndFrame = sourceControlRequired
         ? transitionEndFrame
         : targetFadeEndFrame;
-    if (transitionRule == nullptr &&
-        !nestedVariableControlQueue && !row.queueParentInstance.Valid() &&
+    const auto* parent = engine.ResolvePlayableService(row.parentService);
+    const bool nestedSound = parent != nullptr && (row.ordinaryLifecycleOwned || parent->variableControlInstance.Valid() || parent->queueMode) &&
+        selectedKind == harken::PlayableKindV1::Sound && program.transitionProgramIndex == UINT32_MAX;
+    // A target that inherits a fade must publish the envelope with its start.
+    if (transitionRule == nullptr && inheritedFade == nullptr && (!nestedVariableControlQueue || nestedSound) &&
+        !row.queueParentInstance.Valid() &&
         !row.QueueFiling().queueSuccessorSignalOnlyNoOverlap && !materializedSchedule.hasZeroWorkCompletion &&
         harken::IsBoundKnownCompletionPredicate(row.QueuePayload().queueCurrentCompletion) &&
         !row.QueuePayload().queueCurrentCompositeOwner.Valid() && starts.QueueBank()->programCount == 1)
@@ -2995,6 +3010,8 @@ engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
             materializedSchedule.hasZeroWorkCompletion, successorZeroWorkCompletionFrame) ||
         !successor.Commit(starts, &preparedTree)) return QueueContinuationPrepareStatus::Failed;
     row.QueueNextState() = next;
+    if (!successorHasContinuation && selectedKind == harken::PlayableKindV1::Sound)
+        row.QueuePayload().preparedTerminalRender = installed.renderHandle;
     row.QueueFiling().queueSuccessorHasZeroWorkCompletion = materializedSchedule.hasZeroWorkCompletion;
     row.QueueFiling().queueSuccessorZeroWorkCompletionFrame = successorZeroWorkCompletionFrame;
     return QueueContinuationPrepareStatus::Prepared;
@@ -3002,7 +3019,7 @@ engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
 
 void PrepareQueueLookahead(harken::Engine& engine, harken::EnginePlayableServiceRow& row,
     const harken::PlayableWorldViewV1& world, const harken::ContainerProgramViewV3& program) noexcept {
-    if (!row.queueMode || row.QueuePayload().queuePreparingFollowing != nullptr || row.parentService.Valid() ||
+    if (!row.queueMode || row.QueuePayload().queuePreparingFollowing != nullptr ||
         row.queueParentInstance.Valid() || row.variableControlInstance.Valid() ||
         program.transitionProgramIndex != UINT32_MAX ||
         row.queueAbortRequested || row.phase == harken::EnginePlayableStartPhase::Cancelling ||
@@ -3016,6 +3033,11 @@ void PrepareQueueLookahead(harken::Engine& engine, harken::EnginePlayableService
             return;
     }
     // A selected Source must have its real anchor before followers freeze its completion.
+    const auto* controller = engine.ResolvePlayableService(row.parentService);
+    if (row.parentService.Valid() &&
+        ((!row.ordinaryLifecycleOwned && !(controller && (controller->variableControlInstance.Valid() || controller->queueMode))) ||
+         row.QueueSuccessorLeaf().kind != harken::PlayableKindV1::Sound ||
+         !row.queueSuccessorDecision.Valid())) return;
     if (!RecordQueueChainFuture(engine, row)) return;
     auto* tail = row.QueueFiling().queueSuccessorProgramBank;
     const bool direct = IsStandaloneDirectQueue(row, program);
@@ -3026,15 +3048,51 @@ void PrepareQueueLookahead(harken::Engine& engine, harken::EnginePlayableService
     const bool resettable = key.emitterSlot != UINT32_MAX && key.emitterGeneration != 0 &&
         (row.Invocation().packLease.leaseToken != 0 ||
          (key.world == engine.variables.CurrentWorldGeneration() && engine.variables.ActionProgramCount() != 0));
-    while (tail->chain.following != nullptr) tail = tail->chain.following;
-    const auto limit = AvailableUnclaimedRenders(engine);
+    std::uint32_t ahead = 0;
+    while (tail->chain.following != nullptr) {
+        tail = tail->chain.following;
+        ++ahead;
+    }
+    auto limit = AvailableUnclaimedRenders(engine);
+    auto horizon = engine.timelinePool.WindowEndFrame();
+    if (row.parentService.Valid()) {
+        // Account for both live siblings and a temporarily silent discrete side.
+        // One branch must not consume every render slot before the others refill.
+        const auto capacity = engine.voices.RenderCapacity();
+        auto branchBudget = capacity;
+        std::uint32_t lanes = 1;
+        auto parent = row.parentService;
+        for (std::size_t n = 0; parent.Valid() && n < engine.playableServices.size(); ++n) {
+            const auto* service = engine.ResolvePlayableService(parent);
+            if (service == nullptr) return;
+            if (service->variableControlInstance.Valid()) {
+                lanes = std::max(lanes, service->scheduleLeafCount);
+                const auto* control = ResolveVariableControlProgram(engine, *service);
+                if (control == nullptr) return;
+                const auto branches = service->variableControlChildWeightCount +
+                    static_cast<std::uint32_t>(control->discreteRowCount != 0);
+                if (branches > 1) branchBudget /= branches;
+            }
+            parent = service->parentService;
+        }
+        const auto share = std::min(branchBudget, capacity / lanes);
+        const auto reserved = ahead + 2u; // Current, successor and attached followers.
+        if (reserved >= share) return;
+        limit = std::min(limit, share - reserved);
+        const auto anchor = std::max({row.startFrame, QueueEarliestContinuationFrame(engine), row.QueuePayload().queueCompletionFrame});
+        // Cover a start and the input-cut/acknowledgement round trip without
+        // freezing a mutable branch through the entire scheduling window.
+        const auto followupBlocks = std::max<std::uint64_t>(3, engine.timelinePool.PublishLeadQuanta() + 1);
+        const auto lead = followupBlocks * engine.config.blockFrames;
+        if (anchor <= UINT64_MAX - lead) horizon = std::min(horizon, anchor + lead);
+    }
     for (std::uint32_t count = 0; count < limit; ++count) {
         const auto& source = tail->chain;
         const auto available = AvailableUnclaimedRenders(engine);
         if (available == 0) break;
         if (!source.recorded || !source.original.Valid() || !source.successorDecision.Valid() ||
             !harken::IsBoundKnownCompletionPredicate(source.completion) ||
-            source.completion.absoluteLogicalCompleteFrame >= engine.timelinePool.WindowEndFrame()) break;
+            source.completion.absoluteLogicalCompleteFrame >= horizon) break;
         harken::EffectiveQueueState reset{}, next{}, current = source.next;
         const harken::ContainerChildProgramViewV2* child = nullptr;
         harken::PlayableRefV1 terminal{};
@@ -3051,10 +3109,10 @@ void PrepareQueueLookahead(harken::Engine& engine, harken::EnginePlayableService
             !ResolveQueueSound(row, world, program, child, terminal)) break;
         // Direct lookahead resolves aliases by program and cycle in
         // PrepareQueueContinuationReady, just like the first handoff.
-        if (!direct && terminal.stableId == source.leaf.stableId) break;
+        if (!direct && terminal.stableId == source.leaf.stableId && source.next.cycleOrdinal == next.cycleOrdinal) break;
         if (available == 1 && (!direct || resettable)) {
             harken::EffectiveQueueState following{};
-            if (!row.HasFixedQueueStart() ||
+            if ((!row.HasFixedQueueStart() && !row.parentService.Valid()) ||
                 ResolveQueueStep(engine, program, row.QueueRandomSeed(), next, &following) !=
                     harken::QueueSequenceStepStatus::NaturalEnd) break;
         }
@@ -3315,8 +3373,32 @@ QueueContinuationPrepareStatus PrepareQueueContinuation(
     const harken::ContainerProgramViewV3& program,
     harken::EnginePlayableServiceRow& row,
     harken::RetiredQueueSourceProof retiredSource) noexcept {
+    const auto continuationFloor = QueueEarliestContinuationFrame(engine);
+    if (row.parentService.Valid() && row.QueuePayload().queueCompletionFrame > continuationFloor) {
+        // Keep a distant successor out of the active controller's cancellation
+        // path until the control cut and the successor can both be published.
+        const auto preparationLead = 2ull * engine.config.blockFrames * engine.timelinePool.PublishLeadQuanta();
+        auto* branch = &row;
+        for (std::size_t depth = 0; branch->parentService.Valid() &&
+             depth < engine.playableServices.size(); ++depth) {
+            auto* parent = engine.ResolvePlayableService(branch->parentService);
+            if (parent == nullptr) break;
+            if (parent->variableControlInstance.Valid() && row.ordinaryLifecycleOwned &&
+                program.transitionProgramIndex == UINT32_MAX && row.queueDeferredNeedsFullPreparation &&
+                harken::IsBoundKnownCompletionPredicate(row.QueuePayload().queueCurrentCompletion) &&
+                row.QueuePayload().queueCompletionFrame - continuationFloor > preparationLead)
+                return QueueContinuationPrepareStatus::Deferred;
+            if (parent->variableControlRetargetPrepared &&
+                !parent->variableControlRetargetDecisionCommitted &&
+                !parent->variableControlRetargetSuperseded) {
+                row.queueDeferredNeedsFullPreparation = true;
+                return QueueContinuationPrepareStatus::Deferred;
+            }
+            branch = parent;
+        }
+    }
     const auto earliestClipOnset = QueueContinuationSourceRetired(row, retiredSource)
-        ? std::max(QueueEarliestContinuationFrame(engine), row.QueuePayload().queueCompletionFrame)
+        ? std::max(continuationFloor, row.QueuePayload().queueCompletionFrame)
         : row.QueuePayload().queueCompletionFrame;
     std::uint64_t clipDuration = UINT64_MAX;
     const auto clipStatus = LimitInheritedNaturalClipDuration(engine, &row, row.ownerInstance,
@@ -3482,7 +3564,8 @@ QueueContinuationPrepareStatus StartSignalOnlyNoOverlapSuccessor(
     if (queueOwnerInstance == 0 || queueOwnerEpoch == 0) {
         return QueueContinuationPrepareStatus::Failed;
     }
-    if (row.frontierEntry.Valid()) return QueueContinuationPrepareStatus::Deferred;
+    if (!boundary && (row.frontierEntry.Valid() || !row.QueuePayload().stagedSignals.empty()))
+        return QueueContinuationPrepareStatus::Deferred;
     harken::LogicCommitCoordinator::PreparedIssue issue;
     if (engine.logicCommits.PrepareIssue(&issue) != harken::LogicCommitCoordinator::IssueStatus::Issued)
         return QueueContinuationPrepareStatus::Failed;
@@ -3524,7 +3607,11 @@ QueueContinuationPrepareStatus StartSignalOnlyNoOverlapSuccessor(
     std::uint64_t resetIntent = 0;
     const harken::QueueExecutionOrderV1 order{startFrame, ticket, 0};
     harken::MonitorQueueResetObservation resetObservation{};
-    if (!engine.queueInstances.ResolveNextSelection(
+    const auto& staged = row.QueuePayload().stagedSignals;
+    if (boundary && (!staged.empty() || row.frontierAcceptedSignal.Valid())) {
+        if (!LastQueueSignalChild(row)) return QueueContinuationPrepareStatus::Deferred;
+        current = staged.empty() ? row.QueueNextState() : staged.back().next;
+    } else if (!engine.queueInstances.ResolveNextSelection(
             row.queueInstance, order, &current, &next, &resetIntent, &resetObservation)) {
         return QueueContinuationPrepareStatus::Failed;
     }
@@ -4530,29 +4617,18 @@ void ServiceNativeQueueFollowing(harken::Engine& engine, harken::EnginePlayableS
                 exit->queueChain.conditional, exit->lifetime.Token()))
             predecessor = exit.get();
     for (std::size_t depth = 0; predecessor != nullptr && depth < engine.playableInstances.Capacity(); ++depth) {
-        harken::EnginePlayableServiceReference source{};
-        harken::EngineSourceExit* following = nullptr;
-        for (auto& child : *row.scheduleVariableChildren) {
-            if (child.queueSelectionVersion != predecessor->queueChain.next.version || child.queueRetiringOccurrence.generation != 0)
-                continue;
-            source = child.service;
-            for (auto& exit : child.sourceExits)
-                if (exit->queueFollowingFiling != nullptr &&
-                    engine.queueInstances.ProvePendingConditionalIdentity(row.queueInstance,
-                        exit->queueFollowingFiling->queueConditional, exit->queueFollowingFiling->queueDecision))
-                    following = exit.get();
-            break;
-        }
-        auto* service = engine.ResolvePlayableService(source);
-        if (following == nullptr && service != nullptr &&
-            PrepareFollowingNativeQueueMusicTransition(engine, row, *predecessor, *program, world, *service)) {
-            for (auto& child : *row.scheduleVariableChildren)
-                if (harken::Engine::SameSelectionServiceReference(child.service, source))
-                    for (auto& exit : child.sourceExits)
-                        if (exit->queueFollowingFiling != nullptr &&
-                    engine.queueInstances.ProvePendingConditionalIdentity(row.queueInstance,
-                        exit->queueFollowingFiling->queueConditional, exit->queueFollowingFiling->queueDecision))
-                    following = exit.get();
+        const auto version = predecessor->queueChain.next.version;
+        const auto* child = PendingNativeQueueTarget(engine, row, version);
+        if (!child) break;
+        auto* following = PendingNativeQueueExit(engine, row, *child);
+        if (!following) {
+            auto* service = engine.ResolvePlayableService(child->service);
+            if (!service || !PrepareFollowingNativeQueueMusicTransition(engine, row, *predecessor,
+                    *program, world, *service)) break;
+            // Preparing a child can grow the vector and invalidate the old reference.
+            child = PendingNativeQueueTarget(engine, row, version);
+            if (!child) break;
+            following = PendingNativeQueueExit(engine, row, *child);
         }
         predecessor = following;
     }
@@ -4565,8 +4641,25 @@ void ServiceNativeQueueFollowing(harken::Engine& engine, harken::EnginePlayableS
             if (publication != nullptr) *publication = std::max(*publication,
                 RollingPlayablePublicationFrame(engine, observed, filing.queueTransitionEndFrame));
             const auto ready = CommitNativeQueueFutureDecision(engine, row, filing, exit->queueChain.pages);
-            if (ready < 0) engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
+            if (ready < 0) {
+                engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
+                return;
+            }
             if (ready == 0 && blocking != nullptr) *blocking = std::min(*blocking, exit->control.fadeStartFrame);
+
+            // A newly prepared target can enter and leave within one audio block.
+            // File the source's remaining sounds before the parent closes that page.
+            const auto* target = PendingNativeQueueTarget(engine, row, filing.queueConditional.version);
+            auto* service = target ? engine.ResolvePlayableService(target->service) : nullptr;
+            if (!service || !service->queueMode || !service->scheduleTerminalChild ||
+                service->queueNaturalEnd || service->QueuePayload().nativeTransitionPending) continue;
+            auto* source = engine.ResolvePlayableService(service->scheduleTerminalChild->service);
+            if (!source || !source->queueMode || !source->queueContinuationPrepared ||
+                source->QueuePayload().preparedTerminalRender) continue;
+            harken::PlayableWorldViewV1 sourceWorld{};
+            const harken::ContainerProgramViewV3* sourceProgram = nullptr;
+            if (ResolveQueueProgram(engine, *source, &sourceWorld, &sourceProgram) == QueueProgramResolveStatus::Ok)
+                PrepareQueueLookahead(engine, *source, sourceWorld, *sourceProgram);
         }
 }
 

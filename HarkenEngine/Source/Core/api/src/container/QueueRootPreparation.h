@@ -44,20 +44,25 @@ bool PrepareContainerQueueRoot(
     const harken::PlayableRefV1& selectedPlayable,
     harken::PlayableInstanceHandle ownerInstance = 0,
     std::uint64_t ownerEpoch = 0) noexcept {
+    if (scratch == nullptr || scratch->row == nullptr) {
+        context.result = VN_CAPABILITY_UNAVAILABLE;
+        return false;
+    }
+    const auto& preparedRoot = scratch->storage.schedulePreparedRoot != nullptr
+        ? *scratch->storage.schedulePreparedRoot : scratch->instance;
     const bool compositeChild =
         selectedPlayable.kind == harken::PlayableKindV1::Track ||
         selectedPlayable.kind == harken::PlayableKindV1::Segment;
     const bool logicalCompositeChild =
-        scratch != nullptr && scratch->row != nullptr && compositeChild &&
+        compositeChild &&
         scratch->row->scheduleLeafCount == 0 &&
         scratch->row->hasZeroWorkCompletion;
-    if (scratch == nullptr || scratch->row == nullptr ||
-        (!compositeChild && scratch->voiceStartCount != 1) ||
+    if ((!compositeChild && scratch->voiceStartCount != 1) ||
         (compositeChild &&
          (scratch->voiceStartCount != 0 ||
           (scratch->row->scheduleLeafCount == 0 &&
            !logicalCompositeChild))) ||
-        !scratch->instance.Valid() ||
+        !preparedRoot.Valid() ||
         context.engine == nullptr ||
         (selectedPlayable.kind != harken::PlayableKindV1::Sound &&
          !compositeChild)) {
@@ -86,8 +91,8 @@ bool PrepareContainerQueueRoot(
     if (row.queueTimingPending)
         row.queueInitialCohortEntryFrame = context.admittedImmediateFrame;
     if (ownerInstance == 0) {
-        ownerInstance = scratch->instance.Handle();
-        ownerEpoch = scratch->instance.ScheduleEpoch();
+        ownerInstance = preparedRoot.Handle();
+        ownerEpoch = preparedRoot.ScheduleEpoch();
     }
     if (ownerEpoch == 0 || (scratch->initialForestPublication &&
             (ownerInstance != row.ownerInstance || ownerEpoch != row.ownerEpoch))) {

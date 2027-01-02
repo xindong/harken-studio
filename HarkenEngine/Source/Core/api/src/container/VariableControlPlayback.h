@@ -62,8 +62,18 @@ bool PublishInitialScheduleFrontiers(harken::Engine& engine,
 bool CompletePrivateInitialNativePages(harken::Engine& engine,
     harken::EngineActionPlayScratch& root) noexcept;
 
+bool InitializeNestedVariableControl(
+    harken::EnginePlayableServiceRow& service,
+    const harken::ContainerProgramViewV3& program, std::uint64_t startFrame) noexcept;
+
+bool ReleaseAncestorVariableMembers(
+    harken::Engine& engine, const harken::EnginePlayableServiceRow& retiredChild) noexcept;
+
 bool ServiceScheduleVariableChildren(
     harken::Engine& engine, harken::EnginePlayableServiceRow& row) noexcept;
+
+void UpdateDiscreteMemberCount(harken::Engine& engine, harken::EnginePlayableServiceRow& row,
+    std::uint32_t count) noexcept;
 
 bool PromoteVariableControlDiscreteRetargetSubtree(
     harken::Engine& engine, harken::EnginePlayableServiceRow& row) noexcept;

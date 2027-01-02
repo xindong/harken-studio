@@ -234,7 +234,11 @@ RowStep ObservePlaybackMembers(PlaybackVisit& visit) noexcept {
         }
         // Publish scheduled members as playback approaches them. Freezing the
         // whole window for a distant member would refuse intervening starts.
-        if (latestScheduledStart >= engine.timelinePool.WindowEndFrame())
+        auto* parentQueue = row.variableControlInstance.Valid() ? engine.ResolvePlayableService(row.parentService) : nullptr;
+        while (parentQueue && !parentQueue->queueMode) parentQueue = engine.ResolvePlayableService(parentQueue->parentService);
+        if ((row.variableControlInstance.Valid() && (row.phase == harken::EnginePlayableStartPhase::Started ||
+                (parentQueue && parentQueue->queueMode && parentQueue->scheduleTerminalChild))) ||
+            latestScheduledStart >= engine.timelinePool.WindowEndFrame())
             visit.requireRollingPublication(latestScheduledStart);
         else
             visit.requirePublication(latestScheduledStart);
@@ -1034,6 +1038,19 @@ RowStep ObservePlaybackMembers(PlaybackVisit& visit) noexcept {
                 row.lastAppliedBlockSequence = observedAudioSequence;
             }
             if (allLogical && row.controlLifecycle == harken::PlayableControlLifecycle::Active) {
+                // A short target can finish in its entry block before the
+                // Queue has observed the signal and transferred the child slot.
+                auto* parent = engine.ResolvePlayableService(row.parentService);
+                if (parent && parent->queueMode && parent->HasFeatureArrays()) {
+                    const auto pending = [&](const harken::FrontierEntryReceiptRef& entry) noexcept {
+                        const auto* target = PendingQueueSignalChild(*parent, entry);
+                        return target && harken::Engine::SameSelectionServiceReference(target->service,
+                            PlayableServiceReference(row));
+                    };
+                    if (pending(parent->frontierEntry)) return RowStep::Next;
+                    for (const auto& signal : parent->QueuePayload().stagedSignals)
+                        if (pending(signal.entry)) return RowStep::Next;
+                }
                 const auto instance = engine.playableInstances.Classify(row.rootInstance);
                 if (!PublishNaturalPlayableCompletion(engine, row.rootInstance,
                         std::max(observedAudioSequence, logicalOutcomeOrdinal)) ||

@@ -39,6 +39,8 @@
 #include "ContainerTraversal.h"
 #include "FrontierPath.h"
 #include "MusicTransition.h"
+#include "OrdinarySuccessor.h"
+#include "TrackPlayback.h"
 #include "NestedVariablePreparation.h"
 #include "OrdinarySoundTree.h"
 #include "PreparationContext.h"
@@ -200,7 +202,8 @@ bool IsNaturalDrainingQueueScheduleWrapper(harken::Engine& engine,
         (row.controlLifecycle != harken::PlayableControlLifecycle::LogicalComplete &&
          row.controlLifecycle != harken::PlayableControlLifecycle::AudibleRetiring) ||
         row.frontierChildService.Valid() || row.frontierEntry.Valid() ||
-        row.frontierAcceptedSignal.Valid() || row.queueContinuationPrepared || row.pendingFutureCount != 0 ||
+        row.frontierAcceptedSignal.Valid() || !row.QueuePayload().stagedSignals.empty() ||
+        row.queueContinuationPrepared || row.pendingFutureCount != 0 ||
         !child.lifecycleOwned || !child.service.Valid() || !child.logicalComplete ||
         child.reason != harken::PlayableControlReason::Natural ||
         child.outcome.kind != harken::PlayableTerminalKind::NaturalCompletion ||
@@ -276,6 +279,64 @@ bool ServiceScheduleTerminalChild(
     return false;
 }
 
+static void PrepareNestedQueueSignals(harken::Engine& engine, harken::EnginePlayableServiceRow& parent,
+    harken::EnginePlayableServiceRow& child, std::uint64_t observed, std::uint64_t* publication) noexcept {
+    if (child.pendingImmediateEntry || child.pendingCancellationIntent ||
+        child.controlReason != harken::PlayableControlReason::None ||
+        engine.ResolvePlayableService(child.parentService) != &parent) return;
+    if (child.variableControlInstance.Valid() && child.scheduleVariableChildren) {
+        for (const auto& record : *child.scheduleVariableChildren) {
+            if (record.logicalComplete || record.resourcesReleased || !record.lifecycleOwned) continue;
+            auto* member = engine.ResolvePlayableService(record.service);
+            if (member) PrepareNestedQueueSignals(engine, child, *member, observed, publication);
+        }
+    }
+    if (child.queueMode && child.HasFeatureArrays() && child.queueContinuationPrepared &&
+        !child.QueuePayload().preparedTerminalRender && !child.scheduleTerminalChild) {
+        harken::PlayableWorldViewV1 world{};
+        const harken::ContainerProgramViewV3* program = nullptr;
+        if (ResolveQueueProgram(engine, child, &world, &program) == QueueProgramResolveStatus::Ok && program)
+            PrepareQueueLookahead(engine, child, world, *program);
+    }
+    if (child.queueMode && child.HasFeatureArrays() && child.scheduleTerminalChild &&
+        !child.queueNaturalEnd && !child.QueuePayload().nativeTransitionPending)
+        (void)ServiceNativeQueueMusicTransition(engine, child, observed, nullptr, publication);
+}
+
+static bool ServiceQueueSignalLookahead(harken::Engine& engine, harken::EnginePlayableServiceRow& row,
+    const harken::PlayableWorldViewV1& world, const harken::ContainerProgramViewV3& program,
+    std::uint64_t observed, std::uint64_t* publication) noexcept {
+    // A signal is already published. Extend only its selected tail, while the
+    // next natural boundary lies in this control read window.
+    const auto& signals = row.QueuePayload().stagedSignals;
+    auto* target = LastQueueSignalChild(row);
+    if (!target) return false;
+    while (program.transitionProgramIndex == UINT32_MAX) {
+        auto* source = engine.ResolvePlayableService(target->service);
+        if (source) PrepareNestedQueueSignals(engine, row, *source, observed, publication);
+        if (!(signals.empty() ? row.QueueFiling().queueSuccessorSignalOnlyNoOverlap : signals.back().hasSuccessor)) break;
+        std::uint64_t end = 0;
+        if (!source || target->logicalComplete || target->resourcesReleased ||
+            engine.ResolvePlayableService(source->parentService) != &row ||
+            !ResolveQueueSignalSourceEnd(engine, row, *source, end)) break;
+        auto current = signals.empty() ? row.QueueNextState() : signals.back().next;
+        harken::EffectiveQueueState reset{}, next{};
+        const harken::ContainerChildProgramViewV2* selected = nullptr;
+        harken::QueueSequenceStepStatus step{};
+        if (!ResolveSharedQueueFrontier(engine, program, row.QueueRandomSeed(),
+                program.mode == harken::ContainerModeV1::RandomQueue, &current, &reset, &next, &selected, &step) ||
+            step != harken::QueueSequenceStepStatus::Successor ||
+            StartSignalOnlyNoOverlapSuccessor(engine, world, program, row, nullptr, end, next.currentChildOrdinal) !=
+                QueueContinuationPrepareStatus::Prepared) break;
+        target = LastQueueSignalChild(row);
+        if (!target) break;
+    }
+    const auto& last = signals.empty() ? row.frontierAcceptedSignal : signals.back().accepted;
+    if (publication) *publication = std::max(*publication,
+        RollingPlayablePublicationFrame(engine, observed, last.order.executeFrame));
+    return true;
+}
+
 bool ServiceNativeQueueMusicTransition(harken::Engine& engine, harken::EnginePlayableServiceRow& row,
     std::uint64_t observed, std::uint64_t* blocking, std::uint64_t* publication) noexcept {
     if (!row.queueMode || row.variableControlInstance.Valid() || !row.HasFeatureArrays() ||
@@ -290,14 +351,16 @@ bool ServiceNativeQueueMusicTransition(harken::Engine& engine, harken::EnginePla
     if (!payload.nativeTransitionPending) {
         auto* source = engine.ResolvePlayableService(row.scheduleTerminalChild->service);
         if (cancelling || row.queueNaturalEnd || source == nullptr) return false;
+        if (blocking && source->queueMode && source->QueuePayload().nativeTransitionPending &&
+            !source->QueuePayload().nativeTransitionApplied)
+            *blocking = std::min(*blocking, QueueEarliestContinuationFrame(engine));
         harken::PlayableWorldViewV1 world{};
         const harken::ContainerProgramViewV3* program = nullptr;
-        if (row.frontierAcceptedSignal.Valid()) {
-            if (PendingQueueSignalChild(row) == nullptr) return false;
-            if (publication) *publication = std::max(*publication, RollingPlayablePublicationFrame(
-                engine, observed, row.frontierAcceptedSignal.order.executeFrame));
-            return true;
+        if (row.frontierAcceptedSignal.Valid() || !payload.stagedSignals.empty()) {
+            if (ResolveQueueProgram(engine, row, &world, &program) != QueueProgramResolveStatus::Ok || !program) return false;
+            return ServiceQueueSignalLookahead(engine, row, world, *program, observed, publication);
         }
+        PrepareNestedQueueSignals(engine, row, *source, observed, publication);
         std::uint64_t boundary = 0;
         std::uint32_t ordinal = 0;
         if (ResolveQueueProgram(engine, row, &world, &program) != QueueProgramResolveStatus::Ok || !program) return false;
@@ -305,8 +368,7 @@ bool ServiceNativeQueueMusicTransition(harken::Engine& engine, harken::EnginePla
             if (!boundary) return false;
             if (StartSignalOnlyNoOverlapSuccessor(engine, world, *program, row, nullptr, boundary, ordinal) !=
                 QueueContinuationPrepareStatus::Prepared) return false;
-            if (publication) *publication = std::max(*publication, RollingPlayablePublicationFrame(engine, observed, boundary));
-            return true;
+            return ServiceQueueSignalLookahead(engine, row, world, *program, observed, publication);
         }
     }
     if (!cancelling) ServiceNativeQueueFollowing(engine, row, observed, blocking, publication);
@@ -348,16 +410,7 @@ bool ServiceNativeQueueMusicTransition(harken::Engine& engine, harken::EnginePla
             !engine.decisions.CaptureCommitted(filing.queueDecision, &decision) ||
             decision.consumedSlices != decision.sliceCount || decision.lastAudioSequence == 0 ||
             decision.lastAudioSequence > observed) return true;
-        harken::EngineScheduleAggregateChild* target = nullptr;
-        if (row.scheduleVariableChildren == nullptr) return fail();
-        for (auto& child : *row.scheduleVariableChildren) {
-            if (child.queueSelectionVersion != row.QueueNextState().version || child.queueRetiringOccurrence.generation != 0) continue;
-            auto* service = engine.ResolvePlayableService(child.service);
-            if (target != nullptr || service == nullptr || !child.lifecycleOwned ||
-                !harken::Engine::SameSelectionServiceReference(service->parentService, PlayableServiceReference(row)) ||
-                service->invocation != row.invocation || service->invocationGeneration != row.invocationGeneration) return fail();
-            target = &child;
-        }
+        auto* target = PendingNativeQueueTarget(engine, row, row.QueueNextState().version);
         if (target == nullptr) return fail();
         if (!engine.queueInstances.SettleActivated(row.queueInstance, filing.queueConditional, observed)) return true;
         harken::ContainerPlaybackRow playback{};
@@ -414,10 +467,16 @@ bool ServiceNativeQueueMusicTransition(harken::Engine& engine, harken::EnginePla
         if (!engine.queueInstances.RetireConditionalForAbort(row.queueInstance, filing.queueConditional, filing.queueDecision))
             return true;
         filing.queueConditional = {};
-        if (row.scheduleVariableChildren == nullptr) return fail();
-        for (auto& child : *row.scheduleVariableChildren) {
-            if (child.queueSelectionVersion != row.QueueNextState().version) continue;
-            child.queueRetiringOccurrence = filing.queueSuccessorOccurrence;
+        if (filing.queueSuccessorOccurrence.generation != 0) {
+            harken::EngineScheduleAggregateChild* target = nullptr;
+            if (row.scheduleVariableChildren) for (auto& child : *row.scheduleVariableChildren) {
+                if (child.queueSelectionVersion != row.QueueNextState().version ||
+                    child.queueRetiringOccurrence.generation != 0) continue;
+                if (target) return fail();
+                target = &child;
+            }
+            if (!target) return fail();
+            target->queueRetiringOccurrence = filing.queueSuccessorOccurrence;
             filing.queueSuccessorOccurrence = {};
         }
     }
@@ -450,10 +509,25 @@ bool ServiceNativeQueueMusicTransition(harken::Engine& engine, harken::EnginePla
     }
     if (publication && !cancelling && filing.queueDecisionCommitted &&
         filing.queueTransitionEndFrame < HandoffPreparationLimit(engine, row.startFrame)) {
-        // A music clock may still need to file an intervening body pass.
         auto* source = engine.ResolvePlayableService(row.scheduleTerminalChild->service);
-        if (source && !HasPendingNativeScheduleChildren(*source) && !ResolveTransparentMusicSource(engine, *source, false))
-            *publication = std::max(*publication, filing.queueTransitionEndFrame);
+        if (source && !HasPendingNativeScheduleChildren(*source) && !ResolveTransparentMusicSource(engine, *source, false)) {
+            // Keep the active page writable until an adjacent selection has
+            // filed its own boundary. Longer arrivals can still prebuffer.
+            auto* parent = engine.ResolvePlayableService(row.parentService);
+            while (parent && !parent->queueMode)
+                parent = engine.ResolvePlayableService(parent->parentService);
+            bool needsExit = (parent && parent->queueMode && !parent->queueNaturalEnd) ||
+                filing.queueSuccessorSignalOnlyNoOverlap;
+            if (needsExit) {
+                const auto* next = PendingNativeQueueTarget(engine, row, filing.queueConditional.version);
+                auto* target = next ? engine.ResolvePlayableService(next->service) : nullptr;
+                std::uint64_t end = 0;
+                if (target && ResolvePreparedChildEnd(engine, *target, end, 0, true) &&
+                    end / engine.config.blockFrames > filing.queueTransitionEndFrame / engine.config.blockFrames)
+                    needsExit = false;
+            }
+            if (!needsExit) *publication = std::max(*publication, filing.queueTransitionEndFrame);
+        }
     }
     bool arrivalTransferred = false;
     if (payload.nativeTransitionApplied || cancelling) {

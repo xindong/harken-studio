@@ -95,6 +95,10 @@ struct PreparedVariableControlLeafBinding {
     std::uint32_t weightCount = 0;
 };
 
+bool BindVariableControlLeafMembers(harken::Engine& engine, harken::EnginePlayableServiceRow& control,
+    const PreparedVariableControlLeafBinding& binding, const MaterializedScheduleLeaf& source,
+    const TimelineVoiceInstallResult& installed, std::size_t logicalSlot) noexcept;
+
 bool ResolveVariableControlLeafBinding(harken::Engine& engine,
     const std::vector<harken::EngineFrontierWorkItem>& policies, std::uint32_t policyCount,
     std::uint32_t childPolicy, std::uint64_t onset,

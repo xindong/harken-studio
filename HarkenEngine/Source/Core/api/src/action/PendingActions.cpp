@@ -750,7 +750,10 @@ void ServicePendingImmediateEntries(
                     (arm.state != harken::ArmState::Armed &&
                      arm.state != harken::ArmState::PendingApply)) {
                     invalidArm = true;
-                } else if (arm.state == harken::ArmState::PendingApply) {
+                } else if (arm.state == harken::ArmState::PendingApply ||
+                    arm.armedCompletionSequence > engine.mixer.BlocksRendered()) {
+                    // The audio thread acknowledges an arm before finishing the
+                    // source installation. Only completed blocks can supply it.
                     awaitingApply = true;
                 }
                 if (program != nullptr && program->eventCount == 1 && program->events != nullptr &&
@@ -2713,7 +2716,7 @@ bool InitialVariableCohortMayPublishPending(harken::Engine& engine,
         primary.lease == nullptr || primary.lease->Capture().state != harken::AudioSliceState::Ready) return false;
     if (auto* signalOwner = ResolveQueueSignalReceiptOwner(engine, entry)) {
         QueueSignalEntryPublication signal{};
-        return CaptureQueueSignalEntryPublication(engine, *signalOwner, &signal) && signal.activation == activation;
+        return CaptureQueueSignalEntryPublication(engine, *signalOwner, entry, &signal) && signal.activation == activation;
     }
     const auto participantCount = coordinator.participantCount;
     if (participantCount != descriptor.expectedMemberCount) return false;

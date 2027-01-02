@@ -211,17 +211,6 @@ bool AppendPendingVariableControlLaneEvents(harken::Engine& engine,
     (void)queueGroupCount;
     auto& storage = scratch.storage;
     auto& descriptor = scratch.frontierDescriptor;
-    const auto ownerIdentity = [&](const harken::EnginePlayableServiceRow& service) {
-        const auto view = engine.playableInstances.Classify(service.ownerInstance);
-        const auto parent = engine.playableInstances.Classify(view.parent);
-        harken::PlayableInstanceHandle invocation = 0;
-        std::uint64_t invocationEpoch = 0;
-        if (!ResolveNativeEntryPublicIdentity(engine, service, &invocation, &invocationEpoch))
-            return harken::FrontierOwnerIdentity{};
-        return harken::FrontierOwnerIdentity{service.ownerInstance, service.ownerEpoch,
-            view.parent, view.parent == 0 ? 0 : parent.scheduleEpoch,
-            invocation, invocationEpoch, service.identity.slot, service.identity.generation};
-    };
     scratch.initialFrontierSideCount = 0;
     const auto addSide = [&](harken::EnginePlayableServiceRow& service,
                              harken::DecisionToken decision,
@@ -283,7 +272,7 @@ bool AppendPendingVariableControlLaneEvents(harken::Engine& engine,
             ? harken::FrontierOperationKind::Dependent
             : harken::FrontierOperationKind::Entry;
         event.frontier.entry = descriptor.entry;
-        event.frontier.owner = ownerIdentity(service);
+        event.frontier.owner = NativeEntryOwnerIdentity(engine, service);
         event.frontier.group = group;
         event.frontier.transport = scratch.continuationTransportEpoch;
         event.frontier.world = descriptor.worldGeneration;
@@ -412,7 +401,7 @@ bool AppendPendingVariableControlLaneEvents(harken::Engine& engine,
             auto& childDescriptor = record.descriptor;
             childDescriptor = {};
             childDescriptor.entry = {record.coordinator,
-                attempt.generation, ownerIdentity(*holder)};
+                attempt.generation, NativeEntryOwnerIdentity(engine, *holder)};
             childDescriptor.primary = record.primaryGroup;
             childDescriptor.worldGeneration =
                 holder->Invocation().worldGeneration;
@@ -580,7 +569,7 @@ bool AppendPendingVariableControlLaneEvents(harken::Engine& engine,
                 return false;
             auto& start = events[successorIndex].event;
             start.frontier.entry = childDescriptor.entry;
-            start.frontier.owner = ownerIdentity(*holder);
+            start.frontier.owner = NativeEntryOwnerIdentity(engine, *holder);
             start.frontier.kind =
                 harken::FrontierOperationKind::Dependent;
             start.frontier.entryEventOrdinal = 0;
@@ -714,7 +703,7 @@ bool AppendPendingVariableControlLaneEvents(harken::Engine& engine,
             auto& child = future->descriptor;
             child = {};
             child.entry = {future->coordinator, attempt.generation,
-                ownerIdentity(*holder)};
+                NativeEntryOwnerIdentity(engine, *holder)};
             child.primary = future->primaryGroup;
             child.worldGeneration = holder->Invocation().worldGeneration;
             child.worldSemanticFingerprint =
@@ -1948,17 +1937,6 @@ bool PreparePendingVariableControlLaneEntry(harken::Engine& engine,
         *owned = producer == nullptr ? MatchesPrivateVcProducerService(engine, holder, row) : producer == &scratch;
         return true;
     };
-    const auto ownerIdentity = [&](const harken::EnginePlayableServiceRow& service) {
-        const auto view = engine.playableInstances.Classify(service.ownerInstance);
-        const auto parent = engine.playableInstances.Classify(view.parent);
-        harken::PlayableInstanceHandle invocation = 0;
-        std::uint64_t invocationEpoch = 0;
-        if (!ResolveNativeEntryPublicIdentity(engine, service, &invocation, &invocationEpoch))
-            return harken::FrontierOwnerIdentity{};
-        return harken::FrontierOwnerIdentity{service.ownerInstance, service.ownerEpoch,
-            view.parent, view.parent == 0 ? 0 : parent.scheduleEpoch,
-            invocation, invocationEpoch, service.identity.slot, service.identity.generation};
-    };
     if (attempt.queueContinuationCount != 0) {
         if (engine.config.blockFrames == 0 || engine.initialQueueLaneGroupsScratch.Capacity() == 0 ||
             scratch.initialFrontierSideCount >
@@ -2137,7 +2115,7 @@ bool PreparePendingVariableControlLaneEntry(harken::Engine& engine,
         binding.entry = descriptor.entry;
         binding.primary = descriptor.primary;
         binding.operation.kind = harken::FrontierOperationKind::Entry;
-        binding.operation.owner = ownerIdentity(*service);
+        binding.operation.owner = NativeEntryOwnerIdentity(engine, *service);
         const harken::ImmediateLaneEvent* sideEvent = nullptr;
         const auto* control = engine.decisions.PrepareFrontierControlProgram(side.decision, storage.generation);
         if (control == nullptr || attempt.entryEventCount > events.size()) return false;
@@ -2149,7 +2127,7 @@ bool PreparePendingVariableControlLaneEntry(harken::Engine& engine,
             if (sideEvent != nullptr || candidate.futureGroupedStart || candidate.relativeFrame != 0 ||
                 candidate.event.program.program != control ||
                 candidate.event.program.programGeneration != control->generation ||
-                candidate.event.frontier.owner != ownerIdentity(*service) ||
+                candidate.event.frontier.owner != NativeEntryOwnerIdentity(engine, *service) ||
                 candidate.event.logicCommitSequence != row.ticket ||
                 candidate.event.executionOrdinal != row.Invocation().actionExecutionOrdinal ||
                 candidate.event.ownerInstanceHandle != service->ownerInstance ||
@@ -2403,7 +2381,7 @@ bool PreparePendingVariableControlLaneEntry(harken::Engine& engine,
                 !(sideView.frontier->primary == descriptor.primary) ||
                 !(sideView.frontier->operation.group == side.group) ||
                 !(sideView.frontier->operation.owner ==
-                    ownerIdentity(*controller)) ||
+                    NativeEntryOwnerIdentity(engine, *controller)) ||
                 !sideView.frontier->variableSide.Valid() ||
                 sideView.frontier->variableSide.side !=
                     static_cast<std::uint8_t>(continuous
@@ -2470,7 +2448,7 @@ bool PreparePendingVariableControlLaneEntry(harken::Engine& engine,
             initial.primary = descriptor.primary;
             initial.operation.kind =
                 harken::FrontierOperationKind::Entry;
-            initial.operation.owner = ownerIdentity(*holder);
+            initial.operation.owner = NativeEntryOwnerIdentity(engine, *holder);
             const auto initialOffset = static_cast<std::uint64_t>(
                 scratch.initialFrontierSideCount) + ownedIndex + 1u;
             if (initialOffset > UINT32_MAX - descriptor.order.eventIndex ||
@@ -2575,7 +2553,7 @@ bool PreparePendingVariableControlLaneEntry(harken::Engine& engine,
             conditional.primary = next.primary;
             conditional.operation.kind =
                 harken::FrontierOperationKind::Dependent;
-            conditional.operation.owner = ownerIdentity(*holder);
+            conditional.operation.owner = NativeEntryOwnerIdentity(engine, *holder);
             conditional.operation.order = {
                 timing->newGroupFrames[1], row.ticket,
                 row.Invocation().actionExecutionOrdinal,
@@ -2732,7 +2710,7 @@ bool PreparePendingVariableControlLaneEntry(harken::Engine& engine,
             const auto& side = storage.initialFrontierSides[sideIndex];
             const auto* service = engine.ResolvePlayableService(side.service);
             if (service == nullptr ||
-                service->ownerInstance != ownerIdentity(*holder).parent)
+                service->ownerInstance != NativeEntryOwnerIdentity(engine, *holder).parent)
                 continue;
             future->prerequisiteMember = side.group;
             ++prerequisiteCount;
@@ -2774,7 +2752,7 @@ bool PreparePendingVariableControlLaneEntry(harken::Engine& engine,
             binding.primary = future->descriptor.primary;
             binding.operation.kind =
                 harken::FrontierOperationKind::Dependent;
-            binding.operation.owner = ownerIdentity(*holder);
+            binding.operation.owner = NativeEntryOwnerIdentity(engine, *holder);
             binding.operation.order = {timing.newGroupFrames[slice],
                 row.ticket, row.Invocation().actionExecutionOrdinal,
                 static_cast<std::uint32_t>(index + 1u),

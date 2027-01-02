@@ -19,6 +19,13 @@ namespace harken {
 
 namespace {
 
+bool SameSignal(const AcceptedQueueSignalAdvanceV1& a, const AcceptedQueueSignalAdvanceV1& b) noexcept {
+    return a.queue.slot == b.queue.slot && a.queue.generation == b.queue.generation &&
+        a.attempt == b.attempt && a.resetIntent == b.resetIntent && a.mirrorSequence == b.mirrorSequence &&
+        a.order.executeFrame == b.order.executeFrame && a.order.sequence == b.order.sequence &&
+        a.order.executionOrdinal == b.order.executionOrdinal;
+}
+
 bool SameDecision(DecisionToken a, DecisionToken b) noexcept {
     return a.slot == b.slot && a.generation == b.generation;
 }
@@ -673,17 +680,32 @@ bool QueueInstanceTable::LoadMirror(
     return false;
 }
 
+bool QueueInstanceTable::HasSignalBindings(const Row& row) noexcept {
+    if (row.initialSignal.binding != nullptr) return true;
+    return std::any_of(row.extraSignals.begin(), row.extraSignals.end(),
+        [](const auto& signal) { return signal->binding != nullptr; });
+}
+
+QueueInstanceTable::SignalState* QueueInstanceTable::FindSignal(Row& row, std::uint64_t attempt) noexcept {
+    if (row.initialSignal.identity.attempt == attempt) return &row.initialSignal;
+    for (const auto& signal : row.extraSignals)
+        if (signal->identity.attempt == attempt) return signal.get();
+    return nullptr;
+}
+
 bool QueueInstanceTable::MayMutateFrontier(const Row& row) noexcept {
-    if (row.signalFrontier != nullptr && (row.signalFrontierPool == nullptr ||
-        !row.signalFrontierPool->InvalidateFrontierOwnerOperations(
-            row.signalFrontier->operation.owner, row.signalFrontier->operation.group.decision,
-            AudioSliceInvalidateReason::Cancel))) return false;
+    for (auto* signal = &row.initialSignal; signal; signal = signal->nextSlot.load(std::memory_order_relaxed)) {
+        if (signal->binding != nullptr && (signal->pool == nullptr ||
+            !signal->pool->InvalidateFrontierOwnerOperations(
+                signal->binding->operation.owner, signal->binding->operation.group.decision,
+                AudioSliceInvalidateReason::Cancel))) return false;
+    }
     return row.frontierPool == nullptr || row.frontierPool->InvalidateFrontierOwnerOperations(
         row.frontierOwner, {}, AudioSliceInvalidateReason::Cancel);
 }
 
 bool QueueInstanceTable::HasFrontierReaders(const Row& row) noexcept {
-    return row.signalFrontier != nullptr ||
+    return HasSignalBindings(row) ||
         (row.frontierPool != nullptr && row.frontierPool->HasFrontierOwnerOperations(row.frontierOwner));
 }
 
@@ -769,14 +791,21 @@ bool QueueInstanceTable::BindFrontierSignal(const PreparedQueueSignalAdvanceV1& 
         binding.operation.order.logicCommitSequence != prepared.identity_.order.sequence ||
         binding.operation.order.executionOrdinal != prepared.identity_.order.executionOrdinal) return false;
     auto* row = Resolve(prepared.identity_.queue);
-    if (row == nullptr || row->signalFrontier != nullptr || row->signalFrontierPool != nullptr ||
-        row->signalPublishedAttempt.load(std::memory_order_acquire) != 0 ||
-        row->signalActivationSequence.load(std::memory_order_acquire) != 0 ||
+    auto* signal = row == nullptr ? nullptr : row->reservedSignal;
+    if (!signal || signal->binding || signal->pool ||
+        signal->publishedAttempt.load(std::memory_order_acquire) != 0 ||
+        signal->activationSequence.load(std::memory_order_acquire) != 0 ||
         row->world != binding.operation.world || row->rootInstance != binding.operation.owner.child)
         return false;
-    // Both fields remain immutable until the original native group detaches.
-    row->signalFrontierPool = &pool;
-    row->signalFrontier = &binding;
+    if (row->signalTail) {
+        const auto* prior = row->signalTail->binding;
+        if (!prior || row->signalTail->pool != &pool ||
+            prior->operation.transport != binding.operation.transport ||
+            prior->operation.owner != binding.operation.owner ||
+            !(prior->operation.order < binding.operation.order)) return false;
+    }
+    signal->pool = &pool;
+    signal->binding = &binding;
     return true;
 }
 
@@ -786,22 +815,28 @@ bool QueueInstanceTable::ProveFrontierSignal(const FrontierGroupBinding& binding
         !binding.Valid() || !binding.queueSignal.Valid()) return false;
     const auto& identity = binding.queueSignal;
     auto* row = Resolve({identity.slot, identity.generation});
-    // Acquire the immutable binding without reading any logic-thread signal state.
-    if (row == nullptr || row->signalPublishedAttempt.load(std::memory_order_acquire) != identity.attempt)
-        return false;
-    SchedulePageGroupView group{};
-    if (row->signalFrontier != &binding || row->signalFrontierPool == nullptr ||
+    if (!row) return false;
+    // A slot may be reused only after its own group's read fence. Never inspect
+    // another slot's logic-owned fields while looking up this immutable binding.
+    auto* signal = &row->initialSignal;
+    while (signal && signal->publishedAttempt.load(std::memory_order_acquire) != identity.attempt)
+        signal = signal->nextSlot.load(std::memory_order_acquire);
+    if (!signal || signal->binding != &binding || !signal->pool ||
         row->world != binding.operation.world || row->rootInstance != binding.operation.owner.child ||
         row->programSemanticFingerprint != identity.programSemanticFingerprint ||
-        row->mirrorVersion.load(std::memory_order_acquire) != identity.currentVersion ||
-        row->mirrorSequence.load(std::memory_order_acquire) != identity.mirrorSequence ||
-        row->signalActivationSequence.load(std::memory_order_acquire) != 0 ||
-        row->failurePhase.load(std::memory_order_acquire) != QueueFailurePhase::Healthy ||
-        !row->signalFrontierPool->ResolveScheduleGroupSliceRt(binding.operation.group, &group) ||
+        signal->activationSequence.load(std::memory_order_acquire) != 0 ||
+        row->failurePhase.load(std::memory_order_acquire) != QueueFailurePhase::Healthy) return false;
+    if (signal->predecessorAttempt) {
+        // Several entries may be applied before logic gets to settle the first.
+        if (row->appliedSignalAttempt.load(std::memory_order_acquire) != signal->predecessorAttempt) return false;
+    } else if (row->mirrorVersion.load(std::memory_order_acquire) != identity.currentVersion ||
+        row->mirrorSequence.load(std::memory_order_acquire) != identity.mirrorSequence) return false;
+    SchedulePageGroupView group{};
+    if (!signal->pool->ResolveScheduleGroupSliceRt(binding.operation.group, &group) ||
         group.frontier != &binding || group.lease != &lease || group.sourceControlCount != 0 ||
         lease.Capture().state != AudioSliceState::Ready ||
-        !row->signalFrontierPool->NoteScheduleGroupReadRt(group.identity, audioSequence)) return false;
-    out->row_ = row;
+        !signal->pool->NoteScheduleGroupReadRt(group.identity, audioSequence)) return false;
+    out->row_ = signal;
     out->lease_ = &lease;
     out->audioSequence_ = audioSequence;
     return true;
@@ -812,7 +847,9 @@ void QueueInstanceTable::ApplyFrontierSignal(const FrontierSignalProof& proof) n
     const auto state = proof.lease_->Capture().state;
     assert(state == AudioSliceState::SliceClaimed || state == AudioSliceState::SliceClaimedWithInvalidation);
     (void)state;
-    static_cast<Row*>(proof.row_)->signalActivationSequence.store(proof.audioSequence_, std::memory_order_release);
+    auto* signal = static_cast<SignalState*>(proof.row_);
+    signal->owner->appliedSignalAttempt.store(signal->identity.attempt, std::memory_order_release);
+    signal->activationSequence.store(proof.audioSequence_, std::memory_order_release);
 }
 
 bool QueueInstanceTable::ReleaseFrontierSignal(const FrontierGroupBinding& binding,
@@ -820,20 +857,18 @@ bool QueueInstanceTable::ReleaseFrontierSignal(const FrontierGroupBinding& bindi
     if (!binding.Valid() || !binding.queueSignal.Valid()) return false;
     const auto identity = binding.queueSignal;
     auto* row = Resolve({identity.slot, identity.generation});
-    if (row == nullptr || row->signalFrontier != &binding || row->signalFrontierPool == nullptr ||
-        row->nextStateOwner == NextStateOwner::AcceptedSignal) return false;
-    const auto published = row->signalPublishedAttempt.load(std::memory_order_acquire);
-    if (published != 0 && published != identity.attempt) return false;
-    if (published == 0 && (row->signalReservation == SignalReservation::None ||
-        row->signalIdentity.attempt != identity.attempt)) return false;
+    auto* signal = row ? FindSignal(*row, identity.attempt) : nullptr;
+    if (!signal || signal->binding != &binding || !signal->pool || signal->accepted) return false;
+    const auto published = signal->publishedAttempt.load(std::memory_order_acquire);
+    if (published ? published != identity.attempt : row->reservedSignal != signal) return false;
     // Detachment rechecks the actual lease, dependents, pins, and strict read fence.
     // A private unread detach may erase binding, so do not inspect it afterwards.
-    if (!row->signalFrontierPool->DetachScheduleGroupFrontier(
-            binding.operation.group, completedAudioSequence)) return false;
-    row->signalPublishedAttempt.store(0, std::memory_order_release);
-    row->signalFrontier = nullptr;
-    row->signalFrontierPool = nullptr;
-    row->signalActivationSequence.store(0, std::memory_order_release);
+    if (!signal->pool->DetachScheduleGroupFrontier(binding.operation.group, completedAudioSequence)) return false;
+    signal->publishedAttempt.store(0, std::memory_order_release);
+    signal->binding = nullptr;
+    signal->pool = nullptr;
+    signal->activationSequence.store(0, std::memory_order_release);
+    if (published) signal->identity = {};
     return true;
 }
 
@@ -1339,7 +1374,7 @@ void QueueInstanceTable::ApplyFrontierConditional(const FrontierConditionalProof
 }
 
 bool QueueInstanceTable::StoreMirror(
-    Row& row, const EffectiveQueueState& state, DecisionToken settled) noexcept {
+    Row& row, const EffectiveQueueState& state, DecisionToken settled, const SignalState* settledSignal) noexcept {
     if (state.randomInitialRecentCount > kMaxQueueAvoidHistoryHard) {
         return false;
     }
@@ -1352,6 +1387,12 @@ bool QueueInstanceTable::StoreMirror(
             row.Pending().pendingNext.version != state.version ||
             (row.frontierPool != nullptr && !row.frontierPool->InvalidateFrontierOwnerOperations(
                 row.frontierOwner, settled, AudioSliceInvalidateReason::Cancel))) return false;
+    } else if (settledSignal && settledSignal->following && settledSignal->binding) {
+        // An owner-wide invalidation would cancel the already published suffix.
+        if (row.frontierInitial && !row.initialActivationSequence.load(std::memory_order_acquire)) return false;
+        const auto& operation = settledSignal->binding->operation;
+        if (!settledSignal->pool->InvalidateFrontierOwnerOperations(
+                operation.owner, operation.group.decision, AudioSliceInvalidateReason::Cancel)) return false;
     } else if (!MayMutateFrontier(row)) return false;
     row.mirrorSequence.store(sequence + 1u, std::memory_order_release);
     row.mirrorCursor.store(state.cursor, std::memory_order_relaxed);
@@ -1487,11 +1528,9 @@ bool QueueInstanceTable::AcquireInternal(
         row.signalReservation = SignalReservation::None;
         row.nextStateOwner = NextStateOwner::None;
         row.signalAttemptCounter = 0;
-        row.signalIdentity = {};
-        row.signalFrontierPool = nullptr;
-        row.signalFrontier = nullptr;
-        row.signalPublishedAttempt.store(0, std::memory_order_relaxed);
-        row.signalActivationSequence.store(0, std::memory_order_relaxed);
+        row.signalHead = row.signalTail = row.reservedSignal = nullptr;
+        row.appliedSignalAttempt.store(0, std::memory_order_relaxed);
+        row.discardingSignals = false;
         row.conditionalReserved.store(false, std::memory_order_relaxed);
         row.conditionalReplacementReserved.store(
             false, std::memory_order_relaxed);
@@ -1662,6 +1701,8 @@ bool QueueInstanceTable::Release(QueueInstanceToken token,
         return false;
     }
     ConsumeOriginalLifetimePinAfterReclaim(originalBaseline, *row);
+    row->initialSignal.nextSlot.store(nullptr, std::memory_order_relaxed);
+    row->extraSignals.clear();
     if (row->generation ==
         (std::numeric_limits<std::uint32_t>::max)()) {
         row->slotState.store(SlotState::Quarantined,
@@ -3456,10 +3497,15 @@ bool QueueInstanceTable::PageConditionalReplaceable(QueueInstanceToken token,
     const auto* row = Resolve(token);
     if (row == nullptr || SignalOwnsNext(*row) || !ProvePendingConditionalIdentity(token, version, decision) ||
         row->frontierPool == nullptr) return false;
-    if (!localOnly && row->signalFrontier != nullptr && (row->signalFrontierPool == nullptr ||
-        !row->signalFrontierPool->PageReplacementScopeReady(row->signalFrontier->operation.owner,
-            row->signalFrontier->operation.group.decision, &receiver, decision,
-            SameDecision(row->signalFrontier->operation.group.decision, decision) ? slices : 0, completed))) return false;
+    if (!localOnly) {
+        for (auto* signal = &row->initialSignal; signal; signal = signal->nextSlot.load(std::memory_order_relaxed)) {
+            if (signal->binding == nullptr) continue;
+            const auto& operation = signal->binding->operation;
+            if (!signal->pool || !signal->pool->PageReplacementScopeReady(operation.owner,
+                    operation.group.decision, &receiver, decision,
+                    SameDecision(operation.group.decision, decision) ? slices : 0, completed)) return false;
+        }
+    }
     return row->frontierPool->PageReplacementScopeReady(row->frontierOwner,
         localOnly ? decision : DecisionToken{}, &receiver, decision, slices, completed, batch);
 }
@@ -3474,15 +3520,25 @@ QueueResetStatusV1 QueueInstanceTable::PreparePageConditionalReplacement(
     const auto result = PrepareConditionalReplacementInternal(token, version, decision, replacement, out,
         false, nullptr, &original);
     if (result != QueueResetStatusV1::Ok || outOriginal == nullptr) return result;
+    return ReserveReplacementConditional(out, original.original_, outOriginal);
+}
+
+QueueResetStatusV1 QueueInstanceTable::ReserveReplacementConditional(
+    PreparedQueueConditionalReplacementV1* out, const OriginalLifetimePin& baseline,
+    OriginalConditionalFutureReservation* outOriginal) noexcept {
+    if (out == nullptr || out->owner_ != this || !out->Valid() || out->originalRow_ != UINT32_MAX ||
+        outOriginal == nullptr || outOriginal->owner_ != nullptr ||
+        !IsOriginalLifetimePinFor(baseline, out->queue_)) return QueueResetStatusV1::InvalidInput;
+    const auto token = out->queue_;
+    const auto& replacement = out->replacement_;
+    auto* live = Resolve(token);
+    if (live == nullptr) return QueueResetStatusV1::NotFound;
+    auto& row = *live;
+    EffectiveQueueState current{};
     std::uint32_t index = UINT32_MAX;
     OriginalLifetimePin parent;
-    if (!ReserveOriginalConditionalStorage(original.original_, index, parent)) {
-        (void)CancelPreparedConditionalReplacement(out);
-        return QueueResetStatusV1::Backpressure;
-    }
-    auto& row = *Resolve(token);
-    EffectiveQueueState current{};
-    if (!LoadMirror(row, &current)) {
+    if (nextOriginalConditionalFactoryMarker_ == UINT64_MAX || !LoadMirror(row, &current) ||
+        !ReserveOriginalConditionalStorage(baseline, index, parent)) {
         (void)CancelPreparedConditionalReplacement(out);
         return QueueResetStatusV1::Backpressure;
     }
@@ -3515,7 +3571,7 @@ QueueResetStatusV1 QueueInstanceTable::PreparePageConditionalReplacement(
     out->originalRow_ = index;
     out->originalGeneration_ = outOriginal->generation_;
     out->originalMarker_ = outOriginal->marker_;
-    return result;
+    return QueueResetStatusV1::Ok;
 }
 
 QueueResetStatusV1 QueueInstanceTable::PrepareConditionalReplacementInternal(
@@ -3668,7 +3724,14 @@ QueueResetStatusV1 QueueInstanceTable::CommitConditionalReplacementInternal(
     }
     const ConditionalQueuePrepareRequest& replacement =
         prepared->replacement_;
-    if (!MayMutateFrontier(*row)) return QueueResetStatusV1::Backpressure;
+    // An independent, unplayed entry still owns the current source. Its
+    // successor may already have followers, which retire with the old head.
+    if (!acceptedStaged && !HasSignalBindings(*row) && row->frontierPool != nullptr &&
+        row->frontierInitial != nullptr && row->initialActivationSequence.load(std::memory_order_acquire) == 0) {
+        if (!row->frontierPool->InvalidateFrontierOwnerOperations(row->frontierOwner,
+                prepared->expectedDecision_, AudioSliceInvalidateReason::Cancel))
+            return QueueResetStatusV1::Backpressure;
+    } else if (!MayMutateFrontier(*row)) return QueueResetStatusV1::Backpressure;
     EndConditionalChain(*row);
     auto& state = preparedOriginal == nullptr ? row->Pending() : *preparedOriginal->body;
     state.pendingDecision = replacement.rootDecision;
@@ -3928,23 +3991,64 @@ QueueSignalStatusV1 QueueInstanceTable::PrepareSignalAdvance(
         return QueueSignalStatusV1::InvalidInput;
     Row* row = Resolve(token);
     if (row == nullptr) return QueueSignalStatusV1::Stale;
-    if (SignalOwnsNext(*row) || row->signalFrontier != nullptr || row->nextStateOwner != NextStateOwner::None ||
-        row->Pending().pendingVersion.load(std::memory_order_acquire) != 0 ||
-        row->conditionalReserved.load(std::memory_order_acquire) ||
-        row->conditionalReplacementReserved.load(std::memory_order_acquire) ||
-        row->resetReserved.load(std::memory_order_acquire) ||
-        row->failurePhase.load(std::memory_order_acquire) != QueueFailurePhase::Healthy)
+    if (SignalOwnsNext(*row) || HasSignalBindings(*row) || row->nextStateOwner != NextStateOwner::None)
         return QueueSignalStatusV1::Backpressure;
-    if (!ValidEffectiveState(current, row->childCount) ||
-        !ValidEffectiveState(next, row->childCount)) return QueueSignalStatusV1::InvalidInput;
-    const auto mirrorSequence = row->mirrorSequence.load(std::memory_order_acquire);
+    return ReserveSignal(*row, token, current, next, order, resetIntent, out);
+}
+
+QueueSignalStatusV1 QueueInstanceTable::PrepareFollowingSignalAdvance(
+    const AcceptedQueueSignalAdvanceV1& predecessor, const EffectiveQueueState& current,
+    const EffectiveQueueState& next, QueueExecutionOrderV1 order, PreparedQueueSignalAdvanceV1* out) noexcept {
+    if (!predecessor.Valid() || !out || out->Valid() || !order.sequence ||
+        current.version == UINT64_MAX || next.version != current.version + 1u ||
+        !QueueExecutionPrecedes(predecessor.order, order)) return QueueSignalStatusV1::InvalidInput;
+    auto* row = Resolve(predecessor.queue);
+    if (!row || !row->signalTail || !SameSignal(row->signalTail->identity, predecessor) ||
+        !SameEffectiveState(row->signalTail->next, current)) return QueueSignalStatusV1::Stale;
+    if (row->discardingSignals || row->resetIntentGeneration || row->resetPending.load(std::memory_order_acquire))
+        return QueueSignalStatusV1::Backpressure;
+    return ReserveSignal(*row, predecessor.queue, current, next, order, 0, out);
+}
+
+QueueSignalStatusV1 QueueInstanceTable::ReserveSignal(Row& row, QueueInstanceToken token,
+    const EffectiveQueueState& current, const EffectiveQueueState& next, QueueExecutionOrderV1 order,
+    std::uint64_t resetIntent, PreparedQueueSignalAdvanceV1* out) noexcept {
+    if (row.signalReservation != SignalReservation::None ||
+        row.Pending().pendingVersion.load(std::memory_order_acquire) != 0 ||
+        row.conditionalReserved.load(std::memory_order_acquire) ||
+        row.conditionalReplacementReserved.load(std::memory_order_acquire) ||
+        row.resetReserved.load(std::memory_order_acquire) ||
+        row.failurePhase.load(std::memory_order_acquire) != QueueFailurePhase::Healthy)
+        return QueueSignalStatusV1::Backpressure;
+    if (!ValidEffectiveState(current, row.childCount) || !ValidEffectiveState(next, row.childCount))
+        return QueueSignalStatusV1::InvalidInput;
+    const auto* tail = row.signalTail;
+    const auto mirrorSequence = tail ? tail->identity.mirrorSequence + 2u :
+        row.mirrorSequence.load(std::memory_order_acquire);
     if ((mirrorSequence & 1u) != 0 || mirrorSequence > UINT64_MAX - 2u ||
-        row->signalAttemptCounter == UINT64_MAX)
-        return QueueSignalStatusV1::RuntimeRecreateRequired;
-    row->signalReservation = SignalReservation::Prepared;
-    row->signalIdentity = {token, ++row->signalAttemptCounter, resetIntent, mirrorSequence, order};
+        row.signalAttemptCounter == UINT64_MAX) return QueueSignalStatusV1::RuntimeRecreateRequired;
+
+    auto* signal = &row.initialSignal;
+    while (signal->identity.Valid()) {
+        auto* slot = signal->nextSlot.load(std::memory_order_relaxed);
+        if (!slot) {
+            if (memguard::IsAudioTagged() || row.extraSignals.size() == row.extraSignals.max_size())
+                return QueueSignalStatusV1::Backpressure;
+            try {
+                row.extraSignals.push_back(std::make_unique<SignalState>());
+            } catch (const std::bad_alloc&) { return QueueSignalStatusV1::Backpressure; }
+            slot = row.extraSignals.back().get();
+            signal->nextSlot.store(slot, std::memory_order_release);
+        }
+        signal = slot;
+    }
+    row.reservedSignal = signal;
+    row.signalReservation = SignalReservation::Prepared;
+    signal->owner = &row;
+    signal->identity = {token, ++row.signalAttemptCounter, resetIntent, mirrorSequence, order};
+    signal->predecessorAttempt = tail ? tail->identity.attempt : 0;
     out->owner_ = this;
-    out->identity_ = row->signalIdentity;
+    out->identity_ = signal->identity;
     out->current_ = current;
     out->next_ = next;
     if (!ValidatePreparedSignalAdvance(*out)) {
@@ -3959,28 +4063,31 @@ bool QueueInstanceTable::ValidatePreparedSignalAdvance(
     if (prepared.owner_ != this || !prepared.Valid()) return false;
     const auto& identity = prepared.identity_;
     const Row* row = Resolve(identity.queue);
-    if (row == nullptr || row->signalReservation == SignalReservation::None ||
-        row->signalIdentity.attempt != identity.attempt ||
-        row->nextStateOwner != NextStateOwner::None ||
-        row->mirrorSequence.load(std::memory_order_acquire) != identity.mirrorSequence ||
+    if (!row || !row->reservedSignal || !SameSignal(row->reservedSignal->identity, identity) ||
+        row->signalReservation == SignalReservation::None || row->discardingSignals ||
         row->Pending().pendingVersion.load(std::memory_order_acquire) != 0 ||
         row->resetReserved.load(std::memory_order_acquire) ||
         row->conditionalReserved.load(std::memory_order_acquire) ||
         row->conditionalReplacementReserved.load(std::memory_order_acquire) ||
-        row->failurePhase.load(std::memory_order_acquire) != QueueFailurePhase::Healthy)
-        return false;
-    EffectiveQueueState current{};
-    if (!LoadMirror(*row, &current) || !SameEffectiveState(current, prepared.current_) ||
-        current.version == UINT64_MAX || prepared.next_.version != current.version + 1u ||
+        row->failurePhase.load(std::memory_order_acquire) != QueueFailurePhase::Healthy ||
+        prepared.current_.version == UINT64_MAX || prepared.next_.version != prepared.current_.version + 1u ||
         !ValidEffectiveState(prepared.next_, row->childCount)) return false;
+    if (const auto prior = row->reservedSignal->predecessorAttempt) {
+        const auto* tail = row->signalTail;
+        return row->nextStateOwner == NextStateOwner::AcceptedSignal && tail &&
+            tail->identity.attempt == prior && tail->identity.mirrorSequence + 2u == identity.mirrorSequence &&
+            SameEffectiveState(tail->next, prepared.current_) && !row->resetIntentGeneration && !identity.resetIntent;
+    }
+    EffectiveQueueState current{};
+    if (row->nextStateOwner != NextStateOwner::None ||
+        row->mirrorSequence.load(std::memory_order_acquire) != identity.mirrorSequence ||
+        !LoadMirror(*row, &current) || !SameEffectiveState(current, prepared.current_)) return false;
     const auto applicableIntent = row->resetIntentGeneration != 0 &&
-        QueueExecutionPrecedes(row->resetOrder, identity.order)
-        ? row->resetIntentGeneration : 0;
+        QueueExecutionPrecedes(row->resetOrder, identity.order) ? row->resetIntentGeneration : 0;
     if (applicableIntent != identity.resetIntent) return false;
     EffectiveQueueState resetProjection{};
     return applicableIntent == 0 ||
-        (ProjectReset(*row, current, &resetProjection) &&
-         SameEffectiveState(resetProjection, prepared.next_));
+        (ProjectReset(*row, current, &resetProjection) && SameEffectiveState(resetProjection, prepared.next_));
 }
 
 bool QueueInstanceTable::CommitPreparedSignalAdvance(
@@ -3994,13 +4101,13 @@ bool QueueInstanceTable::CommitPreparedSignalAdvance(
 
 bool QueueInstanceTable::CancelPreparedSignalAdvance(
     PreparedQueueSignalAdvanceV1* prepared) noexcept {
-    if (prepared == nullptr || prepared->owner_ != this || !prepared->Valid()) return false;
+    if (!prepared || prepared->owner_ != this || !prepared->Valid()) return false;
     Row* row = Resolve(prepared->identity_.queue);
-    if (row == nullptr || row->signalReservation == SignalReservation::None ||
-        row->signalIdentity.attempt != prepared->identity_.attempt ||
-        row->nextStateOwner != NextStateOwner::None || row->signalFrontier != nullptr) return false;
+    if (!row || !row->reservedSignal || !SameSignal(row->reservedSignal->identity, prepared->identity_) ||
+        row->reservedSignal->binding) return false;
+    row->reservedSignal->identity = {};
+    row->reservedSignal = nullptr;
     row->signalReservation = SignalReservation::None;
-    row->signalIdentity = {};
     prepared->owner_ = nullptr;
     return true;
 }
@@ -4011,12 +4118,18 @@ bool QueueInstanceTable::PublishPreparedSignalAdvance(
         !ValidatePreparedSignalAdvance(*prepared)) return false;
     Row* row = Resolve(prepared->identity_.queue);
     if (row->signalReservation != SignalReservation::ReadyToPublish) return false;
-    row->Pending().pendingNext = prepared->next_;
+    auto* signal = row->reservedSignal;
+    if (row->signalTail && (row->signalTail->binding == nullptr) != (signal->binding == nullptr)) return false;
+    signal->next = prepared->next_;
+    signal->accepted = true;
+    if (row->signalTail) row->signalTail->following = signal;
+    else row->signalHead = signal;
+    row->signalTail = signal;
+    row->reservedSignal = nullptr;
     row->nextStateOwner = NextStateOwner::AcceptedSignal;
     row->signalReservation = SignalReservation::None;
     *out = prepared->identity_;
-    if (row->signalFrontier != nullptr)
-        row->signalPublishedAttempt.store(prepared->identity_.attempt, std::memory_order_release);
+    if (signal->binding) signal->publishedAttempt.store(out->attempt, std::memory_order_release);
     prepared->owner_ = nullptr;
     return true;
 }
@@ -4025,21 +4138,19 @@ bool QueueInstanceTable::SettleSignalAdvance(
     const AcceptedQueueSignalAdvanceV1& accepted, QueueSignalOutcomeV1 outcome) noexcept {
     if (!accepted.Valid()) return false;
     Row* row = Resolve(accepted.queue);
-    if (row == nullptr || row->nextStateOwner != NextStateOwner::AcceptedSignal ||
-        row->signalIdentity.attempt != accepted.attempt ||
-        row->signalIdentity.resetIntent != accepted.resetIntent ||
-        row->signalIdentity.mirrorSequence != accepted.mirrorSequence ||
-        row->signalIdentity.order.executeFrame != accepted.order.executeFrame ||
-        row->signalIdentity.order.sequence != accepted.order.sequence ||
-        row->signalIdentity.order.executionOrdinal != accepted.order.executionOrdinal ||
-        row->mirrorSequence.load(std::memory_order_acquire) != accepted.mirrorSequence ||
-        (accepted.resetIntent != 0 && row->resetIntentGeneration != accepted.resetIntent))
-        return false;
+    if (!row || row->nextStateOwner != NextStateOwner::AcceptedSignal) return false;
+    auto* signal = FindSignal(*row, accepted.attempt);
+    if (!signal || !signal->accepted || !SameSignal(signal->identity, accepted) ||
+        (accepted.resetIntent != 0 && row->resetIntentGeneration != accepted.resetIntent)) return false;
+    if (!row->discardingSignals &&
+        row->mirrorSequence.load(std::memory_order_acquire) != row->signalHead->identity.mirrorSequence) return false;
     if (outcome == QueueSignalOutcomeV1::InFlight) return true;
-    if (row->signalFrontier != nullptr) {
-        const auto applied = row->signalActivationSequence.load(std::memory_order_acquire);
-        if (row->signalPublishedAttempt.load(std::memory_order_acquire) != accepted.attempt ||
-            row->signalFrontier->queueSignal.attempt != accepted.attempt ||
+    if (row->signalHead != signal || row->reservedSignal ||
+        (row->discardingSignals && outcome != QueueSignalOutcomeV1::DefinitivelyNotApplied)) return false;
+    if (signal->binding) {
+        const auto applied = signal->activationSequence.load(std::memory_order_acquire);
+        if (signal->publishedAttempt.load(std::memory_order_acquire) != accepted.attempt ||
+            signal->binding->queueSignal.attempt != accepted.attempt ||
             (outcome == QueueSignalOutcomeV1::Applied ? applied == 0 : applied != 0)) return false;
     }
     if (outcome == QueueSignalOutcomeV1::Applied) {
@@ -4047,11 +4158,11 @@ bool QueueInstanceTable::SettleSignalAdvance(
         EffectiveQueueState monitorPrevious{};
         (void)LoadMirror(*row, &monitorPrevious);
 #endif
-        if (!StoreMirror(*row, row->Pending().pendingNext)) return false;
+        if (!StoreMirror(*row, signal->next, {}, signal)) return false;
 #if HARKEN_ENGINE_DEV
         MonitorLifecycleFacts facts = row->monitorIdentity;
         facts.reasonKnown = false;
-        facts.controlCause = MarkMonitorResetApplied(*row, accepted.resetIntent, monitorPrevious.version, row->Pending().pendingNext.version);
+        facts.controlCause = MarkMonitorResetApplied(*row, accepted.resetIntent, monitorPrevious.version, signal->next.version);
         facts.logicCommitSequence = accepted.order.sequence;
 #endif
         ConsumeResetIntent(*row, accepted.resetIntent);
@@ -4063,14 +4174,48 @@ bool QueueInstanceTable::SettleSignalAdvance(
         facts.arrangingInstance = row->rootInstance;
         ObserveMonitorLifecycle(MonitorLifecyclePhase::QueueAdvance, handle,
             accepted.queue.generation, row->world, row->containerStableId,
-            row->rootInstance, 0, 0, 0, row->Pending().pendingNext.version, facts);
+            row->rootInstance, 0, 0, 0, signal->next.version, facts);
 #endif
     } else if (outcome != QueueSignalOutcomeV1::DefinitivelyNotApplied) {
         return false;
     }
-    row->Pending().pendingNext = {};
+    row->signalHead = signal->following;
+    signal->following = nullptr;
+    signal->accepted = false;
+    if (!signal->binding) signal->identity = {};
+    if (!row->signalHead) {
+        row->signalTail = nullptr;
+        row->nextStateOwner = NextStateOwner::None;
+        row->discardingSignals = false;
+    } else if (outcome == QueueSignalOutcomeV1::DefinitivelyNotApplied) {
+        // The rejected edge did not advance the mirror. No suffix can apply.
+        row->discardingSignals = true;
+    }
+    return true;
+}
+
+bool QueueInstanceTable::RollbackPrivateInitialConditional(
+    const OriginalConditionalFutureReservation& cap, const DecisionTable& decisions,
+    QueueInstanceToken queue, ConditionalQueueVersionToken version, DecisionToken decision) noexcept {
+    if (!MatchesOriginalConditionalFutureReservation(cap) || cap.queue_.slot != queue.slot ||
+        cap.queue_.generation != queue.generation || cap.version_.version != version.version ||
+        !decisions.IsOpen(decision) || decisions.HasFrontierDecisionBinding(decision)) return false;
+    auto& original = originalConditionalRows_[cap.row_];
+    auto* row = Resolve(queue);
+    if (row == nullptr || row->frontierPool != nullptr || HasSignalBindings(*row) ||
+        row->initialActivationSequence.load(std::memory_order_acquire) != 0 ||
+        row->conditionalReplacementReserved.load(std::memory_order_acquire) ||
+        row->conditionalReserved.load(std::memory_order_acquire) ||
+        original.state != OriginalConditionalState::Committed || original.predecessor.Valid() ||
+        original.clockState != OriginalConditionalClockState::Absent || original.body != &row->Pending() ||
+        !SameDecision(original.decision, decision) || row->Pending().following.load(std::memory_order_acquire) ||
+        row->Pending().pendingActivation.load(std::memory_order_acquire) != ConditionalQueueActivation::Waiting)
+        return false;
+    // The private entry and its groups have been withdrawn together. No
+    // callback could have obtained a reference to this queue's first head.
+    EndOriginalConditionalFuture(*row);
+    EndConditionalChain(*row);
     row->nextStateOwner = NextStateOwner::None;
-    row->signalIdentity = {};
     return true;
 }
 

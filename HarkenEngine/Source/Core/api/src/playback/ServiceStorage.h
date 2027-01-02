@@ -371,9 +371,21 @@ struct EngineVariableServicePayload {
     BankVersionToken variableControlDeferredSupersedeBank{};
 };
 
+// A short queue can cross several entry boundaries in one audio callback.
+// Each published entry retains its own receipt until logic observes it in order.
+struct EngineQueueSignalEntry {
+    FrontierEntryReceiptRef entry{};
+    ArmGroupToken coordinatorGroup{};
+    AcceptedQueueSignalAdvanceV1 accepted{};
+    EffectiveQueueState next{};
+    bool hasSuccessor = false;
+};
+
 struct EngineQueueServicePayload {
+    std::vector<EngineQueueSignalEntry> stagedSignals;
     bool nativeTransitionPending = false;
     bool nativeTransitionApplied = false;
+    bool inheritedTransitionLifetime = false;
     EngineQueueProgramBank* queuePreparingFollowing = nullptr;
     EngineQueueProgramBank* queueRetiringChain = nullptr;
     OccurrenceToken queueLookaheadRollbackOccurrence{};

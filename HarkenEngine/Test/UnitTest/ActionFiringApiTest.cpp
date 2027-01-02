@@ -75790,8 +75790,65 @@ TEST(ActionFiringApi, MixedImmediateSoundAndQueueSettleInEitherOrder) {
     }
 }
 
+TEST(ActionFiringApi, NewStartPreservesAppliedQueueHandoffBeforeControlSettlement) {
+    std::vector<float> first(128, 0.25f), second(128, -0.125f);
+    harkentest::EngineSession session(harkentest::MakeNullConfig(8, 64, 48000));
+    ASSERT_EQ(VN_OK, session.InitResult());
+    auto& engine = *session.Engine();
+    const auto firstPcm = harkentest::MonoDesc(first, 48000);
+    const auto secondPcm = harkentest::MonoDesc(second, 48000);
+    ASSERT_EQ(VN_OK, Vn_RegisterPCM(CanonicalActionWorld::kFirstSound, &firstPcm));
+    ASSERT_EQ(VN_OK, Vn_RegisterPCM(CanonicalActionWorld::kSecondSound, &secondPcm));
+    CanonicalActionWorld image(
+        engine.registry.Lookup(CanonicalActionWorld::kFirstSound).contentRevision,
+        engine.registry.Lookup(CanonicalActionWorld::kSecondSound).contentRevision);
+    image.MakeImmediateSequenceQueuePlayAction();
+    ASSERT_EQ(harken::WorldInstallStatus::Ok, harken::InstallContainerWorldV1(engine, image.world).status);
+    auto desc = ValidPostDesc();
+    desc.actionId = image.actions[9].actionStableId;
+    ASSERT_EQ(VN_OK, Vn_CreateEmitter(&desc.emitter));
+    const auto baseline = CaptureActionReclaimableOwners(engine);
+    VnActionFiringHandle firing{};
+    ASSERT_EQ(VN_OK, Vn_PostAction(&desc, &firing));
+
+    // Stop servicing control once audio starts. The first voice ends and
+    // its successor becomes audible before the next admission scans for silence.
+    for (unsigned block = 0; block < 32; ++block) {
+        engine.nullBackend.Pump(1);
+        if (engine.nullBackend.LastBlock()[0] != 0.0f) break;
+        ASSERT_EQ(VN_OK, Vn_Update());
+    }
+    ASSERT_FLOAT_EQ(0.25f, engine.nullBackend.LastBlock()[0]);
+    engine.nullBackend.Pump(2);
+    ASSERT_FLOAT_EQ(-0.125f, engine.nullBackend.LastBlock()[0]);
+    harken::PlayableStartRequest request{};
+    request.root = image.child.playable;
+    ASSERT_EQ(harken::PlayableStartStatus::Accepted, harken::StartPlayable(engine, request).status);
+    ASSERT_EQ(VN_OK, Vn_Update());
+    engine.nullBackend.Pump(1);
+    EXPECT_FLOAT_EQ(-0.125f, engine.nullBackend.LastBlock()[0]);
+
+    VnActionFiringHandle next{};
+    ASSERT_EQ(VN_OK, Vn_PostAction(&desc, &next));
+    for (unsigned block = 0; block < 32; ++block) {
+        ASSERT_EQ(VN_OK, Vn_Update());
+        engine.nullBackend.Pump(1);
+    }
+    for (auto handle : {firing, next}) {
+        VnActionFiringInfo info{sizeof(info)};
+        ASSERT_EQ(VN_OK, Vn_QueryActionFiring(handle, &info));
+        ASSERT_EQ(VN_ACTION_FIRING_TERMINAL_RETAINED, info.state);
+        EXPECT_EQ(VN_ACTION_OUTCOME_SUCCEEDED, info.outcome);
+        EXPECT_EQ(VN_ACTION_TERMINAL_NATURAL, info.terminalReason);
+        ASSERT_EQ(VN_OK, Vn_ReleaseActionFiring(handle));
+    }
+    EXPECT_EQ(baseline, CaptureActionReclaimableOwners(engine));
+    EXPECT_FALSE(engine.runtimeRecreateRequired);
+    EXPECT_EQ(VN_OK, Vn_DestroyEmitter(desc.emitter));
+}
+
 enum class InitialQueueReceiptMismatch {
-    None, Decision, Version, QueueGeneration, IssuerInvocation, ChainDecision, ChainVersion, QueueOwner
+    None, Decision, Version, MissingVersion, QueueGeneration, IssuerInvocation, ChainDecision, ChainVersion, QueueOwner
 };
 
 static void CheckMismatchedInitialQueueReceiptNeverSettles(
@@ -75852,6 +75909,9 @@ static void CheckMismatchedInitialQueueReceiptNeverSettles(
         case InitialQueueReceiptMismatch::None: break;
         case InitialQueueReceiptMismatch::Decision: ++attempt->queueContinuationMemberDecision.generation; break;
         case InitialQueueReceiptMismatch::Version: ++attempt->queueContinuationVersion.version; break;
+        case InitialQueueReceiptMismatch::MissingVersion:
+            engine.InitialQueueFilingFuture(*queue).queueConditional = {};
+            break;
         case InitialQueueReceiptMismatch::QueueGeneration: ++attempt->queueContinuationQueue.generation; break;
         case InitialQueueReceiptMismatch::IssuerInvocation: ++attempt->initialInvocationGeneration; break;
         case InitialQueueReceiptMismatch::ChainDecision: ++bank->chain.decision.generation; break;
@@ -75899,8 +75959,8 @@ TEST(ActionFiringApi, MismatchedInitialQueueReceiptNeverSettlesTheCohort) {
     using Mismatch = InitialQueueReceiptMismatch;
     for (const bool withSound : {true, false})
         for (const auto mismatch : {Mismatch::None, Mismatch::Decision, Mismatch::Version,
-                 Mismatch::QueueGeneration, Mismatch::IssuerInvocation, Mismatch::ChainDecision,
-                 Mismatch::ChainVersion, Mismatch::QueueOwner})
+                 Mismatch::MissingVersion, Mismatch::QueueGeneration, Mismatch::IssuerInvocation,
+                 Mismatch::ChainDecision, Mismatch::ChainVersion, Mismatch::QueueOwner})
             for (const bool holdReader : {false, true}) {
                 // Only a mixed cohort records its Queue as a separate participant.
                 if (!withSound && mismatch == Mismatch::QueueOwner) continue;

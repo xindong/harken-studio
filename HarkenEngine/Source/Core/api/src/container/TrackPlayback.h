@@ -52,8 +52,10 @@ bool ServiceScheduleAggregate(
 bool ResolvePreparedMemberEnd(harken::Engine& engine, const harken::EnginePlayableServiceRow& row,
     const harken::EnginePlayableMemberRecord* member, std::uint64_t& end) noexcept;
 
-bool ResolvePreparedChildEnd(harken::Engine& engine, harken::EnginePlayableServiceRow& row,
-    std::uint64_t& end, std::size_t depth, bool projected) noexcept;
+bool HasAcceptedQueueAncestor(harken::Engine& engine, const harken::EnginePlayableServiceRow& row) noexcept;
+
+bool ResolveQueueSignalSourceEnd(harken::Engine& engine, harken::EnginePlayableServiceRow& queue,
+    harken::EnginePlayableServiceRow& source, std::uint64_t& end) noexcept;
 
 bool ServiceStartedScheduleSoundWithoutPendingWork(harken::Engine& engine,
     harken::EnginePlayableServiceRow& row) noexcept;

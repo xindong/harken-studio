@@ -713,6 +713,19 @@ bool ResolveNativeEntryPublicIdentity(harken::Engine& engine,
     return *instance != 0 && *epoch != 0;
 }
 
+harken::FrontierOwnerIdentity NativeEntryOwnerIdentity(harken::Engine& engine,
+    const harken::EnginePlayableServiceRow& service) noexcept {
+    const auto view = engine.playableInstances.Classify(service.ownerInstance);
+    const auto parent = engine.playableInstances.Classify(view.parent);
+    harken::PlayableInstanceHandle invocation = 0;
+    std::uint64_t invocationEpoch = 0;
+    if (!ResolveNativeEntryPublicIdentity(engine, service, &invocation, &invocationEpoch))
+        return harken::FrontierOwnerIdentity{};
+    return harken::FrontierOwnerIdentity{service.ownerInstance, service.ownerEpoch,
+        view.parent, view.parent == 0 ? 0 : parent.scheduleEpoch,
+        invocation, invocationEpoch, service.identity.slot, service.identity.generation};
+}
+
 bool OwnsScheduledSelectionReadCut(const harken::EngineActionPlayScratch& scratch) noexcept {
     // Direct ordinary loops also capture initial pitch for their scheduled
     // Sound. Their selection is committed on onset instead of as a music batch.

@@ -11,6 +11,12 @@
 #include <set>
 #include <thread>
 
+#if defined(HARKEN_TEST_VOICE_RELEASE_HOOK)
+namespace harken::detail {
+extern thread_local void (*beforeRenderClaimForTest)(VnVoiceHandle);
+}
+#endif
+
 namespace {
 using namespace harkentest::limits;
 using Firing = VnActionFiringHandle;
@@ -2979,6 +2985,135 @@ TEST(VoiceLimit, OnePressureBudgetSkipsEveryFadeOfATightenedRule) {
         }
     }
 }
+
+#if defined(HARKEN_TEST_VOICE_RELEASE_HOOK)
+void FinishBeforeClaim(VnVoiceHandle incumbent) {
+    auto& e = *harken::detail::EngineForCurrentOperation();
+    EXPECT_TRUE(e.voices.CanYieldRender(incumbent));
+    for (unsigned i = 0; i < 12; ++i) e.nullBackend.Pump(1);
+    EXPECT_FALSE(e.voices.IsAlive(incumbent));
+    EXPECT_EQ(0u, e.voices.OccupiedRenderCount());
+}
+
+TEST(VoiceLimit, AFinishedIncumbentReleasesItsSeatToTheSamePost) {
+    for (bool rollback : {false, true}) {
+        SCOPED_TRACE(rollback);
+        Mix mix(ManagedConfig(1));
+        ASSERT_EQ(VN_OK, mix.InitResult());
+        ASSERT_EQ(VN_OK, Activate(0, {{0, {}, .03125f, false, 4096}, {1, {}, .125f}}));
+        auto& engine = *mix.Engine();
+        const auto first = mix.Post();
+        ASSERT_EQ(.03125f, mix.Pump().left.back());
+        const auto original = OnlySource(mix);
+        ASSERT_TRUE(engine.voices.CanYieldRender(original));
+        const auto refusals = engine.voices.NoVoiceCount();
+        engine.forceTimelineInheritedStopPreparationRefusalForTest = rollback;
+        harken::detail::beforeRenderClaimForTest = FinishBeforeClaim;
+        VnPostActionDesc post{sizeof(post)};
+        post.actionId = Action(1);
+        Firing next{};
+        const auto result = Vn_PostAction(&post, &next);
+        harken::detail::beforeRenderClaimForTest = nullptr;
+        ASSERT_FALSE(engine.voices.IsAlive(original));
+        EXPECT_EQ(refusals, engine.voices.NoVoiceCount());
+        if (rollback) {
+            ASSERT_EQ(VN_BACKPRESSURE, result);
+            EXPECT_EQ(0u, next);
+            EXPECT_EQ(0u, engine.voices.OccupiedRenderCount());
+            next = mix.Post(1);
+        } else {
+            ASSERT_EQ(VN_OK, result);
+        }
+        ASSERT_NE(0u, next);
+        EXPECT_EQ(1u, engine.voices.OccupiedRenderCount());
+        const auto audio = mix.Pump();
+        EXPECT_EQ(.125f, audio.left.back());
+        EXPECT_EQ(audio.left, audio.right);
+        EXPECT_EQ(0u, engine.voices.ReservedVirtualCount());
+        mix.Release(first);
+        mix.Stop({next});
+    }
+}
+
+TEST(VoiceLimit, AStaleChoiceWithNoVacancyPreservesEarlierHoldsAndReselectsOnlyEligibleOwners) {
+    for (bool alternate : {false, true}) {
+        SCOPED_TRACE(alternate);
+        auto config = ManagedConfig(alternate ? 3 : 2);
+        config.voiceStealPolicy = 2;
+        Mix mix(config);
+        ASSERT_EQ(VN_OK, mix.InitResult());
+        ASSERT_EQ(VN_OK, Activate(0, {{0, {}, .03125f}, {1, {}, .0625f, false, 4096},
+            {2, {}, .125f}, {3, {}, .25f, false, 48000, 300000000u}, {4, {}, .5f}}));
+        auto& engine = *mix.Engine();
+        auto& pool = engine.voices;
+        const auto first = mix.Post();
+        mix.Pump();
+        const auto held = OnlySource(mix);
+        const auto shortClip = mix.Post(1);
+        const auto other = alternate ? mix.Post(2) : Firing{};
+        mix.Pump();
+        VnVoiceHandle ending{}, last{};
+        engine.ledger.ForEachResource([&](auto id, auto...) {
+            if (id == held) return;
+            if (pool.Resolve(id)->pcm.frames == 4096) ending = id;
+            else last = id;
+        });
+        const auto refusals = pool.NoVoiceCount();
+        Firing delayed{}, next{};
+        {
+            // The first request holds one owner. The next candidate retires
+            // before its sibling consults the same snapshot.
+            const harken::VoiceManager::Batch batch(engine.voiceManager);
+            delayed = mix.Post(3);
+            ASSERT_FALSE(pool.CanYieldRender(held));
+            ASSERT_TRUE(pool.CanYieldRender(ending));
+            if (alternate) ASSERT_TRUE(pool.CanYieldRender(last));
+            for (unsigned i = 0; i < 12; ++i) engine.nullBackend.Pump(1);
+            ASSERT_FALSE(pool.IsAlive(ending));
+            ASSERT_GE(pool.OccupiedRenderCount(), pool.RenderCapacity());
+            next = mix.Post(4);
+        }
+        ASSERT_NE(0u, next);
+        EXPECT_EQ(refusals, pool.NoVoiceCount());
+        EXPECT_FALSE(pool.CanYieldRender(held));
+        if (alternate) EXPECT_FALSE(pool.CanYieldRender(last));
+        EXPECT_EQ(alternate ? .875f : .75f, mix.Pump(52).left.back());
+        EXPECT_EQ(VN_ACTION_FIRING_ACTIVE, mix.Info(next).state);
+        mix.Release(shortClip);
+        if (alternate) mix.Stop({first, other, delayed, next});
+        else mix.Stop({first, delayed, next});
+    }
+}
+
+TEST(VoiceLimit, ADirectStartCanUseTheSeatReleasedDuringItsOwnTransfer) {
+    const std::vector<float> pcm(8192, .125f);
+    Mix mix(ManagedConfig(1));
+    ASSERT_EQ(VN_OK, mix.InitResult());
+    ASSERT_EQ(VN_OK, Activate(0, {{0, {}, .03125f, false, 4096}}));
+    const auto sound = harkentest::ObjectId(1);
+    const auto desc = harkentest::MonoDesc(pcm, 48000);
+    ASSERT_EQ(VN_OK, Vn_RegisterPCM(sound, &desc));
+    auto& engine = *mix.Engine();
+    const auto first = mix.Post();
+    ASSERT_EQ(.03125f, mix.Pump().left.back());
+    const auto original = OnlySource(mix);
+    auto play = harkentest::MakePlayDesc(sound);
+    play.priority = 255;
+    VnVoiceHandle next{};
+    const auto refusals = engine.voices.NoVoiceCount();
+    harken::detail::beforeRenderClaimForTest = FinishBeforeClaim;
+    const auto result = harkentest::PlayRaw(&play, &next);
+    harken::detail::beforeRenderClaimForTest = nullptr;
+    ASSERT_FALSE(engine.voices.IsAlive(original));
+    ASSERT_EQ(VN_OK, result);
+    EXPECT_NE(0u, next);
+    EXPECT_EQ(refusals, engine.voices.NoVoiceCount());
+    EXPECT_GT(mix.Pump().left.back(), 0.f);
+    EXPECT_EQ(1u, engine.voices.OccupiedRenderCount());
+    mix.Release(first);
+    mix.Stop({});
+}
+#endif
 
 TEST(VoiceLimit, CancelledPrivateGrantCannotHideAnIncumbentOnSameHandleReuse) {
     for (bool throughOwner : {false, true}) {

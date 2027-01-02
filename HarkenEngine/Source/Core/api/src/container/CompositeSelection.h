@@ -95,9 +95,15 @@ bool ContainsCompositeSelection(const harken::Engine& engine, const harken::Play
         if ((child.kind == harken::PlayableKindV1::Track || child.kind == harken::PlayableKindV1::Segment) &&
             RequiresDynamicCompositeSelection(engine, world, child)) return true;
         const harken::ContainerProgramViewV3* nested = nullptr;
-        if (child.kind == harken::PlayableKindV1::Container &&
-            ResolveSharedContainerProgram(authority, world, child, &nested) && nested != nullptr &&
-            ContainsCompositeSelection(engine, authority, world, *nested, depth + 1u)) return true;
+        if (child.kind != harken::PlayableKindV1::Container ||
+            !ResolveSharedContainerProgram(authority, world, child, &nested) || !nested) continue;
+        // A variable entry needs a schedulable child when it can be a successor.
+        // Keep the original admission of a control used only at the first entry.
+        if (nested->mode == harken::ContainerModeV1::VariableControl && program.transitionProgramIndex == UINT32_MAX &&
+            ((program.mode == harken::ContainerModeV1::SequenceQueue && (index || program.queueCycle == harken::QueueCycleV1::Loop)) ||
+             (program.mode == harken::ContainerModeV1::RandomQueue && (program.childCount > 1 || program.queueCycle == harken::QueueCycleV1::Loop))))
+            return true;
+        if (ContainsCompositeSelection(engine, authority, world, *nested, depth + 1u)) return true;
     }
     return false;
 }

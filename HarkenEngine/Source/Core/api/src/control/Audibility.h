@@ -18,6 +18,18 @@ std::uint32_t AvailableUnclaimedRenders(const harken::Engine& engine) noexcept;
 bool HasUnclaimedRender(const harken::Engine& engine) noexcept;
 bool FindUnclaimedSource(harken::Engine& engine, harken::VoiceManager::FreeRender* out);
 
+// A lost transfer has not claimed a source or a decoder. Preserve the
+// selected source generation and its prepared effects across a vacancy retry.
+template<class Prepare>
+VnResult PrepareWithRenderGrant(harken::Engine& engine, const harken::VoiceManager::FreeRender& target,
+                                Prepare&& prepare) {
+    const auto result = prepare({target.incumbent, false, target.terminal});
+    if (!target.incumbent || result != VN_STALE_HANDLE) return result;
+    if (HasUnclaimedRender(engine)) return prepare({});
+    engine.voices.NoteNoVoiceRefusal();
+    return VN_NO_VOICE;
+}
+
 bool ReserveTimelineRender(harken::Engine& engine, VnVoiceHandle source,
                            std::uint32_t ledgerSlot, float volumeDb, bool streamed,
                            bool canVirtualize, bool canWaitForFade, bool scheduledQueueItem);

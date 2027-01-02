@@ -1237,6 +1237,9 @@ Engine::~Engine() {
         (void)closed;
     }
     for (auto& replacement : actionQueueReplacementScratch) {
+        // A failed private start can still borrow the action and playable tables.
+        // Destroy its cancellation owner while both tables are alive.
+        replacement.musicCandidate.reset();
         if (!replacement.nativeReplacement.Valid()) continue;
         const auto* holder = OriginalQueueReplacementFor(replacement);
         if (holder != nullptr && holder->phase >= OriginalQueueReplacementHolder::Phase::Selected) continue;

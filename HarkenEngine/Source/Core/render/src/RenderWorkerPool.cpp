@@ -1405,11 +1405,11 @@ RenderWorkerPool::RunResult RenderWorkerPool::RunImpl(std::uint32_t jobCount,
         m_serialFallback ||
         m_wakeFault.load(std::memory_order_acquire) ||
         m_jobFault.load(std::memory_order_acquire);
-    if (m_threadCount == 0 || !hasReservation || threadSetFault) {
-        // No pool or faulted pool: render serially on the caller. Run() is not
-        // normally called without workers, but staying correct keeps the
-        // contract total. Faults select this path until lifecycle recovery; it
-        // never aborts and never claims that a worker was notified.
+    // Once the absolute wait window has closed, publishing a new batch can
+    // strand a job on a worker before the coordinator can fold its output.
+    // Keep this batch local without disabling parallelism for the next one.
+    if (m_threadCount == 0 || !hasReservation || threadSetFault ||
+        (deadlineAt != 0 && CpuClockTicks() >= deadlineAt)) {
 #if defined(HARKEN_RT_PROBE_WORKER_BARRIER)
         if (probeSink != nullptr) {
             probeRecord.epoch =

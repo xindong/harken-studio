@@ -902,6 +902,22 @@ bool PrepareNestedVariableControlInitialResources(
     return true;
 }
 
+// A nested controller may observe its first member before its parent processes
+// the entry receipt. Both activation paths need the same cadence from the outset.
+bool InitializeNestedVariableControl(harken::EnginePlayableServiceRow& service,
+    const harken::ContainerProgramViewV3& program, std::uint64_t startFrame) noexcept {
+    if (program.evaluationPeriodFrames > UINT64_MAX - startFrame) return false;
+    service.startFrame = startFrame;
+    // The child census clears this flag only for a matched discrete row.
+    service.variableControlDiscreteSilent = program.discreteRowCount != 0;
+    service.VariablePayload().variableControlNextEvaluationFrame = program.continuousRowCount != 0 &&
+        program.continuousAxisCount != 0 && program.continuousTiming == 1
+        ? startFrame + program.evaluationPeriodFrames : 0;
+    service.variableControlDiscreteNextEvaluationFrame = program.discreteTiming == 1
+        ? startFrame + program.evaluationPeriodFrames : 0;
+    return true;
+}
+
 bool ConfigureNestedVariableControlInitialPolicy(
     harken::EnginePlayableServiceRow& service,
     const harken::EnginePlayableServiceRow& propertyRoot,
@@ -916,18 +932,13 @@ bool ConfigureNestedVariableControlInitialPolicy(
     service.parentChildOrdinal = node.occurrenceOrdinal;
     service.root = node.authored;
     service.variableControlIndependentFrontier = true;
+    if (!InitializeNestedVariableControl(service, program, startFrame)) return false;
     service.variableControlEmitter = emitter;
-    service.startFrame = startFrame;
     service.ticket = ticket;
     service.schedule.ownerInstance = node.instance;
     service.schedule.ownerInstanceScheduleEpoch = node.instanceEpoch;
     service.schedule.entryAnchorFrame = startFrame;
     service.schedule.transactionId = ticket;
-    service.VariablePayload().variableControlNextEvaluationFrame = program.continuousRowCount != 0 &&
-        program.continuousAxisCount != 0 && program.continuousTiming == 1
-        ? startFrame + program.evaluationPeriodFrames : 0;
-    service.variableControlDiscreteNextEvaluationFrame = program.discreteTiming == 1
-        ? startFrame + program.evaluationPeriodFrames : 0;
     return true;
 }
 
@@ -1650,10 +1661,11 @@ bool ProveInitialVariableControlPlayableInstanceCommits(harken::Engine& engine,
     harken::EngineActionPlayScratch& scratch) noexcept {
     const auto& preparedRoot = scratch.storage.schedulePreparedRoot != nullptr
         ? *scratch.storage.schedulePreparedRoot : scratch.instance;
-    // A root VC uses an external reservation. Nested VC trees adopt their
-    // inner root and complete outer path into the executor itself.
-    const auto* externalRoot = (scratch.variableControlParentInstance == 0 || scratch.variableControlExternalRootOwned)
-        ? &preparedRoot : nullptr;
+    // The external anchor is the first instance below the scheduling parent.
+    const auto* externalRoot = scratch.variableControlOuterRoot.Valid() && scratch.variableControlOuterRoot.Parent() != 0
+        ? &scratch.variableControlOuterRoot
+        : (scratch.variableControlParentInstance == 0 || scratch.variableControlExternalRootOwned)
+            ? &preparedRoot : nullptr;
     if (!scratch.variableControlTreeTokensAdopted || !preparedRoot.Valid() ||
         scratch.variableControlControllerRow.InstanceOwner() != &engine.playableInstances ||
         scratch.variableControlControllerRow.Instance() != preparedRoot.Handle() ||

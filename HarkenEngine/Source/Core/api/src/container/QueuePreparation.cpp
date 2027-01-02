@@ -433,8 +433,19 @@ bool PrepareQueueConditionalWithOriginal(
         !request.completionIsLogicalBoundary && !request.completionHasLogicalFloor &&
         request.completion.owner.kind == harken::CompletionOwnerKind::SingleQueue &&
         harken::IsBoundKnownCompletionPredicate(request.completion);
-    if (!initial) return engine.queueInstances.PrepareConditional(
-        QueuePreparationInstance(scratch), request, &scratch.queueConditional);
+    if (!initial) {
+        const auto token = QueuePreparationInstance(scratch);
+        auto* const bank = row.QueueFiling().queueSuccessorProgramBank;
+        if (engine.queueInstances.SupportsOriginalConditionals() && bank && bank->programCount == 1 &&
+            row.queueSuccessorDecision.Valid() && !row.QueueFiling().queueTransition.Valid() &&
+            !request.completionIsLogicalBoundary && !request.completionHasLogicalFloor &&
+            request.completion.owner.kind == harken::CompletionOwnerKind::SingleQueue &&
+            harken::IsBoundKnownCompletionPredicate(request.completion) &&
+            token.Valid() && token.slot < engine.originalQueueLifetimeHolders.size())
+            return engine.queueInstances.PrepareConditional(token, request, &scratch.queueConditional,
+                engine.originalQueueLifetimeHolders[token.slot], &bank->chain.original);
+        return engine.queueInstances.PrepareConditional(token, request, &scratch.queueConditional);
+    }
     if (scratch.initialOriginalConditional != nullptr ||
         scratch.initialOriginalConditionalVersion.Valid()) return false;
     if (!engine.PrepareOriginalQueueConditional(QueuePreparationInstance(scratch), request,
@@ -3626,7 +3637,30 @@ bool PrepareQueueFuturesCore(QueuePreparationEntry& entry,
             queue->queueDeferredNeedsFullPreparation = true;
             continue;
         }
-        if (queue->QueuePayload().queueCompletionFrame >= engine.timelinePool.WindowEndFrame()) {
+        // A live discrete branch may be replaced before a long first member
+        // ends. Keep its distant successor off the shared initial lane.
+        const auto currentEnd = queue->QueuePayload().queueCompletionFrame;
+        const auto lead = (static_cast<std::uint64_t>(engine.timelinePool.PublishLeadQuanta()) + 1u) *
+            engine.config.blockFrames;
+        bool mutableBranch = false;
+        if (queue->queueTimingPending && queue->ordinaryLifecycleOwned &&
+            context.program->transitionProgramIndex == UINT32_MAX &&
+            currentEnd > queue->startFrame && currentEnd - queue->startFrame > lead) {
+            auto parent = queue->parentService;
+            for (std::size_t depth = 0; parent.Valid() && depth < engine.playableServices.size(); ++depth) {
+                const auto* service = engine.ResolvePlayableService(parent);
+                if (service == nullptr) break;
+                if (service->variableControlInstance.Valid()) {
+                    const auto* controller = ResolveVariableControlProgram(engine, *service);
+                    if (controller && controller->discreteTiming == 1 && controller->discreteRowCount != 0) {
+                        mutableBranch = true;
+                        break;
+                    }
+                }
+                parent = service->parentService;
+            }
+        }
+        if (mutableBranch || currentEnd >= engine.timelinePool.WindowEndFrame()) {
             queue->queueDeferredNeedsFullPreparation = true;
             queue->queueSignalOnlyNoOverlap = true;
             continue;

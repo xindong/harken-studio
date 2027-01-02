@@ -225,10 +225,14 @@ bool PrepareNestedVariableControlOuterTree(
     // scratch object for identity publication, while the executor becomes
     // their single cancellation/commit owner.
     scratch->variableControlOuterTreeTokensAdopted = true;
-    if (!scratch->playableTreeExecutor.AdoptPreparedInstanceReservation(
-            &scratch->variableControlOuterRoot)) {
-        return fail();
-    }
+    // A scheduled child is anchored to a parent prepared by another executor.
+    // Keep its outer reservation as the link anchor for that parent transaction.
+    const bool adopted = preparedParent != 0
+        ? scratch->playableTreeExecutor.AdoptPreparedInstance(
+              engine.playableInstances, &scratch->variableControlOuterRoot)
+        : scratch->playableTreeExecutor.AdoptPreparedInstanceReservation(
+              &scratch->variableControlOuterRoot);
+    if (!adopted) return fail();
     for (std::uint32_t index = 0;
          index < scratch->variableControlOuterPathChildCount; ++index) {
         if (!scratch->playableTreeExecutor.AdoptPreparedInstanceReservation(

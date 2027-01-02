@@ -16,6 +16,7 @@
 #include "../container/MusicCandidate.h"
 #include "../container/MusicTransition.h"
 #include "../container/QueueContinuation.h"
+#include "../container/TrackPlayback.h"
 #include "../container/QueueResources.h"
 #include "../container/QueueResourcesVisit.h"
 #include "../container/RandomSequencePlayback.h"
@@ -733,6 +734,8 @@ bool PrepareImmediateActionNativeMusicReplacement(ImmediateActionPlan& plan,
     std::uint32_t executionOrdinal, const harken::MonitorControlCause& cause) noexcept {
     auto& engine = *plan.engine;
     auto& filing = row.QueueFiling();
+    // A published parent already depends on the selected nested exit.
+    if (HasAcceptedQueueAncestor(engine, row)) return false;
     if (!row.QueuePayload().nativeTransitionPending || row.QueuePayload().nativeTransitionApplied ||
         row.scheduleTerminalChild == nullptr || !filing.queueConditional.Valid() ||
         !filing.queueDecision.Valid() || !filing.queueTransition.Valid()) return false;
@@ -914,6 +917,18 @@ bool PrepareImmediateActionQueueReplacement(
     if (!ResolveImmediateActionQueueReset(engine, row, &resolution, projection)) {
         return false;
     }
+    // An accepted outer handoff already owns a specific exit frame. A
+    // different inner selection would extend or truncate that source.
+    if (resolution.next.currentChildOrdinal != row.QueueNextState().currentChildOrdinal) {
+        for (auto parent = row.parentService; parent.Valid();) {
+            const auto* ancestor = engine.ResolvePlayableService(parent);
+            if (ancestor == nullptr) return false;
+            if (ancestor->queueMode && (ancestor->frontierAcceptedSignal.Valid() || !ancestor->QueuePayload().stagedSignals.empty() ||
+                (ancestor->QueuePayload().nativeTransitionPending &&
+                    !ancestor->QueuePayload().nativeTransitionApplied))) return false;
+            parent = ancestor->parentService;
+        }
+    }
     auto* continuation = row.QueueFiling().queueSuccessorProgramBank != nullptr &&
         row.QueueFiling().queueSuccessorProgramBank->continuationLane.Active()
         ? &row.QueueFiling().queueSuccessorProgramBank->continuationLane : nullptr;
@@ -938,6 +953,9 @@ bool PrepareImmediateActionQueueReplacement(
         }
     }
     const bool native = !row.QueuePayload().queuePreparedPages.Valid();
+    // A replacement source needs an input cut before its native entry.
+    if (native && row.QueuePayload().queueCompletionFrame / engine.config.blockFrames <=
+        engine.mixer.BlocksRendered()) return false;
     if (native && (nativeScope == nullptr || nativeOrder == nullptr ||
             !nativeScope->Valid() || !nativeOrder->Valid() ||
             engine.OriginalQueueConditionalForService(row) == nullptr ||
@@ -1062,6 +1080,8 @@ bool PrepareImmediateActionQueueReplacement(
     scratch.next = resolution.next;
     scratch.successorHasContinuation =
         resolution.successorHasContinuation;
+    scratch.terminalSound = !resolution.successorHasContinuation && resolution.transitionRule == nullptr &&
+        resolution.targetPlayable.kind == harken::PlayableKindV1::Sound;
     scratch.successorHasZeroWorkCompletion =
         resolution.hasZeroWorkCompletion;
     scratch.successorZeroWorkCompletionFrame =
@@ -1826,7 +1846,14 @@ bool PrepareImmediateActionQueueReplacement(
                 &scratch.conditional, continuation) : harken::QueueResetStatusV1::InvalidInput)
         : engine.queueInstances.PrepareConditionalReplacement(row.queueInstance, row.QueueFiling().queueConditional,
             row.QueueFiling().queueDecision, replacement, &scratch.conditional, continuation);
-    if (replacementStatus != harken::QueueResetStatusV1::Ok) {
+    // Keep the replacement as a real predecessor for a short following sound.
+    const bool chainable = !native && resolution.successorHasContinuation &&
+        !resolution.sameProgramKey && resolution.transitionRule == nullptr &&
+        resolution.targetPlayable.kind == harken::PlayableKindV1::Sound && scratch.programBank != nullptr;
+    if (replacementStatus != harken::QueueResetStatusV1::Ok ||
+        (chainable && engine.queueInstances.ReserveReplacementConditional(&scratch.conditional,
+            engine.originalQueueLifetimeHolders[row.queueInstance.slot], &scratch.programBank->chain.original) !=
+            harken::QueueResetStatusV1::Ok)) {
         (void)ReleaseImmediateActionQueueReplacement(engine, scratch);
         return false;
     }
@@ -2336,8 +2363,13 @@ bool CommitNativeImmediateActionQueueReplacement(harken::Engine& engine,
             row.QueueFiling().queueSuccessorScheduleLeafCount = 1;
         scratch.programBank = nullptr;
     }
-    if (scratch.successorDecision.Valid() && !engine.decisions.CancelPreparedReservation(&scratch.successorDecision))
-        return false;
+    if (scratch.successorDecision.Valid()) {
+        if (!scratch.sameProgramKey && scratch.successorHasContinuation) {
+            if (!engine.decisions.CommitPreparedReservation(&scratch.successorDecision, sequence,
+                    &row.queueSuccessorDecision)) return false;
+            row.QueuePayload().queueSuccessorTicket = sequence;
+        } else if (!engine.decisions.CancelPreparedReservation(&scratch.successorDecision)) return false;
+    }
     if (!scratch.sameProgramKey)
         PublishMonitorSelection(engine, row.QueueFiling().queueMonitorSelection, row.QueueFiling().queueSuccessorArm,
             row.QueuePayload().queueSuccessorRenderHandle, scratch.resetCause);
@@ -2638,6 +2670,8 @@ void CommitImmediateActionQueueReplacements(
                 row.QueueFiling().queueMonitorSelection = scratch.successorStarts[0].monitorSelection;
                 row.QueuePayload().queueSuccessorRenderHandle =
                     scratch.successorStarts[0].renderHandle;
+                row.QueuePayload().preparedTerminalRender =
+                    scratch.terminalSound ? scratch.successorStarts[0].renderHandle : 0;
                 row.QueuePayload().queueSuccessorTailFrames =
                     scratch.successorStarts[0].postSourceTailFrames;
             }

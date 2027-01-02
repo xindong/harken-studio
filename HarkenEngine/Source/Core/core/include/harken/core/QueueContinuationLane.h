@@ -230,7 +230,18 @@ public:
     bool Retire(std::uint64_t completed) noexcept {
         if (!Active()) return true;
         if (handle_.Valid()) {
-            if (!lane_->Cancel(handle_) || !lane_->Retire(handle_, completed, &originalLane_)) return false;
+            if (!lane_->Cancel(handle_)) return false;
+            // An accepted replacement removes this lane before audio claims it.
+            // Resolve its unread slices before returning the lane's reader pins.
+            if (published_ && (admission_.load(std::memory_order_acquire) & kWithdrawn) != 0) {
+                for (std::uint32_t i = 0; i < groupCount_; ++i) {
+                    SchedulePageGroupView group{};
+                    if (!pool_->ResolveScheduleGroupSliceProducer(groups_[i], &group) || !Owns(group)) return false;
+                    if (group.lease->Capture().state == AudioSliceState::Ready)
+                        (void)group.lease->Invalidate(AudioSliceInvalidateReason::Cancel);
+                }
+            }
+            if (!lane_->Retire(handle_, completed, &originalLane_)) return false;
             handle_ = {};
         }
         if (!pool_->CancelImmediateLaneGroupsInDomain(root_, completed, nullptr, 0, domain_)) return false;

@@ -2048,7 +2048,9 @@ public:
     // the new far edge would overflow, no geometry changes, the pool becomes
     // invalid, and the session recreates the Runtime under its
     // RuntimeRecreateRequired policy instead of folding the frame axis.
-    std::uint32_t Advance();
+    // A completed mixer block can also release a consumed Start page
+    // while its voices are playing. Without a fence, retain live members.
+    std::uint32_t Advance(std::uint64_t completedAudioSequence = 0);
 
     // Live occupancy and the peak each reached, for the capacity contract. Every
     // ceiling has a high-water mark here; a per-ceiling refusal counter records

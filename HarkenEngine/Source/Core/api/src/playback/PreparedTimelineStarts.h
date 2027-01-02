@@ -255,7 +255,8 @@ public:
         return true;
     }
 
-    bool ReserveCommands() noexcept {
+    bool ReserveCommands(bool* backpressure = nullptr) noexcept {
+        if (backpressure != nullptr) *backpressure = false;
         if (!ownsScratch_) return false;
         if (commandsReserved_) return true;
         commandCount_ = extraCommandCount_;
@@ -268,7 +269,10 @@ public:
         if (commandCount_ == 0) return true;
         commandsReserved_ = AdmitCommandBatch(engine_, commandCount_) &&
             engine_.commands.ReserveBatch(commandCount_, &commands_);
-        if (!commandsReserved_) return false;
+        if (!commandsReserved_) {
+            if (backpressure != nullptr) *backpressure = AtomicBatchFitsCapacities(engine_, commandCount_);
+            return false;
+        }
         std::copy_n(extraCommands_.begin(), extraCommandCount_, engine_.playLedBatchScratch.begin());
         std::uint32_t offset = extraCommandCount_;
         for (const auto& start : starts_) {

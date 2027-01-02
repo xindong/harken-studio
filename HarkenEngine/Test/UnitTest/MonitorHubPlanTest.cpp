@@ -4,6 +4,7 @@
 #include "MonitorCaptureHubTestHooks.h"
 #include "MonitorCaptureHub.h"
 #include "Common/TestUtil.h"
+#include "Common/HostPacing.h"
 
 #include <gtest/gtest.h>
 
@@ -771,4 +772,58 @@ TEST(MonitorHubPlan, DrainExceptionsStopCaptureReportOnceAndAllowEngineTeardown)
         EXPECT_EQ(VN_OK, Vn_Term());
         EXPECT_EQ(VN_NOT_INITIALIZED, Vn_MonitorApplyCapturePlan(handle, lease.leaseGeneration, &plan, &accepted));
     }
+}
+
+TEST(MonitorHubPlan, CapturePlanLiveSlotRun) {
+    harkentest::EngineSession engine(harkentest::MakeNullConfig());
+    ASSERT_EQ(VN_OK, engine.InitResult());
+    VnMonitorSessionHandle handle = 0;
+    ASSERT_EQ(VN_OK, OpenControl(&handle));
+    VnMonitorCaptureControlStatus lease{};
+    ASSERT_EQ(VN_OK, Acquire(handle, &lease));
+    const auto plan = MakeArmedPlan();
+    VnMonitorEffectiveCapturePlan pending{};
+    pending.structSize = sizeof(pending);
+    VnMonitorEffectiveCapturePlan active{};
+    active.structSize = sizeof(active);
+    ASSERT_EQ(VN_OK, Vn_MonitorGetEffectiveCapturePlan(handle, 0, &active));
+
+    auto pumpAndCheck = [&](std::uint32_t streams) {
+        ASSERT_EQ(VN_MONITOR_PLAN_PENDING, pending.activationState);
+        ASSERT_EQ(active.capturePlanGeneration + 1, pending.capturePlanGeneration);
+        const auto previousFrame = active.effectiveFromExecuteFrame;
+        engine.Engine()->nullBackend.Pump(1);
+        ASSERT_TRUE(harkentest::WaitFor([&] {
+            return Vn_MonitorGetEffectiveCapturePlan(handle, 0, &active) == VN_OK &&
+                   active.activationState == VN_MONITOR_PLAN_ACTIVE;
+        }));
+        ASSERT_EQ(pending.capturePlanGeneration, active.capturePlanGeneration);
+        EXPECT_GT(active.effectiveFromExecuteFrame, previousFrame);
+        EXPECT_EQ(streams, active.accepted.streamKindMask);
+    };
+
+    // Hold retirement acknowledgements, but drive each activation through a real quantum.
+    harken::monitor::HoldPlanAckForTests(true);
+    for (std::uint32_t i = 0; i < VN_MONITOR_DEFAULT_PLAN_SLOTS; ++i) {
+        SCOPED_TRACE(i);
+        ASSERT_EQ(VN_OK, Vn_MonitorApplyCapturePlan(handle, lease.leaseGeneration, &plan, &pending));
+        ASSERT_NO_FATAL_FAILURE(pumpAndCheck(plan.streamKindMask));
+    }
+    EXPECT_EQ(VN_MONITOR_PLAN_CAPACITY,
+              Vn_MonitorApplyCapturePlan(handle, lease.leaseGeneration, &plan, &pending));
+    ASSERT_EQ(VN_OK, Vn_MonitorStopCapture(handle, lease.leaseGeneration, &pending));
+    ASSERT_NO_FATAL_FAILURE(pumpAndCheck(0));
+    ASSERT_EQ(VN_OK, Vn_MonitorStopCapture(handle, lease.leaseGeneration, &pending));
+    EXPECT_EQ(active.capturePlanGeneration, pending.capturePlanGeneration);
+    EXPECT_EQ(VN_MONITOR_PLAN_ACTIVE, pending.activationState);
+
+    const auto previousLease = lease.leaseGeneration;
+    ASSERT_EQ(VN_OK, Vn_MonitorReleaseCaptureControl(handle, previousLease));
+    ASSERT_EQ(VN_OK, Acquire(handle, &lease));
+    ASSERT_NE(previousLease, lease.leaseGeneration);
+    harken::monitor::HoldPlanAckForTests(false);
+    EXPECT_EQ(VN_MONITOR_STALE_LEASE, Vn_MonitorApplyCapturePlan(handle, previousLease, &plan, &pending));
+    ASSERT_EQ(VN_OK, Vn_MonitorApplyCapturePlan(handle, lease.leaseGeneration, &plan, &pending));
+    ASSERT_NO_FATAL_FAILURE(pumpAndCheck(plan.streamKindMask));
+    EXPECT_EQ(VN_OK, Vn_MonitorCloseSession(handle));
 }
