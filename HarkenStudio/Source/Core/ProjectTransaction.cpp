@@ -845,10 +845,20 @@ bool restore(const QJsonObject& journal, QString* error,
     qint64 completedBytes = 0;
     if (progress)
         progress(0, entries.size(), 0, totalBytes, {});
+    QSet<QString> checkedPaths;
     for (const QJsonValue& value : entries) {
         const QJsonObject entry = value.toObject();
         const QString relative = entry.value(QStringLiteral("path")).toString();
         const QString target = QDir(projectDirectory).filePath(relative);
+        // Writing through a link would change files outside the project.
+        for (QString path = relative; path != QStringLiteral(".") && !checkedPaths.contains(path);
+             path = QFileInfo(path).path()) {
+            if (isFileSystemLink(QFileInfo(QDir(projectDirectory).filePath(path)))) {
+                if (error) *error = QStringLiteral("Project path is a filesystem link: %1").arg(path);
+                return false;
+            }
+            checkedPaths.insert(path);
+        }
         QString verificationError;
         if (!currentMatchesKnownState(target, entry, &verificationError)) {
             if (error) *error = verificationError.isEmpty()

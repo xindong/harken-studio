@@ -302,8 +302,8 @@ ProjectUpgradeStorageRequirements ProjectUpgradeManager::storageRequirements(
             return std::numeric_limits<qint64>::max();
         return first + second;
     };
-    qint64 payload = add(stagingBytes,
-                         add(transactionSourceBytes, transactionTargetBytes));
+    const qint64 payload = add(stagingBytes,
+                               add(transactionSourceBytes, transactionTargetBytes));
     const qint64 percentage = payload / 10;
     const qint64 perFile = qMax<qint64>(0, fileCount) * 8192;
     const qint64 safety = qMax<qint64>(8 * 1024 * 1024,
@@ -311,7 +311,7 @@ ProjectUpgradeStorageRequirements ProjectUpgradeManager::storageRequirements(
     ProjectUpgradeStorageRequirements result;
     result.projectBytes = add(add(stagingBytes, transactionTargetBytes), safety);
     result.backupBytes = add(add(transactionSourceBytes, transactionTargetBytes), safety);
-    result.combinedBytes = add(payload, safety);
+    result.combinedBytes = add(add(payload, transactionTargetBytes), safety);
     return result;
 }
 

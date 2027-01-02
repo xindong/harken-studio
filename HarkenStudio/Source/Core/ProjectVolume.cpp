@@ -11,6 +11,7 @@
 #endif
 
 #ifdef Q_OS_MACOS
+#include <CoreFoundation/CoreFoundation.h>
 #include <sys/mount.h>
 #endif
 
@@ -77,6 +78,24 @@ bool windowsCloudAttributes(const QString& path)
 }
 #endif
 
+#ifdef Q_OS_MACOS
+bool macInternalVolume(const QString& rootPath)
+{
+    const QByteArray path = QFile::encodeName(rootPath);
+    const CFURLRef url = CFURLCreateFromFileSystemRepresentation(
+        kCFAllocatorDefault, reinterpret_cast<const UInt8*>(path.constData()), path.size(), true);
+    if (!url)
+        return false;
+    CFTypeRef value = nullptr;
+    const bool internal = CFURLCopyResourcePropertyForKey(url, kCFURLVolumeIsInternalKey, &value, nullptr)
+        && value == kCFBooleanTrue;
+    if (value)
+        CFRelease(value);
+    CFRelease(url);
+    return internal;
+}
+#endif
+
 }
 
 bool ProjectVolume::isInside(const QString& path, const QString& directory)
@@ -131,9 +150,9 @@ ProjectVolumeInfo ProjectVolume::classify(const QString& path)
     if (statfs(nativePath.constData(), &fileSystemInfo) != 0
         || (fileSystemInfo.f_flags & MNT_LOCAL) == 0)
         return result;
-    if (isInside(path, QStringLiteral("/Volumes")))
-        result.kind = ProjectVolumeKind::RecoverableLocal;
-    else if (result.fileSystem == QStringLiteral("apfs"))
+    // Extra internal volumes are mounted next to removable drives under /Volumes.
+    if (result.fileSystem == QStringLiteral("apfs")
+        && (!isInside(path, QStringLiteral("/Volumes")) || macInternalVolume(result.rootPath)))
         result.kind = ProjectVolumeKind::CertifiedInternal;
     else
         result.kind = ProjectVolumeKind::RecoverableLocal;

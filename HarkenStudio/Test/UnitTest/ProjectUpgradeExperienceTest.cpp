@@ -21,6 +21,7 @@
 #include <QLineEdit>
 #include <QMap>
 #include <QMessageBox>
+#include <QProcess>
 #include <QPushButton>
 #include <QScopeGuard>
 #include <QScrollBar>
@@ -246,6 +247,36 @@ TEST(ProjectUpgradeBackup, InterruptedUpgradeIsRestoredFromTheChosenFolderBefore
             EXPECT_FALSE(ProjectTransaction::recoveryRequired(fixture.projectPath));
         }
     }
+}
+
+TEST(ProjectUpgradeBackup, RestoringNeverWritesThroughALinkedFolder)
+{
+    UpgradeFixture fixture;
+    ASSERT_NO_FATAL_FAILURE(fixture.interruptUpgrade(false));
+    const QString linked = QDir(fixture.projectDirectory).filePath(QStringLiteral("Busses"));
+    const QString outside = fixture.root.filePath(QStringLiteral("Outside"));
+    ASSERT_TRUE(QDir().rename(linked, outside));
+#ifdef Q_OS_WIN
+    ASSERT_EQ(QProcess::execute(QStringLiteral("cmd.exe"), {QStringLiteral("/c"), QStringLiteral("mklink"),
+        QStringLiteral("/J"), QDir::toNativeSeparators(linked), QDir::toNativeSeparators(outside)}), 0);
+#else
+    ASSERT_TRUE(QFile::link(outside, linked));
+#endif
+    const auto original = treeBytes(outside);
+
+    EXPECT_FALSE(fixture.manager.recoverAndAnalyze(fixture.projectPath).ok);
+    EXPECT_EQ(treeBytes(outside), original);
+    EXPECT_TRUE(ProjectTransaction::recoveryRequired(fixture.projectPath));
+}
+
+TEST(ProjectUpgradeBackup, SharingADriveNeedsRoomForTheUpdateAndTheBackup)
+{
+    const qint64 staging = 50'000'000, source = 20'000'000, target = 30'000'000;
+    const auto storage = ProjectUpgradeManager::storageRequirements(staging, source, target, 100);
+    // Staged tree, backup, installed files and the copy they are installed from exist at the same time.
+    EXPECT_GE(storage.combinedBytes, staging + source + 2 * target);
+    EXPECT_GE(storage.projectBytes, staging + target);
+    EXPECT_GE(storage.backupBytes, source + target);
 }
 
 TEST(ProjectUpgradeProgress, EveryFilePhaseNamesTheFileItIsWorkingOn)
