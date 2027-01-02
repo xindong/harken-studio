@@ -7,7 +7,6 @@
 #include <QFile>
 #include <QJsonDocument>
 #include <QSaveFile>
-#include <QSettings>
 
 namespace harken::studio::ProjectUserData {
 namespace {
@@ -28,7 +27,7 @@ QJsonObject versionedData(const QByteArray& bytes)
 }
 
 void load(const QString& projectRoot, const QString& fileName,
-          const std::function<bool(const QJsonObject&)>& restore, const QString& legacySettingsKey)
+          const std::function<bool(const QJsonObject&)>& restore)
 {
     QFile file(directory(projectRoot).filePath(fileName));
     if (file.exists()) {
@@ -36,24 +35,15 @@ void load(const QString& projectRoot, const QString& fileName,
         return;
     }
 
-    QJsonObject data;
-    if (!legacySettingsKey.isEmpty()) {
-        const QSettings settings(QSettings::defaultFormat(), QSettings::UserScope,
-                                 QStringLiteral("HarkenSound"), QStringLiteral("HarkenStudio"));
-        data = versionedData(settings.value(legacySettingsKey).toByteArray());
-        if (!data.isEmpty() && !restore(data)) data = {};
-    }
     QFile cache(QDir(PathUtils::getDotCacheDir(projectRoot)).filePath(fileName));
-    if (data.isEmpty()) {
-        if (!cache.open(QIODevice::ReadOnly)) return;
-        const auto bytes = cache.readAll();
-        cache.close();
-        data = fileName == QLatin1String(kEditorLayout)
-            ? QJsonDocument::fromJson(bytes).object() : versionedData(bytes);
-        if (data.isEmpty() || !restore(data)) return;
-    }
+    if (!cache.open(QIODevice::ReadOnly)) return;
+    const auto bytes = cache.readAll();
+    cache.close();
+    const auto data = fileName == QLatin1String(kEditorLayout)
+        ? QJsonDocument::fromJson(bytes).object() : versionedData(bytes);
+    if (data.isEmpty() || !restore(data)) return;
     if (write(projectRoot, fileName, data)) {
-        if (cache.exists() && !cache.remove())
+        if (!cache.remove())
             qWarning() << "Could not remove migrated project user data:" << cache.fileName();
     } else {
         qWarning() << "Could not migrate project user data:" << file.fileName();

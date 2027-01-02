@@ -27,6 +27,9 @@ namespace harken::studio {
 
 namespace {
 
+// Earlier generations store a Segment as a Piece.
+constexpr int kSegmentSchemaVersion = 10;
+
 class ContractRuleExecutor final : public ProjectSchemaRuleExecutor
 {
 public:
@@ -125,7 +128,7 @@ QString packDomain(const QJsonObject& object, int schemaVersion)
         || type.compare(QStringLiteral("Container"), Qt::CaseInsensitive) == 0
         || type.compare(QStringLiteral("Track"), Qt::CaseInsensitive) == 0
         || type.compare(QStringLiteral("Segment"), Qt::CaseInsensitive) == 0
-        || (schemaVersion < kCurrentProjectSchemaVersion
+        || (schemaVersion < kSegmentSchemaVersion
             && type.compare(QStringLiteral("Piece"), Qt::CaseInsensitive) == 0)
         || type.compare(QStringLiteral("Layer"), Qt::CaseInsensitive) == 0)
         return QStringLiteral("pack.layer");
@@ -797,26 +800,9 @@ QStringList ProjectContractRegistry::validateTreeImpl(
         rootRelativePath = projectFiles.isEmpty()
             ? directory.dirName() + QStringLiteral(".hsp") : projectFiles.first();
     }
-    const auto rootHeader = projectRootDocument.value(QStringLiteral("harkenDocument")).toObject();
-    const bool developmentSchema9 = !requireCurrentSchema
-        && rootHeader.value(QStringLiteral("schemaVersion")).toInt() == 9
-        && rootHeader.contains(QStringLiteral("studioVersion"))
-        && !rootHeader.contains(QStringLiteral("savedStudioVersion"));
-    const auto forValidation = [&](QJsonObject document, const QString& path) {
-        if (!developmentSchema9) return document;
-        auto header = document.value(QStringLiteral("harkenDocument")).toObject();
-        if (header.value(QStringLiteral("schemaVersion")).toInt() != 9) {
-            errors.append(QStringLiteral("Project Schema version does not match in %1").arg(path));
-            return document;
-        }
-        header.insert(QStringLiteral("schemaVersion"), 10);
-        document.insert(QStringLiteral("harkenDocument"), header);
-        return document;
-    };
-    const auto validatedRoot = forValidation(projectRootDocument, rootRelativePath);
     ProjectDocumentData rootDocument;
     QString rootDocumentError;
-    if (!decodeDocument(validatedRoot, QStringLiteral("project.root"),
+    if (!decodeDocument(projectRootDocument, QStringLiteral("project.root"),
                          rootRelativePath, &rootDocument, &rootDocumentError, context)) {
         errors.append(rootDocumentError);
         if (includeVirtualDocuments && context) context->clear();
@@ -827,7 +813,7 @@ QStringList ProjectContractRegistry::validateTreeImpl(
     const int schemaVersion = rootDocument.schemaVersion;
     const QJsonObject projectRoot = rootDocument.content;
     errors.append(validateDocument(
-        schemaVersion, QStringLiteral("project.root"), validatedRoot,
+        schemaVersion, QStringLiteral("project.root"), projectRootDocument,
         rootRelativePath, context));
 
     struct NodeRecord {
@@ -868,7 +854,7 @@ QStringList ProjectContractRegistry::validateTreeImpl(
             errors.append(QStringLiteral("Conversion component is missing in %1").arg(path));
         for (auto it = components.constBegin(); it != components.constEnd(); ++it) {
             if (!ComponentCatalog::parseComponentName(it.key()).has_value()
-                && !(schemaVersion < kCurrentProjectSchemaVersion
+                && !(schemaVersion < kSegmentSchemaVersion
                      && it.key() == QLatin1String("piecetimeline")))
                 errors.append(QStringLiteral("Unknown component %1 in %2")
                                   .arg(it.key(), path));
@@ -994,7 +980,6 @@ QStringList ProjectContractRegistry::validateTreeImpl(
                 errors.append(readError);
                 continue;
             }
-            packDocument = forValidation(packDocument, path);
             const QString documentType = documentTypeForFolder(folder);
             validatedPaths.insert(path);
             errors.append(validateDocument(
@@ -1262,7 +1247,7 @@ QStringList ProjectContractRegistry::validateTreeImpl(
                             types.append(QStringLiteral("Bus"));
                         else if (kind == QLatin1String("item"))
                             types = {QStringLiteral("Sound"), QStringLiteral("Container"),
-                                     QStringLiteral("Track"), schemaVersion < kCurrentProjectSchemaVersion
+                                     QStringLiteral("Track"), schemaVersion < kSegmentSchemaVersion
                                          ? QStringLiteral("Piece") : QStringLiteral("Segment"),
                                      QStringLiteral("Layer")};
                         validateReference(located.value, located.path, types);

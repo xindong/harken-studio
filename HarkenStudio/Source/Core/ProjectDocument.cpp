@@ -194,9 +194,7 @@ bool ProjectDocument::parse(const QJsonObject& document,
     }
     parsed.schemaVersion = version.toInt();
     const bool projectRoot = parsed.type == QStringLiteral("project.root");
-    const bool legacyHeader = parsed.schemaVersion < 9
-        || (parsed.schemaVersion == 9 && (header.contains(QStringLiteral("savedStudioVersion"))
-            || header.contains(QStringLiteral("propertyModel"))));
+    const bool legacyHeader = parsed.schemaVersion < 10;
     if (projectRoot || legacyHeader) {
         parsed.studioVersion = header.value(legacyHeader
             ? QStringLiteral("savedStudioVersion") : QStringLiteral("studioVersion")).toString();

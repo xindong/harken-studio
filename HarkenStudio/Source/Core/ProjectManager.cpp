@@ -272,8 +272,7 @@ void migrateAudioSourceLayout(const QString& projectRoot)
     }
 }
 
-void resetUpgradedProjectCache(const QString& projectRoot, const QList<AssetInfo>& assets,
-                               bool migratedAssetRegistry)
+void resetUpgradedProjectCache(const QString& projectRoot, const QList<AssetInfo>& assets)
 {
     if (!ProjectUserData::prepareCacheReset(projectRoot)) {
         qWarning() << "Retaining the project cache because its user settings could not be imported:" << projectRoot;
@@ -287,11 +286,8 @@ void resetUpgradedProjectCache(const QString& projectRoot, const QList<AssetInfo
             ? QDir(entry.absoluteFilePath()).removeRecursively() : QFile::remove(entry.absoluteFilePath());
         if (!removed) qWarning() << "Could not clear upgraded project cache entry:" << entry.absoluteFilePath();
     }
-    if (migratedAssetRegistry) return;
-    if (!AssetRegistry::saveSnapshotToFile(projectRoot, assets)) {
+    if (!AssetRegistry::saveSnapshotToFile(projectRoot, assets))
         qWarning() << "Could not write the rebuilt project asset registry:" << projectRoot;
-        return;
-    }
 }
 
 bool saveOneAction(const QString& targetDirPath, const QString& projectId,
@@ -1955,7 +1951,7 @@ bool ProjectManager::commitPreparedProject(PreparedProject&& prepared)
     m_runtimePrepared = false;
     PackExportSelectionStore::instance().openProject(*m_currentProject);
     if (prepared.upgrade.changed)
-        resetUpgradedProjectCache(projectRoot, prepared.assets, prepared.upgrade.migratedAssetRegistry);
+        resetUpgradedProjectCache(projectRoot, prepared.assets);
     PackArtifactCache::instance().openProject(*m_currentProject);
     PackGenerationRecordStore::instance().clear();
 

@@ -866,7 +866,7 @@ PreparedProject ProjectLoader::prepareProject(const QString& filePath,
         return {};
 
     const QString projectRoot = QFileInfo(prepared.project->projectPath).absolutePath();
-    const bool registryLoaded = (!prepared.upgradePending || prepared.upgrade.migratedAssetRegistry) &&
+    const bool registryLoaded = !prepared.upgradePending &&
         AssetRegistry::loadSnapshotFromFile(projectRoot, prepared.assets);
     prepared.rebuildAssetRegistry = AssetRegistry::reconcileSnapshot(
         projectRoot, prepared.project->sourceAssets, prepared.assets,

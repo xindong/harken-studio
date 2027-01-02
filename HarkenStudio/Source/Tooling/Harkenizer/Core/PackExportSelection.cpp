@@ -105,7 +105,7 @@ void PackExportSelectionStore::openProject(const ProjectData& project)
             if (!readSelection(data, selection_)) return false;
             reconcile(project, selection_);
             return true;
-        }, QStringLiteral("PackExportSelection/%1").arg(project.projectId));
+        });
 }
 
 void PackExportSelectionStore::relocateProject(const ProjectData& project)
